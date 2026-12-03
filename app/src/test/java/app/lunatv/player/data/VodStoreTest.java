@@ -84,6 +84,7 @@ public class VodStoreTest {
         IptvSource src=db.configuration("a").source;
         db.replace(src,new Playlist(Collections.singletonList(live),Collections.emptyList(),Collections.emptyMap()));
         SQLiteDatabase old=db.getWritableDatabase();
+        old.execSQL("DROP TABLE epg_bindings");old.execSQL("DROP TABLE epg_names");old.execSQL("DROP TABLE epg_programmes");old.execSQL("DROP TABLE epg_channels");old.execSQL("DROP TABLE epg_sources");
         old.execSQL("DROP TABLE vod_preferences");old.execSQL("DROP TABLE vod_items");old.execSQL("DROP TABLE vod_categories");old.setVersion(4);
         db.close();db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());vod=db.vod();
         assertEquals("Live",db.readAll().get(0).name);assertEquals(src.endpoint,db.configuration("a").source.endpoint);
