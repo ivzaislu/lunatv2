@@ -40,4 +40,13 @@
     <string name="player_afr_off">Deaktiviert</string>
     <string name="player_display_hz">Bildschirmfrequenz</string>
     <string name="player_requested_hz">Angeforderte Frequenz</string>
+    <string name="player_audio_output">Audioausgabe</string>
+    <string name="player_audio_passthrough">Auto / unterstütztes Passthrough</string>
+    <string name="player_audio_pcm">PCM-Dekodierung</string>
+    <string name="player_preferred_audio">Bevorzugte Audiosprache</string>
+    <string name="player_preferred_subtitles">Bevorzugte Untertitelsprache</string>
+    <string name="player_lang_ru">Russisch</string>
+    <string name="player_lang_de">Deutsch</string>
+    <string name="player_lang_en">Englisch</string>
+    <string name="player_lang_off">Deaktiviert</string>
 </resources>

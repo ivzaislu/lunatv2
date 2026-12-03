@@ -18,6 +18,8 @@ import app.lunatv.player.playback.BufferProfile;
 import app.lunatv.player.playback.PictureMode;
 import app.lunatv.player.playback.DisplayRefreshController;
 import app.lunatv.player.playback.PlaybackSettings;
+import app.lunatv.player.playback.AudioOutputMode;
+import app.lunatv.player.playback.TrackLanguage;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import android.view.View;
 import android.view.WindowManager;
@@ -226,7 +228,7 @@ public final class MainActivity extends Activity {
     private void tune(Channel c){
         selected=c;title.setText(c.name);
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
-        if(playback==null)playback=new PlaybackController(this,playerView,bufferProfile,this::onPlaybackState);
+        if(playback==null)playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);
         refreshController.newSource();
         playback.play(c);
         if(full)showOsd(false);
@@ -289,10 +291,64 @@ public final class MainActivity extends Activity {
     }
     private void choosePlaybackSettings(){
         final String[] items={getString(R.string.player_buffer),getString(R.string.player_picture),
-            getString(R.string.player_afr)+": "+getString(playbackSettings.afrEnabled()?R.string.player_afr_on:R.string.player_afr_off)};
+            getString(R.string.player_afr)+": "+getString(playbackSettings.afrEnabled()?R.string.player_afr_on:R.string.player_afr_off),
+            getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playbackSettings.audioOutput())),
+            getString(R.string.player_preferred_audio)+": "+getString(languageLabel(playbackSettings.audioLanguage())),
+            getString(R.string.player_preferred_subtitles)+": "+getString(languageLabel(playbackSettings.subtitleLanguage()))};
         new AlertDialog.Builder(this).setTitle(R.string.player_settings)
-            .setItems(items,(d,which)->{if(which==0)chooseBuffer();else if(which==1)choosePicture();else chooseAfr();})
+            .setItems(items,(d,which)->{
+                switch(which){
+                    case 0:chooseBuffer();break;
+                    case 1:choosePicture();break;
+                    case 2:chooseAfr();break;
+                    case 3:chooseAudioOutput();break;
+                    case 4:choosePreferredLanguage(false);break;
+                    case 5:choosePreferredLanguage(true);break;
+                }
+            })
             .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private int audioModeLabel(AudioOutputMode mode){
+        return mode==AudioOutputMode.PCM?R.string.player_audio_pcm:R.string.player_audio_passthrough;
+    }
+    private int languageLabel(TrackLanguage language){
+        switch(language){
+            case RUSSIAN:return R.string.player_lang_ru;
+            case GERMAN:return R.string.player_lang_de;
+            case ENGLISH:return R.string.player_lang_en;
+            case OFF:return R.string.player_lang_off;
+            default:return R.string.player_auto;
+        }
+    }
+    private void chooseAudioOutput(){
+        final AudioOutputMode[] modes=AudioOutputMode.values();
+        final String[] items=new String[modes.length];
+        for(int i=0;i<modes.length;i++)items[i]=getString(audioModeLabel(modes[i]));
+        new AlertDialog.Builder(this).setTitle(R.string.player_audio_output)
+            .setSingleChoiceItems(items,playbackSettings.audioOutput().ordinal(),(d,which)->{
+                AudioOutputMode next=modes[which];
+                playbackSettings.setAudioOutput(next);
+                if(playback!=null)playback.setAudioOutput(next);
+                d.dismiss();
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void choosePreferredLanguage(boolean subtitle){
+        final TrackLanguage[] modes=subtitle?TrackLanguage.values():new TrackLanguage[]{
+            TrackLanguage.AUTO,TrackLanguage.RUSSIAN,TrackLanguage.GERMAN,TrackLanguage.ENGLISH};
+        final String[] items=new String[modes.length];
+        TrackLanguage selected=subtitle?playbackSettings.subtitleLanguage():playbackSettings.audioLanguage();
+        int checked=0;
+        for(int i=0;i<modes.length;i++){
+            items[i]=getString(languageLabel(modes[i]));
+            if(modes[i]==selected)checked=i;
+        }
+        new AlertDialog.Builder(this).setTitle(subtitle?R.string.player_preferred_subtitles:R.string.player_preferred_audio)
+            .setSingleChoiceItems(items,checked,(d,which)->{
+                TrackLanguage next=modes[which];
+                if(subtitle){playbackSettings.setSubtitleLanguage(next);if(playback!=null)playback.setSubtitleLanguage(next);}
+                else{playbackSettings.setAudioLanguage(next);if(playback!=null)playback.setAudioLanguage(next);}
+                d.dismiss();
+            }).setNegativeButton(android.R.string.cancel,null).show();
     }
     private void chooseAfr(){
         final String[] items={getString(R.string.player_afr_off),getString(R.string.player_afr_on)};
@@ -365,7 +421,8 @@ public final class MainActivity extends Activity {
             getString(R.string.player_buffer_profile)+": "+getString(bufferLabel(playback.activeProfile()))+"\n"+
             getString(R.string.player_attempts)+": "+s.attempts+"\n"+
             getString(R.string.player_display_hz)+": "+hz(refreshController.actualHz())+"\n"+
-            getString(R.string.player_requested_hz)+": "+hz(refreshController.requestedHz());
+            getString(R.string.player_requested_hz)+": "+hz(refreshController.requestedHz())+"\n"+
+            getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playback.audioOutput()));
         new AlertDialog.Builder(this).setTitle(R.string.player_info).setMessage(message)
             .setPositiveButton(android.R.string.ok,null).show();
     }

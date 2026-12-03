@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 /** Single settings store for playback; also usable from the future TV settings screen. */
 public final class PlaybackSettings {
     private static final String BUFFER="buffer_profile", PICTURE="picture_mode", AFR="afr_enabled";
+    private static final String AUDIO="audio_output", AUDIO_LANG="audio_language", TEXT_LANG="subtitle_language";
     private final SharedPreferences preferences;
     public PlaybackSettings(SharedPreferences preferences,SharedPreferences legacy){
         this.preferences=preferences;
@@ -17,6 +18,15 @@ public final class PlaybackSettings {
     public boolean afrEnabled(){return preferences.getBoolean(AFR,false);}
     public void setAfrEnabled(boolean value){preferences.edit().putBoolean(AFR,value).apply();}
     public void setPictureMode(PictureMode value){preferences.edit().putString(PICTURE,value.name()).apply();}
+    public AudioOutputMode audioOutput(){return decode(AudioOutputMode.class,preferences.getString(AUDIO,"AUTO"),AudioOutputMode.AUTO);}
+    public TrackLanguage audioLanguage(){
+        TrackLanguage language=decode(TrackLanguage.class,preferences.getString(AUDIO_LANG,"AUTO"),TrackLanguage.AUTO);
+        return language==TrackLanguage.OFF?TrackLanguage.AUTO:language;
+    }
+    public TrackLanguage subtitleLanguage(){return decode(TrackLanguage.class,preferences.getString(TEXT_LANG,"AUTO"),TrackLanguage.AUTO);}
+    public void setAudioOutput(AudioOutputMode value){preferences.edit().putString(AUDIO,value.name()).apply();}
+    public void setAudioLanguage(TrackLanguage value){preferences.edit().putString(AUDIO_LANG,(value==TrackLanguage.OFF?TrackLanguage.AUTO:value).name()).apply();}
+    public void setSubtitleLanguage(TrackLanguage value){preferences.edit().putString(TEXT_LANG,value.name()).apply();}
     static <T extends Enum<T>> T decode(Class<T> type,String value,T fallback){
         if(value==null)return fallback;
         try{return Enum.valueOf(type,value);}catch(IllegalArgumentException ex){return fallback;}

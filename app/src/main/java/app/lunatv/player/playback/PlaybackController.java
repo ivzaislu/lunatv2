@@ -15,7 +15,8 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -44,6 +45,8 @@ public final class PlaybackController {
     private ExoPlayer player;
     private BufferProfile profile;
     private BufferProfile installedProfile;
+    private AudioOutputMode audioOutput, installedAudioOutput;
+    private TrackLanguage audioLanguage, subtitleLanguage;
     private final AdaptiveBufferPolicy adaptive=new AdaptiveBufferPolicy();
     private long rebufferStarted=-1;
     private boolean playedSource;
@@ -69,8 +72,9 @@ public final class PlaybackController {
             handler.postDelayed(this,1000);
         }
     };
-    public PlaybackController(Context context,PlayerView view,BufferProfile profile,Listener listener) {
-        this.context=context;this.view=view;this.profile=profile;this.listener=listener;
+    public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener) {
+        this.context=context;this.view=view;this.profile=settings.bufferProfile();this.listener=listener;
+        audioOutput=settings.audioOutput();audioLanguage=settings.audioLanguage();subtitleLanguage=settings.subtitleLanguage();
         view.setUseController(false);view.setKeepContentOnPlayerReset(false);
         handler.postDelayed(watchdog,1000);
     }
@@ -85,6 +89,30 @@ public final class PlaybackController {
         // Recreate only if the effective load-control profile changes.
         if(channel!=null)start(false);
     }
+    public void setAudioOutput(AudioOutputMode next){
+        if(released||audioOutput==next)return;
+        audioOutput=next;cancelRetry();generation++;attempts=0;
+        if(channel!=null)start(true);
+    }
+    public AudioOutputMode audioOutput(){return audioOutput;}
+    public void setAudioLanguage(TrackLanguage next){
+        audioLanguage=next==TrackLanguage.OFF?TrackLanguage.AUTO:next;
+        if(player!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+            .setPreferredAudioLanguages(audioLanguage.tags()).build());
+    }
+    public void setSubtitleLanguage(TrackLanguage next){
+        subtitleLanguage=next;
+        if(player!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,next==TrackLanguage.OFF)
+            .setPreferredTextLanguages(next.tags()).build());
+    }
+    private void applyTrackPreferences(ExoPlayer target){
+        target.setTrackSelectionParameters(target.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,subtitleLanguage==TrackLanguage.OFF)
+            .setPreferredAudioLanguages(audioLanguage.tags()).setPreferredTextLanguages(subtitleLanguage.tags()).build());
+    }
     public BufferProfile profile(){return profile;}
     public BufferProfile effectiveProfile(){
         return profile==BufferProfile.AUTO?adaptive.profile(channel==null?"":channel.url):profile;
@@ -94,16 +122,19 @@ public final class PlaybackController {
     public boolean wantsPlayback(){return wantPlay;}
     private ExoPlayer ensurePlayer() {
         BufferProfile target=effectiveProfile();
-        if(player!=null&&installedProfile==target)return player;
+        if(player!=null&&installedProfile==target&&installedAudioOutput==audioOutput)return player;
         disposePlayer();
-        installedProfile=target;
+        installedProfile=target;installedAudioOutput=audioOutput;
         DefaultLoadControl load=new DefaultLoadControl.Builder()
             .setBufferDurationsMs(target.minMs,target.maxMs,target.startMs,target.rebufferMs)
             .setPrioritizeTimeOverSizeThresholds(true).build();
-        ExoPlayer current=new ExoPlayer.Builder(context,new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        ExoPlayer current=new ExoPlayer.Builder(context,new IptvRenderersFactory(context,audioOutput).setEnableDecoderFallback(true))
             .setLoadControl(load)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF).build();
         player=current;
+        current.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);
+        applyTrackPreferences(current);
         current.addListener(new Player.Listener(){
             @Override public void onEvents(Player callbackPlayer,Player.Events events){
                 // Read a coherent snapshot rather than applying delayed per-event state values.
@@ -135,9 +166,7 @@ public final class PlaybackController {
         MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(channel.url).build();
         changing=true;
         try{
-            if(resetTrackOverrides)current.setTrackSelectionParameters(current.getTrackSelectionParameters().buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build());
+            if(resetTrackOverrides)applyTrackPreferences(current);
             current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),true);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
@@ -267,11 +296,12 @@ public final class PlaybackController {
     }
     public void autoAudio(){
         if(player!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build());
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+            .setPreferredAudioLanguages(audioLanguage.tags()).build());
     }
     private void cancelRetry(){if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}}
     private void disposePlayer(){
-        ExoPlayer old=player;player=null;installedProfile=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
+        ExoPlayer old=player;player=null;installedProfile=null;installedAudioOutput=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
         if(old!=null)old.release();
     }
     public void release(){released=true;generation++;cancelRetry();handler.removeCallbacks(watchdog);disposePlayer();}
