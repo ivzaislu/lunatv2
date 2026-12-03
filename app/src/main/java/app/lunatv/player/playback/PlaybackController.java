@@ -38,8 +38,9 @@ public final class PlaybackController {
         public final int index;
         public final String label;
         public final boolean selected;
-        Track(Tracks.Group group,int index,String label) {
-            this.group=group;this.index=index;this.label=label;selected=group.isTrackSelected(index);
+        private final String sourceId;
+        Track(Tracks.Group group,int index,String label,String sourceId) {
+            this.group=group;this.index=index;this.label=label;this.sourceId=sourceId;selected=group.isTrackSelected(index);
         }
     }
     private final Context context;
@@ -87,16 +88,20 @@ public final class PlaybackController {
         view.setUseController(false);view.setKeepContentOnPlayerReset(false);
         handler.postDelayed(watchdog,1000);
     }
-    public void play(Channel channel) {
+    public void play(Channel channel){play(channel,true);}
+    public void play(Channel channel,boolean autoplay) {
         if(released)return;
-        cancelRetry();generation++;this.channel=channel;attempts=0;wantPlay=true;
+        cancelRetry();generation++;this.channel=channel;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
         start(true);
     }
     public void setProfile(BufferProfile next) {
         if(released||profile==next)return;
-        profile=next;cancelRetry();generation++;attempts=0;
-        // Recreate only if the effective load-control profile changes.
+        profile=next;
+        // Selecting AUTO with the same effective buffer must not interrupt a working stream.
+        if(player!=null&&isCurrentSource(player)&&installedProfile==effectiveProfile()&&
+            player.getPlayerError()==null&&pendingRetry==null&&state!=State.ERROR)return;
+        cancelRetry();generation++;attempts=0;
         if(channel!=null)start(false);
     }
     public void setAudioOutput(AudioOutputMode next){
@@ -151,7 +156,7 @@ public final class PlaybackController {
                 if(player!=current||released||changing||pendingRetry!=null||!isCurrentSource(current))return;
                 PlaybackException error=current.getPlayerError();
                 if(error!=null){
-                    if(retryable(error)&&wantPlay)scheduleRetry();else emit(State.ERROR);
+                    handleError(error);
                     return;
                 }
                 syncState(current);
@@ -196,13 +201,16 @@ public final class PlaybackController {
     }
     private void start(boolean resetTrackOverrides) {
         monitor.reset();rebufferStarted=-1;playedSource=false;
-        if(channel==null||channel.url.isEmpty()){stopSource();emit(State.ERROR);return;}
-        ExoPlayer current=ensurePlayer();
         attemptStarted=SystemClock.elapsedRealtime();firstFrameMs=-1;
-        droppedFrames=0;audioUnderruns=0;videoDecoder="";audioDecoder="";
+        droppedFrames=0;audioUnderruns=0;videoDecoder="";audioDecoder="";transferStats=null;
+        if(channel==null||channel.url==null||channel.url.isEmpty()){failSource();return;}
+        ExoPlayer current;
+        try{current=ensurePlayer();}catch(RuntimeException unavailable){disposePlayer();failSource();return;}
         TransferStats stats=new TransferStats(attemptStarted);
         transferStats=stats;
         // Never mutate a shared HTTP factory: each channel/attempt owns its request headers.
+        changing=true;
+        try{
         DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
             .setUserAgent("LunaTV").setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
             .setDefaultRequestProperties(channel.headers).setTransferListener(new TransferListener(){
@@ -215,17 +223,18 @@ public final class PlaybackController {
             });
         expectedMediaId="live-"+(++sourceSequence);
         MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(channel.url).build();
-        changing=true;
-        try{
             if(resetTrackOverrides)applyTrackPreferences(current);
             current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),true);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
             current.prepare();
         }catch(RuntimeException invalidSource){
-            current.stop();current.clearMediaItems();expectedMediaId="";emit(State.ERROR);
+            failSource();return;
         }finally{changing=false;}
-        if(isCurrentSource(current)&&current.getPlayerError()==null)syncState(current);
+        if(isCurrentSource(current)){
+            PlaybackException error=current.getPlayerError();
+            if(error!=null)handleError(error);else syncState(current);
+        }
     }
     private void syncState(ExoPlayer current){
         if(!wantPlay){emit(State.PAUSED);return;}
@@ -236,6 +245,12 @@ public final class PlaybackController {
             case Player.STATE_ENDED:scheduleRetry();break;
             default:break;
         }
+    }
+    private void handleError(PlaybackException error){
+        if(wantPlay&&retryable(error))scheduleRetry();else failSource();
+    }
+    private void failSource(){
+        cancelRetry();wantPlay=false;stopSource();emit(State.ERROR);
     }
     private static boolean retryable(PlaybackException e){
         for(Throwable cause=e;cause!=null;cause=cause.getCause()){
@@ -251,7 +266,7 @@ public final class PlaybackController {
     private void scheduleRetry(){
         if(released||!wantPlay||pendingRetry!=null)return;
         long delay=RetryPolicy.delayMs(attempts);
-        if(delay<0){stopSource();emit(State.ERROR);return;}
+        if(delay<0){failSource();return;}
         attempts++;
         if(profile==BufferProfile.AUTO&&channel!=null){
             // Count recovery as one incident, not again when the next source starts.
@@ -262,8 +277,9 @@ public final class PlaybackController {
             pendingRetry=null;
             if(!released&&wantPlay&&generation==scheduledGeneration)start(false);
         };
+        Runnable retry=pendingRetry;
         stopSource();emit(State.RETRYING);
-        handler.postDelayed(pendingRetry,delay);
+        if(pendingRetry==retry)handler.postDelayed(retry,delay);
     }
     private void stopSource(){
         expectedMediaId="";monitor.reset();
@@ -289,6 +305,7 @@ public final class PlaybackController {
     public void togglePause(){if(state==State.ERROR)retry();else setPaused(wantPlay);}
     public void setPaused(boolean pause){
         if(released||channel==null)return;
+        if(pause&&state==State.ERROR)return;
         if(pause){
             wantPlay=false;cancelRetry();monitor.reset();
             if(player!=null)player.pause();emit(State.PAUSED);
@@ -341,7 +358,7 @@ public final class PlaybackController {
             audio==null?"":value(audio.language),audio==null?-1:audio.sampleRate,audio==null?-1:audio.channelCount);
     }
     public List<Track> tracks(int type){
-        List<Track> out=new ArrayList<>();if(player==null)return out;
+        List<Track> out=new ArrayList<>();if(player==null||!isCurrentSource(player))return out;
         for(Tracks.Group g:player.getCurrentTracks().getGroups()){
             if(g.getType()!=type)continue;
             for(int i=0;i<g.length;i++){
@@ -350,23 +367,33 @@ public final class PlaybackController {
                 String label=f.label!=null?f.label:f.language!=null?f.language:"";
                 if(f.codecs!=null&&!f.codecs.isEmpty())label+=(label.isEmpty()?"":" · ")+f.codecs;
                 if(label.isEmpty())label=String.valueOf(out.size()+1);
-                out.add(new Track(g,i,label));
+                out.add(new Track(g,i,label,expectedMediaId));
             }
         }
         return out;
     }
     public void select(int type,Track track){
-        if(player==null)return;
+        if(player==null||!isCurrentSource(player))return;
+        if(track!=null){
+            if(!SourceSelection.isCurrent(expectedMediaId,track.sourceId)||track.group.getType()!=type)return;
+            boolean available=false;
+            for(Tracks.Group g:player.getCurrentTracks().getGroups()){
+                if(g.getType()==type&&g.getMediaTrackGroup().equals(track.group.getMediaTrackGroup())&&
+                    track.index>=0&&track.index<g.length&&g.isTrackSupported(track.index)){available=true;break;}
+            }
+            if(!available)return;
+        }
         androidx.media3.common.TrackSelectionParameters.Builder b=player.getTrackSelectionParameters().buildUpon()
             .clearOverridesOfType(type).setTrackTypeDisabled(type,track==null);
         if(track!=null)b.setOverrideForType(new TrackSelectionOverride(track.group.getMediaTrackGroup(),track.index));
         player.setTrackSelectionParameters(b.build());
     }
     public void autoAudio(){
-        if(player!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+        if(player!=null&&isCurrentSource(player))player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
             .setPreferredAudioLanguages(audioLanguage.tags()).build());
     }
+    public String sourceId(){return expectedMediaId;}
     private void cancelRetry(){if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}}
     private void disposePlayer(){
         ExoPlayer old=player;player=null;installedProfile=null;installedAudioOutput=null;expectedMediaId="";view.setPlayer(null);monitor.reset();

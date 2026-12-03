@@ -21,6 +21,7 @@ import app.lunatv.player.playback.PlaybackSettings;
 import app.lunatv.player.playback.AudioOutputMode;
 import app.lunatv.player.playback.TrackLanguage;
 import app.lunatv.player.playback.OsdPreferences;
+import app.lunatv.player.playback.SourceSelection;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import android.view.View;
 import android.view.WindowManager;
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
     private PictureMode pictureMode;
     private DisplayRefreshController refreshController;
     private boolean started;
+    private boolean resumeAutoplay=true;
     private AlertDialog streamInfoDialog;
     private final Runnable diagnosticsTick=new Runnable(){
         @Override public void run(){
@@ -288,12 +290,13 @@ public final class MainActivity extends Activity {
         GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(5));
         d.setStroke(dp(2),outline);return d;
     }
-    private void tune(Channel c){
+    private void tune(Channel c){tune(c,true);}
+    private void tune(Channel c,boolean autoplay){
         selected=c;title.setText(c.name);
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
         if(playback==null)playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);
         refreshController.newSource();
-        playback.play(c);
+        playback.play(c,autoplay);
         if(full&&(playbackSettings.osdOnTune()||osd.getVisibility()==View.VISIBLE))showOsd(false);
     }
     private void onPlaybackState(PlaybackController.State state,int attempt){
@@ -340,14 +343,16 @@ public final class MainActivity extends Activity {
     }
     private void chooseTrack(int type){
         if(playback==null)return;
-        final List<PlaybackController.Track> tracks=playback.tracks(type);
+        final PlaybackController owner=playback;
+        final String sourceId=owner.sourceId();
+        final List<PlaybackController.Track> tracks=owner.tracks(type);
         final String[] names=new String[tracks.size()+1];
         names[0]=getString(type==C.TRACK_TYPE_TEXT?R.string.player_off:R.string.player_auto);
         int checked=0;
         for(int i=0;i<tracks.size();i++){names[i+1]=tracks.get(i).label;if(tracks.get(i).selected)checked=i+1;}
         new AlertDialog.Builder(this).setTitle(type==C.TRACK_TYPE_TEXT?R.string.player_subtitles:R.string.player_audio)
             .setSingleChoiceItems(names,checked,(d,which)->{
-                if(playback!=null){
+                if(playback==owner&&SourceSelection.isCurrent(owner.sourceId(),sourceId)){
                     if(which==0&&type==C.TRACK_TYPE_AUDIO)playback.autoAudio();
                     else playback.select(type,which==0?null:tracks.get(which-1));
                 }
@@ -572,6 +577,10 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
         if(event.getAction()==KeyEvent.ACTION_UP){blockedRepeats.remove(key);if(handledKeys.remove(key))return true;}
+        if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+            // A new physical press must not inherit a missed key-up from a dialog or focus loss.
+            handledKeys.remove(key);blockedRepeats.remove(key);
+        }
         if(event.getAction()==KeyEvent.ACTION_DOWN&&blockedRepeats.contains(key))return true;
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
             if(handledKeys.contains(key)&&key!=KeyEvent.KEYCODE_CHANNEL_UP&&key!=KeyEvent.KEYCODE_CHANNEL_DOWN&&
@@ -684,7 +693,9 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(focused)scheduleOsdHide();else uiHandler.removeCallbacks(hideControls);
+        if(focused)scheduleOsdHide();else{
+            uiHandler.removeCallbacks(hideControls);handledKeys.clear();blockedRepeats.clear();
+        }
     }
     @Override public void onBackPressed() {
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
@@ -693,7 +704,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         started=true;
-        if(selected!=null&&playback==null)tune(selected);
+        if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
         updateAfrSession();
     }
     @Override protected void onStop() {
@@ -702,7 +713,9 @@ public final class MainActivity extends Activity {
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         hideOsd();
         handledKeys.clear();blockedRepeats.clear();
-        if (playback != null) { playback.release(); playback = null; }
+        if (playback != null) {
+            resumeAutoplay=playback.wantsPlayback();playback.release();playback=null;
+        }
         super.onStop();
     }
     @Override protected void onDestroy() {
