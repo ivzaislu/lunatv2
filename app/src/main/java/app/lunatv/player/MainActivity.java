@@ -72,6 +72,14 @@ public final class MainActivity extends Activity {
     private PictureMode pictureMode;
     private DisplayRefreshController refreshController;
     private boolean started;
+    private AlertDialog streamInfoDialog;
+    private final Runnable diagnosticsTick=new Runnable(){
+        @Override public void run(){
+            if(!started||streamInfoDialog==null||!streamInfoDialog.isShowing()||playback==null)return;
+            streamInfoDialog.setMessage(playbackInfoText());
+            uiHandler.postDelayed(this,1000);
+        }
+    };
     private final Runnable refreshTick=new Runnable(){
         @Override public void run(){
             if(!started||!full||!playbackSettings.afrEnabled())return;
@@ -137,6 +145,10 @@ public final class MainActivity extends Activity {
         load.setText(R.string.load_playlist);
         load.setOnClickListener(v -> loadPlaylist());
         toolbar.addView(load);
+        Button settingsButton=new Button(this);
+        settingsButton.setText(R.string.player_settings);
+        settingsButton.setOnClickListener(v->choosePlaybackSettings());
+        toolbar.addView(settingsButton);
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(60)));
 
         LinearLayout content = new LinearLayout(this);
@@ -405,15 +417,15 @@ public final class MainActivity extends Activity {
                 d.dismiss();
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
-    private void showPlaybackInfo(){
-        if(playback==null)return;
+    private String playbackInfoText(){
         PlaybackController.Snapshot s=playback.snapshot();
+        PlaybackController.Diagnostics d=playback.diagnostics();
         String unknown=getString(R.string.player_unknown);
         String resolution=s.width>0&&s.height>0?s.width+" × "+s.height:unknown;
         String fps=s.frameRate>0?String.format(java.util.Locale.getDefault(),"%.2f",s.frameRate):unknown;
         String bitrate=s.bitrate>0?String.format(java.util.Locale.getDefault(),"%.2f Mbit/s",s.bitrate/1000000.0):unknown;
         String buffer=String.format(java.util.Locale.getDefault(),"%.1f s",s.bufferedMs/1000.0);
-        String message=getString(R.string.player_resolution)+": "+resolution+"\n"+
+        return getString(R.string.player_resolution)+": "+resolution+"\n"+
             getString(R.string.player_fps)+": "+fps+"\n"+
             getString(R.string.player_codec)+": "+(s.codec.isEmpty()?unknown:s.codec)+"\n"+
             getString(R.string.player_bitrate)+": "+bitrate+"\n"+
@@ -422,9 +434,28 @@ public final class MainActivity extends Activity {
             getString(R.string.player_attempts)+": "+s.attempts+"\n"+
             getString(R.string.player_display_hz)+": "+hz(refreshController.actualHz())+"\n"+
             getString(R.string.player_requested_hz)+": "+hz(refreshController.requestedHz())+"\n"+
-            getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playback.audioOutput()));
-        new AlertDialog.Builder(this).setTitle(R.string.player_info).setMessage(message)
-            .setPositiveButton(android.R.string.ok,null).show();
+            getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playback.audioOutput()))+"\n"+
+            getString(R.string.player_network_rate)+": "+(d.networkBps<0?unknown:String.format(java.util.Locale.getDefault(),"%.2f Mbit/s",d.networkBps/1000000.0))+"\n"+
+            getString(R.string.player_downloaded)+": "+String.format(java.util.Locale.getDefault(),"%.2f MiB",d.bytes/1048576.0)+"\n"+
+            getString(R.string.player_first_frame)+": "+(d.firstFrameMs<0?unknown:d.firstFrameMs+" ms")+"\n"+
+            getString(R.string.player_zap_time)+": "+(d.tuneFirstFrameMs<0?unknown:d.tuneFirstFrameMs+" ms")+"\n"+
+            getString(R.string.player_video_decoder)+": "+(d.videoDecoder.isEmpty()?unknown:d.videoDecoder)+"\n"+
+            getString(R.string.player_audio_decoder)+": "+(d.audioDecoder.isEmpty()?unknown:d.audioDecoder)+"\n"+
+            getString(R.string.player_audio_codec)+": "+(d.audioCodec.isEmpty()?unknown:d.audioCodec)+"\n"+
+            getString(R.string.player_audio_language)+": "+(d.audioLanguage.isEmpty()?unknown:d.audioLanguage)+"\n"+
+            getString(R.string.player_sample_rate)+": "+(d.sampleRate>0?d.sampleRate+" Hz":unknown)+"\n"+
+            getString(R.string.player_audio_channels)+": "+(d.channels>0?String.valueOf(d.channels):unknown)+"\n"+
+            getString(R.string.player_dropped_frames)+": "+d.droppedFrames+"\n"+
+            getString(R.string.player_audio_underruns)+": "+d.audioUnderruns;
+    }
+    private void showPlaybackInfo(){
+        if(playback==null||streamInfoDialog!=null)return;
+        streamInfoDialog=new AlertDialog.Builder(this).setTitle(R.string.player_info)
+            .setMessage(playbackInfoText()).setPositiveButton(android.R.string.ok,null).create();
+        streamInfoDialog.setOnDismissListener(dialog->{
+            uiHandler.removeCallbacks(diagnosticsTick);streamInfoDialog=null;
+        });
+        streamInfoDialog.show();uiHandler.postDelayed(diagnosticsTick,1000);
     }
     private boolean consume(int key){
         handledKeys.add(key);return true;
@@ -547,6 +578,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop() {
         started=false;updateAfrSession();
+        uiHandler.removeCallbacks(diagnosticsTick);
+        if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         uiHandler.removeCallbacks(hideControls);
         handledKeys.clear();
         if (playback != null) { playback.release(); playback = null; }

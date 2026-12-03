@@ -49,4 +49,16 @@
     <string name="player_lang_de">Немецкий</string>
     <string name="player_lang_en">Английский</string>
     <string name="player_lang_off">Отключены</string>
+    <string name="player_network_rate">Скорость загрузки HTTP</string>
+    <string name="player_downloaded">Загружено за подключение</string>
+    <string name="player_first_frame">Первый видеокадр (подключение)</string>
+    <string name="player_zap_time">Смена канала до первого кадра</string>
+    <string name="player_video_decoder">Видеодекодер</string>
+    <string name="player_audio_decoder">Аудиодекодер</string>
+    <string name="player_audio_codec">Аудиокодек</string>
+    <string name="player_audio_language">Язык аудиодорожки</string>
+    <string name="player_sample_rate">Частота дискретизации</string>
+    <string name="player_audio_channels">Каналы звука</string>
+    <string name="player_dropped_frames">Пропущенные кадры (отчёты)</string>
+    <string name="player_audio_underruns">Опустошения аудиобуфера</string>
 </resources>

@@ -11,6 +11,11 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.Timeline;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.TransferListener;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
@@ -56,6 +61,10 @@ public final class PlaybackController {
     private int attempts;
     private long generation, sourceSequence;
     private String expectedMediaId="";
+    private long tuneStarted=-1,attemptStarted=-1,firstFrameMs=-1,tuneFirstFrameMs=-1;
+    private long droppedFrames,audioUnderruns;
+    private String videoDecoder="",audioDecoder="";
+    private TransferStats transferStats;
     private Runnable pendingRetry;
     private final Runnable watchdog=new Runnable(){
         @Override public void run(){
@@ -81,6 +90,7 @@ public final class PlaybackController {
     public void play(Channel channel) {
         if(released)return;
         cancelRetry();generation++;this.channel=channel;attempts=0;wantPlay=true;
+        tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
         start(true);
     }
     public void setProfile(BufferProfile next) {
@@ -147,6 +157,36 @@ public final class PlaybackController {
                 syncState(current);
             }
         });
+        current.addAnalyticsListener(new AnalyticsListener(){
+            private boolean matches(EventTime event){
+                return player==current&&!released&&!expectedMediaId.isEmpty()&&
+                    event.windowIndex>=0&&event.windowIndex<event.timeline.getWindowCount()&&
+                    expectedMediaId.equals(event.timeline.getWindow(event.windowIndex,new Timeline.Window()).mediaItem.mediaId);
+            }
+            @Override public void onRenderedFirstFrame(EventTime event,Object output,long renderTimeMs){
+                if(!matches(event)||attemptStarted<0||renderTimeMs<attemptStarted)return;
+                if(firstFrameMs<0)firstFrameMs=renderTimeMs-attemptStarted;
+                if(tuneFirstFrameMs<0&&tuneStarted>=0)tuneFirstFrameMs=renderTimeMs-tuneStarted;
+            }
+            @Override public void onVideoDecoderInitialized(EventTime event,String name,long ts,long duration){
+                if(matches(event))videoDecoder=name;
+            }
+            @Override public void onAudioDecoderInitialized(EventTime event,String name,long ts,long duration){
+                if(matches(event))audioDecoder=name;
+            }
+            @Override public void onVideoDecoderReleased(EventTime event,String name){
+                if(matches(event)&&videoDecoder.equals(name))videoDecoder="";
+            }
+            @Override public void onAudioDecoderReleased(EventTime event,String name){
+                if(matches(event)&&audioDecoder.equals(name))audioDecoder="";
+            }
+            @Override public void onDroppedVideoFrames(EventTime event,int count,long elapsedMs){
+                if(matches(event)&&count>0)droppedFrames+=count;
+            }
+            @Override public void onAudioUnderrun(EventTime event,int size,long sizeMs,long elapsedMs){
+                if(matches(event))audioUnderruns++;
+            }
+        });
         view.setPlayer(current);
         return current;
     }
@@ -158,10 +198,21 @@ public final class PlaybackController {
         monitor.reset();rebufferStarted=-1;playedSource=false;
         if(channel==null||channel.url.isEmpty()){stopSource();emit(State.ERROR);return;}
         ExoPlayer current=ensurePlayer();
+        attemptStarted=SystemClock.elapsedRealtime();firstFrameMs=-1;
+        droppedFrames=0;audioUnderruns=0;videoDecoder="";audioDecoder="";
+        TransferStats stats=new TransferStats(attemptStarted);
+        transferStats=stats;
         // Never mutate a shared HTTP factory: each channel/attempt owns its request headers.
         DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
             .setUserAgent("LunaTV").setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
-            .setDefaultRequestProperties(channel.headers);
+            .setDefaultRequestProperties(channel.headers).setTransferListener(new TransferListener(){
+                @Override public void onTransferInitializing(DataSource source,DataSpec spec,boolean network){}
+                @Override public void onTransferStart(DataSource source,DataSpec spec,boolean network){}
+                @Override public void onTransferEnd(DataSource source,DataSpec spec,boolean network){}
+                @Override public void onBytesTransferred(DataSource source,DataSpec spec,boolean network,int bytes){
+                    if(network)stats.add(SystemClock.elapsedRealtime(),bytes);
+                }
+            });
         expectedMediaId="live-"+(++sourceSequence);
         MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(channel.url).build();
         changing=true;
@@ -262,15 +313,32 @@ public final class PlaybackController {
     }
     public Snapshot snapshot(){
         if(player==null||!isCurrentSource(player))return new Snapshot(-1,-1,-1,-1,0,"",attempts);
-        Format format=null;
-        for(Tracks.Group g:player.getCurrentTracks().getGroups()){
-            if(g.getType()!=C.TRACK_TYPE_VIDEO)continue;
-            for(int i=0;i<g.length;i++)if(g.isTrackSelected(i)){format=g.getTrackFormat(i);break;}
-            if(format!=null)break;
-        }
+        Format format=player.getVideoFormat();
         return new Snapshot(player.getVideoSize().width,player.getVideoSize().height,
             format==null?-1:format.frameRate,format==null?-1:format.bitrate,
             player.getTotalBufferedDuration(),format==null||format.codecs==null?"":format.codecs,attempts);
+    }
+    public static final class Diagnostics {
+        public final long networkBps,bytes,firstFrameMs,tuneFirstFrameMs,droppedFrames,audioUnderruns;
+        public final String videoDecoder,audioDecoder,audioCodec,audioLanguage;
+        public final int sampleRate,channels;
+        Diagnostics(long networkBps,long bytes,long firstFrameMs,long tuneFirstFrameMs,long droppedFrames,
+            long audioUnderruns,String videoDecoder,String audioDecoder,String audioCodec,String audioLanguage,int sampleRate,int channels){
+            this.networkBps=networkBps;this.bytes=bytes;this.firstFrameMs=firstFrameMs;this.tuneFirstFrameMs=tuneFirstFrameMs;
+            this.droppedFrames=droppedFrames;this.audioUnderruns=audioUnderruns;this.videoDecoder=videoDecoder;
+            this.audioDecoder=audioDecoder;this.audioCodec=audioCodec;this.audioLanguage=audioLanguage;
+            this.sampleRate=sampleRate;this.channels=channels;
+        }
+    }
+    private static String value(String s){return s==null?"":s;}
+    public Diagnostics diagnostics(){
+        boolean current=player!=null&&isCurrentSource(player);
+        Format audio=current?player.getAudioFormat():null;
+        TransferStats.Reading network=transferStats==null?new TransferStats.Reading(-1,0):transferStats.read(SystemClock.elapsedRealtime());
+        return new Diagnostics(network.bitsPerSecond,network.totalBytes,firstFrameMs,tuneFirstFrameMs,
+            droppedFrames,audioUnderruns,current?videoDecoder:"",current?audioDecoder:"",
+            audio==null?"":value(audio.codecs!=null?audio.codecs:audio.sampleMimeType),
+            audio==null?"":value(audio.language),audio==null?-1:audio.sampleRate,audio==null?-1:audio.channelCount);
     }
     public List<Track> tracks(int type){
         List<Track> out=new ArrayList<>();if(player==null)return out;

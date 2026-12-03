@@ -49,4 +49,16 @@
     <string name="player_lang_de">Deutsch</string>
     <string name="player_lang_en">Englisch</string>
     <string name="player_lang_off">Deaktiviert</string>
+    <string name="player_network_rate">HTTP-Downloadrate</string>
+    <string name="player_downloaded">Geladen (Verbindung)</string>
+    <string name="player_first_frame">Erstes Videobild (Verbindung)</string>
+    <string name="player_zap_time">Umschalten bis erstes Bild</string>
+    <string name="player_video_decoder">Videodecoder</string>
+    <string name="player_audio_decoder">Audiodecoder</string>
+    <string name="player_audio_codec">Audiocodec</string>
+    <string name="player_audio_language">Sprache der Audiospur</string>
+    <string name="player_sample_rate">Audio-Abtastrate</string>
+    <string name="player_audio_channels">Audiokanäle</string>
+    <string name="player_dropped_frames">Verworfene Bilder (gemeldet)</string>
+    <string name="player_audio_underruns">Audio-Pufferunterläufe</string>
 </resources>
