@@ -27,10 +27,27 @@ dependencies {
     testImplementation 'net.sf.kxml:kxml2:2.3.0'
 }
 
+// Resolve the exact runtime SDK jars through Gradle's normal dependency cache.
+// Keep separate configurations: dependency conflict resolution must not merge SDK versions.
+def robolectricSdkVersions = ['9-robolectric-4913185-2-i7', '15-robolectric-12650502-i7']
+def robolectricSdkJars = robolectricSdkVersions.collect { version ->
+    def cfg = configurations.detachedConfiguration(
+        dependencies.create("org.robolectric:android-all-instrumented:${version}@jar"))
+    cfg.transitive = false
+    cfg
+}
+def robolectricJarDir = layout.buildDirectory.dir('robolectric-sdk-jars')
+def prepareRobolectricSdkJars = tasks.register('prepareRobolectricSdkJars', Sync) {
+    robolectricSdkJars.each { cfg -> from(cfg) }
+    into(robolectricJarDir)
+}
+
 // Include the complete failing assertion and nested exception in GitHub Actions logs.
 tasks.withType(Test).configureEach {
-    // Use Maven Central's canonical host for Robolectric runtime Android jars.
-    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    dependsOn prepareRobolectricSdkJars
+    // Do not download SDK jars inside individual test sandboxes.
+    systemProperty 'robolectric.offline', 'true'
+    systemProperty 'robolectric.dependency.dir', robolectricJarDir.get().asFile.absolutePath
     testLogging {
         events 'passed', 'skipped', 'failed'
         exceptionFormat 'full'
