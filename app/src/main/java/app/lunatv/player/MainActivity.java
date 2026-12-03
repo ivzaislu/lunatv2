@@ -638,8 +638,7 @@ public final class MainActivity extends Activity {
         status.setText(R.string.loading);
         io.execute(() -> {
             try {
-                List<Channel> parsed = new PlaylistClient().load(url);
-                if (parsed.isEmpty()) throw new IllegalArgumentException("Empty playlist");
+                app.lunatv.player.model.Playlist parsed = new PlaylistClient().loadPlaylist(url);
                 database.replace(url, parsed);
                 List<Channel> list = database.readAll();
                 runOnUiThread(() -> {

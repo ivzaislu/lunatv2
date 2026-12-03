@@ -1,0 +1,44 @@
+package app.lunatv.player.data;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Versioned authenticated envelope: version byte, 12-byte IV, ciphertext and 16-byte tag. */
+public final class SecretCipher {
+    interface Keys { SecretKey key(boolean create)throws GeneralSecurityException; }
+    private final Keys keys;
+    SecretCipher(Keys keys){this.keys=keys;}
+    void requireExistingKey(){
+        try{if(keys.key(false)==null)throw new GeneralSecurityException("Key unavailable");}
+        catch(GeneralSecurityException|RuntimeException ex){throw new SecretStorageException();}
+    }
+    public byte[] seal(String scope,String plaintext){
+        try{
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE,keys.key(true));
+            byte[] iv=c.getIV();
+            if(iv==null||iv.length!=12)throw new GeneralSecurityException("Unexpected IV");
+            c.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+            byte[] encrypted=c.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] out=new byte[13+encrypted.length];out[0]=1;
+            System.arraycopy(iv,0,out,1,12);System.arraycopy(encrypted,0,out,13,encrypted.length);
+            return out;
+        }catch(GeneralSecurityException|RuntimeException ex){throw new SecretStorageException();}
+    }
+    public String open(String scope,byte[] envelope){
+        if(envelope==null||envelope.length<29||envelope[0]!=1)throw new SecretStorageException();
+        try{
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE,keys.key(false),new GCMParameterSpec(128,Arrays.copyOfRange(envelope,1,13)));
+            c.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+            return new String(c.doFinal(envelope,13,envelope.length-13),StandardCharsets.UTF_8);
+        }catch(GeneralSecurityException|RuntimeException ex){throw new SecretStorageException();}
+    }
+    static String scope(String kind,String source,String key){
+        return kind.length()+":"+kind+source.length()+":"+source+key.length()+":"+key;
+    }
+}

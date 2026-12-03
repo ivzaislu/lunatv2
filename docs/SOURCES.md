@@ -17,3 +17,7 @@ Initial MAC-based client for an authorized subscription. Accepts an explicitly c
 ## SQLite v3 (first storage step)
 
 Persistent source registry metadata and source-scoped channel identities, atomic live catalogue replacement, local channel preferences (favorite, hidden, custom name/group and order), source enable/rename/delete, indexes, v1/v2 migration. Existing M3U import uses a SHA-256 lookup of the legacy endpoint to find a persistent random source ID. This is not encryption. Source endpoint, credentials and request headers are not saved by the new registry; old stream URLs and per-channel metadata remain plaintext in the app-private database. Secure configuration and sensitive catalogue fields, persistent EPG URLs, VOD storage and playback integration are follow-up steps. Stable channel identity prefers provider ID, then EPG ID, then URL; collisions use variant metadata, so ambiguous IDs or changed URLs without stable IDs can lose association. Preferences for temporarily absent channels are retained until source deletion. Robolectric native SQLite tests exercise migration, replacement rollback, preferences and source isolation.
+
+## Protected configuration (v4)
+
+Persistent source configuration and discovered EPG URLs now use AES-GCM protected records in SQLite. Current M3U import saves its full playlist and encrypted endpoint; provider UI and factory integration are still pending. Sensitive channel fields are also protected. See STORAGE.md for migration, limits and device test requirements.
