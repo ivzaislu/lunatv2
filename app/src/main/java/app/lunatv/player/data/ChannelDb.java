@@ -28,7 +28,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private final SecretCipher cipher;
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
-        super(context,name,null,4);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        super(context,name,null,5);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
@@ -37,7 +37,8 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("SQLite secure deletion unavailable");
         }
     }
-    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);}
+    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);}
+    public VodStore vod(){return new VodStore(this,cipher);}
     private static void addV4(SQLiteDatabase db){
         db.execSQL("ALTER TABLE sources ADD COLUMN protected_config BLOB");
         db.execSQL("ALTER TABLE sources ADD COLUMN protected_epg BLOB");
@@ -97,6 +98,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             }
             oldVersion=4;
         }
+        if(oldVersion==4){VodStore.create(db);oldVersion=5;}
         if(oldVersion!=newVersion)throw new IllegalStateException("Missing database migration");
     }
     private static String legacyId(SQLiteDatabase db,String endpoint){
@@ -127,11 +129,14 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    private void requireExistingKey(SQLiteDatabase db){
+    void requireExistingKey(SQLiteDatabase db){
         try(Cursor c=db.rawQuery("SELECT 1 FROM sources WHERE protected_config IS NOT NULL OR protected_epg IS NOT NULL LIMIT 1",null)){
             if(c.moveToFirst()){cipher.requireExistingKey();return;}
         }
         try(Cursor c=db.rawQuery("SELECT 1 FROM channels WHERE protected_payload IS NOT NULL LIMIT 1",null)){
+            if(c.moveToFirst()){cipher.requireExistingKey();return;}
+        }
+        try(Cursor c=db.rawQuery("SELECT 1 FROM vod_items LIMIT 1",null)){
             if(c.moveToFirst())cipher.requireExistingKey();
         }
     }

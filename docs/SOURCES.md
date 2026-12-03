@@ -21,3 +21,5 @@ Persistent source registry metadata and source-scoped channel identities, atomic
 ## Protected configuration (v4)
 
 Persistent source configuration and discovered EPG URLs now use AES-GCM protected records in SQLite. Current M3U import saves its full playlist and encrypted endpoint; provider UI and factory integration are still pending. Sensitive channel fields are also protected. See STORAGE.md for migration, limits and device test requirements.
+
+VOD storage v5 is available through ChannelDb.vod(); the future integration layer must pass complete successful provider responses. EPG programme storage and sync are next.
