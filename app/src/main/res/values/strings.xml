@@ -61,4 +61,11 @@
     <string name="player_audio_channels">Audio channels</string>
     <string name="player_dropped_frames">Dropped video frames (reported)</string>
     <string name="player_audio_underruns">Audio underruns</string>
+    <string name="player_osd_settings">Player panel (OSD)</string>
+    <string name="player_osd_timeout">Auto-hide time</string>
+    <string name="player_osd_opacity">Background opacity</string>
+    <string name="player_osd_buttons">Visible buttons</string>
+    <string name="player_osd_on_tune">Show info on channel change</string>
+    <string name="player_osd_manual">Manual hide</string>
+    <string name="player_osd_seconds">%1$d s</string>
 </resources>

@@ -27,6 +27,14 @@ public final class PlaybackSettings {
     public void setAudioOutput(AudioOutputMode value){preferences.edit().putString(AUDIO,value.name()).apply();}
     public void setAudioLanguage(TrackLanguage value){preferences.edit().putString(AUDIO_LANG,(value==TrackLanguage.OFF?TrackLanguage.AUTO:value).name()).apply();}
     public void setSubtitleLanguage(TrackLanguage value){preferences.edit().putString(TEXT_LANG,value.name()).apply();}
+    public int osdTimeout(){return OsdPreferences.timeout(preferences.getInt("osd_timeout",5));}
+    public void setOsdTimeout(int value){preferences.edit().putInt("osd_timeout",OsdPreferences.timeout(value)).apply();}
+    public int osdOpacity(){return OsdPreferences.opacity(preferences.getInt("osd_opacity",95));}
+    public void setOsdOpacity(int value){preferences.edit().putInt("osd_opacity",OsdPreferences.opacity(value)).apply();}
+    public int osdActions(){return OsdPreferences.actions(preferences.getInt("osd_actions",OsdPreferences.ALL));}
+    public void setOsdActions(int value){preferences.edit().putInt("osd_actions",OsdPreferences.actions(value)).apply();}
+    public boolean osdOnTune(){return preferences.getBoolean("osd_on_tune",true);}
+    public void setOsdOnTune(boolean value){preferences.edit().putBoolean("osd_on_tune",value).apply();}
     static <T extends Enum<T>> T decode(Class<T> type,String value,T fallback){
         if(value==null)return fallback;
         try{return Enum.valueOf(type,value);}catch(IllegalArgumentException ex){return fallback;}

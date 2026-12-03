@@ -20,6 +20,7 @@ import app.lunatv.player.playback.DisplayRefreshController;
 import app.lunatv.player.playback.PlaybackSettings;
 import app.lunatv.player.playback.AudioOutputMode;
 import app.lunatv.player.playback.TrackLanguage;
+import app.lunatv.player.playback.OsdPreferences;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import android.view.View;
 import android.view.WindowManager;
@@ -61,9 +62,18 @@ public final class MainActivity extends Activity {
     private boolean full;
     private final Set<Integer> handledKeys=new HashSet<>();
     private long lastZapAt;
+    private final Set<Integer> blockedRepeats=new HashSet<>();
     private FrameLayout videoFrame;
     private LinearLayout osd;
-    private TextView osdTitle, osdState, videoMessage;
+    private TextView osdTitle, osdState, videoMessage, osdGroup, osdClock, osdFormat;
+    private LinearLayout osdActions;
+    private final java.util.LinkedHashMap<Button,Integer> osdButtons=new java.util.LinkedHashMap<>();
+    private final Runnable osdTick=new Runnable(){
+        @Override public void run(){
+            if(!started||!full||osd.getVisibility()!=View.VISIBLE)return;
+            updateOsdInfo();uiHandler.postDelayed(this,1000);
+        }
+    };
     private Button pauseButton;
     private final Handler uiHandler=new Handler(Looper.getMainLooper());
     private final Runnable hideControls=()->hideOsd();
@@ -203,25 +213,35 @@ public final class MainActivity extends Activity {
         source.requestFocus();
     }
     private void makeOsd(){
-        osd=column();osd.setPadding(dp(20),dp(10),dp(20),dp(12));
-        osd.setBackgroundColor(0xF221282D);
-        osdTitle=label("",25,color(R.color.text_primary));osd.addView(osdTitle);
-        osdState=label("",15,color(R.color.accent));osd.addView(osdState);
-        LinearLayout row=new LinearLayout(this);
-        osd.addView(row,new LinearLayout.LayoutParams(-1,dp(54)));
-        action(row,R.string.player_previous,()->zap(-1));
-        pauseButton=action(row,R.string.player_pause,()->{if(playback!=null)playback.togglePause();});
-        action(row,R.string.player_next,()->zap(1));
-        action(row,R.string.player_audio,()->chooseTrack(C.TRACK_TYPE_AUDIO));
-        action(row,R.string.player_subtitles,()->chooseTrack(C.TRACK_TYPE_TEXT));
-        action(row,R.string.player_settings,()->choosePlaybackSettings());
-        action(row,R.string.player_info,()->showPlaybackInfo());
-        action(row,R.string.player_guide,()->setFull(false));
+        osd=column();osd.setPadding(dp(24),dp(12),dp(24),dp(16));
+        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
+        osdTitle=label("",25,color(R.color.text_primary));osdTitle.setSingleLine(true);
+        osdTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        top.addView(osdTitle,new LinearLayout.LayoutParams(0,-2,1));
+        osdClock=label("",18,color(R.color.text_primary));top.addView(osdClock);
+        osd.addView(top);
+        LinearLayout details=new LinearLayout(this);details.setGravity(Gravity.CENTER_VERTICAL);
+        osdGroup=label("",16,color(R.color.text_secondary));osdGroup.setSingleLine(true);
+        osdGroup.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        details.addView(osdGroup,new LinearLayout.LayoutParams(0,-2,1));
+        osdFormat=label("",14,color(R.color.text_secondary));details.addView(osdFormat);
+        osdState=label("",15,color(R.color.accent));details.addView(osdState);osd.addView(details);
+        osdActions=new LinearLayout(this);osdActions.setGravity(Gravity.CENTER_VERTICAL);
+        osd.addView(osdActions,new LinearLayout.LayoutParams(-1,dp(54)));
+        action(R.string.player_previous,OsdPreferences.PREVIOUS,()->zap(-1));
+        pauseButton=action(R.string.player_pause,0,()->{if(playback!=null)playback.togglePause();});
+        action(R.string.player_next,OsdPreferences.NEXT,()->zap(1));
+        action(R.string.player_audio,OsdPreferences.AUDIO,()->chooseTrack(C.TRACK_TYPE_AUDIO));
+        action(R.string.player_subtitles,OsdPreferences.SUBTITLES,()->chooseTrack(C.TRACK_TYPE_TEXT));
+        action(R.string.player_settings,0,()->choosePlaybackSettings());
+        action(R.string.player_info,OsdPreferences.INFO,()->showPlaybackInfo());
+        action(R.string.player_guide,0,()->setFull(false));
         videoFrame.addView(osd,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        osd.setVisibility(View.GONE);
+        applyOsdPreferences();osd.setVisibility(View.GONE);
     }
-    private Button action(LinearLayout row,int label,Runnable click){
-        Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(13);
+    private Button action(int label,int bit,Runnable click){
+        Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(4),0,dp(4),0);
         b.setMaxLines(2);b.setTextColor(color(R.color.text_primary));b.setFocusable(true);
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused},buttonBackground(0xFF007D75,color(R.color.accent)));
@@ -229,9 +249,40 @@ public final class MainActivity extends Activity {
         b.setBackground(background);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
         lp.setMargins(dp(3),0,dp(3),0);
-        row.addView(b,lp);
-        b.setOnClickListener(v->{uiHandler.removeCallbacks(hideControls);click.run();});
+        osdActions.addView(b,lp);osdButtons.put(b,bit);
+        b.setOnClickListener(v->{scheduleOsdHide();click.run();});
+        b.setOnFocusChangeListener((v,focused)->{if(focused)scheduleOsdHide();});
         return b;
+    }
+    private void applyOsdPreferences(){
+        osd.setBackgroundColor((OsdPreferences.alpha(playbackSettings.osdOpacity())<<24)|0x20282D);
+        int mask=playbackSettings.osdActions();
+        for(java.util.Map.Entry<Button,Integer> item:osdButtons.entrySet()){
+            Button b=item.getKey();
+            if(!OsdPreferences.visible(mask,item.getValue())&&b.hasFocus())pauseButton.requestFocus();
+            b.setVisibility(OsdPreferences.visible(mask,item.getValue())?View.VISIBLE:View.GONE);
+        }
+    }
+    private void updateOsdInfo(){
+        osdClock.setText(android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()));
+        osdGroup.setText(selected==null?"":selected.group);
+        PlaybackController.Snapshot s=playback==null?null:playback.snapshot();
+        if(s==null||s.width<=0||s.height<=0){osdFormat.setText("");return;}
+        String info=s.width+" × "+s.height;
+        if(s.frameRate>0)info+="  ·  "+String.format(java.util.Locale.getDefault(),"%.2f fps",s.frameRate);
+        osdFormat.setText(info);
+    }
+    private void scheduleOsdHide(){
+        uiHandler.removeCallbacks(hideControls);
+        if(!started||!full||!hasWindowFocus()||osd==null||osd.getVisibility()!=View.VISIBLE)return;
+        int seconds=playbackSettings.osdTimeout();
+        if(seconds>0)uiHandler.postDelayed(hideControls,seconds*1000L);
+    }
+    private void moveOsdFocus(int step){
+        List<Button> visible=new ArrayList<>();
+        for(Button b:osdButtons.keySet())if(b.getVisibility()==View.VISIBLE)visible.add(b);
+        int pos=visible.indexOf(getCurrentFocus());
+        if(!visible.isEmpty())visible.get(pos<0?0:(pos+step+visible.size())%visible.size()).requestFocus();
     }
     private GradientDrawable buttonBackground(int fill,int outline){
         GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(5));
@@ -243,7 +294,7 @@ public final class MainActivity extends Activity {
         if(playback==null)playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);
         refreshController.newSource();
         playback.play(c);
-        if(full)showOsd(false);
+        if(full&&(playbackSettings.osdOnTune()||osd.getVisibility()==View.VISIBLE))showOsd(false);
     }
     private void onPlaybackState(PlaybackController.State state,int attempt){
         int res;
@@ -268,12 +319,14 @@ public final class MainActivity extends Activity {
     }
     private void showOsd(boolean focus){
         if(!full)return;
-        osd.setVisibility(View.VISIBLE);uiHandler.removeCallbacks(hideControls);
-        if(focus)pauseButton.requestFocus();
-        else if(!osd.hasFocus())uiHandler.postDelayed(hideControls,5000);
+        osd.setVisibility(View.VISIBLE);
+        if(focus){osdActions.setVisibility(View.VISIBLE);pauseButton.requestFocus();}
+        else if(!osdActions.hasFocus())osdActions.setVisibility(View.GONE);
+        updateOsdInfo();uiHandler.removeCallbacks(osdTick);uiHandler.postDelayed(osdTick,1000);
+        scheduleOsdHide();
     }
     private void hideOsd(){
-        uiHandler.removeCallbacks(hideControls);
+        uiHandler.removeCallbacks(hideControls);uiHandler.removeCallbacks(osdTick);
         osd.setVisibility(View.GONE);
         if(full)videoFrame.requestFocus();
     }
@@ -306,7 +359,8 @@ public final class MainActivity extends Activity {
             getString(R.string.player_afr)+": "+getString(playbackSettings.afrEnabled()?R.string.player_afr_on:R.string.player_afr_off),
             getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playbackSettings.audioOutput())),
             getString(R.string.player_preferred_audio)+": "+getString(languageLabel(playbackSettings.audioLanguage())),
-            getString(R.string.player_preferred_subtitles)+": "+getString(languageLabel(playbackSettings.subtitleLanguage()))};
+            getString(R.string.player_preferred_subtitles)+": "+getString(languageLabel(playbackSettings.subtitleLanguage())),
+            getString(R.string.player_osd_settings)};
         new AlertDialog.Builder(this).setTitle(R.string.player_settings)
             .setItems(items,(d,which)->{
                 switch(which){
@@ -316,9 +370,59 @@ public final class MainActivity extends Activity {
                     case 3:chooseAudioOutput();break;
                     case 4:choosePreferredLanguage(false);break;
                     case 5:choosePreferredLanguage(true);break;
+                    case 6:chooseOsdSettings();break;
                 }
             })
             .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private String timeoutLabel(int seconds){return seconds==0?getString(R.string.player_osd_manual):getString(R.string.player_osd_seconds,seconds);}
+    private void chooseOsdSettings(){
+        final String[] items={
+            getString(R.string.player_osd_timeout)+": "+timeoutLabel(playbackSettings.osdTimeout()),
+            getString(R.string.player_osd_opacity)+": "+playbackSettings.osdOpacity()+"%",
+            getString(R.string.player_osd_buttons),
+            getString(R.string.player_osd_on_tune)+": "+getString(playbackSettings.osdOnTune()?R.string.player_afr_on:R.string.player_afr_off)};
+        new AlertDialog.Builder(this).setTitle(R.string.player_osd_settings).setItems(items,(d,which)->{
+            switch(which){
+                case 0:chooseOsdTimeout();break;
+                case 1:chooseOsdOpacity();break;
+                case 2:chooseOsdButtons();break;
+                case 3:chooseOsdOnTune();break;
+            }
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseOsdTimeout(){
+        final int[] values={3,5,10,15,0};final String[] names=new String[values.length];int checked=0;
+        for(int i=0;i<values.length;i++){names[i]=timeoutLabel(values[i]);if(values[i]==playbackSettings.osdTimeout())checked=i;}
+        new AlertDialog.Builder(this).setTitle(R.string.player_osd_timeout).setSingleChoiceItems(names,checked,(d,which)->{
+            playbackSettings.setOsdTimeout(values[which]);d.dismiss();scheduleOsdHide();
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseOsdOpacity(){
+        final int[] values={60,80,95,100};final String[] names={"60%","80%","95%","100%"};int checked=0;
+        for(int i=0;i<values.length;i++)if(values[i]==playbackSettings.osdOpacity())checked=i;
+        new AlertDialog.Builder(this).setTitle(R.string.player_osd_opacity).setSingleChoiceItems(names,checked,(d,which)->{
+            playbackSettings.setOsdOpacity(values[which]);applyOsdPreferences();d.dismiss();
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseOsdButtons(){
+        final int[] bits={OsdPreferences.PREVIOUS,OsdPreferences.NEXT,OsdPreferences.AUDIO,OsdPreferences.SUBTITLES,OsdPreferences.INFO};
+        final String[] names={getString(R.string.player_previous),getString(R.string.player_next),getString(R.string.player_audio),
+            getString(R.string.player_subtitles),getString(R.string.player_info)};
+        final int[] mask={playbackSettings.osdActions()};boolean[] checked=new boolean[bits.length];
+        for(int i=0;i<bits.length;i++)checked[i]=OsdPreferences.visible(mask[0],bits[i]);
+        new AlertDialog.Builder(this).setTitle(R.string.player_osd_buttons).setMultiChoiceItems(names,checked,(d,which,on)->{
+            if(on)mask[0]|=bits[which];else mask[0]&=~bits[which];
+        }).setPositiveButton(android.R.string.ok,(d,w)->{
+            playbackSettings.setOsdActions(mask[0]);applyOsdPreferences();
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseOsdOnTune(){
+        String[] names={getString(R.string.player_afr_off),getString(R.string.player_afr_on)};
+        new AlertDialog.Builder(this).setTitle(R.string.player_osd_on_tune)
+            .setSingleChoiceItems(names,playbackSettings.osdOnTune()?1:0,(d,which)->{
+                playbackSettings.setOsdOnTune(which==1);d.dismiss();
+            }).setNegativeButton(android.R.string.cancel,null).show();
     }
     private int audioModeLabel(AudioOutputMode mode){
         return mode==AudioOutputMode.PCM?R.string.player_audio_pcm:R.string.player_audio_passthrough;
@@ -467,8 +571,20 @@ public final class MainActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
-        if(event.getAction()==KeyEvent.ACTION_UP&&handledKeys.remove(key))return true;
+        if(event.getAction()==KeyEvent.ACTION_UP){blockedRepeats.remove(key);if(handledKeys.remove(key))return true;}
+        if(event.getAction()==KeyEvent.ACTION_DOWN&&blockedRepeats.contains(key))return true;
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
+            if(handledKeys.contains(key)&&key!=KeyEvent.KEYCODE_CHANNEL_UP&&key!=KeyEvent.KEYCODE_CHANNEL_DOWN&&
+                key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN&&key!=KeyEvent.KEYCODE_DPAD_LEFT&&key!=KeyEvent.KEYCODE_DPAD_RIGHT)return true;
+            if(osd.hasFocus()){
+                scheduleOsdHide();
+                if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
+                    moveOsdFocus(key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1);return consume(key);
+                }
+                if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
+                    if(key==KeyEvent.KEYCODE_DPAD_UP&&event.getRepeatCount()==0)hideOsd();blockedRepeats.add(key);return consume(key);
+                }
+            }
             if(key==KeyEvent.KEYCODE_CHANNEL_UP||key==KeyEvent.KEYCODE_CHANNEL_DOWN){
                 remoteZap(key==KeyEvent.KEYCODE_CHANNEL_UP?1:-1,event);return consume(key);
             }
@@ -485,7 +601,7 @@ public final class MainActivity extends Activity {
                 }
                 if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||
                     key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
-                    if(event.getRepeatCount()==0)showOsd(true);return consume(key);
+                    if(event.getRepeatCount()==0)showOsd(true);blockedRepeats.add(key);return consume(key);
                 }
             }
             // The focus may have moved to an OSD button after the first key-down.
@@ -564,7 +680,11 @@ public final class MainActivity extends Activity {
         status.setVisibility(visibility);
         root.setPadding(value ? 0 : dp(18), value ? 0 : dp(14), value ? 0 : dp(18), value ? 0 : dp(14));
         updateAfrSession();
-        if(value){videoFrame.requestFocus();showOsd(false);}else{hideOsd();channelList.requestFocus();}
+        if(value){videoFrame.requestFocus();if(playbackSettings.osdOnTune())showOsd(false);}else{hideOsd();channelList.requestFocus();}
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)scheduleOsdHide();else uiHandler.removeCallbacks(hideControls);
     }
     @Override public void onBackPressed() {
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
@@ -580,8 +700,8 @@ public final class MainActivity extends Activity {
         started=false;updateAfrSession();
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
-        uiHandler.removeCallbacks(hideControls);
-        handledKeys.clear();
+        hideOsd();
+        handledKeys.clear();blockedRepeats.clear();
         if (playback != null) { playback.release(); playback = null; }
         super.onStop();
     }

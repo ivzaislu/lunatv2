@@ -61,4 +61,11 @@
     <string name="player_audio_channels">Каналы звука</string>
     <string name="player_dropped_frames">Пропущенные кадры (отчёты)</string>
     <string name="player_audio_underruns">Опустошения аудиобуфера</string>
+    <string name="player_osd_settings">Панель плеера (OSD)</string>
+    <string name="player_osd_timeout">Время скрытия</string>
+    <string name="player_osd_opacity">Непрозрачность фона</string>
+    <string name="player_osd_buttons">Видимые кнопки</string>
+    <string name="player_osd_on_tune">Информация при смене канала</string>
+    <string name="player_osd_manual">Скрывать вручную</string>
+    <string name="player_osd_seconds">%1$d сек</string>
 </resources>
