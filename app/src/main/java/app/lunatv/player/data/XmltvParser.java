@@ -14,6 +14,8 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 import org.xmlpull.v1.XmlPullParserFactory;
@@ -28,9 +30,29 @@ public final class XmltvParser {
     // Stream programmes to the caller rather than holding the entire guide in memory.
     // The caller owns the input stream. Use a transaction if replacing a persisted guide.
     public static void parse(InputStream input,Sink sink) throws IOException {
-        BufferedInputStream buffered=new BufferedInputStream(input);
-        buffered.mark(2);int a=buffered.read(),b=buffered.read();buffered.reset();
-        InputStream decoded=(a==0x1f&&b==0x8b)?new GZIPInputStream(buffered):buffered;
+        parse(input,sink,512L*1024*1024);
+    }
+    static void parse(InputStream input,Sink sink,long limit)throws IOException{
+        // Non-closing adapter: close decompression state, not the caller's stream.
+        InputStream shield=new java.io.FilterInputStream(input){@Override public void close(){}};
+        BufferedInputStream buffered=new BufferedInputStream(shield);
+        buffered.mark(4);int a=buffered.read(),b=buffered.read();buffered.reset();
+        if(a==0x1f&&b==0x8b){
+            try(GZIPInputStream gzip=new GZIPInputStream(buffered)){
+                parseDecoded(new LimitedInput(gzip,limit),sink);
+            }
+        }else if(a=='P'&&b=='K'){
+            try(ZipInputStream zip=new ZipInputStream(buffered)){
+                ZipEntry entry=zip.getNextEntry();
+                if(entry==null||entry.isDirectory()||!entry.getName().toLowerCase(Locale.ROOT).endsWith(".xml"))
+                    throw new IOException("Expected one XML entry in ZIP");
+                parseDecoded(new LimitedInput(zip,limit),sink);
+                zip.closeEntry();
+                if(zip.getNextEntry()!=null)throw new IOException("Multiple ZIP entries are unsupported");
+            }
+        }else parseDecoded(new LimitedInput(buffered,limit),sink);
+    }
+    private static void parseDecoded(InputStream decoded,Sink sink)throws IOException{
         try{
             XmlPullParser p=XmlPullParserFactory.newInstance().newPullParser();
             // Some XmlPull implementations (including kXML2 on the JVM) reject
@@ -42,9 +64,11 @@ public final class XmltvParser {
                 throw new IOException("Cannot disable XML DTD processing");
             }
             p.setInput(decoded,null);
-            boolean root=false;
+            boolean root=false,closed=false;
             for(int event=next(p);event!=XmlPullParser.END_DOCUMENT;event=next(p)){
+                if(event==XmlPullParser.END_TAG&&p.getDepth()==1){closed=true;continue;}
                 if(event!=XmlPullParser.START_TAG)continue;
+                if(closed)throw new IOException("Multiple XML roots");
                 if(!root){
                     if(!"tv".equals(p.getName()))throw new IOException("Not XMLTV");
                     root=true;continue;
@@ -54,7 +78,9 @@ public final class XmltvParser {
                 else if("programme".equals(p.getName()))readProgramme(p,sink);
                 else skip(p);
             }
-            if(!root)throw new IOException("Empty XMLTV");
+            if(!root||!closed)throw new IOException("Incomplete XMLTV");
+            // Drain through the bound to verify compressed trailers/CRC before commit.
+            byte[] tail=new byte[8192];while(decoded.read(tail)!=-1){}
         }catch(XmlPullParserException e){throw new IOException("Invalid XMLTV",e);}
     }
     private static void readChannel(XmlPullParser p,Sink sink)throws IOException,XmlPullParserException{

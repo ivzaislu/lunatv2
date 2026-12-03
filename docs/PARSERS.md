@@ -7,7 +7,7 @@ Initial Java parser layer. No APK is built by CI.
 | M3U / M3U8 channel playlists | EXTINF metadata, relative HTTP(S) URLs, groups, EPG URLs, catch-up attributes, VLC user-agent/referer/origin | Inline URL options, file picker, persistent source-level configuration |
 | Xtream Codes | Account, categories, live streams, movies, series, episodes, URL generation and network client | Persistent source integration, catch-up URL generation, EPG download/sync |
 | Stalker Portal | Handshake/profile session, live categories, pagination and create_link network client; media response parser | Playback integration, provider-specific authorization variants, VOD/series network requests |
-| XMLTV | Streaming channels and programmes, gzip detection, date offsets | Database import, guide sync, language preferences, ZIP and providers with unsupported dates |
+| XMLTV | Streaming channels and programmes, XML/GZIP/single-XML ZIP, date offsets, SQLite import and network sync | Language preferences, provider-specific date variants, scheduler and UI |
 
 The M3U client now implements a shared live catalogue contract (`SourceClient`, `IptvSource`), follows at most five redirects, rejects HTTPS downgrade, strips user-supplied headers across origins, bounds the decoded response to 32 Mi characters and rejects empty/HLS playlists. HTTP/import errors have safe messages without credentials. Source IDs are independent of URLs; persistent source registry and provider credentials remain for the storage phase. Existing UI still uses the compatibility load method and current database. MockWebServer tests use local synthetic responses.
 
