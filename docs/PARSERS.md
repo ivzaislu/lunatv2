@@ -1,0 +1,19 @@
+# IPTV parsers
+
+Initial Java parser layer. No APK is built by CI.
+
+| Source | Implemented | Not implemented yet |
+| --- | --- | --- |
+| M3U / M3U8 channel playlists | EXTINF metadata, relative HTTP(S) URLs, groups, EPG URLs, catch-up attributes, VLC user-agent/referer/origin | Persistence of extra fields, playback headers, inline URL options, file picker |
+| Xtream Codes | Account, categories, live streams, movies, series, episodes and URL generation | API client, authenticated sync, catch-up URL generation, EPG endpoints |
+| Stalker Portal | Handshake token, categories, paginated channel and media responses, create_link URL extraction | Portal session / profile, pagination requests, playback integration, VOD/series protocol variants |
+| XMLTV | Streaming channels and programmes, gzip detection, date offsets | Database import, guide sync, language preferences, ZIP and providers with unsupported dates |
+
+M3U8 HLS stream manifests are not channel playlists; Media3 handles HLS playback separately.
+XMLTV rejects DTDs (including benign DOCTYPE declarations) to prevent external entity expansion.
+XMLTV dates without a timezone are interpreted as UTC. Programmes without a valid explicit stop time are skipped.
+The streaming caller should use transactional replacement when storing EPG.
+Stalker command strings are not playable URLs until the portal resolves them. Use only a legitimate subscription.
+Test data use synthetic providers and reserved example domains. No real credentials are checked in.
+
+CI: `gradle :app:testDebugUnitTest --no-daemon`; no assemble/bundle tasks.
