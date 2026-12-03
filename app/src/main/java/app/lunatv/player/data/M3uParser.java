@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
 public final class M3uParser {
     private static final Pattern ATTRIBUTE = Pattern.compile("([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s,]+))");
     private M3uParser() {}
+    public static final class InvalidPlaylistException extends IOException {
+        InvalidPlaylistException(String message){super(message);}
+    }
 
     public static List<Channel> parse(Reader source) throws IOException {
         return parsePlaylist(source,null).channels;
@@ -74,7 +77,7 @@ public final class M3uParser {
             }
         }
         // HLS media/master playlists describe one stream, not a channel lineup.
-        if (hls) throw new IOException("HLS manifest is not an IPTV channel playlist");
+        if (hls) throw new InvalidPlaylistException("HLS manifest is not an IPTV channel playlist");
         LinkedHashSet<String> epg=new LinkedHashSet<>();
         for (String key:new String[]{"url-tvg","x-tvg-url","tvg-url"}) {
             for (String part:get(global,key).split(",")) {

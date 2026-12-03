@@ -4,10 +4,12 @@ Initial Java parser layer. No APK is built by CI.
 
 | Source | Implemented | Not implemented yet |
 | --- | --- | --- |
-| M3U / M3U8 channel playlists | EXTINF metadata, relative HTTP(S) URLs, groups, EPG URLs, catch-up attributes, VLC user-agent/referer/origin | Persistence of extra fields, playback headers, inline URL options, file picker |
+| M3U / M3U8 channel playlists | EXTINF metadata, relative HTTP(S) URLs, groups, EPG URLs, catch-up attributes, VLC user-agent/referer/origin | Inline URL options, file picker, persistent source-level configuration |
 | Xtream Codes | Account, categories, live streams, movies, series, episodes and URL generation | API client, authenticated sync, catch-up URL generation, EPG endpoints |
 | Stalker Portal | Handshake token, categories, paginated channel and media responses, create_link URL extraction | Portal session / profile, pagination requests, playback integration, VOD/series protocol variants |
 | XMLTV | Streaming channels and programmes, gzip detection, date offsets | Database import, guide sync, language preferences, ZIP and providers with unsupported dates |
+
+The M3U client now implements a shared live catalogue contract (`SourceClient`, `IptvSource`), follows at most five redirects, rejects HTTPS downgrade, strips user-supplied headers across origins, bounds the decoded response to 32 Mi characters and rejects empty/HLS playlists. HTTP/import errors have safe messages without credentials. Source IDs are independent of URLs; persistent source registry and provider credentials remain for the storage phase. Existing UI still uses the compatibility load method and current database. MockWebServer tests use local synthetic responses.
 
 M3U8 HLS stream manifests are not channel playlists; Media3 handles HLS playback separately.
 XMLTV rejects DTDs (including benign DOCTYPE declarations) to prevent external entity expansion.
