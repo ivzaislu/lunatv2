@@ -1,0 +1,194 @@
+package app.lunatv.player.data;
+
+import app.lunatv.player.model.Channel;
+import app.lunatv.player.model.IptvSource;
+import app.lunatv.player.model.Playlist;
+import app.lunatv.player.model.ProviderCategory;
+import okhttp3.CookieJar;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.json.JSONObject;
+import org.json.JSONException;
+import java.io.IOException;
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/** One authorized portal configuration/session per instance. Blocking; use a worker thread. */
+public final class StalkerClient implements SourceClient {
+    public enum CatalogueMode { PAGED, ALL }
+    private static final long LIMIT=32L*1024*1024;
+    private static final int MAX_PAGES=2000, MAX_CHANNELS=100000;
+    private final OkHttpClient client;
+    private final IptvSource configured;
+    private final HttpUrl endpoint;
+    private final String mac;
+    private final CatalogueMode mode;
+    private String token;
+    public StalkerClient(IptvSource source,String registeredMac,CatalogueMode mode)throws SourceException{
+        this(new OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(45,TimeUnit.SECONDS)
+            .callTimeout(90,TimeUnit.SECONDS).build(),source,registeredMac,mode);
+    }
+    StalkerClient(OkHttpClient client,IptvSource source,String registeredMac,CatalogueMode mode)throws SourceException{
+        if(source==null||source.type!=IptvSource.Type.STALKER||mode==null||registeredMac==null||
+            !registeredMac.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}"))
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        HttpUrl url=HttpUrl.parse(source.endpoint);
+        if(url==null||!url.username().isEmpty()||!url.password().isEmpty()||url.query()!=null||url.fragment()!=null)
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        String path=url.encodedPath();
+        if(!path.endsWith("/portal.php")&&!path.endsWith("/server/load.php")){
+            if(path.endsWith(".php"))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            if(url.pathSize()>1&&path.endsWith("/"))url=url.newBuilder().removePathSegment(url.pathSize()-1).build();
+            url=url.newBuilder().addPathSegment("portal.php").build();
+        }
+        this.endpoint=url;this.configured=source;this.mode=mode;mac=registeredMac.toUpperCase(Locale.ROOT);
+        this.client=client.newBuilder().followRedirects(false).followSslRedirects(false)
+            .cookieJar(CookieJar.NO_COOKIES).build();
+    }
+    @Override public IptvSource.Type type(){return IptvSource.Type.STALKER;}
+    private void check(IptvSource source)throws SourceException{
+        if(source==null||source.type!=type()||!configured.id.equals(source.id)||
+            !configured.endpoint.equals(source.endpoint)||!configured.requestHeaders.equals(source.requestHeaders))
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+    }
+    private String request(String type,String action,String bearer,Map<String,String> params)throws SourceException{
+        Request req;
+        try{
+            HttpUrl.Builder u=endpoint.newBuilder().addQueryParameter("type",type)
+                .addQueryParameter("action",action).addQueryParameter("JsHttpRequest","1-xml");
+            for(Map.Entry<String,String> p:params.entrySet())u.addQueryParameter(p.getKey(),p.getValue());
+            Request.Builder b=new Request.Builder().url(u.build()).header("User-Agent","LunaTV")
+                .header("Accept","application/json").header("Cookie","mac="+mac.replace(":","%3A"));
+            for(Map.Entry<String,String> h:configured.requestHeaders.entrySet()){
+                switch(h.getKey().toLowerCase(Locale.ROOT)){
+                    case "user-agent":case "x-user-agent":case "referer":case "origin":
+                        b.header(h.getKey(),h.getValue());break;
+                    default:throw new IllegalArgumentException("Unsupported portal header");
+                }
+            }
+            if(bearer!=null)b.header("Authorization","Bearer "+bearer);
+            req=b.build();
+        }catch(RuntimeException invalid){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
+        try(Response res=client.newCall(req).execute()){
+            int code=res.code();
+            if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
+            if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
+            ResponseBody body=res.body();
+            if(!res.isSuccessful()||body==null)throw new SourceException(SourceException.Kind.HTTP,code);
+            Reader reader=new BoundedReader(body.charStream(),LIMIT);
+            StringBuilder result=new StringBuilder();char[] buffer=new char[8192];int count;
+            while((count=reader.read(buffer))!=-1)result.append(buffer,0,count);
+            String json=result.toString();
+            JSONObject root=new JSONObject(json);
+            Object payload=root.opt("js");
+            String error=JsonFields.str(root,"error");
+            if(payload instanceof JSONObject){
+                JSONObject obj=(JSONObject)payload;
+                error=JsonFields.first(JsonFields.str(obj,"error"),error);
+            }
+            String normalized=error.trim().toLowerCase(Locale.ROOT);
+            if(normalized.equals("not authorized")||normalized.equals("authorization failed")||
+                normalized.equals("invalid token")||normalized.equals("token expired")||
+                normalized.equals("unauthorized"))throw new SourceException(SourceException.Kind.AUTHENTICATION);
+            return json;
+        }catch(SourceException ex){throw ex;}
+        catch(IOException ex){throw new SourceException(SourceException.Kind.NETWORK);}
+        catch(JSONException|RuntimeException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    private void authenticate()throws SourceException{
+        token=null;
+        String next;
+        try{
+            next=StalkerParser.token(request("stb","handshake",null,Collections.singletonMap("token","")));
+            if(next.trim().isEmpty())throw new JSONException("Empty token");
+            JSONObject profile=new JSONObject(request("stb","get_profile",next,Collections.emptyMap())).optJSONObject("js");
+            if(profile==null||profile.length()==0)throw new SourceException(SourceException.Kind.AUTHENTICATION);
+            if((profile.has("auth")&&!JsonFields.flag(profile,"auth"))||JsonFields.flag(profile,"blocked")||
+                "1".equals(JsonFields.str(profile,"not_valid_token")))
+                throw new SourceException(SourceException.Kind.AUTHENTICATION);
+            if(!JsonFields.str(profile,"error").isEmpty()&&!"0".equals(JsonFields.str(profile,"error")))
+                throw new SourceException(SourceException.Kind.AUTHENTICATION);
+            token=next;
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.AUTHENTICATION);}
+    }
+    public synchronized void invalidate(){token=null;}
+    private String authorized(String type,String action,Map<String,String> params)throws SourceException{
+        if(token==null)authenticate();
+        try{return request(type,action,token,params);}
+        catch(SourceException ex){
+            if(ex.kind!=SourceException.Kind.AUTHENTICATION)throw ex;
+            authenticate();
+            try{return request(type,action,token,params);}
+            catch(SourceException second){
+                if(second.kind==SourceException.Kind.AUTHENTICATION)token=null;
+                throw second;
+            }
+        }
+    }
+    public synchronized List<ProviderCategory> liveCategories(IptvSource source)throws SourceException{
+        check(source);
+        try{return Collections.unmodifiableList(StalkerParser.categories(authorized("itv","get_genres",Collections.emptyMap())));}
+        catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    @Override public synchronized Playlist fetch(IptvSource source)throws SourceException{
+        check(source);
+        List<ProviderCategory> categories=liveCategories(source);
+        Map<String,Channel> channels=new LinkedHashMap<>();
+        try{
+            int expected=-1,rawCount=0;
+            for(int page=1;page<=MAX_PAGES;page++){
+                Map<String,String> params=new LinkedHashMap<>();
+                if(mode==CatalogueMode.PAGED){params.put("genre","*");params.put("p",Integer.toString(page));}
+                String action=mode==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels";
+                StalkerParser.Page<Channel> result=StalkerParser.channels(authorized("itv",action,params),categories);
+                if(expected<0)expected=result.totalItems;
+                if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                if(result.totalItems!=expected||result.rawCount!=result.items.size()||
+                    (result.rawCount==0&&rawCount<expected))
+                    throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                for(Channel c:result.items){
+                    String cmd=c.attributes.get("stalker_cmd");
+                    if(cmd==null||cmd.trim().isEmpty()||channels.containsKey(c.providerId))
+                        throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                    Map<String,String> attrs=new LinkedHashMap<>(c.attributes);attrs.put("source_id",source.id);
+                    channels.put(c.providerId,new Channel(c.name,"",c.group,c.tvgId,c.logo,c.providerId,c.number,
+                        c.catchup,c.catchupSource,c.catchupDays,c.headers,attrs));
+                }
+                rawCount+=result.rawCount;
+                if(rawCount>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(rawCount==expected){
+                    if(channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+                    return new Playlist(new ArrayList<>(channels.values()),Collections.emptyList(),Collections.emptyMap());
+                }
+                if(mode==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+            }
+            throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    /** Returns the current HTTP(S) playback URL, never executes the portal command.
+     *  Session headers are not passed to the stream host.
+     */
+    public synchronized String resolve(IptvSource source,Channel channel)throws SourceException{
+        check(source);
+        if(channel==null||!source.id.equals(channel.attributes.get("source_id")))
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        String cmd=channel.attributes.get("stalker_cmd");
+        if(cmd==null||cmd.trim().isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        try{
+            String link=StalkerParser.resolvedLink(authorized("itv","create_link",Collections.singletonMap("cmd",cmd)));
+            HttpUrl parsed=HttpUrl.parse(link);
+            if(parsed==null||!parsed.username().isEmpty()||!parsed.password().isEmpty())
+                throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            return link;
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+}

@@ -17,9 +17,9 @@ public final class StalkerParser {
     private StalkerParser(){}
     public static final class Page<T> {
         public final List<T> items;
-        public final int totalItems,pageSize;
-        Page(List<T> items,int totalItems,int pageSize){
-            this.items=Collections.unmodifiableList(new ArrayList<>(items));this.totalItems=totalItems;this.pageSize=pageSize;
+        public final int totalItems,pageSize,rawCount;
+        Page(List<T> items,int totalItems,int pageSize,int rawCount){
+            this.items=Collections.unmodifiableList(new ArrayList<>(items));this.totalItems=totalItems;this.pageSize=pageSize;this.rawCount=rawCount;
         }
     }
     public static String token(String json) throws JSONException {
@@ -91,6 +91,6 @@ public final class StalkerParser {
     }
     private static <T> Page<T> page(Object body,JSONArray raw,List<T> items){
         JSONObject meta=body instanceof JSONObject?(JSONObject)body:null;
-        return new Page<>(items,integer(meta,"total_items",raw.length()),integer(meta,"max_page_items",raw.length()));
+        return new Page<>(items,integer(meta,"total_items",raw.length()),integer(meta,"max_page_items",raw.length()),raw.length());
     }
 }
