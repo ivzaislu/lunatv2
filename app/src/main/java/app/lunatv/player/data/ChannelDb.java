@@ -32,7 +32,10 @@ public final class ChannelDb extends SQLiteOpenHelper {
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
-        db.execSQL("PRAGMA secure_delete=ON");
+        try(Cursor result=db.rawQuery("PRAGMA secure_delete=ON",null)){
+            if(!result.moveToFirst()||result.getInt(0)!=1)
+                throw new IllegalStateException("SQLite secure deletion unavailable");
+        }
     }
     @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);}
     private static void addV4(SQLiteDatabase db){
