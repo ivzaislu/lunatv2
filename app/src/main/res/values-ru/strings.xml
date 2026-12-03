@@ -20,4 +20,11 @@
     <string name="player_fast">Быстрое переключение</string>
     <string name="player_balanced">Сбалансированный</string>
     <string name="player_stable">Стабильный</string>
+    <string name="player_info">Информация</string>
+    <string name="player_unknown">Неизвестно</string>
+    <string name="player_resolution">Разрешение</string>
+    <string name="player_fps">Частота кадров</string>
+    <string name="player_codec">Кодек</string>
+    <string name="player_bitrate">Заявленный битрейт</string>
+    <string name="player_attempts">Переподключения</string>
 </resources>

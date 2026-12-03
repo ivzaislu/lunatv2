@@ -40,22 +40,28 @@ public final class PlaybackController {
     private final PlayerView view;
     private final Listener listener;
     private final Handler handler=new Handler(Looper.getMainLooper());
+    private final ProgressWatchdog monitor=new ProgressWatchdog();
     private ExoPlayer player;
     private BufferProfile profile;
     private Channel channel;
     private State state=State.IDLE;
-    private boolean released, wantPlay;
+    private boolean released, wantPlay, changing;
     private int attempts;
-    private long stableSince, bufferSince;
+    private long generation, sourceSequence;
+    private String expectedMediaId="";
     private Runnable pendingRetry;
     private final Runnable watchdog=new Runnable(){
         @Override public void run(){
             if(released)return;
-            long now=SystemClock.elapsedRealtime();
-            if(state==State.PLAYING&&stableSince!=0&&now-stableSince>=30000)attempts=0;
-            if(state==State.BUFFERING||state==State.CONNECTING){
-                if(wantPlay&&bufferSince!=0&&now-bufferSince>=25000)scheduleRetry();
-            }
+            if(player!=null&&wantPlay&&pendingRetry==null&&isCurrentSource(player)){
+                ProgressWatchdog.Mode mode;
+                if(state==State.CONNECTING||state==State.BUFFERING)mode=ProgressWatchdog.Mode.WAITING;
+                else if(state==State.PLAYING&&player.isPlaying())mode=ProgressWatchdog.Mode.PLAYING;
+                else mode=ProgressWatchdog.Mode.INACTIVE;
+                ProgressWatchdog.Decision decision=monitor.sample(SystemClock.elapsedRealtime(),mode,player.getCurrentPosition());
+                if(decision==ProgressWatchdog.Decision.RECOVER)scheduleRetry();
+                else if(decision==ProgressWatchdog.Decision.STABLE)attempts=0;
+            }else monitor.reset();
             handler.postDelayed(this,1000);
         }
     };
@@ -66,49 +72,79 @@ public final class PlaybackController {
     }
     public void play(Channel channel) {
         if(released)return;
-        cancelRetry();this.channel=channel;attempts=0;wantPlay=true;start();
+        cancelRetry();generation++;this.channel=channel;attempts=0;wantPlay=true;
+        start(true);
     }
     public void setProfile(BufferProfile next) {
-        if(profile==next)return;profile=next;
-        if(channel!=null){cancelRetry();attempts=0;start();}
+        if(released||profile==next)return;
+        profile=next;cancelRetry();generation++;attempts=0;
+        // LoadControl belongs to the player. Only an actual profile change requires recreation.
+        disposePlayer();
+        if(channel!=null)start(true);
     }
     public BufferProfile profile(){return profile;}
     public State state(){return state;}
-    private void start() {
-        disposePlayer();
-        if(channel==null||channel.url.isEmpty()){emit(State.ERROR);return;}
-        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
-            .setUserAgent("LunaTV").setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
-            .setDefaultRequestProperties(channel.headers);
+    public boolean wantsPlayback(){return wantPlay;}
+    private ExoPlayer ensurePlayer() {
+        if(player!=null)return player;
         DefaultLoadControl load=new DefaultLoadControl.Builder()
             .setBufferDurationsMs(profile.minMs,profile.maxMs,profile.startMs,profile.rebufferMs)
             .setPrioritizeTimeOverSizeThresholds(true).build();
         ExoPlayer current=new ExoPlayer.Builder(context,new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
             .setLoadControl(load).build();
         player=current;
         current.addListener(new Player.Listener(){
-            @Override public void onPlaybackStateChanged(int s){
-                if(player!=current||released||pendingRetry!=null)return;
-                if(s==Player.STATE_BUFFERING)emit(State.BUFFERING);
-                else if(s==Player.STATE_READY)emit(current.isPlaying()?State.PLAYING:State.PAUSED);
-                else if(s==Player.STATE_ENDED){if(wantPlay)scheduleRetry();else emit(State.PAUSED);}
-            }
-            @Override public void onIsPlayingChanged(boolean playing){
-                if(player!=current||released||pendingRetry!=null)return;
-                if(playing)emit(State.PLAYING);
-                else if(current.getPlaybackState()==Player.STATE_READY)emit(State.PAUSED);
-            }
-            @Override public void onPlayerError(PlaybackException error){
-                if(player!=current||released)return;
-                if(retryable(error)&&wantPlay)scheduleRetry();else emit(State.ERROR);
+            @Override public void onEvents(Player callbackPlayer,Player.Events events){
+                // Read a coherent snapshot rather than applying delayed per-event state values.
+                if(player!=current||released||changing||pendingRetry!=null||!isCurrentSource(current))return;
+                PlaybackException error=current.getPlayerError();
+                if(error!=null){
+                    if(retryable(error)&&wantPlay)scheduleRetry();else emit(State.ERROR);
+                    return;
+                }
+                syncState(current);
             }
         });
         view.setPlayer(current);
-        emit(State.CONNECTING);
-        current.setMediaItem(MediaItem.fromUri(channel.url));
-        current.setPlayWhenReady(wantPlay);
-        current.prepare();
+        return current;
+    }
+    private boolean isCurrentSource(Player current){
+        MediaItem item=current.getCurrentMediaItem();
+        return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
+    }
+    private void start(boolean resetTrackOverrides) {
+        monitor.reset();
+        if(channel==null||channel.url.isEmpty()){stopSource();emit(State.ERROR);return;}
+        ExoPlayer current=ensurePlayer();
+        // Never mutate a shared HTTP factory: each channel/attempt owns its request headers.
+        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
+            .setUserAgent("LunaTV").setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
+            .setDefaultRequestProperties(channel.headers);
+        expectedMediaId="live-"+(++sourceSequence);
+        MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(channel.url).build();
+        changing=true;
+        try{
+            if(resetTrackOverrides)current.setTrackSelectionParameters(current.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build());
+            current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),true);
+            current.setPlayWhenReady(wantPlay);
+            emit(wantPlay?State.CONNECTING:State.PAUSED);
+            current.prepare();
+        }catch(RuntimeException invalidSource){
+            current.stop();current.clearMediaItems();expectedMediaId="";emit(State.ERROR);
+        }finally{changing=false;}
+        if(isCurrentSource(current)&&current.getPlayerError()==null)syncState(current);
+    }
+    private void syncState(ExoPlayer current){
+        if(!wantPlay){emit(State.PAUSED);return;}
+        switch(current.getPlaybackState()){
+            case Player.STATE_BUFFERING:emit(State.BUFFERING);break;
+            case Player.STATE_READY:
+                emit(current.isPlaying()?State.PLAYING:State.PAUSED);break;
+            case Player.STATE_ENDED:scheduleRetry();break;
+            default:break;
+        }
     }
     private static boolean retryable(PlaybackException e){
         for(Throwable cause=e;cause!=null;cause=cause.getCause()){
@@ -124,27 +160,66 @@ public final class PlaybackController {
     private void scheduleRetry(){
         if(released||!wantPlay||pendingRetry!=null)return;
         long delay=RetryPolicy.delayMs(attempts);
-        if(delay<0){disposePlayer();emit(State.ERROR);return;}
-        attempts++;disposePlayer();emit(State.RETRYING);
-        pendingRetry=()->{pendingRetry=null;if(!released&&wantPlay)start();};
+        if(delay<0){stopSource();emit(State.ERROR);return;}
+        attempts++;
+        final long scheduledGeneration=generation;
+        pendingRetry=()->{
+            pendingRetry=null;
+            if(!released&&wantPlay&&generation==scheduledGeneration)start(false);
+        };
+        stopSource();emit(State.RETRYING);
         handler.postDelayed(pendingRetry,delay);
+    }
+    private void stopSource(){
+        expectedMediaId="";monitor.reset();
+        if(player!=null){
+            changing=true;
+            try{player.stop();player.clearMediaItems();}finally{changing=false;}
+        }
     }
     private void emit(State next){
         if(state==next)return;
-        boolean waiting=next==State.CONNECTING||next==State.BUFFERING;
-        if(waiting&&state!=State.CONNECTING&&state!=State.BUFFERING)bufferSince=SystemClock.elapsedRealtime();
-        if(!waiting)bufferSince=0;
-        stableSince=next==State.PLAYING?SystemClock.elapsedRealtime():0;
         state=next;listener.changed(next,attempts);
     }
-    public void retry(){if(channel!=null&&!released){cancelRetry();attempts=0;wantPlay=true;start();}}
-    public void togglePause(){
+    public void retry(){
+        if(channel!=null&&!released){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
+    }
+    public void togglePause(){if(state==State.ERROR)retry();else setPaused(wantPlay);}
+    public void setPaused(boolean pause){
         if(released||channel==null)return;
-        if(state==State.ERROR){retry();return;}
-        wantPlay=!wantPlay;
-        if(!wantPlay){cancelRetry();if(player!=null)player.pause();emit(State.PAUSED);}
-        else if(player!=null){player.play();if(player.getPlaybackState()==Player.STATE_BUFFERING)emit(State.BUFFERING);}
-        else start();
+        if(pause){
+            wantPlay=false;cancelRetry();monitor.reset();
+            if(player!=null)player.pause();emit(State.PAUSED);
+        }else{
+            if(state==State.ERROR){retry();return;}
+            if(wantPlay)return;
+            wantPlay=true;
+            if(player!=null&&isCurrentSource(player)&&player.getPlaybackState()!=Player.STATE_IDLE){
+                player.play();syncState(player);
+            }else start(false);
+        }
+    }
+    public static final class Snapshot {
+        public final int width,height,bitrate,attempts;
+        public final float frameRate;
+        public final long bufferedMs;
+        public final String codec;
+        Snapshot(int width,int height,float frameRate,int bitrate,long bufferedMs,String codec,int attempts){
+            this.width=width;this.height=height;this.frameRate=frameRate;this.bitrate=bitrate;
+            this.bufferedMs=bufferedMs;this.codec=codec;this.attempts=attempts;
+        }
+    }
+    public Snapshot snapshot(){
+        if(player==null||!isCurrentSource(player))return new Snapshot(-1,-1,-1,-1,0,"",attempts);
+        Format format=null;
+        for(Tracks.Group g:player.getCurrentTracks().getGroups()){
+            if(g.getType()!=C.TRACK_TYPE_VIDEO)continue;
+            for(int i=0;i<g.length;i++)if(g.isTrackSelected(i)){format=g.getTrackFormat(i);break;}
+            if(format!=null)break;
+        }
+        return new Snapshot(player.getVideoSize().width,player.getVideoSize().height,
+            format==null?-1:format.frameRate,format==null?-1:format.bitrate,
+            player.getTotalBufferedDuration(),format==null||format.codecs==null?"":format.codecs,attempts);
     }
     public List<Track> tracks(int type){
         List<Track> out=new ArrayList<>();if(player==null)return out;
@@ -174,8 +249,8 @@ public final class PlaybackController {
     }
     private void cancelRetry(){if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}}
     private void disposePlayer(){
-        ExoPlayer old=player;player=null;view.setPlayer(null);
+        ExoPlayer old=player;player=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
         if(old!=null)old.release();
     }
-    public void release(){released=true;cancelRetry();handler.removeCallbacks(watchdog);disposePlayer();}
+    public void release(){released=true;generation++;cancelRetry();handler.removeCallbacks(watchdog);disposePlayer();}
 }

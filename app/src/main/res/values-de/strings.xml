@@ -20,4 +20,11 @@
     <string name="player_fast">Schnelles Umschalten</string>
     <string name="player_balanced">Ausgewogen</string>
     <string name="player_stable">Stabil</string>
+    <string name="player_info">Stream-Info</string>
+    <string name="player_unknown">Unbekannt</string>
+    <string name="player_resolution">Auflösung</string>
+    <string name="player_fps">Bildrate</string>
+    <string name="player_codec">Codec</string>
+    <string name="player_bitrate">Angegebene Bitrate</string>
+    <string name="player_attempts">Neu verbunden</string>
 </resources>

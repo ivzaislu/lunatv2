@@ -20,4 +20,11 @@
     <string name="player_fast">Fast zapping</string>
     <string name="player_balanced">Balanced</string>
     <string name="player_stable">Stable</string>
+    <string name="player_info">Stream info</string>
+    <string name="player_unknown">Unknown</string>
+    <string name="player_resolution">Resolution</string>
+    <string name="player_fps">Frame rate</string>
+    <string name="player_codec">Codec</string>
+    <string name="player_bitrate">Declared bitrate</string>
+    <string name="player_attempts">Reconnects</string>
 </resources>

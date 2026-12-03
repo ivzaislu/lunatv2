@@ -29,6 +29,9 @@ import app.lunatv.player.data.PlaylistClient;
 import app.lunatv.player.model.Channel;
 import app.lunatv.player.playback.PlaybackController;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import android.os.SystemClock;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -50,6 +53,8 @@ public final class MainActivity extends Activity {
     private Channel selected;
     private Button load;
     private boolean full;
+    private final Set<Integer> handledKeys=new HashSet<>();
+    private long lastZapAt;
     private FrameLayout videoFrame;
     private LinearLayout osd;
     private TextView osdTitle, osdState, videoMessage;
@@ -176,13 +181,14 @@ public final class MainActivity extends Activity {
         action(row,R.string.player_audio,()->chooseTrack(C.TRACK_TYPE_AUDIO));
         action(row,R.string.player_subtitles,()->chooseTrack(C.TRACK_TYPE_TEXT));
         action(row,R.string.player_buffer,()->chooseBuffer());
+        action(row,R.string.player_info,()->showPlaybackInfo());
         action(row,R.string.player_guide,()->setFull(false));
         videoFrame.addView(osd,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         osd.setVisibility(View.GONE);
     }
     private Button action(LinearLayout row,int label,Runnable click){
         Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(13);
-        b.setSingleLine(true);b.setTextColor(color(R.color.text_primary));b.setFocusable(true);
+        b.setMaxLines(2);b.setTextColor(color(R.color.text_primary));b.setFocusable(true);
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused},buttonBackground(0xFF007D75,color(R.color.accent)));
         background.addState(new int[]{},buttonBackground(color(R.color.card),color(R.color.card)));
@@ -240,6 +246,7 @@ public final class MainActivity extends Activity {
         int pos=shown.indexOf(selected);
         if(pos<0)pos=direction>0?-1:0;
         int next=(pos+direction+shown.size())%shown.size();
+        if(shown.get(next)==selected&&playback!=null&&playback.state()!=PlaybackController.State.ERROR)return;
         channelList.setSelection(next);tune(shown.get(next));
     }
     private void chooseTrack(int type){
@@ -269,29 +276,56 @@ public final class MainActivity extends Activity {
                 d.dismiss();
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
+    private void showPlaybackInfo(){
+        if(playback==null)return;
+        PlaybackController.Snapshot s=playback.snapshot();
+        String unknown=getString(R.string.player_unknown);
+        String resolution=s.width>0&&s.height>0?s.width+" × "+s.height:unknown;
+        String fps=s.frameRate>0?String.format(java.util.Locale.getDefault(),"%.2f",s.frameRate):unknown;
+        String bitrate=s.bitrate>0?String.format(java.util.Locale.getDefault(),"%.2f Mbit/s",s.bitrate/1000000.0):unknown;
+        String buffer=String.format(java.util.Locale.getDefault(),"%.1f s",s.bufferedMs/1000.0);
+        String message=getString(R.string.player_resolution)+": "+resolution+"\n"+
+            getString(R.string.player_fps)+": "+fps+"\n"+
+            getString(R.string.player_codec)+": "+(s.codec.isEmpty()?unknown:s.codec)+"\n"+
+            getString(R.string.player_bitrate)+": "+bitrate+"\n"+
+            getString(R.string.player_buffer)+": "+buffer+"\n"+
+            getString(R.string.player_attempts)+": "+s.attempts;
+        new AlertDialog.Builder(this).setTitle(R.string.player_info).setMessage(message)
+            .setPositiveButton(android.R.string.ok,null).show();
+    }
+    private boolean consume(int key){
+        handledKeys.add(key);return true;
+    }
+    private void remoteZap(int direction,KeyEvent event){
+        long now=SystemClock.elapsedRealtime();
+        // Keep individual clicks immediate; throttle held-key repeats only.
+        if(event.getRepeatCount()==0||now-lastZapAt>=250){lastZapAt=now;zap(direction);}
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
+        int key=event.getKeyCode();
+        if(event.getAction()==KeyEvent.ACTION_UP&&handledKeys.remove(key))return true;
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
-            int key=event.getKeyCode();
             if(key==KeyEvent.KEYCODE_CHANNEL_UP||key==KeyEvent.KEYCODE_CHANNEL_DOWN){
-                zap(key==KeyEvent.KEYCODE_CHANNEL_UP?1:-1);return true;
+                remoteZap(key==KeyEvent.KEYCODE_CHANNEL_UP?1:-1,event);return consume(key);
             }
             if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY){
-                if(playback!=null&&event.getRepeatCount()==0) {
-                    if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||
-                        (key==KeyEvent.KEYCODE_MEDIA_PAUSE&&playback.state()!=PlaybackController.State.PAUSED)||
-                        (key==KeyEvent.KEYCODE_MEDIA_PLAY&&playback.state()==PlaybackController.State.PAUSED))playback.togglePause();
+                if(playback!=null&&event.getRepeatCount()==0){
+                    if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)playback.togglePause();
+                    else playback.setPaused(key==KeyEvent.KEYCODE_MEDIA_PAUSE);
                 }
-                showOsd(false);return true;
+                showOsd(false);return consume(key);
             }
             if(!osd.hasFocus()){
                 if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
-                    zap(key==KeyEvent.KEYCODE_DPAD_UP?1:-1);return true;
+                    remoteZap(key==KeyEvent.KEYCODE_DPAD_UP?1:-1,event);return consume(key);
                 }
                 if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||
                     key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
-                    if(event.getRepeatCount()==0)showOsd(true);return true;
+                    if(event.getRepeatCount()==0)showOsd(true);return consume(key);
                 }
             }
+            // The focus may have moved to an OSD button after the first key-down.
+            if(handledKeys.contains(key))return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -377,6 +411,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop() {
         uiHandler.removeCallbacks(hideControls);
+        handledKeys.clear();
         if (playback != null) { playback.release(); playback = null; }
         super.onStop();
     }
