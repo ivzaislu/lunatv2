@@ -32,13 +32,12 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import androidx.media3.ui.PlayerView;
-import app.lunatv.player.data.ChannelDb;
 import app.lunatv.player.data.SourceService;
 import app.lunatv.player.data.EpgSettings;
 import app.lunatv.player.data.EpgCoordinator;
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
-import java.util.concurrent.TimeUnit;
+import app.lunatv.player.data.AppServices;
 import app.lunatv.player.model.StoredChannel;
 import app.lunatv.player.model.StoredSource;
 import app.lunatv.player.model.IptvSource;
@@ -62,6 +61,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService guideIo=Executors.newSingleThreadExecutor();
+    private final ExecutorService guideReadIo=Executors.newSingleThreadExecutor();
     private final List<Channel> all = new ArrayList<>();
     private final List<Channel> shown = new ArrayList<>();
     private final List<String> groups = new ArrayList<>();
@@ -85,7 +85,6 @@ public final class MainActivity extends Activity {
     private TextView status, title;
     private PlayerView playerView;
     private PlaybackController playback;
-    private ChannelDb database;
     private Channel selected;
     private Button load;
     private boolean full;
@@ -137,10 +136,8 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        database = new ChannelDb(getApplicationContext());
-        sources=new SourceService(database);
-        epgSettings=new EpgSettings(getSharedPreferences("epg",MODE_PRIVATE));
-        guide=new EpgCoordinator(database.epg(),new java.io.File(getCacheDir(),"epg-sync"));
+        AppServices services=AppServices.get(this);
+        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -682,7 +679,7 @@ public final class MainActivity extends Activity {
         if(!started||selectedRow==null||guideLookupBusy||isDestroyed())return;
         final StoredChannel row=selectedRow;final long ticket=guideSelection;
         guideLookupBusy=true;
-        io.execute(()->{
+        guideReadIo.execute(()->{
             EpgProgramme programme=null;
             try{programme=guide.current(row.sourceId,row.key,System.currentTimeMillis());}catch(RuntimeException ignored){}
             final EpgProgramme result=programme;
@@ -849,8 +846,14 @@ public final class MainActivity extends Activity {
         if(previous!=null){
             if(replacement!=null){
                 boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
-                selected=replacement;selectedRow=channelRows.get(replacement);
-                if(started)tune(replacement,autoplay);
+                StoredChannel next=channelRows.get(replacement);
+                boolean unchanged=previous.samePlayback(next);
+                selected=replacement;selectedRow=next;
+                if(started&&(!unchanged||playback==null))tune(replacement,autoplay);
+                else{
+                    title.setText(replacement.name);osdTitle.setText(replacement.number.isEmpty()?replacement.name:replacement.number+"  "+replacement.name);
+                    guideSelection++;setProgramme(null);lookupProgramme();
+                }
             }else{
                 selected=null;selectedRow=null;guideSelection++;setProgramme(null);
                 if(playback!=null){playback.release();playback=null;}
@@ -913,13 +916,8 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        guideIo.shutdownNow();
-        io.execute(()->{
-            try{while(!guideIo.awaitTermination(30,TimeUnit.SECONDS)){} }
-            catch(InterruptedException ex){Thread.currentThread().interrupt();}
-            finally{database.close();}
-        });
-        io.shutdown();
+        guideIo.shutdownNow();guideReadIo.shutdownNow();io.shutdownNow();
+        // Process-owned services remain valid for in-flight work and the next Activity.
         super.onDestroy();
     }
 }

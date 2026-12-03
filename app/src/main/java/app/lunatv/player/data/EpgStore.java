@@ -42,8 +42,12 @@ public final class EpgStore {
     private static String scope(String kind,String feed,String key){return SecretCipher.scope("epg:"+kind,feed,key);}
     private static boolean blank(String s){return s==null||s.trim().isEmpty();}
     static String normalized(String s){return s==null?"":s.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
+    private static String canonicalEndpoint(String endpoint){
+        HttpUrl url=HttpUrl.parse(endpoint);
+        return url==null||!url.username().isEmpty()||!url.password().isEmpty()?null:url.newBuilder().fragment(null).build().toString();
+    }
     private static void validateEndpoint(String endpoint){
-        if(HttpUrl.parse(endpoint)==null)throw new IllegalArgumentException("Invalid EPG endpoint");
+        if(canonicalEndpoint(endpoint)==null)throw new IllegalArgumentException("Invalid EPG endpoint");
     }
     public void register(EpgSource source){
         validateEndpoint(source.endpoint);SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
@@ -63,9 +67,8 @@ public final class EpgStore {
             for(app.lunatv.player.model.StoredSource src:owner.sources()){
                 java.util.Set<String> wanted=new java.util.LinkedHashSet<>();
                 for(String endpoint:owner.epgUrls(src.id)){
-                    HttpUrl parsed=HttpUrl.parse(endpoint);
-                    if(parsed==null||!parsed.username().isEmpty()||!parsed.password().isEmpty())continue;
-                    String url=parsed.newBuilder().fragment(null).build().toString();
+                    String url=canonicalEndpoint(endpoint);
+                    if(url==null)continue;
                     String id="discovered:"+ChannelIdentity.digest(src.id.length()+":"+src.id+url);
                     if(!wanted.add(id))continue;
                     try(Cursor c=db.query("epg_sources",new String[]{"id"},"id=? AND owner_source=?",new String[]{id,src.id},null,null,null)){
@@ -133,12 +136,18 @@ public final class EpgStore {
         if(input==null||from>=until||updatedAt<=0)throw new IllegalArgumentException("Invalid guide import");
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
         try{
-            exists(db,feed);owner.requireExistingKey(db);
+            owner.requireExistingKey(db);
+            if(expected==null)exists(db,feed);
             if(expected!=null){
                 try(Cursor c=db.rawQuery("SELECT e.endpoint,e.enabled,e.owner_source,COALESCE(o.enabled,0) FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source WHERE e.id=?",new String[]{feed})){
                     if(!c.moveToFirst()||c.getInt(1)==0||(!c.isNull(2)&&c.getInt(3)==0)||
                         !expected.endpoint.equals(cipher.open(scope("endpoint",feed,""),c.getBlob(0))))
                         throw new SourceException(SourceException.Kind.CANCELLED);
+                    if(!c.isNull(2)){
+                        boolean stillWanted=false;
+                        for(String url:owner.epgUrls(c.getString(2)))if(expected.endpoint.equals(canonicalEndpoint(url))){stillWanted=true;break;}
+                        if(!stillWanted)throw new SourceException(SourceException.Kind.CANCELLED);
+                    }
                 }
             }
             db.delete("epg_programmes","feed=?",new String[]{feed});
@@ -172,6 +181,7 @@ public final class EpgStore {
                     }
                 });
             }
+            if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
             if(counts[2]==0)throw new IOException("Empty EPG import window");
             // Some valid feeds omit explicit channel declarations; retain those programme IDs.
             db.execSQL("INSERT OR IGNORE INTO epg_channels(feed,channel_id,names) SELECT DISTINCT feed,channel_id,'[]' FROM epg_programmes WHERE feed=?",new Object[]{feed});

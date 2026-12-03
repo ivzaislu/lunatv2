@@ -1,0 +1,25 @@
+package app.lunatv.player.data;
+
+import android.content.Context;
+import java.io.File;
+
+/** One process-owned database, credential/session registry and EPG facade.
+ * Activity workers never close the shared database under in-flight provider requests.
+ */
+public final class AppServices {
+    private static AppServices instance;
+    public final ChannelDb database;
+    public final SourceService sources;
+    public final EpgCoordinator guide;
+    public final EpgSettings epgSettings;
+    private AppServices(Context app){
+        database=new ChannelDb(app);
+        sources=new SourceService(database);
+        guide=new EpgCoordinator(database.epg(),new File(app.getCacheDir(),"epg-sync"));
+        epgSettings=new EpgSettings(app.getSharedPreferences("epg",Context.MODE_PRIVATE));
+    }
+    public static synchronized AppServices get(Context context){
+        if(instance==null)instance=new AppServices(context.getApplicationContext());
+        return instance;
+    }
+}

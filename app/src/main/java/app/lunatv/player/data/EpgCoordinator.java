@@ -22,10 +22,10 @@ public final class EpgCoordinator {
         synchronized(UPDATE_LOCK){
             if(Thread.currentThread().isInterrupted())return Collections.emptyList();
             store.reconcileDiscovered();
-            if(!force&&hours==0)return Collections.emptyList();
             if(!cache.isDirectory()&&!cache.mkdirs())throw new IllegalStateException("EPG cache unavailable");
             EpgSync sync=new EpgSync(store,cache);
             sync.cleanCache();
+            if(!force&&hours==0)return Collections.emptyList();
             return force?sync.refreshAll(now,pastDays,futureDays):sync.refreshDue(now,hours,pastDays,futureDays);
         }
     }

@@ -115,6 +115,28 @@ public class EpgCoordinatorTest {
         assertEquals("https://example.test/old.xml",store.sources().get(0).endpoint);
         store.reconcileDiscovered();assertEquals(1,store.sources().size());
     }
+    @Test public void staleDiscoveredDownloadCannotCommitBeforeReconciliation()throws Exception{
+        IptvSource source=source("a","https://example.test/old-guide");store.reconcileDiscovered();
+        EpgSource old=owned("a");load(old.id,"Old");
+        catalogue(source,"https://example.test/new-guide");
+        SourceException failure=assertThrows(SourceException.class,()->store.replaceIfActive(old,
+            new ByteArrayInputStream(xml("Stale").getBytes(StandardCharsets.UTF_8)),NOW-HOUR,NOW+HOUR,NOW+1));
+        assertEquals(SourceException.Kind.CANCELLED,failure.kind);
+        assertEquals("Old",store.current(new EpgMatch(old.id,"same-id",0,false),NOW).title);
+        store.reconcileDiscovered();assertNotEquals(old.id,owned("a").id);
+        assertThrows(SourceException.class,()->store.replaceIfActive(old,
+            new ByteArrayInputStream(xml("Deleted").getBytes(StandardCharsets.UTF_8)),NOW-HOUR,NOW+HOUR,NOW+1));
+    }
+    @Test public void disabledAutoStillCleansAbandonedCache(){
+        File cache=new File(context.getCacheDir(),"cleanup-test");assertTrue(cache.isDirectory()||cache.mkdirs());
+        File stale=new File(cache,"epg-old.download");File unrelated=new File(cache,"other.txt");
+        try{
+            assertTrue(stale.createNewFile());assertTrue(unrelated.createNewFile());
+            new EpgCoordinator(store,cache).update(false,NOW,0,7,7);
+            assertFalse(stale.exists());assertTrue(unrelated.exists());
+        }catch(java.io.IOException ex){throw new AssertionError(ex);}
+        finally{stale.delete();unrelated.delete();cache.delete();}
+    }
     @Test public void settingsDefaultsAndPersistence(){
         android.content.SharedPreferences prefs=context.getSharedPreferences("epg-coordinator-test",Context.MODE_PRIVATE);
         prefs.edit().clear().commit();EpgSettings first=new EpgSettings(prefs);

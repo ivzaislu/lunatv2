@@ -67,7 +67,7 @@ public final class EpgSync {
             if(Thread.currentThread().isInterrupted())break;
             if(!force&&!EpgUpdatePolicy.due(source,now,intervalHours))continue;
             try{out.add(new Result(source.id,refresh(source,now,pastDays,futureDays),null));}
-            catch(SourceException ex){out.add(new Result(source.id,0,ex.kind));if(ex.kind==SourceException.Kind.CANCELLED)break;}
+            catch(SourceException ex){out.add(new Result(source.id,0,ex.kind));if(Thread.currentThread().isInterrupted())break;}
         }
         return Collections.unmodifiableList(out);
     }
