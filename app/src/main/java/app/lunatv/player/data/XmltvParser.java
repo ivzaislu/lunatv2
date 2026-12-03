@@ -33,7 +33,14 @@ public final class XmltvParser {
         InputStream decoded=(a==0x1f&&b==0x8b)?new GZIPInputStream(buffered):buffered;
         try{
             XmlPullParser p=XmlPullParserFactory.newInstance().newPullParser();
-            p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
+            // Some XmlPull implementations (including kXML2 on the JVM) reject
+            // even setting an unsupported feature to false. It is false by default.
+            if (p.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
+                p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
+            }
+            if (p.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
+                throw new IOException("Cannot disable XML DTD processing");
+            }
             p.setInput(decoded,null);
             boolean root=false;
             for(int event=next(p);event!=XmlPullParser.END_DOCUMENT;event=next(p)){

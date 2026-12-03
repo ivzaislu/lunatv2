@@ -24,3 +24,11 @@ dependencies {
     testImplementation 'org.json:json:20240303'
     testImplementation 'net.sf.kxml:kxml2:2.3.0'
 }
+
+// Include the complete failing assertion and nested exception in GitHub Actions logs.
+tasks.withType(Test).configureEach {
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
+}
