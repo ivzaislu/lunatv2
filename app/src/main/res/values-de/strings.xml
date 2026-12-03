@@ -76,4 +76,15 @@
     <string name="source_password">Passwort</string>
     <string name="source_mac">Registrierte MAC-Adresse</string>
     <string name="source_credentials_required">Zugangsdaten prüfen</string>
+    <string name="epg_title">EPG</string>
+    <string name="epg_refresh">EPG aktualisieren</string>
+    <string name="epg_add">XMLTV-Quelle hinzufügen</string>
+    <string name="epg_interval">Aktualisierungsintervall</string>
+    <string name="epg_past">Vergangene Tage</string>
+    <string name="epg_future">Zukünftige Tage</string>
+    <string name="epg_hours">%1$d Std.</string>
+    <string name="epg_days">%1$d T.</string>
+    <string name="epg_busy">EPG wird aktualisiert</string>
+    <string name="epg_updated">EPG-Aktualisierung beendet</string>
+    <string name="epg_failed">Nicht alle EPG-Quellen konnten aktualisiert werden</string>
 </resources>

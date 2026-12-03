@@ -76,4 +76,15 @@
     <string name="source_password">Пароль</string>
     <string name="source_mac">Зарегистрированный MAC-адрес</string>
     <string name="source_credentials_required">Проверьте данные подписки</string>
+    <string name="epg_title">Телепрограмма</string>
+    <string name="epg_refresh">Обновить EPG</string>
+    <string name="epg_add">Добавить источник XMLTV</string>
+    <string name="epg_interval">Интервал обновления</string>
+    <string name="epg_past">Прошедшие передачи</string>
+    <string name="epg_future">Будущие передачи</string>
+    <string name="epg_hours">%1$d ч</string>
+    <string name="epg_days">%1$d дн.</string>
+    <string name="epg_busy">EPG обновляется</string>
+    <string name="epg_updated">Обновление EPG завершено</string>
+    <string name="epg_failed">Не удалось обновить все источники EPG</string>
 </resources>

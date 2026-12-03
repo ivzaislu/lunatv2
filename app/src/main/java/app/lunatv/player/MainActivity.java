@@ -34,6 +34,11 @@ import android.widget.TextView;
 import androidx.media3.ui.PlayerView;
 import app.lunatv.player.data.ChannelDb;
 import app.lunatv.player.data.SourceService;
+import app.lunatv.player.data.EpgSettings;
+import app.lunatv.player.data.EpgCoordinator;
+import app.lunatv.player.model.EpgProgramme;
+import app.lunatv.player.model.EpgSource;
+import java.util.concurrent.TimeUnit;
 import app.lunatv.player.model.StoredChannel;
 import app.lunatv.player.model.StoredSource;
 import app.lunatv.player.model.IptvSource;
@@ -56,6 +61,7 @@ import java.util.concurrent.Executors;
 @UnstableApi
 public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService guideIo=Executors.newSingleThreadExecutor();
     private final List<Channel> all = new ArrayList<>();
     private final List<Channel> shown = new ArrayList<>();
     private final List<String> groups = new ArrayList<>();
@@ -64,6 +70,17 @@ public final class MainActivity extends Activity {
     private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
     private StoredChannel selectedRow;
     private SourceService sources;
+    private EpgCoordinator guide;
+    private EpgSettings epgSettings;
+    private TextView guideProgramme,osdProgramme;
+    private boolean guideBusy,guidePending,guideLookupBusy;
+    private long guideSelection;
+    private final Runnable guideAutoTick=new Runnable(){
+        @Override public void run(){if(!started)return;requestGuideUpdate(false,false);uiHandler.postDelayed(this,15*60*1000L);}
+    };
+    private final Runnable guideLookupTick=new Runnable(){
+        @Override public void run(){if(!started)return;lookupProgramme();uiHandler.postDelayed(this,30000L);}
+    };
     private Button refreshSources;
     private TextView status, title;
     private PlayerView playerView;
@@ -122,6 +139,8 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         database = new ChannelDb(getApplicationContext());
         sources=new SourceService(database);
+        epgSettings=new EpgSettings(getSharedPreferences("epg",MODE_PRIVATE));
+        guide=new EpgCoordinator(database.epg(),new java.io.File(getCacheDir(),"epg-sync"));
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -169,6 +188,8 @@ public final class MainActivity extends Activity {
         settingsButton.setText(R.string.player_settings);
         settingsButton.setOnClickListener(v->choosePlaybackSettings());
         toolbar.addView(settingsButton);
+        Button guideButton=new Button(this);guideButton.setText(R.string.epg_title);
+        guideButton.setOnClickListener(v->chooseEpgSettings());toolbar.addView(guideButton);
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(60)));
 
         LinearLayout content = new LinearLayout(this);
@@ -204,6 +225,8 @@ public final class MainActivity extends Activity {
         rightPanel.addView(videoFrame, new LinearLayout.LayoutParams(-1, 0, 3));
         title = label(getString(R.string.empty_guide), 24, color(R.color.text_primary));
         rightPanel.addView(title);
+        guideProgramme=label("",16,color(R.color.text_primary));guideProgramme.setMaxLines(2);
+        guideProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);rightPanel.addView(guideProgramme);
         status = label("", 16, color(R.color.text_secondary));
         rightPanel.addView(status);
         content.addView(groupPanel, new LinearLayout.LayoutParams(0, -1, 2));
@@ -236,6 +259,8 @@ public final class MainActivity extends Activity {
         details.addView(osdGroup,new LinearLayout.LayoutParams(0,-2,1));
         osdFormat=label("",14,color(R.color.text_secondary));details.addView(osdFormat);
         osdState=label("",15,color(R.color.accent));details.addView(osdState);osd.addView(details);
+        osdProgramme=label("",17,color(R.color.text_primary));osdProgramme.setMaxLines(2);
+        osdProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);osd.addView(osdProgramme);
         osdActions=new LinearLayout(this);osdActions.setGravity(Gravity.CENTER_VERTICAL);
         osd.addView(osdActions,new LinearLayout.LayoutParams(-1,dp(54)));
         action(R.string.player_previous,OsdPreferences.PREVIOUS,()->zap(-1));
@@ -303,6 +328,7 @@ public final class MainActivity extends Activity {
         StoredChannel row=channelRows.get(c);
         if(row!=null)selectedRow=row;
         selected=c;title.setText(c.name);
+        guideSelection++;setProgramme(null);lookupProgramme();
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
         if(playback==null)playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);
         refreshController.newSource();
@@ -643,6 +669,105 @@ public final class MainActivity extends Activity {
             }
         };
     }
+    private void setProgramme(EpgProgramme p){
+        String text="";
+        if(p!=null){
+            java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
+            text=clock.format(new java.util.Date(p.startMillis))+" – "+clock.format(new java.util.Date(p.endMillis))+"  "+p.title;
+        }
+        guideProgramme.setText(text);osdProgramme.setText(text);
+        osdProgramme.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
+    }
+    private void lookupProgramme(){
+        if(!started||selectedRow==null||guideLookupBusy||isDestroyed())return;
+        final StoredChannel row=selectedRow;final long ticket=guideSelection;
+        guideLookupBusy=true;
+        io.execute(()->{
+            EpgProgramme programme=null;
+            try{programme=guide.current(row.sourceId,row.key,System.currentTimeMillis());}catch(RuntimeException ignored){}
+            final EpgProgramme result=programme;
+            runOnUiThread(()->{
+                guideLookupBusy=false;
+                if(isDestroyed()||!started)return;
+                if(ticket==guideSelection)setProgramme(result);else lookupProgramme();
+            });
+        });
+    }
+    private void guideToast(int resource){android.widget.Toast.makeText(this,resource,android.widget.Toast.LENGTH_SHORT).show();}
+    private void requestGuideUpdate(boolean force,boolean notify){
+        if(!started||isDestroyed())return;
+        if(guideBusy){if(notify)guideToast(R.string.epg_busy);else guidePending=true;return;}
+        guideBusy=true;
+        int hours=epgSettings.intervalHours(),past=epgSettings.pastDays(),future=epgSettings.futureDays();
+        guideIo.execute(()->{
+            boolean failed=false;
+            try{
+                for(app.lunatv.player.data.EpgSync.Result result:guide.update(force,System.currentTimeMillis(),hours,past,future))
+                    if(result.failure!=null)failed=true;
+            }catch(Exception e){failed=true;}
+            final boolean error=failed;
+            runOnUiThread(()->{
+                guideBusy=false;
+                if(isDestroyed()||!started)return;
+                if(notify)guideToast(error?R.string.epg_failed:R.string.epg_updated);
+                guideSelection++;lookupProgramme();
+                if(guidePending){guidePending=false;requestGuideUpdate(false,false);}
+            });
+        });
+    }
+    private void chooseEpgSettings(){
+        String[] options={getString(R.string.epg_refresh),getString(R.string.epg_add),
+            getString(R.string.epg_interval)+": "+(epgSettings.intervalHours()==0?getString(R.string.player_off):getString(R.string.epg_hours,epgSettings.intervalHours())),
+            getString(R.string.epg_past)+": "+getString(R.string.epg_days,epgSettings.pastDays()),
+            getString(R.string.epg_future)+": "+getString(R.string.epg_days,epgSettings.futureDays())};
+        new AlertDialog.Builder(this).setTitle(R.string.epg_title).setItems(options,(dialog,which)->{
+            switch(which){
+                case 0:requestGuideUpdate(true,true);break;
+                case 1:addGuideSource();break;
+                case 2:chooseGuideValue(R.string.epg_interval,new int[]{0,1,3,6,12,24,48,72,168},epgSettings.intervalHours(),true,epgSettings::setIntervalHours);break;
+                case 3:chooseGuideValue(R.string.epg_past,new int[]{0,1,3,7,14,30},epgSettings.pastDays(),false,epgSettings::setPastDays);break;
+                case 4:chooseGuideValue(R.string.epg_future,new int[]{1,3,7,14,30},epgSettings.futureDays(),false,epgSettings::setFutureDays);break;
+                default:break;
+            }
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private interface IntSetting{void set(int value);}
+    private void chooseGuideValue(int title,int[] values,int current,boolean hours,IntSetting setting){
+        String[] labels=new String[values.length];int selected=-1;
+        for(int i=0;i<values.length;i++){
+            labels[i]=hours&&values[i]==0?getString(R.string.player_off):getString(hours?R.string.epg_hours:R.string.epg_days,values[i]);
+            if(values[i]==current)selected=i;
+        }
+        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,selected,(d,which)->{
+            setting.set(values[which]);d.dismiss();requestGuideUpdate(false,false);
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void addGuideSource(){
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,false,true);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.epg_add).setView(form)
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            okhttp3.HttpUrl url=okhttp3.HttpUrl.parse(endpoint.getText().toString().trim());
+            if(url==null||!url.username().isEmpty()||!url.password().isEmpty()){
+                endpoint.setError(getString(R.string.invalid_url));return;
+            }
+            if(guideBusy){guideToast(R.string.epg_busy);return;}
+            String label=name.getText().toString().trim();EpgSource feed=new EpgSource(UUID.randomUUID().toString(),label.isEmpty()?"XMLTV":label,url.toString(),true,100,0,0);
+            endpoint.setText("");dialog.dismiss();guideBusy=true;
+            guideIo.execute(()->{
+                boolean failed=false;
+                try{guide.add(feed);}catch(RuntimeException ex){failed=true;}
+                final boolean error=failed;
+                runOnUiThread(()->{
+                    guideBusy=false;if(isDestroyed()||!started)return;
+                    if(error)guideToast(R.string.epg_failed);
+                    else requestGuideUpdate(true,true);
+                });
+            });
+        }));
+        dialog.show();
+    }
     private void chooseSource(){
         String[] names={"M3U / M3U8","Xtream Codes","Stalker Portal"};
         new AlertDialog.Builder(this).setTitle(R.string.source_add).setItems(names,(d,which)->sourceDialog(IptvSource.Type.values()[which]))
@@ -690,6 +815,7 @@ public final class MainActivity extends Activity {
                     if(isDestroyed())return;
                     load.setEnabled(true);refreshSources.setEnabled(true);
                     showChannels(list);if(failed)status.setText(R.string.load_failed);
+                    if(started)requestGuideUpdate(false,false);
                     groupList.requestFocus();
                 });
             }catch(Exception e){
@@ -726,7 +852,7 @@ public final class MainActivity extends Activity {
                 selected=replacement;selectedRow=channelRows.get(replacement);
                 if(started)tune(replacement,autoplay);
             }else{
-                selected=null;selectedRow=null;
+                selected=null;selectedRow=null;guideSelection++;setProgramme(null);
                 if(playback!=null){playback.release();playback=null;}
                 refreshController.idle();title.setText(R.string.empty_guide);videoMessage.setVisibility(View.GONE);
             }
@@ -750,7 +876,7 @@ public final class MainActivity extends Activity {
         groupPanel.setVisibility(visibility);
         channelPanel.setVisibility(visibility);
         toolbar.setVisibility(visibility);
-        title.setVisibility(visibility);
+        title.setVisibility(visibility);guideProgramme.setVisibility(visibility);
         status.setVisibility(visibility);
         root.setPadding(value ? 0 : dp(18), value ? 0 : dp(14), value ? 0 : dp(18), value ? 0 : dp(14));
         updateAfrSession();
@@ -770,10 +896,13 @@ public final class MainActivity extends Activity {
         super.onStart();
         started=true;
         if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
+        uiHandler.removeCallbacks(guideAutoTick);uiHandler.post(guideAutoTick);
+        uiHandler.removeCallbacks(guideLookupTick);uiHandler.post(guideLookupTick);
         updateAfrSession();
     }
     @Override protected void onStop() {
-        started=false;updateAfrSession();
+        started=false;guideSelection++;guidePending=false;updateAfrSession();
+        uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         hideOsd();
@@ -784,7 +913,12 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        io.execute(() -> database.close());
+        guideIo.shutdownNow();
+        io.execute(()->{
+            try{while(!guideIo.awaitTermination(30,TimeUnit.SECONDS)){} }
+            catch(InterruptedException ex){Thread.currentThread().interrupt();}
+            finally{database.close();}
+        });
         io.shutdown();
         super.onDestroy();
     }

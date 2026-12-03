@@ -35,6 +35,10 @@ public final class EpgStore {
         db.execSQL("CREATE TABLE epg_bindings (source TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE, channel_key TEXT NOT NULL, feed TEXT NOT NULL REFERENCES epg_sources(id) ON DELETE CASCADE, epg_id TEXT NOT NULL, shift_minutes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source,channel_key))");
         // No FK to transient catalogue rows: manual mappings survive temporary absence.
     }
+    static void addOwnership(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE epg_sources ADD COLUMN owner_source TEXT REFERENCES sources(id) ON DELETE CASCADE");
+        db.execSQL("CREATE INDEX epg_source_owner ON epg_sources(owner_source)");
+    }
     private static String scope(String kind,String feed,String key){return SecretCipher.scope("epg:"+kind,feed,key);}
     private static boolean blank(String s){return s==null||s.trim().isEmpty();}
     static String normalized(String s){return s==null?"":s.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
@@ -51,10 +55,45 @@ public final class EpgStore {
             db.insertOrThrow("epg_sources",null,row);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    public List<EpgSource> sources(){
+    /** Materialize discovered feeds, independently scoped by playlist. Preserve unchanged feed settings. */
+    public void reconcileDiscovered(){
+        SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
+        try{
+            owner.requireExistingKey(db);
+            for(app.lunatv.player.model.StoredSource src:owner.sources()){
+                java.util.Set<String> wanted=new java.util.LinkedHashSet<>();
+                for(String endpoint:owner.epgUrls(src.id)){
+                    HttpUrl parsed=HttpUrl.parse(endpoint);
+                    if(parsed==null||!parsed.username().isEmpty()||!parsed.password().isEmpty())continue;
+                    String url=parsed.newBuilder().fragment(null).build().toString();
+                    String id="discovered:"+ChannelIdentity.digest(src.id.length()+":"+src.id+url);
+                    if(!wanted.add(id))continue;
+                    try(Cursor c=db.query("epg_sources",new String[]{"id"},"id=? AND owner_source=?",new String[]{id,src.id},null,null,null)){
+                        if(c.moveToFirst())continue;
+                    }
+                    ContentValues row=new ContentValues();row.put("id",id);row.put("name","XMLTV");
+                    row.put("endpoint",cipher.seal(scope("endpoint",id,""),url));row.put("enabled",1);
+                    row.put("priority",100);row.put("shift_minutes",0);row.put("owner_source",src.id);
+                    db.insertOrThrow("epg_sources",null,row);
+                }
+                List<String> obsolete=new ArrayList<>();
+                try(Cursor c=db.query("epg_sources",new String[]{"id"},"owner_source=?",new String[]{src.id},null,null,null)){
+                    while(c.moveToNext())if(!wanted.contains(c.getString(0)))obsolete.add(c.getString(0));
+                }
+                for(String id:obsolete)db.delete("epg_sources","id=? AND owner_source=?",new String[]{id,src.id});
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    public List<EpgSource> sources(){return sources(false);}
+    public List<EpgSource> activeSources(){return sources(true);}
+    private List<EpgSource> sources(boolean activeOnly){
         List<EpgSource> out=new ArrayList<>();
-        try(Cursor c=owner.getReadableDatabase().rawQuery("SELECT id,name,endpoint,enabled,priority,shift_minutes,updated_at FROM epg_sources ORDER BY priority,id",null)){
-            while(c.moveToNext())out.add(new EpgSource(c.getString(0),c.getString(1),cipher.open(scope("endpoint",c.getString(0),""),c.getBlob(2)),c.getInt(3)!=0,c.getInt(4),c.getInt(5),c.getLong(6)));
+        String sql="SELECT e.id,e.name,e.endpoint,e.enabled,e.priority,e.shift_minutes,e.updated_at,e.owner_source FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source";
+        if(activeOnly)sql+=" WHERE e.enabled=1 AND (e.owner_source IS NULL OR o.enabled=1)";
+        sql+=" ORDER BY e.priority,e.id";
+        try(Cursor c=owner.getReadableDatabase().rawQuery(sql,null)){
+            while(c.moveToNext())out.add(new EpgSource(c.getString(0),c.getString(1),cipher.open(scope("endpoint",c.getString(0),""),c.getBlob(2)),c.getInt(3)!=0,c.getInt(4),c.getInt(5),c.getLong(6),c.getString(7)));
         }
         return Collections.unmodifiableList(out);
     }
@@ -85,10 +124,23 @@ public final class EpgStore {
      * Caller owns input and selects retention window in raw UTC milliseconds.
      */
     public int replace(String feed,InputStream input,long from,long until,long updatedAt)throws IOException{
+        return replaceInternal(feed,null,input,from,until,updatedAt);
+    }
+    public int replaceIfActive(EpgSource source,InputStream input,long from,long until,long updatedAt)throws IOException{
+        return replaceInternal(source.id,source,input,from,until,updatedAt);
+    }
+    private int replaceInternal(String feed,EpgSource expected,InputStream input,long from,long until,long updatedAt)throws IOException{
         if(input==null||from>=until||updatedAt<=0)throw new IllegalArgumentException("Invalid guide import");
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
         try{
             exists(db,feed);owner.requireExistingKey(db);
+            if(expected!=null){
+                try(Cursor c=db.rawQuery("SELECT e.endpoint,e.enabled,e.owner_source,COALESCE(o.enabled,0) FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source WHERE e.id=?",new String[]{feed})){
+                    if(!c.moveToFirst()||c.getInt(1)==0||(!c.isNull(2)&&c.getInt(3)==0)||
+                        !expected.endpoint.equals(cipher.open(scope("endpoint",feed,""),c.getBlob(0))))
+                        throw new SourceException(SourceException.Kind.CANCELLED);
+                }
+            }
             db.delete("epg_programmes","feed=?",new String[]{feed});
             db.delete("epg_channels","feed=?",new String[]{feed});
             final int[] counts={0,0,0};
@@ -153,16 +205,16 @@ public final class EpgStore {
         try(Cursor c=db.rawQuery("SELECT c.tvg_id,c.name FROM channels c JOIN sources s ON s.id=c.source WHERE c.source=? AND c.channel_key=? AND s.enabled=1",new String[]{source,channelKey})){
             if(!c.moveToFirst())return null;id=c.getString(0);name=c.getString(1);
         }
-        try(Cursor c=db.rawQuery("SELECT b.feed,b.epg_id,b.shift_minutes+s.shift_minutes,s.enabled,EXISTS(SELECT 1 FROM epg_channels e WHERE e.feed=b.feed AND e.channel_id=b.epg_id) FROM epg_bindings b JOIN epg_sources s ON s.id=b.feed WHERE b.source=? AND b.channel_key=?",new String[]{source,channelKey})){
+        try(Cursor c=db.rawQuery("SELECT b.feed,b.epg_id,b.shift_minutes+s.shift_minutes,(s.enabled=1 AND (s.owner_source IS NULL OR EXISTS(SELECT 1 FROM sources o WHERE o.id=s.owner_source AND o.enabled=1))),EXISTS(SELECT 1 FROM epg_channels e WHERE e.feed=b.feed AND e.channel_id=b.epg_id) FROM epg_bindings b JOIN epg_sources s ON s.id=b.feed WHERE b.source=? AND b.channel_key=?",new String[]{source,channelKey})){
             if(c.moveToFirst())return c.getInt(3)!=0&&c.getInt(4)!=0?new EpgMatch(c.getString(0),c.getString(1),c.getInt(2),true):null;
         }
         if(!blank(id)){
-            try(Cursor c=db.rawQuery("SELECT e.feed,e.channel_id,s.shift_minutes FROM epg_channels e JOIN epg_sources s ON s.id=e.feed WHERE s.enabled=1 AND e.channel_id=? ORDER BY s.priority,s.id LIMIT 1",new String[]{id})){
+            try(Cursor c=db.rawQuery("SELECT e.feed,e.channel_id,s.shift_minutes FROM epg_channels e JOIN epg_sources s ON s.id=e.feed WHERE s.enabled=1 AND e.channel_id=? AND (s.owner_source IS NULL OR s.owner_source=?) ORDER BY CASE WHEN s.owner_source IS NULL THEN 1 ELSE 0 END,s.priority,s.id LIMIT 1",new String[]{id,source})){
                 if(c.moveToFirst())return new EpgMatch(c.getString(0),c.getString(1),c.getInt(2),false);
             }
         }
         if(blank(name))return null;
-        try(Cursor c=db.rawQuery("SELECT n.feed,n.channel_id,s.shift_minutes FROM epg_names n JOIN epg_sources s ON s.id=n.feed WHERE s.enabled=1 AND n.normalized=? ORDER BY s.priority,s.id,n.channel_id LIMIT 2",new String[]{normalized(name)})){
+        try(Cursor c=db.rawQuery("SELECT n.feed,n.channel_id,s.shift_minutes FROM epg_names n JOIN epg_sources s ON s.id=n.feed WHERE s.enabled=1 AND n.normalized=? AND (s.owner_source IS NULL OR s.owner_source=?) ORDER BY CASE WHEN s.owner_source IS NULL THEN 1 ELSE 0 END,s.priority,s.id,n.channel_id LIMIT 2",new String[]{normalized(name),source})){
             if(!c.moveToFirst())return null;
             EpgMatch m=new EpgMatch(c.getString(0),c.getString(1),c.getInt(2),false);
             if(c.moveToNext()&&m.feedId.equals(c.getString(0)))return null;
@@ -175,7 +227,7 @@ public final class EpgStore {
         if(match==null)return Collections.emptyList();
         long shift=match.shiftMinutes*MINUTE;
         List<EpgProgramme> out=new ArrayList<>();
-        String sql="SELECT p.start_ms,p.end_ms,p.title,p.description,p.category,p.icon FROM epg_programmes p JOIN epg_sources s ON s.id=p.feed WHERE s.enabled=1 AND p.feed=? AND p.channel_id=? AND p.end_ms>? AND p.start_ms<? ORDER BY p.start_ms,p.end_ms,p.title LIMIT ?";
+        String sql="SELECT p.start_ms,p.end_ms,p.title,p.description,p.category,p.icon FROM epg_programmes p JOIN epg_sources s ON s.id=p.feed WHERE s.enabled=1 AND (s.owner_source IS NULL OR EXISTS(SELECT 1 FROM sources o WHERE o.id=s.owner_source AND o.enabled=1)) AND p.feed=? AND p.channel_id=? AND p.end_ms>? AND p.start_ms<? ORDER BY p.start_ms,p.end_ms,p.title LIMIT ?";
         try(Cursor c=owner.getReadableDatabase().rawQuery(sql,new String[]{match.feedId,match.channelId,Long.toString(Math.subtractExact(from,shift)),Long.toString(Math.subtractExact(until,shift)),Integer.toString(limit)})){
             while(c.moveToNext()){
                 long start=c.getLong(0),end=c.getLong(1);String title=c.getString(2);

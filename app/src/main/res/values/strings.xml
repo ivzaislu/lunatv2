@@ -76,4 +76,15 @@
     <string name="source_password">Password</string>
     <string name="source_mac">Registered MAC address</string>
     <string name="source_credentials_required">Check your subscription credentials</string>
+    <string name="epg_title">EPG</string>
+    <string name="epg_refresh">Refresh EPG</string>
+    <string name="epg_add">Add XMLTV source</string>
+    <string name="epg_interval">Refresh interval</string>
+    <string name="epg_past">Past days</string>
+    <string name="epg_future">Future days</string>
+    <string name="epg_hours">%1$d h</string>
+    <string name="epg_days">%1$d d</string>
+    <string name="epg_busy">EPG update in progress</string>
+    <string name="epg_updated">EPG update finished</string>
+    <string name="epg_failed">Could not update all EPG sources</string>
 </resources>

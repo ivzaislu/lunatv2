@@ -46,19 +46,26 @@ public final class EpgSync {
             if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
             try(FileInputStream input=new FileInputStream(temp)){
                 // Include up to two days of padding for additive feed/channel time shifts.
-                return store.replace(source.id,input,Math.subtractExact(now,(pastDays+2)*DAY),
+                return store.replaceIfActive(source,input,Math.subtractExact(now,(pastDays+2)*DAY),
                     Math.addExact(now,(futureDays+2)*DAY),now);
             }catch(SourceException ex){throw ex;}
             catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.INVALID_RESPONSE);}
             catch(RuntimeException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
         }finally{temp.delete();}
     }
+    /** Remove abandoned files only when no synchronization is running on this cache. */
+    public synchronized void cleanCache(){
+        File[] files=cache.listFiles();if(files==null)return;
+        for(File file:files)if(file.isFile()&&file.getName().startsWith("epg-")&&file.getName().endsWith(".download"))file.delete();
+    }
     /** One explicit pass; no background scheduling is started here. */
-    public synchronized List<Result> refreshDue(long now,int intervalHours,int pastDays,int futureDays){
+    public synchronized List<Result> refreshDue(long now,int intervalHours,int pastDays,int futureDays){return refreshPass(now,intervalHours,pastDays,futureDays,false);}
+    public synchronized List<Result> refreshAll(long now,int pastDays,int futureDays){return refreshPass(now,0,pastDays,futureDays,true);}
+    private List<Result> refreshPass(long now,int intervalHours,int pastDays,int futureDays,boolean force){
         List<Result> out=new ArrayList<>();
-        for(EpgSource source:store.sources()){
+        for(EpgSource source:store.activeSources()){
             if(Thread.currentThread().isInterrupted())break;
-            if(!EpgUpdatePolicy.due(source,now,intervalHours))continue;
+            if(!force&&!EpgUpdatePolicy.due(source,now,intervalHours))continue;
             try{out.add(new Result(source.id,refresh(source,now,pastDays,futureDays),null));}
             catch(SourceException ex){out.add(new Result(source.id,0,ex.kind));if(ex.kind==SourceException.Kind.CANCELLED)break;}
         }
