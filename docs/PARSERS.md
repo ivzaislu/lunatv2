@@ -5,7 +5,7 @@ Initial Java parser layer. No APK is built by CI.
 | Source | Implemented | Not implemented yet |
 | --- | --- | --- |
 | M3U / M3U8 channel playlists | EXTINF metadata, relative HTTP(S) URLs, groups, EPG URLs, catch-up attributes, VLC user-agent/referer/origin | Inline URL options, file picker, persistent source-level configuration |
-| Xtream Codes | Account, categories, live streams, movies, series, episodes and URL generation | API client, authenticated sync, catch-up URL generation, EPG endpoints |
+| Xtream Codes | Account, categories, live streams, movies, series, episodes, URL generation and network client | Persistent source integration, catch-up URL generation, EPG download/sync |
 | Stalker Portal | Handshake token, categories, paginated channel and media responses, create_link URL extraction | Portal session / profile, pagination requests, playback integration, VOD/series protocol variants |
 | XMLTV | Streaming channels and programmes, gzip detection, date offsets | Database import, guide sync, language preferences, ZIP and providers with unsupported dates |
 
