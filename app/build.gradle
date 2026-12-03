@@ -29,6 +29,8 @@ dependencies {
 
 // Include the complete failing assertion and nested exception in GitHub Actions logs.
 tasks.withType(Test).configureEach {
+    // Use Maven Central's canonical host for Robolectric runtime Android jars.
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     testLogging {
         events 'passed', 'skipped', 'failed'
         exceptionFormat 'full'
