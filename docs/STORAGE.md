@@ -1,0 +1,7 @@
+# SQLite storage — phase 1
+
+Schema v3: sources, channels, channel_preferences. A source has a persistent ID and independent enable flag. User edits live separately from provider data. Refresh marks all rows for the source unseen, updates/inserts by stable source-scoped key and removes unseen rows in a transaction. User edits survive removal and reappearance of the same key; deleting a source cascades. Existing URL-based import is compatible through a hashed lookup of the old source URL. Migrates v1/v2 tables inside SQLiteOpenHelper upgrade transaction; exact duplicate identities may collapse.
+
+Identity policy: provider ID, EPG ID, then URL/portal command. Ambiguous primary keys use a variant including stream and name/group/number. This cannot guarantee identity across changing duplicate-ID metadata or URLs lacking an ID. StoredChannel exposes source/key for future UI. Legacy readAll applies hidden/name/group/order but does not yet expose source identity to the player. Source management, favorites and edit UI are not implemented.
+
+Security: registry does not persist connection credentials, source headers or endpoint; legacy stream URLs/headers/attributes still reside in app-private SQLite. Hash lookup is not encryption. Persistent protected configuration and catalogue secrets, EPG URL persistence, VOD/categories, EPG sync and provider integration are next. No APK. Native SQLite Robolectric tests are JVM tests and do not replace Android TV testing.
