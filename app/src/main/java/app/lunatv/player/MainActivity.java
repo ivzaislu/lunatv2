@@ -15,6 +15,9 @@ import android.os.Looper;
 import androidx.media3.common.C;
 import androidx.media3.common.util.UnstableApi;
 import app.lunatv.player.playback.BufferProfile;
+import app.lunatv.player.playback.PictureMode;
+import app.lunatv.player.playback.PlaybackSettings;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
@@ -61,7 +64,9 @@ public final class MainActivity extends Activity {
     private Button pauseButton;
     private final Handler uiHandler=new Handler(Looper.getMainLooper());
     private final Runnable hideControls=()->hideOsd();
-    private BufferProfile bufferProfile=BufferProfile.BALANCED;
+    private PlaybackSettings playbackSettings;
+    private BufferProfile bufferProfile;
+    private PictureMode pictureMode;
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     private int color(int res) { return getColor(res); }
     @Override public void onCreate(Bundle state) {
@@ -71,8 +76,9 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         database = new ChannelDb(getApplicationContext());
-        try { bufferProfile=BufferProfile.valueOf(getPreferences(MODE_PRIVATE).getString("buffer_profile","BALANCED")); }
-        catch(IllegalArgumentException ignored) { bufferProfile=BufferProfile.BALANCED; }
+        playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
+        bufferProfile=playbackSettings.bufferProfile();
+        pictureMode=playbackSettings.pictureMode();
         makeUi();
         io.execute(() -> {
             try {
@@ -134,6 +140,7 @@ public final class MainActivity extends Activity {
         rightPanel = column();
         playerView = new PlayerView(this);
         playerView.setUseController(false);
+        applyPictureMode();
         playerView.setFocusable(false);
         playerView.setBackgroundColor(Color.BLACK);
         playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
@@ -180,7 +187,7 @@ public final class MainActivity extends Activity {
         action(row,R.string.player_next,()->zap(1));
         action(row,R.string.player_audio,()->chooseTrack(C.TRACK_TYPE_AUDIO));
         action(row,R.string.player_subtitles,()->chooseTrack(C.TRACK_TYPE_TEXT));
-        action(row,R.string.player_buffer,()->chooseBuffer());
+        action(row,R.string.player_settings,()->choosePlaybackSettings());
         action(row,R.string.player_info,()->showPlaybackInfo());
         action(row,R.string.player_guide,()->setFull(false));
         videoFrame.addView(osd,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -265,13 +272,47 @@ public final class MainActivity extends Activity {
                 d.dismiss();
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
+    private void choosePlaybackSettings(){
+        final String[] items={getString(R.string.player_buffer),getString(R.string.player_picture)};
+        new AlertDialog.Builder(this).setTitle(R.string.player_settings)
+            .setItems(items,(d,which)->{if(which==0)chooseBuffer();else choosePicture();})
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void applyPictureMode(){
+        if(playerView==null)return;
+        switch(pictureMode){
+            case FIT_WIDTH:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH);break;
+            case FIT_HEIGHT:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT);break;
+            case ZOOM:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);break;
+            case STRETCH:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);break;
+            default:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        }
+    }
+    private void choosePicture(){
+        final PictureMode[] modes=PictureMode.values();
+        final String[] names={getString(R.string.player_fit),getString(R.string.player_fit_width),
+            getString(R.string.player_fit_height),getString(R.string.player_zoom),getString(R.string.player_stretch)};
+        new AlertDialog.Builder(this).setTitle(R.string.player_picture)
+            .setSingleChoiceItems(names,pictureMode.ordinal(),(d,which)->{
+                pictureMode=modes[which];playbackSettings.setPictureMode(pictureMode);applyPictureMode();d.dismiss();
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private int bufferLabel(BufferProfile profile){
+        switch(profile){
+            case FAST:return R.string.player_fast;
+            case STABLE:return R.string.player_stable;
+            case AUTO:return R.string.player_auto;
+            default:return R.string.player_balanced;
+        }
+    }
     private void chooseBuffer(){
         final BufferProfile[] profiles=BufferProfile.values();
-        final String[] names={getString(R.string.player_fast),getString(R.string.player_balanced),getString(R.string.player_stable)};
+        final String[] names=new String[profiles.length];
+        for(int i=0;i<profiles.length;i++)names[i]=getString(bufferLabel(profiles[i]));
         new AlertDialog.Builder(this).setTitle(R.string.player_buffer)
             .setSingleChoiceItems(names,bufferProfile.ordinal(),(d,which)->{
                 bufferProfile=profiles[which];
-                getPreferences(MODE_PRIVATE).edit().putString("buffer_profile",bufferProfile.name()).apply();
+                playbackSettings.setBufferProfile(bufferProfile);
                 if(playback!=null)playback.setProfile(bufferProfile);
                 d.dismiss();
             }).setNegativeButton(android.R.string.cancel,null).show();
@@ -289,6 +330,7 @@ public final class MainActivity extends Activity {
             getString(R.string.player_codec)+": "+(s.codec.isEmpty()?unknown:s.codec)+"\n"+
             getString(R.string.player_bitrate)+": "+bitrate+"\n"+
             getString(R.string.player_buffer)+": "+buffer+"\n"+
+            getString(R.string.player_buffer_profile)+": "+getString(bufferLabel(playback.activeProfile()))+"\n"+
             getString(R.string.player_attempts)+": "+s.attempts;
         new AlertDialog.Builder(this).setTitle(R.string.player_info).setMessage(message)
             .setPositiveButton(android.R.string.ok,null).show();

@@ -27,4 +27,12 @@
     <string name="player_codec">Кодек</string>
     <string name="player_bitrate">Заявленный битрейт</string>
     <string name="player_attempts">Переподключения</string>
+    <string name="player_settings">Настройки плеера</string>
+    <string name="player_picture">Размер изображения</string>
+    <string name="player_fit">По экрану</string>
+    <string name="player_fit_width">По ширине</string>
+    <string name="player_fit_height">По высоте</string>
+    <string name="player_zoom">Масштаб / обрезка</string>
+    <string name="player_stretch">Растянуть</string>
+    <string name="player_buffer_profile">Активный профиль буфера</string>
 </resources>

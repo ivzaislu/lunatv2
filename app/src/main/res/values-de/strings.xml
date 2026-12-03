@@ -27,4 +27,12 @@
     <string name="player_codec">Codec</string>
     <string name="player_bitrate">Angegebene Bitrate</string>
     <string name="player_attempts">Neu verbunden</string>
+    <string name="player_settings">Wiedergabeeinstellungen</string>
+    <string name="player_picture">Bildgröße</string>
+    <string name="player_fit">Einpassen</string>
+    <string name="player_fit_width">Breite anpassen</string>
+    <string name="player_fit_height">Höhe anpassen</string>
+    <string name="player_zoom">Zoom / Beschnitt</string>
+    <string name="player_stretch">Strecken</string>
+    <string name="player_buffer_profile">Aktives Pufferprofil</string>
 </resources>

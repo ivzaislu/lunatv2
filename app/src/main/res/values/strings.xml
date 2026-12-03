@@ -27,4 +27,12 @@
     <string name="player_codec">Codec</string>
     <string name="player_bitrate">Declared bitrate</string>
     <string name="player_attempts">Reconnects</string>
+    <string name="player_settings">Playback settings</string>
+    <string name="player_picture">Picture size</string>
+    <string name="player_fit">Fit</string>
+    <string name="player_fit_width">Fit width</string>
+    <string name="player_fit_height">Fit height</string>
+    <string name="player_zoom">Zoom / crop</string>
+    <string name="player_stretch">Stretch</string>
+    <string name="player_buffer_profile">Active buffer profile</string>
 </resources>

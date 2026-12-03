@@ -43,6 +43,10 @@ public final class PlaybackController {
     private final ProgressWatchdog monitor=new ProgressWatchdog();
     private ExoPlayer player;
     private BufferProfile profile;
+    private BufferProfile installedProfile;
+    private final AdaptiveBufferPolicy adaptive=new AdaptiveBufferPolicy();
+    private long rebufferStarted=-1;
+    private boolean playedSource;
     private Channel channel;
     private State state=State.IDLE;
     private boolean released, wantPlay, changing;
@@ -78,17 +82,23 @@ public final class PlaybackController {
     public void setProfile(BufferProfile next) {
         if(released||profile==next)return;
         profile=next;cancelRetry();generation++;attempts=0;
-        // LoadControl belongs to the player. Only an actual profile change requires recreation.
-        disposePlayer();
-        if(channel!=null)start(true);
+        // Recreate only if the effective load-control profile changes.
+        if(channel!=null)start(false);
     }
     public BufferProfile profile(){return profile;}
+    public BufferProfile effectiveProfile(){
+        return profile==BufferProfile.AUTO?adaptive.profile(channel==null?"":channel.url):profile;
+    }
+    public BufferProfile activeProfile(){return installedProfile==null?effectiveProfile():installedProfile;}
     public State state(){return state;}
     public boolean wantsPlayback(){return wantPlay;}
     private ExoPlayer ensurePlayer() {
-        if(player!=null)return player;
+        BufferProfile target=effectiveProfile();
+        if(player!=null&&installedProfile==target)return player;
+        disposePlayer();
+        installedProfile=target;
         DefaultLoadControl load=new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(profile.minMs,profile.maxMs,profile.startMs,profile.rebufferMs)
+            .setBufferDurationsMs(target.minMs,target.maxMs,target.startMs,target.rebufferMs)
             .setPrioritizeTimeOverSizeThresholds(true).build();
         ExoPlayer current=new ExoPlayer.Builder(context,new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setLoadControl(load).build();
@@ -113,7 +123,7 @@ public final class PlaybackController {
         return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
     }
     private void start(boolean resetTrackOverrides) {
-        monitor.reset();
+        monitor.reset();rebufferStarted=-1;playedSource=false;
         if(channel==null||channel.url.isEmpty()){stopSource();emit(State.ERROR);return;}
         ExoPlayer current=ensurePlayer();
         // Never mutate a shared HTTP factory: each channel/attempt owns its request headers.
@@ -162,6 +172,10 @@ public final class PlaybackController {
         long delay=RetryPolicy.delayMs(attempts);
         if(delay<0){stopSource();emit(State.ERROR);return;}
         attempts++;
+        if(profile==BufferProfile.AUTO&&channel!=null){
+            // Count recovery as one incident, not again when the next source starts.
+            adaptive.incident(channel.url);
+        }
         final long scheduledGeneration=generation;
         pendingRetry=()->{
             pendingRetry=null;
@@ -179,6 +193,13 @@ public final class PlaybackController {
     }
     private void emit(State next){
         if(state==next)return;
+        long now=SystemClock.elapsedRealtime();
+        if(next==State.BUFFERING&&playedSource&&wantPlay)rebufferStarted=now;
+        if(next==State.PLAYING){
+            if(rebufferStarted>=0&&now-rebufferStarted>=2000&&profile==BufferProfile.AUTO&&channel!=null)
+                adaptive.incident(channel.url);
+            rebufferStarted=-1;playedSource=true;
+        }else if(next!=State.BUFFERING)rebufferStarted=-1;
         state=next;listener.changed(next,attempts);
     }
     public void retry(){
@@ -249,7 +270,7 @@ public final class PlaybackController {
     }
     private void cancelRetry(){if(pendingRetry!=null){handler.removeCallbacks(pendingRetry);pendingRetry=null;}}
     private void disposePlayer(){
-        ExoPlayer old=player;player=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
+        ExoPlayer old=player;player=null;installedProfile=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
         if(old!=null)old.release();
     }
     public void release(){released=true;generation++;cancelRetry();handler.removeCallbacks(watchdog);disposePlayer();}
