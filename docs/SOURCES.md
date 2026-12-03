@@ -23,3 +23,7 @@ Persistent source registry metadata and source-scoped channel identities, atomic
 Persistent source configuration and discovered EPG URLs now use AES-GCM protected records in SQLite. Current M3U import saves its full playlist and encrypted endpoint; provider UI and factory integration are still pending. Sensitive channel fields are also protected. See STORAGE.md for migration, limits and device test requirements.
 
 VOD storage v5 is available through ChannelDb.vod(); the future integration layer must pass complete successful provider responses. EPG programme storage and sync are next.
+
+## Source-to-player integration
+
+SourceService selects the provider from protected configuration, fetches before atomic installation, refreshes only if connection configuration and enabled status still match, and exposes stored channel identity/type. The temporary TV UI supports adding all three source types and refreshing enabled sources; defaults AUTO/PAGED for Xtream/Stalker, no full settings editor yet. Each Stalker tune/retry resolves a fresh HTTP(S) link off the main thread; a ticket gate discards stale results, and scoped adaptive keys distinguish channels. M3U/Xtream direct streams retain the immediate path. Stalker session cache is bounded to eight configurations; interruption cannot immediately abort every blocked portal HTTP request, so subsequent requests can be delayed. No forwarding portal bearer/MAC to stream host. VOD and EPG scheduling/UI integration remain separate. No real provider/device validation yet. No APK.

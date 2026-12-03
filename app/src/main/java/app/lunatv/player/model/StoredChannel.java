@@ -6,8 +6,9 @@ public final class StoredChannel {
     public final String sourceId,key;
     public final Channel channel;
     public final ChannelPreferences preferences;
-    public StoredChannel(long rowId,String sourceId,String key,Channel channel,ChannelPreferences preferences){
-        this.rowId=rowId;this.sourceId=sourceId;this.key=key;this.channel=channel;this.preferences=preferences;
+    public final IptvSource.Type sourceType;
+    public StoredChannel(long rowId,String sourceId,String key,Channel channel,ChannelPreferences preferences,IptvSource.Type sourceType){
+        this.rowId=rowId;this.sourceId=sourceId;this.key=key;this.channel=channel;this.preferences=preferences;this.sourceType=sourceType;
     }
     public Channel displayChannel(){
         String name=preferences.customName==null?channel.name:preferences.customName;

@@ -68,4 +68,12 @@
     <string name="player_osd_on_tune">Информация при смене канала</string>
     <string name="player_osd_manual">Скрывать вручную</string>
     <string name="player_osd_seconds">%1$d сек</string>
+    <string name="source_add">Добавить плейлист</string>
+    <string name="source_refresh">Обновить плейлисты</string>
+    <string name="source_name">Название плейлиста</string>
+    <string name="source_endpoint">Адрес сервера или плейлиста</string>
+    <string name="source_username">Имя пользователя</string>
+    <string name="source_password">Пароль</string>
+    <string name="source_mac">Зарегистрированный MAC-адрес</string>
+    <string name="source_credentials_required">Проверьте данные подписки</string>
 </resources>

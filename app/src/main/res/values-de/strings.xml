@@ -68,4 +68,12 @@
     <string name="player_osd_on_tune">Info beim Senderwechsel</string>
     <string name="player_osd_manual">Manuell ausblenden</string>
     <string name="player_osd_seconds">%1$d s</string>
+    <string name="source_add">Playlist hinzufügen</string>
+    <string name="source_refresh">Playlists aktualisieren</string>
+    <string name="source_name">Playlist-Name</string>
+    <string name="source_endpoint">Server- oder Playlist-Adresse</string>
+    <string name="source_username">Benutzername</string>
+    <string name="source_password">Passwort</string>
+    <string name="source_mac">Registrierte MAC-Adresse</string>
+    <string name="source_credentials_required">Zugangsdaten prüfen</string>
 </resources>

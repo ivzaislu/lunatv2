@@ -33,7 +33,15 @@ import android.widget.ListView;
 import android.widget.TextView;
 import androidx.media3.ui.PlayerView;
 import app.lunatv.player.data.ChannelDb;
-import app.lunatv.player.data.PlaylistClient;
+import app.lunatv.player.data.SourceService;
+import app.lunatv.player.model.StoredChannel;
+import app.lunatv.player.model.StoredSource;
+import app.lunatv.player.model.IptvSource;
+import app.lunatv.player.model.SourceConfiguration;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Collections;
+import java.util.UUID;
 import app.lunatv.player.model.Channel;
 import app.lunatv.player.playback.PlaybackController;
 import java.util.ArrayList;
@@ -53,7 +61,10 @@ public final class MainActivity extends Activity {
     private final List<String> groups = new ArrayList<>();
     private ListView groupList, channelList;
     private LinearLayout groupPanel, channelPanel, root, toolbar, rightPanel;
-    private EditText source;
+    private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
+    private StoredChannel selectedRow;
+    private SourceService sources;
+    private Button refreshSources;
     private TextView status, title;
     private PlayerView playerView;
     private PlaybackController playback;
@@ -110,6 +121,7 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         database = new ChannelDb(getApplicationContext());
+        sources=new SourceService(database);
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -117,7 +129,7 @@ public final class MainActivity extends Activity {
         makeUi();
         io.execute(() -> {
             try {
-                List<Channel> channels = database.readAll();
+                List<StoredChannel> channels = sources.channels();
                 runOnUiThread(() -> { if (!isDestroyed()) showChannels(channels); });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (!isDestroyed()) status.setText(R.string.load_failed); });
@@ -146,17 +158,13 @@ public final class MainActivity extends Activity {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand = label("LunaTV", 24, color(R.color.accent));
         toolbar.addView(brand);
-        source = new EditText(this);
-        source.setSingleLine(true);
-        source.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        source.setHint(R.string.playlist_hint);
-        source.setTextColor(color(R.color.text_primary));
-        source.setHintTextColor(color(R.color.text_secondary));
-        toolbar.addView(source, new LinearLayout.LayoutParams(0, dp(50), 1));
+        View spacer=new View(this);toolbar.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
         load = new Button(this);
-        load.setText(R.string.load_playlist);
-        load.setOnClickListener(v -> loadPlaylist());
+        load.setText(R.string.source_add);
+        load.setOnClickListener(v -> chooseSource());
         toolbar.addView(load);
+        refreshSources=new Button(this);refreshSources.setText(R.string.source_refresh);
+        refreshSources.setOnClickListener(v->refreshSources());toolbar.addView(refreshSources);
         Button settingsButton=new Button(this);
         settingsButton.setText(R.string.player_settings);
         settingsButton.setOnClickListener(v->choosePlaybackSettings());
@@ -212,7 +220,7 @@ public final class MainActivity extends Activity {
             tune(c);
         });
         setContentView(root);
-        source.requestFocus();
+        load.requestFocus();
     }
     private void makeOsd(){
         osd=column();osd.setPadding(dp(24),dp(12),dp(24),dp(16));
@@ -292,11 +300,15 @@ public final class MainActivity extends Activity {
     }
     private void tune(Channel c){tune(c,true);}
     private void tune(Channel c,boolean autoplay){
+        StoredChannel row=channelRows.get(c);
+        if(row!=null)selectedRow=row;
         selected=c;title.setText(c.name);
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
         if(playback==null)playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);
         refreshController.newSource();
-        playback.play(c,autoplay);
+        final StoredChannel current=selectedRow;
+        playback.play(c,autoplay,current==null?null:current.sourceId+":"+current.key,
+            current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null);
         if(full&&(playbackSettings.osdOnTune()||osd.getVisibility()==View.VISIBLE))showOsd(false);
     }
     private void onPlaybackState(PlaybackController.State state,int attempt){
@@ -631,40 +643,94 @@ public final class MainActivity extends Activity {
             }
         };
     }
-    private void loadPlaylist() {
-        final String url = source.getText().toString().trim();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) { status.setText(R.string.invalid_url); return; }
-        load.setEnabled(false);
-        status.setText(R.string.loading);
-        io.execute(() -> {
-            try {
-                app.lunatv.player.model.Playlist parsed = new PlaylistClient().loadPlaylist(url);
-                database.replace(url, parsed);
-                List<Channel> list = database.readAll();
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    load.setEnabled(true);
-                    status.setText("");
-                    showChannels(list);
+    private void chooseSource(){
+        String[] names={"M3U / M3U8","Xtream Codes","Stalker Portal"};
+        new AlertDialog.Builder(this).setTitle(R.string.source_add).setItems(names,(d,which)->sourceDialog(IptvSource.Type.values()[which]))
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private EditText field(LinearLayout container,int hint,boolean secret,boolean uri){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint(hint);input.setSaveEnabled(false);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:
+            uri?android.text.InputType.TYPE_TEXT_VARIATION_URI:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        container.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
+    }
+    private void sourceDialog(IptvSource.Type type){
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,false,true);
+        EditText user=type==IptvSource.Type.XTREAM?field(form,R.string.source_username,false,false):null;
+        EditText password=type==IptvSource.Type.XTREAM?field(form,R.string.source_password,true,false):null;
+        EditText mac=type==IptvSource.Type.STALKER?field(form,R.string.source_mac,false,false):null;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.source_add).setView(form)
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            String url=endpoint.getText().toString().trim();
+            if(okhttp3.HttpUrl.parse(url)==null){endpoint.setError(getString(R.string.invalid_url));return;}
+            if(user!=null&&(user.getText().length()==0||password.getText().length()==0)){
+                user.setError(getString(R.string.source_credentials_required));return;
+            }
+            if(mac!=null&&!mac.getText().toString().trim().matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
+                mac.setError(getString(R.string.source_credentials_required));return;
+            }
+            IptvSource config=new IptvSource(UUID.randomUUID().toString(),type,name.getText().toString().trim(),url,Collections.emptyMap());
+            SourceConfiguration credentials=new SourceConfiguration(config,user==null?"":user.getText().toString(),
+                password==null?"":password.getText().toString(),mac==null?"":mac.getText().toString().trim(),"AUTO","PAGED");
+            if(password!=null)password.setText("");endpoint.setText("");dialog.dismiss();
+            catalogueJob(()->{sources.add(credentials);return false;});
+        }));
+        dialog.show();
+    }
+    private interface CatalogueJob{boolean run()throws Exception;}
+    private void catalogueJob(CatalogueJob job){
+        load.setEnabled(false);refreshSources.setEnabled(false);status.setText(R.string.loading);
+        io.execute(()->{
+            try{
+                boolean failed=job.run();List<StoredChannel> list=sources.channels();
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    load.setEnabled(true);refreshSources.setEnabled(true);
+                    showChannels(list);if(failed)status.setText(R.string.load_failed);
                     groupList.requestFocus();
                 });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    load.setEnabled(true);
-                    status.setText(R.string.load_failed);
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    load.setEnabled(true);refreshSources.setEnabled(true);status.setText(R.string.load_failed);
                 });
             }
         });
     }
-    private void showChannels(List<Channel> channels) {
-        all.clear(); all.addAll(channels);
-        groups.clear(); groups.add(getString(R.string.all_channels));
-        LinkedHashSet<String> unique = new LinkedHashSet<>();
-        for (Channel c : all) if (!c.group.isEmpty()) unique.add(c.group);
-        groups.addAll(unique);
-        groupList.setAdapter(rows(groups));
-        showGroup(0);
+    private void refreshSources(){
+        catalogueJob(()->{
+            boolean failed=false;
+            for(StoredSource source:sources.sources())if(source.enabled){
+                try{sources.refresh(source.id);}catch(Exception ex){failed=true;}
+            }
+            return failed;
+        });
+    }
+    private void showChannels(List<StoredChannel> channels){
+        StoredChannel previous=selectedRow;Channel replacement=null;
+        all.clear();channelRows.clear();
+        for(StoredChannel row:channels){
+            Channel display=row.displayChannel();all.add(display);channelRows.put(display,row);
+            if(previous!=null&&previous.sourceId.equals(row.sourceId)&&previous.key.equals(row.key))replacement=display;
+        }
+        groups.clear();groups.add(getString(R.string.all_channels));
+        LinkedHashSet<String> unique=new LinkedHashSet<>();
+        for(Channel c:all)if(!c.group.isEmpty())unique.add(c.group);
+        groups.addAll(unique);groupList.setAdapter(rows(groups));showGroup(0);
+        if(previous!=null){
+            if(replacement!=null){
+                boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
+                selected=replacement;selectedRow=channelRows.get(replacement);
+                if(started)tune(replacement,autoplay);
+            }else{
+                selected=null;selectedRow=null;
+                if(playback!=null){playback.release();playback=null;}
+                refreshController.idle();title.setText(R.string.empty_guide);videoMessage.setVisibility(View.GONE);
+            }
+        }
     }
     private void showGroup(int pos) {
         shown.clear();

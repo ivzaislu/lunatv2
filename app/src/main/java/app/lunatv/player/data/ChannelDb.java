@@ -159,13 +159,39 @@ public final class ChannelDb extends SQLiteOpenHelper {
         ContentValues row=new ContentValues();row.put("protected_epg",records.epg(id,urls));
         if(db.update("sources",row,"id=?",new String[]{id})!=1)throw new IllegalArgumentException("Unknown source");
     }
+    public void install(SourceConfiguration config,Playlist playlist){
+        if(playlist==null||playlist.channels.isEmpty())throw new IllegalArgumentException("Empty import");
+        IptvSource source=config.source;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            requireExistingKey(db);
+            insertSource(db,config);replaceRows(db,source.id,playlist.channels,true);saveEpg(db,source.id,playlist.epgUrls);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    private void insertSource(SQLiteDatabase db,SourceConfiguration config){
+        IptvSource source=config.source;ContentValues row=new ContentValues();
+        row.put("id",source.id);row.put("type",source.type.name());row.put("name",source.name);
+        row.put("protected_config",records.configuration(config));db.insertOrThrow("sources",null,row);
+    }
+    public void replaceIfCurrent(SourceConfiguration config,Playlist playlist)throws SourceException{
+        if(playlist==null||playlist.channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            try(Cursor c=db.query("sources",new String[]{"type","name","enabled","protected_config"},"id=?",new String[]{config.source.id},null,null,null)){
+                if(!c.moveToFirst()||c.getInt(2)==0||c.isNull(3))throw new SourceException(SourceException.Kind.CANCELLED);
+                SourceConfiguration current=records.configuration(config.source.id,IptvSource.Type.valueOf(c.getString(0)),c.getString(1),c.getBlob(3));
+                if(!SourceService.sameConnection(config,current))throw new SourceException(SourceException.Kind.CANCELLED);
+            }
+            requireExistingKey(db);replaceRows(db,config.source.id,playlist.channels,true);saveEpg(db,config.source.id,playlist.epgUrls);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     public void register(IptvSource source){register(SourceConfiguration.defaults(source));}
     public void register(SourceConfiguration config){
         IptvSource source=config.source;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{
             requireExistingKey(db);
-            ContentValues row=new ContentValues();row.put("id",source.id);row.put("type",source.type.name());row.put("name",source.name);
-            row.put("protected_config",records.configuration(config));db.insertOrThrow("sources",null,row);
+            insertSource(db,config);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -255,10 +281,16 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    public List<StoredChannel> channels(String sourceId,boolean includeHidden,boolean favoritesOnly){
-        String sql="SELECT c.id,c.source,c.channel_key,c.name,c.url,c.group_name,c.tvg_id,c.logo,c.provider_id,c.channel_number,c.catchup,c.catchup_source,c.catchup_days,c.headers,c.attributes,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,c.protected_payload FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE 1=1";
+    public List<StoredChannel> channels(String sourceId,boolean includeHidden,boolean favoritesOnly){return channels(sourceId,null,includeHidden,favoritesOnly,false);}
+    public StoredChannel enabledChannel(String sourceId,String key){
+        List<StoredChannel> result=channels(sourceId,key,false,false,true);return result.isEmpty()?null:result.get(0);
+    }
+    private List<StoredChannel> channels(String sourceId,String key,boolean includeHidden,boolean favoritesOnly,boolean enabledOnly){
+        String sql="SELECT c.id,c.source,c.channel_key,c.name,c.url,c.group_name,c.tvg_id,c.logo,c.provider_id,c.channel_number,c.catchup,c.catchup_source,c.catchup_days,c.headers,c.attributes,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,c.protected_payload,s.type FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE 1=1";
         List<String> args=new ArrayList<>();
-        if(sourceId!=null){sql+=" AND c.source=?";args.add(sourceId);}else sql+=" AND s.enabled=1";
+        if(sourceId!=null){sql+=" AND c.source=?";args.add(sourceId);}
+        if(sourceId==null||enabledOnly)sql+=" AND s.enabled=1";
+        if(key!=null){sql+=" AND c.channel_key=?";args.add(key);}
         if(!includeHidden)sql+=" AND COALESCE(p.hidden,0)=0";
         if(favoritesOnly)sql+=" AND p.favorite=1";
         sql+=" ORDER BY s.rowid,COALESCE(p.sort_order,c.provider_order),c.provider_order,c.id";
@@ -266,9 +298,9 @@ public final class ChannelDb extends SQLiteOpenHelper {
         try(Cursor c=getReadableDatabase().rawQuery(sql,args.toArray(new String[0]))){
             while(c.moveToNext()){
                 ChannelPreferences prefs=new ChannelPreferences(c.getInt(15)!=0,c.getInt(16)!=0,c.getString(17),c.getString(18),c.isNull(19)?null:c.getInt(19));
-                String id=c.getString(1),key=c.getString(2);
-                Channel channel=records.channel(id,key,readChannel(c,3),c.getBlob(20));
-                out.add(new StoredChannel(c.getLong(0),id,key,channel,prefs));
+                String id=c.getString(1),channelKey=c.getString(2);
+                Channel channel=records.channel(id,channelKey,readChannel(c,3),c.getBlob(20));
+                out.add(new StoredChannel(c.getLong(0),id,channelKey,channel,prefs,IptvSource.Type.valueOf(c.getString(21))));
             }
         }
         return out;
