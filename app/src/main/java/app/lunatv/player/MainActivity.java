@@ -16,6 +16,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.util.UnstableApi;
 import app.lunatv.player.playback.BufferProfile;
 import app.lunatv.player.playback.PictureMode;
+import app.lunatv.player.playback.DisplayRefreshController;
 import app.lunatv.player.playback.PlaybackSettings;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import android.view.View;
@@ -67,6 +68,17 @@ public final class MainActivity extends Activity {
     private PlaybackSettings playbackSettings;
     private BufferProfile bufferProfile;
     private PictureMode pictureMode;
+    private DisplayRefreshController refreshController;
+    private boolean started;
+    private final Runnable refreshTick=new Runnable(){
+        @Override public void run(){
+            if(!started||!full||!playbackSettings.afrEnabled())return;
+            if(playback!=null&&playback.state()==PlaybackController.State.PLAYING){
+                refreshController.sample(playback.snapshot().frameRate);
+            }
+            uiHandler.postDelayed(this,1000);
+        }
+    };
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     private int color(int res) { return getColor(res); }
     @Override public void onCreate(Bundle state) {
@@ -79,6 +91,7 @@ public final class MainActivity extends Activity {
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
+        refreshController=new DisplayRefreshController(this);
         makeUi();
         io.execute(() -> {
             try {
@@ -214,6 +227,7 @@ public final class MainActivity extends Activity {
         selected=c;title.setText(c.name);
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
         if(playback==null)playback=new PlaybackController(this,playerView,bufferProfile,this::onPlaybackState);
+        refreshController.newSource();
         playback.play(c);
         if(full)showOsd(false);
     }
@@ -229,6 +243,7 @@ public final class MainActivity extends Activity {
             default:res=R.string.player_idle;
         }
         String text=getString(res);
+        if(state==PlaybackController.State.ERROR)refreshController.idle();
         if(state==PlaybackController.State.RETRYING)text+=" ("+attempt+"/5)";
         osdState.setText(text);status.setText(text);
         pauseButton.setText(state==PlaybackController.State.ERROR?R.string.player_retry:
@@ -273,10 +288,27 @@ public final class MainActivity extends Activity {
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
     private void choosePlaybackSettings(){
-        final String[] items={getString(R.string.player_buffer),getString(R.string.player_picture)};
+        final String[] items={getString(R.string.player_buffer),getString(R.string.player_picture),
+            getString(R.string.player_afr)+": "+getString(playbackSettings.afrEnabled()?R.string.player_afr_on:R.string.player_afr_off)};
         new AlertDialog.Builder(this).setTitle(R.string.player_settings)
-            .setItems(items,(d,which)->{if(which==0)chooseBuffer();else choosePicture();})
+            .setItems(items,(d,which)->{if(which==0)chooseBuffer();else if(which==1)choosePicture();else chooseAfr();})
             .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseAfr(){
+        final String[] items={getString(R.string.player_afr_off),getString(R.string.player_afr_on)};
+        new AlertDialog.Builder(this).setTitle(R.string.player_afr)
+            .setSingleChoiceItems(items,playbackSettings.afrEnabled()?1:0,(d,which)->{
+                playbackSettings.setAfrEnabled(which==1);updateAfrSession();d.dismiss();
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void updateAfrSession(){
+        uiHandler.removeCallbacks(refreshTick);
+        boolean active=started&&full&&playbackSettings.afrEnabled();
+        refreshController.setActive(active);
+        if(active)uiHandler.post(refreshTick);
+    }
+    private String hz(float value){
+        return value>0?String.format(java.util.Locale.getDefault(),"%.3f Hz",value):getString(R.string.player_unknown);
     }
     private void applyPictureMode(){
         if(playerView==null)return;
@@ -331,7 +363,9 @@ public final class MainActivity extends Activity {
             getString(R.string.player_bitrate)+": "+bitrate+"\n"+
             getString(R.string.player_buffer)+": "+buffer+"\n"+
             getString(R.string.player_buffer_profile)+": "+getString(bufferLabel(playback.activeProfile()))+"\n"+
-            getString(R.string.player_attempts)+": "+s.attempts;
+            getString(R.string.player_attempts)+": "+s.attempts+"\n"+
+            getString(R.string.player_display_hz)+": "+hz(refreshController.actualHz())+"\n"+
+            getString(R.string.player_requested_hz)+": "+hz(refreshController.requestedHz());
         new AlertDialog.Builder(this).setTitle(R.string.player_info).setMessage(message)
             .setPositiveButton(android.R.string.ok,null).show();
     }
@@ -441,6 +475,7 @@ public final class MainActivity extends Activity {
         title.setVisibility(visibility);
         status.setVisibility(visibility);
         root.setPadding(value ? 0 : dp(18), value ? 0 : dp(14), value ? 0 : dp(18), value ? 0 : dp(14));
+        updateAfrSession();
         if(value){videoFrame.requestFocus();showOsd(false);}else{hideOsd();channelList.requestFocus();}
     }
     @Override public void onBackPressed() {
@@ -449,9 +484,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();
+        started=true;
         if(selected!=null&&playback==null)tune(selected);
+        updateAfrSession();
     }
     @Override protected void onStop() {
+        started=false;updateAfrSession();
         uiHandler.removeCallbacks(hideControls);
         handledKeys.clear();
         if (playback != null) { playback.release(); playback = null; }

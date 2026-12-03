@@ -35,4 +35,9 @@
     <string name="player_zoom">Масштаб / обрезка</string>
     <string name="player_stretch">Растянуть</string>
     <string name="player_buffer_profile">Активный профиль буфера</string>
+    <string name="player_afr">Автоподстройка частоты (AFR)</string>
+    <string name="player_afr_on">Включено</string>
+    <string name="player_afr_off">Выключено</string>
+    <string name="player_display_hz">Частота экрана</string>
+    <string name="player_requested_hz">Запрошенная частота</string>
 </resources>

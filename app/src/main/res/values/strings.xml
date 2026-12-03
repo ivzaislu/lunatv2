@@ -35,4 +35,9 @@
     <string name="player_zoom">Zoom / crop</string>
     <string name="player_stretch">Stretch</string>
     <string name="player_buffer_profile">Active buffer profile</string>
+    <string name="player_afr">Auto frame rate (AFR)</string>
+    <string name="player_afr_on">Enabled</string>
+    <string name="player_afr_off">Disabled</string>
+    <string name="player_display_hz">Display refresh rate</string>
+    <string name="player_requested_hz">Requested refresh rate</string>
 </resources>

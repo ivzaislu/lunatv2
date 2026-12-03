@@ -101,7 +101,8 @@ public final class PlaybackController {
             .setBufferDurationsMs(target.minMs,target.maxMs,target.startMs,target.rebufferMs)
             .setPrioritizeTimeOverSizeThresholds(true).build();
         ExoPlayer current=new ExoPlayer.Builder(context,new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setLoadControl(load).build();
+            .setLoadControl(load)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF).build();
         player=current;
         current.addListener(new Player.Listener(){
             @Override public void onEvents(Player callbackPlayer,Player.Events events){

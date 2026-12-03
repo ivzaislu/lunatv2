@@ -35,4 +35,9 @@
     <string name="player_zoom">Zoom / Beschnitt</string>
     <string name="player_stretch">Strecken</string>
     <string name="player_buffer_profile">Aktives Pufferprofil</string>
+    <string name="player_afr">Automatische Bildrate (AFR)</string>
+    <string name="player_afr_on">Aktiviert</string>
+    <string name="player_afr_off">Deaktiviert</string>
+    <string name="player_display_hz">Bildschirmfrequenz</string>
+    <string name="player_requested_hz">Angeforderte Frequenz</string>
 </resources>
