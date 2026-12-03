@@ -1,1 +1,23 @@
-<resources><string name="app_name">LunaTV</string><string name="live_tv">Live-TV</string><string name="playlist_hint">M3U-Playlist-Adresse eingeben</string><string name="load_playlist">Playlist laden</string><string name="empty_guide">Playlist hinzufügen</string><string name="loading">Laden…</string><string name="load_failed">Playlist konnte nicht geladen werden</string><string name="all_channels">Alle Sender</string><string name="no_channels">Keine Sender</string><string name="invalid_url">HTTP- oder HTTPS-Adresse eingeben</string></resources>
+<resources><string name="app_name">LunaTV</string><string name="live_tv">Live-TV</string><string name="playlist_hint">M3U-Playlist-Adresse eingeben</string><string name="load_playlist">Playlist laden</string><string name="empty_guide">Playlist hinzufügen</string><string name="loading">Laden…</string><string name="load_failed">Playlist konnte nicht geladen werden</string><string name="all_channels">Alle Sender</string><string name="no_channels">Keine Sender</string><string name="invalid_url">HTTP- oder HTTPS-Adresse eingeben</string>
+    <string name="player_previous">Zurück</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_next">Weiter</string>
+    <string name="player_audio">Audio</string>
+    <string name="player_subtitles">Untertitel</string>
+    <string name="player_buffer">Puffer</string>
+    <string name="player_guide">Programm</string>
+    <string name="player_connecting">Verbinden…</string>
+    <string name="player_buffering">Puffern…</string>
+    <string name="player_live">LIVE</string>
+    <string name="player_paused">Pause</string>
+    <string name="player_reconnecting">Neu verbinden…</string>
+    <string name="player_error">Wiedergabefehler</string>
+    <string name="player_idle">Bereit</string>
+    <string name="player_retry">Erneut</string>
+    <string name="player_play">Start</string>
+    <string name="player_off">Aus</string>
+    <string name="player_auto">Auto</string>
+    <string name="player_fast">Schnelles Umschalten</string>
+    <string name="player_balanced">Ausgewogen</string>
+    <string name="player_stable">Stabil</string>
+</resources>

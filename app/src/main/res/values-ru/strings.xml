@@ -1,1 +1,23 @@
-<resources><string name="app_name">LunaTV</string><string name="live_tv">Телевидение</string><string name="playlist_hint">Адрес плейлиста M3U</string><string name="load_playlist">Загрузить плейлист</string><string name="empty_guide">Добавьте плейлист</string><string name="loading">Загрузка…</string><string name="load_failed">Не удалось загрузить плейлист</string><string name="all_channels">Все каналы</string><string name="no_channels">Нет каналов</string><string name="invalid_url">Введите адрес HTTP или HTTPS</string></resources>
+<resources><string name="app_name">LunaTV</string><string name="live_tv">Телевидение</string><string name="playlist_hint">Адрес плейлиста M3U</string><string name="load_playlist">Загрузить плейлист</string><string name="empty_guide">Добавьте плейлист</string><string name="loading">Загрузка…</string><string name="load_failed">Не удалось загрузить плейлист</string><string name="all_channels">Все каналы</string><string name="no_channels">Нет каналов</string><string name="invalid_url">Введите адрес HTTP или HTTPS</string>
+    <string name="player_previous">Предыдущий</string>
+    <string name="player_pause">Пауза</string>
+    <string name="player_next">Следующий</string>
+    <string name="player_audio">Звук</string>
+    <string name="player_subtitles">Субтитры</string>
+    <string name="player_buffer">Буфер</string>
+    <string name="player_guide">Гид</string>
+    <string name="player_connecting">Подключение…</string>
+    <string name="player_buffering">Буферизация…</string>
+    <string name="player_live">ЭФИР</string>
+    <string name="player_paused">Пауза</string>
+    <string name="player_reconnecting">Переподключение…</string>
+    <string name="player_error">Ошибка воспроизведения</string>
+    <string name="player_idle">Ожидание</string>
+    <string name="player_retry">Повторить</string>
+    <string name="player_play">Пуск</string>
+    <string name="player_off">Выкл.</string>
+    <string name="player_auto">Авто</string>
+    <string name="player_fast">Быстрое переключение</string>
+    <string name="player_balanced">Сбалансированный</string>
+    <string name="player_stable">Стабильный</string>
+</resources>
