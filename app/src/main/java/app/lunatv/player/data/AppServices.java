@@ -24,6 +24,7 @@ public final class AppServices {
     public final DvrService dvr;
     public final app.lunatv.player.recording.DvrFiles dvrFiles;
     public final app.lunatv.player.recording.DvrRecorder dvrRecorder;
+    public final app.lunatv.player.recording.DvrLibrary recordings;
     private AppServices(Context app){
         database=new ChannelDb(app);
         dvrSettings=new DvrSettings(app.getSharedPreferences("dvr",Context.MODE_PRIVATE));
@@ -34,6 +35,7 @@ public final class AppServices {
         sources=new SourceService(database);
         dvrFiles=new app.lunatv.player.recording.DvrFiles(new File(app.getFilesDir(),"recordings"),dvrSettings::bytesLimit,dvrSettings::freeReserveBytes);
         dvrRecorder=new app.lunatv.player.recording.DvrRecorder(dvr,sources,dvrFiles);
+        recordings=new app.lunatv.player.recording.DvrLibrary(dvr,dvrFiles);
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));
         catchup=new CatchupService(database,catchupSettings,sources);

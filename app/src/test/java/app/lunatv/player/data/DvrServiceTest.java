@@ -120,7 +120,7 @@ public class DvrServiceTest {
         ArchiveProgress.save(db.getWritableDatabase(),config.source.id,key,NOW-2000,NOW-1000,500,NOW);
         db.getWritableDatabase().execSQL("DROP TABLE dvr_jobs");db.getWritableDatabase().setVersion(9);db.close();
         db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());dvr=db.dvr(settings);
-        assertEquals(10,db.getReadableDatabase().getVersion());assertEquals(1,db.channels(null,false,false).size());
+        assertEquals(11,db.getReadableDatabase().getVersion());assertEquals(1,db.channels(null,false,false).size());
         assertEquals(500,new CatchupService(db).position(config.source.id,key,NOW-2000,NOW-1000));assertTrue(dvr.list(100,0).isEmpty());assertNotNull(plan(NOW,END));
     }
 }

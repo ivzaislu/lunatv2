@@ -160,6 +160,7 @@ public final class MainActivity extends Activity {
     private SeekBar timeshiftTimeline;
     private Button timeshiftBack;
     private AlertDialog timeshiftSettingsDialog;
+    private app.lunatv.player.ui.DvrSettingsPanel dvrSettingsUi;
     private final Runnable timeshiftTick=new Runnable(){
         @Override public void run(){
             if(!started)return;
@@ -684,6 +685,7 @@ public final class MainActivity extends Activity {
             setting(R.string.settings_remote,null,this::chooseRemoteSettings),
             setting(R.string.archive_title,null,this::chooseArchiveSettings),
             setting(R.string.timeshift_title,null,this::chooseTimeshiftSettings),
+            setting(R.string.dvr_title,null,this::chooseDvrSettings),
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
@@ -708,6 +710,8 @@ public final class MainActivity extends Activity {
             }),
             setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->new AlertDialog.Builder(this).setTitle(R.string.timeshift_support).setMessage(R.string.timeshift_help).setPositiveButton(android.R.string.ok,null).show())));
     }
+    private void openDvr(){startActivity(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
+    private void chooseDvrSettings(){if(dvrSettingsUi!=null)dvrSettingsUi.close();dvrSettingsUi=new app.lunatv.player.ui.DvrSettingsPanel(this,settingsPanel,AppServices.get(this).dvrSettings,()->{},this::openDvr);dvrSettingsUi.open();}
     private boolean viewingWantsPlayback(){return playback==null?resumeAutoplay:timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback();}
     private void applyTimeshiftSettings(){if(selected!=null)tune(selected,viewingWantsPlayback());else stopTimeshift();updateTimeshiftUi();}
     private void changeTimeshiftSettings(Runnable change){
@@ -1934,6 +1938,7 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
+        if(dvrSettingsUi!=null)dvrSettingsUi.close();
         if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();
         if(channelDrawer!=null)channelDrawer.close();

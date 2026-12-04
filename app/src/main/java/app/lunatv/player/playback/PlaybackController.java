@@ -139,6 +139,9 @@ public final class PlaybackController {
         Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
         begin(local,false,null,null,true,position,playback.durationMs,playback.factory(),true);
     }
+    public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay){
+        begin(new Channel(title,recording.uri().toString(),"","",""),autoplay,null,null,true,position,0,recording.factory());
+    }
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
         begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,null);

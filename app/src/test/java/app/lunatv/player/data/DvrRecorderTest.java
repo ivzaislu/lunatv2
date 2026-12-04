@@ -95,4 +95,10 @@ public class DvrRecorderTest {
         assertEquals(DvrJob.State.COMPLETED,task.get(5,TimeUnit.SECONDS).state);assertTrue(new File(root,job.id+".ts").delete());
         assertNull(recorder.runNext().get(5,TimeUnit.SECONDS));assertEquals(DvrJob.Reason.STORAGE,jobs.get(job.id).reason);assertEquals(0,jobs.get(job.id).bytesWritten);
     }
+    @Test public void deliberateNewRecordingQueuesBehindCancelledWriterCleanup()throws Exception{
+        DvrJob first=plan(2000);server.enqueue(heldBody());Future<DvrJob> old=recorder().enqueueNext();await(()->new File(root,first.id+".part").length()==376);
+        jobs.cancel(first.id,NOW+1);DvrJob second=plan(2000);server.enqueue(heldBody());Future<DvrJob> next=recorder.enqueueNext();
+        assertEquals(DvrJob.State.CANCELLED,old.get(5,TimeUnit.SECONDS).state);await(()->new File(root,second.id+".part").length()==376);elapsed.set(2000);
+        DvrJob result=next.get(5,TimeUnit.SECONDS);assertEquals(second.id,result.id);assertEquals(DvrJob.State.COMPLETED,result.state);assertEquals(2,server.getRequestCount());
+    }
 }

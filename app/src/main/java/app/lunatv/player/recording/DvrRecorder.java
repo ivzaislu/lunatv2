@@ -17,13 +17,20 @@ public final class DvrRecorder implements Closeable {
     private final ScheduledExecutorService monitor=Executors.newSingleThreadScheduledExecutor();
     private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
     private volatile Run running;private boolean recovered,closed;private Future<DvrJob> task;
+    private final java.util.List<Future<DvrJob>> queued=new java.util.ArrayList<>();
     public DvrRecorder(DvrService jobs,SourceService sources,DvrFiles files){this(jobs,sources,files,new Clock(){public long wallMs(){return System.currentTimeMillis();}public long elapsedMs(){return SystemClock.elapsedRealtime();}});}
     public DvrRecorder(DvrService jobs,SourceService sources,DvrFiles files,Clock clock){this.jobs=jobs;this.sources=sources;this.files=files;this.clock=clock;}
     public synchronized Future<DvrJob> runNext(){
         if(closed)throw new IllegalStateException("Recording executor closed");
         if(task==null||task.isDone())task=worker.submit(this::recordNext);return task;
     }
+    /** A deliberate new job waits for cancellation/cleanup of the previous writer instead of sharing its Future. */
+    public synchronized Future<DvrJob> enqueueNext(){
+        if(closed)throw new IllegalStateException("Recording executor closed");queued.removeIf(Future::isDone);
+        if(queued.size()>=16)throw new RejectedExecutionException("Recording queue full");Future<DvrJob> next=worker.submit(this::recordNext);queued.add(next);return next;
+    }
     public void stopCurrent(){Run run=running;if(run!=null)run.stop(Stop.USER);}
+    public void stop(String jobId){Run run=running;if(run!=null&&run.claim.job.id.equals(jobId))run.stop(Stop.USER);}
     private final class Run {
         final DvrService.Claim claim;final long wall,elapsed;final Thread thread=Thread.currentThread();
         final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;long lastData=-1;
@@ -123,5 +130,5 @@ public final class DvrRecorder implements Closeable {
         long began=System.nanoTime();if(!worker.awaitTermination(millis,TimeUnit.MILLISECONDS))return false;
         long remaining=Math.max(0,TimeUnit.MILLISECONDS.toNanos(millis)-(System.nanoTime()-began));return monitor.awaitTermination(remaining,TimeUnit.NANOSECONDS);
     }
-    @Override public synchronized void close(){if(closed)return;closed=true;stopCurrent();if(task!=null)task.cancel(true);worker.shutdownNow();monitor.shutdownNow();client.connectionPool().evictAll();}
+    @Override public synchronized void close(){if(closed)return;closed=true;stopCurrent();if(task!=null)task.cancel(true);for(Future<DvrJob> queuedTask:queued)queuedTask.cancel(true);worker.shutdownNow();monitor.shutdownNow();client.connectionPool().evictAll();}
 }

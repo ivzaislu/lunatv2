@@ -7,6 +7,8 @@
         android:usesCleartextTraffic="true" android:allowBackup="false">
         <activity android:name=".ui.VodPlayerActivity" android:exported="false" android:screenOrientation="landscape"/>
         <activity android:name=".ui.VodActivity" android:exported="false" android:screenOrientation="landscape"/>
+        <activity android:name=".ui.DvrActivity" android:exported="false" android:screenOrientation="landscape"/>
+        <activity android:name=".ui.DvrPlayerActivity" android:exported="false" android:screenOrientation="landscape"/>
         <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

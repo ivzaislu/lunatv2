@@ -1,0 +1,44 @@
+package app.lunatv.player.ui;
+import android.app.Activity;
+import android.content.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.ui.*;
+import app.lunatv.player.R;
+import app.lunatv.player.data.*;
+import app.lunatv.player.playback.*;
+import app.lunatv.player.recording.DvrLibrary;
+import java.util.concurrent.*;
+@UnstableApi
+public final class DvrPlayerActivity extends Activity {
+    private final Handler handler=new Handler(Looper.getMainLooper());private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private AppServices services;private PlaybackSettings settings;private PlaybackController controller;private DisplayRefreshController refresh;private DvrLibrary.Open opened;private Future<?> loading;
+    private String id;private boolean active,autoplay=true,restored,completed,dragging;private long ticket,position,duration,lastSave;private SeekBar timeline;private TextView title,status,time;private Button pause;
+    public static Intent intent(Context context,String id){return new Intent(context,DvrPlayerActivity.class).putExtra("job",id);}
+    protected void attachBaseContext(Context base){super.attachBaseContext(DvrUi.localized(base));}
+    protected void onCreate(Bundle state){super.onCreate(state);id=getIntent().getStringExtra("job");if(id==null){finish();return;}services=AppServices.get(this);settings=new PlaybackSettings(getSharedPreferences("playback",0),null);
+        if(state!=null){position=state.getLong("position");duration=state.getLong("duration");completed=state.getBoolean("completed");autoplay=state.getBoolean("autoplay",true);restored=true;}
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().getDecorView().setSystemUiVisibility(5894);
+        LinearLayout root=DvrUi.root(this);PlayerView video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,1));
+        switch(settings.pictureMode()){case FIT_WIDTH:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH);break;case FIT_HEIGHT:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT);break;case ZOOM:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);break;case STRETCH:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);break;default:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);}
+        title=DvrUi.label(this,root);status=DvrUi.label(this,root);time=DvrUi.label(this,root);timeline=new SeekBar(this);timeline.setMax(10000);root.addView(timeline);
+        timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){dragging=true;}public void onStopTrackingTouch(SeekBar s){dragging=false;seek(s.getProgress());}public void onProgressChanged(SeekBar s,int progress,boolean user){if(user&&!dragging)seek(progress);}});
+        LinearLayout actions=new LinearLayout(this);root.addView(actions);pause=DvrUi.button(this,actions,R.string.vod_pause,this::togglePause);DvrUi.button(this,actions,R.string.vod_restart,this::restart);DvrUi.button(this,actions,R.string.dvr_back,this::finish);setContentView(root);pause.requestFocus();
+        refresh=new DisplayRefreshController(this);controller=new PlaybackController(this,video,settings,(stateNow,attempt)->{if(!active)return;status.setText(stateNow==PlaybackController.State.ERROR?R.string.dvr_file_unavailable:stateNow==PlaybackController.State.ENDED?R.string.vod_completed:stateNow==PlaybackController.State.PAUSED?R.string.player_paused:stateNow==PlaybackController.State.PLAYING?R.string.dvr_playing:R.string.player_buffering);pause.setText(stateNow==PlaybackController.State.ERROR?R.string.vod_retry:stateNow==PlaybackController.State.PAUSED||stateNow==PlaybackController.State.ENDED?R.string.vod_play:R.string.vod_pause);if(stateNow==PlaybackController.State.PLAYING)completed=false;if(stateNow==PlaybackController.State.ENDED){completed=true;save();refresh.idle();}if(stateNow==PlaybackController.State.ERROR)refresh.idle();});
+    }
+    private void restart(){position=0;completed=false;restored=true;autoplay=true;if(opened!=null)controller.playRecording(opened.playback,opened.job.title,0,true);}
+    private void togglePause(){setPaused(opened==null?autoplay:controller.wantsPlayback());}
+    private void setPaused(boolean paused){autoplay=!paused;if(opened==null)return;if(!paused&&completed){restart();return;}controller.setPaused(paused);}
+    private void seek(int fraction){if(controller!=null&&controller.seekable()){completed=false;controller.seekTo(controller.durationMs()*fraction/10000);}}
+    private String time(long millis){if(millis<0)return "--:--";long seconds=millis/1000;return String.format(getResources().getConfiguration().getLocales().get(0),"%d:%02d",seconds/60,seconds%60);}
+    private void capture(){if(opened==null||controller==null)return;position=Math.max(0,controller.positionMs());long known=controller.durationMs();if(known>0){duration=known;position=Math.min(position,duration);}}
+    private void save(){capture();if(opened==null)return;long d=duration,p=d>0?Math.min(position,d):position;boolean ended=completed;io.execute(()->services.dvr.savePlayback(id,p,d,ended));}
+    private final Runnable tick=new Runnable(){public void run(){if(!active||controller==null||opened==null)return;capture();long known=controller.durationMs();time.setText(time(position)+" / "+time(known)+(controller.seekable()?"":" · "+getString(R.string.dvr_no_timeline)));timeline.setEnabled(controller.seekable());if(!dragging&&known>0)timeline.setProgress((int)Math.min(10000,position*10000/known));if(controller.state()==PlaybackController.State.PLAYING)refresh.sample(controller.snapshot().frameRate);if(SystemClock.elapsedRealtime()-lastSave>=5000){save();lastSave=SystemClock.elapsedRealtime();}handler.postDelayed(this,1000);}};
+    protected void onStart(){super.onStart();if(controller==null)return;active=true;long request=++ticket;loading=io.submit(()->{try{DvrLibrary.Open ready=services.recordings.open(id);handler.post(()->{if(!active||ticket!=request){ready.close();return;}opened=ready;title.setText(ready.job.title);if(!restored){position=ready.progress.positionMs;duration=ready.progress.durationMs;completed=false;restored=true;}controller.playRecording(ready.playback,ready.job.title,position,autoplay&&!completed);refresh.setActive(settings.afrEnabled());handler.post(tick);});}catch(Exception failure){handler.post(()->{if(active&&ticket==request)status.setText(R.string.dvr_file_unavailable);});}});}
+    protected void onStop(){if(controller!=null){if(opened!=null)autoplay=controller.wantsPlayback();save();controller.suspend();refresh.setActive(false);}active=false;ticket++;if(loading!=null)loading.cancel(true);handler.removeCallbacks(tick);if(opened!=null)opened.close();opened=null;super.onStop();}
+    protected void onSaveInstanceState(Bundle state){capture();state.putLong("position",position);state.putLong("duration",duration);state.putBoolean("completed",completed);state.putBoolean("autoplay",controller!=null&&opened!=null?controller.wantsPlayback():autoplay);super.onSaveInstanceState(state);}
+    protected void onDestroy(){if(controller!=null)controller.release();io.shutdown();super.onDestroy();}
+    public boolean dispatchKeyEvent(KeyEvent event){int key=event.getKeyCode();boolean media=key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY||key==KeyEvent.KEYCODE_MEDIA_PAUSE||key==KeyEvent.KEYCODE_MEDIA_REWIND||key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;if(media&&active&&controller!=null){if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)togglePause();else if(key==KeyEvent.KEYCODE_MEDIA_PLAY)setPaused(false);else if(key==KeyEvent.KEYCODE_MEDIA_PAUSE)setPaused(true);else if(controller.seekable()){completed=false;controller.seekTo(controller.positionMs()+(key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD?30000:-30000));}}return true;}return super.dispatchKeyEvent(event);}
+}

@@ -25,6 +25,24 @@ public final class DvrService {
         db.execSQL("CREATE INDEX IF NOT EXISTS dvr_due ON dvr_jobs(state,due_ms,capture_end)");
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS dvr_one_writer ON dvr_jobs(state) WHERE state='RECORDING'");
     }
+    static void createPlayback(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS dvr_progress (job TEXT PRIMARY KEY NOT NULL REFERENCES dvr_jobs(id) ON DELETE CASCADE, position_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL, completed INTEGER NOT NULL)");}
+    public static final class Progress {
+        public final long positionMs,durationMs;public final boolean completed;
+        private Progress(long position,long duration,boolean completed){positionMs=position;durationMs=duration;this.completed=completed;}
+    }
+    public Progress playback(String id){
+        try(Cursor c=helper.getReadableDatabase().rawQuery("SELECT position_ms,duration_ms,completed FROM dvr_progress WHERE job=?",new String[]{id})){
+            if(!c.moveToFirst())return new Progress(0,0,false);boolean completed=c.getInt(2)!=0;return new Progress(settings.resume()&&!completed?c.getLong(0):0,c.getLong(1),completed);
+        }
+    }
+    public boolean savePlayback(String id,long position,long duration,boolean completed){
+        if(position<0||duration<0||(duration>0&&position>duration))throw new IllegalArgumentException("Invalid recording progress");
+        SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{DvrJob job=get(db,id);if(job==null||job.state!=DvrJob.State.COMPLETED){db.setTransactionSuccessful();return false;}
+            ContentValues row=new ContentValues();row.put("job",id);row.put("position_ms",position);row.put("duration_ms",duration);row.put("completed",completed?1:0);db.insertWithOnConflict("dvr_progress",null,row,SQLiteDatabase.CONFLICT_REPLACE);db.setTransactionSuccessful();return true;
+        }finally{db.endTransaction();}
+    }
+    /** Caller must first remove owned artifacts under DvrFiles' exclusive lock. */
+    public boolean removeTerminal(String id){return helper.getWritableDatabase().delete("dvr_jobs","id=? AND state NOT IN ('SCHEDULED','RECORDING')",new String[]{id})==1;}
     static void invalidateSource(SQLiteDatabase db,String source,DvrJob.State state,DvrJob.Reason reason,boolean pending){
         db.execSQL("UPDATE dvr_jobs SET state=?,reason=?,updated_ms=?,run_token=NULL,revision=revision+1 WHERE source=? AND "+(pending?"state IN ('SCHEDULED','RECORDING')":"state='RECORDING'"),new Object[]{state.name(),reason.name(),System.currentTimeMillis(),source});
     }
