@@ -14,6 +14,7 @@ public final class AppServices {
     public final SourceService sources;
     public final SourceBackupService backups;
     public final SettingsBackupService settingsBackups;
+    public final PreferenceBackupService preferenceBackups;
     public final EpgCoordinator guide;
     public final EpgSettings epgSettings;
     public final HistoryService history;
@@ -49,6 +50,7 @@ public final class AppServices {
         sources=new SourceService(database);
         backups=new SourceBackupService(database);
         settingsBackups=new SettingsBackupService(app);
+        preferenceBackups=new PreferenceBackupService(database);
         multiviewSettings=new MultiviewSettings(app.getSharedPreferences("multiview",Context.MODE_PRIVATE));
         multiview=new MultiviewService(database,sources,multiviewSettings);
         dvrFiles=new app.lunatv.player.recording.DvrFiles(new File(app.getFilesDir(),"recordings"),dvrSettings::bytesLimit,dvrSettings::freeReserveBytes);
