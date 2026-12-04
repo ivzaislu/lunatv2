@@ -440,4 +440,9 @@
     <string name="bk_preferences_restore">Benutzerdaten wiederherstellen</string>
     <string name="bk_preferences_preview">Einträge: %1$d. Passende Verbindungen: %2$d Einträge. Vorhandene Werte bleiben erhalten. Nicht passende Einträge werden übersprungen; Live-Verlauf wird nur importiert, wenn er leer ist. Zur Hauptansicht zurückkehren.</string>
     <string name="bk_preferences_done">Importiert: %1$d. Übersprungen: %2$d. Zur Hauptansicht zurückkehren.</string>
+    <string name="bk_epg_scope">EPG-Dateien enthalten XMLTV-Verbindungen und manuelle Senderzuordnungen, keine geladenen Sendungen. Für erkannte EPG-Quellen zuerst die Wiedergabeliste wiederherstellen und aktualisieren. Neue Quellen sind deaktiviert; vorhandene Einträge bleiben erhalten.</string>
+    <string name="bk_epg_export">EPG exportieren</string>
+    <string name="bk_epg_restore">EPG wiederherstellen</string>
+    <string name="bk_epg_preview">Quellen: %1$d. Manuelle Zuordnungen: %2$d. Neue Quellen sind deaktiviert. Vorhandene Einträge und nicht passende Verbindungen werden übersprungen. Zur Hauptansicht zurückkehren, dann neue EPG-Quellen aktivieren und aktualisieren.</string>
+    <string name="bk_epg_done">Quellen: %1$d hinzugefügt, %2$d übersprungen. Zuordnungen: %3$d hinzugefügt, %4$d übersprungen.</string>
 </resources>

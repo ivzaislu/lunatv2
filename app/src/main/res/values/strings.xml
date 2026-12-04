@@ -440,4 +440,9 @@
     <string name="bk_preferences_restore">Restore user data</string>
     <string name="bk_preferences_preview">Records: %1$d. Matching connections: %2$d records. Existing values are kept. Unmatched records are skipped; Live history is imported only if empty. Return to the main screen to reload.</string>
     <string name="bk_preferences_done">Imported: %1$d. Skipped: %2$d. Return to the main screen to reload.</string>
+    <string name="bk_epg_scope">EPG files include XMLTV connections and manual channel mappings, not downloaded programmes. Restore and refresh the playlist first for discovered feeds. New feeds are disabled; existing feeds and mappings are kept.</string>
+    <string name="bk_epg_export">Export EPG</string>
+    <string name="bk_epg_restore">Restore EPG</string>
+    <string name="bk_epg_preview">Feeds: %1$d. Manual mappings: %2$d. New feeds are disabled. Existing records and unmatched connections are skipped. Return to the main screen to reload, then enable and refresh the new EPG feeds.</string>
+    <string name="bk_epg_done">Feeds added: %1$d, skipped: %2$d. Mappings added: %3$d, skipped: %4$d.</string>
 </resources>
