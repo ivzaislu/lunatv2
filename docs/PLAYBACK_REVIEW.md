@@ -14,3 +14,21 @@ CI checks compilation and JVM policy tests. Device/emulator playback is not exer
 
 ## Outstanding limitations
 Adaptive mode raises buffer at next connection rather than modifying in-flight load control; no measured FPS fallback, no automatic PCM fallback, no persistent timeshift. UI is a provisional native OSD; EPG and archive integration, full settings screen and remapping/reordering are deferred to their scheduled stages. No claims of hardware compatibility until device tests.
+
+## Finite-player functional revision (issue #3, December 2026)
+
+The sections above describe the original live-player review. The later finite-player revision covers VodPlayerActivity (VOD/archive) and DvrPlayerActivity; see ROADMAP for implementation history and CI results. These checks do not confirm hardware playback.
+
+| Action | Required result | Automated coverage / device boundary |
+| --- | --- | --- |
+| Metadata/archive/file open fails, then Retry or MEDIA_PLAY | Repeat initial loading with fresh availability checks; no duplicate worker while loading | Real Activity/worker/main callbacks, synthetic SQLite and files; provider/device deferred |
+| Pause while initial loading is pending | First controller/PIN state already has autoplay=false | Activity media dispatch and controller PIN test; no decoder |
+| Choose Restart before metadata finishes | Position remains zero instead of being replaced by stored progress | Activity loading callback test |
+| Media3 reports the finite item ended | Completed progress saved; both controller intent and player playWhenReady become false; no automatic next episode | Activity progress writes and fake ExoPlayer snapshot; actual end-of-stream deferred |
+| Rewind after end, then Play | Seek back remains paused; completion flag clears and chosen position persists; Play continues from there | VOD/archive/DVR Activity KeyEvents and fake ExoPlayer; real seek latency/format support deferred |
+| Seek outside finite bounds | Clamp to [0, duration-1]; keep current play/pause intent | Controller test; real seek accuracy deferred |
+| Unknown duration, foreign media identity, nonseekable item or released controller | No seek command | Controller test |
+| Activate next episode twice before onStop | Open exactly one new player with source/series/episode identity | Real Activity action and recorded outgoing Intent; destination decoding deferred |
+| Leave while DVR open result is queued | Reject old callback and close its read lease so deletion can succeed | Real file lease and lifecycle test |
+
+Media3, physical remote sequences, source credentials/availability, HDMI/AFR and external storage remain stage 6 checks. No APK, ADB or Android Studio run is implied by these automated scenarios.
