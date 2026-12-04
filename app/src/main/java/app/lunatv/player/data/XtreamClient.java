@@ -130,6 +130,18 @@ public final class XtreamClient implements SourceClient {
             return new Playlist(channels,Collections.singletonList(xmltvUrl(source)),attrs);
         }catch(JSONException|IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
+    public String archive(IptvSource source,Channel channel,long start,long end)throws SourceException{
+        XtreamParser.Account account=account(source);
+        return archiveUrl(base(source),username,password,channel.providerId,start,end,account.serverTimezone);
+    }
+    static String archiveUrl(HttpUrl base,String username,String password,String stream,long start,long end,String zone)throws SourceException{
+        if(!validCredential(username)||!validCredential(password)||stream==null||!stream.matches("[0-9]+")||start<0||end<=start||start%60000!=0||!java.util.Arrays.asList(java.util.TimeZone.getAvailableIDs()).contains(zone))throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
+        java.text.SimpleDateFormat format=new java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm",Locale.ROOT);format.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+        String timestamp=format.format(new java.util.Date(start));
+        if(timestamp.equals(format.format(new java.util.Date(start-3600000)))||timestamp.equals(format.format(new java.util.Date(start+3600000))))throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
+        long duration=end-start;long minutes=duration/60000+(duration%60000==0?0:1);
+        return base.newBuilder().addPathSegment("timeshift").addPathSegment(username).addPathSegment(password).addPathSegment(Long.toString(minutes)).addPathSegment(timestamp).addPathSegment(stream+".ts").build().toString();
+    }
     public String xmltvUrl(IptvSource source)throws SourceException{
         return authenticated(base(source),"xmltv.php").build().toString();
     }

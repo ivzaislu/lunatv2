@@ -27,6 +27,7 @@ public final class StalkerClient implements SourceClient {
     public enum CatalogueMode { PAGED, ALL }
     private static final long LIMIT=32L*1024*1024;
     private static final int MAX_PAGES=2000, MAX_CHANNELS=100000;
+    private static final java.util.concurrent.ScheduledExecutorService CANCEL=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"portal-cancel");t.setDaemon(true);return t;});
     private final OkHttpClient client;
     private final IptvSource configured;
     private final HttpUrl endpoint;
@@ -67,7 +68,7 @@ public final class StalkerClient implements SourceClient {
                 .addQueryParameter("action",action).addQueryParameter("JsHttpRequest","1-xml");
             for(Map.Entry<String,String> p:params.entrySet())u.addQueryParameter(p.getKey(),p.getValue());
             Request.Builder b=new Request.Builder().url(u.build()).header("User-Agent","LunaTV")
-                .header("Accept","application/json").header("Cookie","mac="+mac.replace(":","%3A"));
+                .header("Accept","application/json").header("Cookie","mac="+mac.replace(":","%3A")+((type.equals("epg")||type.equals("tv_archive"))?"; timezone=UTC":""));
             for(Map.Entry<String,String> h:configured.requestHeaders.entrySet()){
                 switch(h.getKey().toLowerCase(Locale.ROOT)){
                     case "user-agent":case "x-user-agent":case "referer":case "origin":
@@ -78,7 +79,10 @@ public final class StalkerClient implements SourceClient {
             if(bearer!=null)b.header("Authorization","Bearer "+bearer);
             req=b.build();
         }catch(RuntimeException invalid){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
-        try(Response res=client.newCall(req).execute()){
+        okhttp3.Call call=client.newCall(req);Thread owner=Thread.currentThread();
+        if(type.equals("epg")||type.equals("tv_archive"))call.timeout().timeout(15,TimeUnit.SECONDS);
+        java.util.concurrent.ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
+        try(Response res=call.execute()){
             int code=res.code();
             if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
             if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
@@ -88,6 +92,7 @@ public final class StalkerClient implements SourceClient {
             StringBuilder result=new StringBuilder();char[] buffer=new char[8192];int count;
             while((count=reader.read(buffer))!=-1)result.append(buffer,0,count);
             String json=result.toString();
+            if(json.trim().equalsIgnoreCase("Authorization failed."))throw new SourceException(SourceException.Kind.AUTHENTICATION);
             JSONObject root=new JSONObject(json);
             Object payload=root.opt("js");
             String error=JsonFields.str(root,"error");
@@ -101,8 +106,9 @@ public final class StalkerClient implements SourceClient {
                 normalized.equals("unauthorized"))throw new SourceException(SourceException.Kind.AUTHENTICATION);
             return json;
         }catch(SourceException ex){throw ex;}
-        catch(IOException ex){throw new SourceException(SourceException.Kind.NETWORK);}
+        catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK);}
         catch(JSONException|RuntimeException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+        finally{watcher.cancel(false);}
     }
     private void authenticate()throws SourceException{
         token=null;
@@ -226,6 +232,40 @@ public final class StalkerClient implements SourceClient {
                 if(count==expected)return out;
             }
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    public synchronized String resolveArchive(IptvSource source,Channel channel,long start,long end)throws SourceException{
+        check(source);
+        if(channel==null||start<0||end<=start||start%1000!=0||end%1000!=0||!source.id.equals(channel.attributes.get("source_id"))||!channel.providerId.matches("[0-9]+"))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        java.text.SimpleDateFormat date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT);date.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        int requests=0;long begun=System.nanoTime();
+        try{
+            for(int day:new int[]{0,-1,1}){
+                String calendar=date.format(new java.util.Date(start+day*86400000L));int total=-1,count=0;java.util.Set<String> ids=new java.util.HashSet<>();
+                for(int page=1;page<=32;page++){
+                    if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+                    if(++requests>32||System.nanoTime()-begun>TimeUnit.SECONDS.toNanos(30))throw new SourceException(SourceException.Kind.TOO_LARGE);
+                    Map<String,String> params=new LinkedHashMap<>();params.put("ch_id",channel.providerId);params.put("date",calendar);params.put("p",Integer.toString(page));
+                    JSONObject root=new JSONObject(authorized("epg","get_simple_data_table",params)).getJSONObject("js");org.json.JSONArray rows=root.getJSONArray("data");int expected=root.getInt("total_items");
+                    if(total<0)total=expected;
+                    if(expected!=total||total<0||total>2000||(rows.length()==0&&count<total))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                    String match=null;
+                    for(int n=0;n<rows.length();n++){
+                        JSONObject row=rows.getJSONObject(n);String id=JsonFields.str(row,"id");
+                        if(id.isEmpty()||!ids.add(id))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                        if(row.optLong("start_timestamp",-1)==start/1000&&row.optLong("stop_timestamp",-1)==end/1000&&channel.providerId.equals(JsonFields.str(row,"ch_id"))&&JsonFields.flag(row,"mark_archive")){
+                            if(match!=null||!id.matches("[A-Za-z0-9_-]{1,256}"))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);match=id;
+                        }
+                    }
+                    count+=rows.length();if(count>total)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                    if(match!=null){
+                        String link=StalkerParser.resolvedLink(authorized("tv_archive","create_link",Collections.singletonMap("cmd","auto /media/"+match+".mpg")));
+                        HttpUrl url=HttpUrl.parse(link);if(url==null||!url.username().isEmpty()||!url.password().isEmpty())throw new SourceException(SourceException.Kind.INVALID_RESPONSE);return link;
+                    }
+                    if(count==total)break;
+                }
+            }
+            throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
         }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
     public synchronized String resolveMovie(IptvSource source,String command)throws SourceException{

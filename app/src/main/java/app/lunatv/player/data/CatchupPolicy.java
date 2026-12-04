@@ -21,10 +21,13 @@ public final class CatchupPolicy {
     }
     private CatchupPolicy(){}
     public static Availability availability(Channel channel,long start,long end,long now){
+        Availability state=window(channel,start,end,now);if(state!=Availability.AVAILABLE)return state;
+        String mode=channel.catchup.toLowerCase(Locale.ROOT);
+        return mode.equals("default")||mode.equals("append")||mode.equals("shift")?state:Availability.UNSUPPORTED_MODE;
+    }
+    public static Availability window(Channel channel,long start,long end,long now){
         if(start<0||end<=start||now<=0)return Availability.INVALID_RANGE;
         if(channel==null||channel.catchupDays<=0||channel.catchup==null||channel.catchup.trim().isEmpty())return Availability.NO_ARCHIVE;
-        String mode=channel.catchup.toLowerCase(Locale.ROOT);
-        if(!mode.equals("default")&&!mode.equals("append")&&!mode.equals("shift"))return Availability.UNSUPPORTED_MODE;
         if(start>=now)return Availability.FUTURE;
         if(end>now)return Availability.IN_PROGRESS;
         if(start<Math.max(0,now-channel.catchupDays*DAY))return Availability.EXPIRED;

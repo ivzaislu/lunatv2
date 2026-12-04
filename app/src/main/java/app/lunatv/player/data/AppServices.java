@@ -23,7 +23,7 @@ public final class AppServices {
         sources=new SourceService(database);
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));
-        catchup=new CatchupService(database,catchupSettings);
+        catchup=new CatchupService(database,catchupSettings,sources);
         guide=new EpgCoordinator(database.epg(),new File(app.getCacheDir(),"epg-sync"));
         epgSettings=new EpgSettings(app.getSharedPreferences("epg",Context.MODE_PRIVATE));
         history=new HistoryService(database.history(),app.getSharedPreferences("history",Context.MODE_PRIVATE));

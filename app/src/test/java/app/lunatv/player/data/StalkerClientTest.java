@@ -25,6 +25,26 @@ public class StalkerClientTest {
     private static RecordedRequest action(MockWebServer server,String action)throws Exception{
         RecordedRequest r=server.takeRequest();assertEquals(action,r.getRequestUrl().queryParameter("action"));return r;
     }
+    @Test public void archiveUsesPortalProgrammeIdAndFreshLink()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"programme_7\",\"ch_id\":\"7\",\"start_timestamp\":1699992800,\"stop_timestamp\":1699996400,\"mark_archive\":1}]}}"));
+            server.enqueue(reply("{\"js\":{\"cmd\":\"auto https://example.test/archive.ts?t=1\"}}"));
+            server.start();IptvSource source=source(server,"/");StalkerClient c=client(source);
+            app.lunatv.player.model.Channel channel=new app.lunatv.player.model.Channel("Demo","","","","","7","","stalker","",2,Collections.emptyMap(),Collections.singletonMap("source_id",source.id));
+            assertEquals("https://example.test/archive.ts?t=1",c.resolveArchive(source,channel,1699992800000L,1699996400000L));
+            action(server,"handshake");action(server,"get_profile");RecordedRequest epg=action(server,"get_simple_data_table");
+            assertEquals("epg",epg.getRequestUrl().queryParameter("type"));assertEquals("7",epg.getRequestUrl().queryParameter("ch_id"));assertTrue(epg.getHeader("Cookie").contains("timezone=UTC"));
+            RecordedRequest link=action(server,"create_link");assertEquals("tv_archive",link.getRequestUrl().queryParameter("type"));assertEquals("auto /media/programme_7.mpg",link.getRequestUrl().queryParameter("cmd"));
+        }
+    }
+    @Test public void archiveRejectsAmbiguousProgrammeIds()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(reply("{\"js\":{\"total_items\":2,\"data\":[{\"id\":\"one_7\",\"ch_id\":\"7\",\"start_timestamp\":1699992800,\"stop_timestamp\":1699996400,\"mark_archive\":1},{\"id\":\"two_7\",\"ch_id\":\"7\",\"start_timestamp\":1699992800,\"stop_timestamp\":1699996400,\"mark_archive\":1}]}}"));
+            server.start();IptvSource source=source(server,"/");StalkerClient c=client(source);
+            app.lunatv.player.model.Channel channel=new app.lunatv.player.model.Channel("Demo","","","","","7","","stalker","",2,Collections.emptyMap(),Collections.singletonMap("source_id",source.id));
+            assertEquals(SourceException.Kind.INVALID_RESPONSE,assertThrows(SourceException.class,()->c.resolveArchive(source,channel,1699992800000L,1699996400000L)).kind);assertEquals(3,server.getRequestCount());
+        }
+    }
     @Test public void seriesSeasonsAndEpisodeLinkParameters()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");server.enqueue(reply("{\"js\":[{\"id\":\"c\",\"title\":\"Shows\"}]}"));

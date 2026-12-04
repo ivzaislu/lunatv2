@@ -1588,8 +1588,8 @@ public final class MainActivity extends Activity {
     }
     private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(programme.title).setMessage(text).setPositiveButton(android.R.string.ok,null);
-        if(row!=null&&row.sourceType==IptvSource.Type.M3U&&AppServices.get(this).catchupSettings.enabled()&&
-            app.lunatv.player.data.CatchupPolicy.build(row.channel,programme.startMillis,programme.endMillis,System.currentTimeMillis()).availability==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE){
+        if(row!=null&&AppServices.get(this).catchupSettings.enabled()&&
+            app.lunatv.player.data.CatchupService.availability(row,programme.startMillis,programme.endMillis,System.currentTimeMillis())==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE){
             dialog.setNeutralButton(R.string.archive_play,(d,w)->startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,row.sourceId,row.key,programme),204));
         }
         dialog.show();
