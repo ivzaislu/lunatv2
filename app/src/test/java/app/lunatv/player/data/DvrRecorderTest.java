@@ -36,6 +36,7 @@ public class DvrRecorderTest {
     private DvrJob plan(long duration)throws Exception{return jobs.schedule(config,key,"Synthetic programme",NOW,NOW+duration,NOW);}
     private static byte[] packets(int n){return DvrFilesTest.packets(n);}
     private static void await(BooleanSupplier done)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!done.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(10);assertTrue(done.getAsBoolean());}
+    private String networkFailure(){try{java.lang.reflect.Field field=DvrRecorder.class.getDeclaredField("networkFailure");field.setAccessible(true);return String.valueOf(field.get(recorder));}catch(Exception error){throw new AssertionError(error);}}
     private MockResponse heldBody(){return new MockResponse().setBody(new Buffer().write(packets(2))).setHeader("Content-Length","1000000");}
     @Test public void scheduledCaptureOpensOfflineResumesAndDeletesAfterReaderCloses()throws Exception{
         DvrJob job=jobs.schedule(config,key,"Planned",NOW+1000,NOW+3000,NOW);recorder();
@@ -65,7 +66,7 @@ public class DvrRecorderTest {
         });
         jobs.cancel(first.id,NOW+1);assertTrue(cancelled.await(5,TimeUnit.SECONDS));DvrJob second=plan(2000);server.enqueue(heldBody());Future<DvrJob> next=recorder.enqueue(second.id);
         try{assertThrows(TimeoutException.class,()->old.get(200,TimeUnit.MILLISECONDS));assertEquals(1,server.getRequestCount());}finally{release.countDown();}
-        assertEquals(DvrJob.State.CANCELLED,old.get(5,TimeUnit.SECONDS).state);await(()->{if(next.isDone())try{DvrJob early=next.get();fail("Next writer ended before data: "+(early==null?"null":early.state+"/"+early.reason));}catch(Exception error){throw new AssertionError(error);}return new File(root,second.id+".part").length()==376;});elapsed.set(2000);
+        assertEquals(DvrJob.State.CANCELLED,old.get(5,TimeUnit.SECONDS).state);await(()->{if(next.isDone())try{DvrJob early=next.get();fail("Next writer ended before data: "+(early==null?"null":early.state+"/"+early.reason+" "+networkFailure()));}catch(Exception error){throw new AssertionError(error);}return new File(root,second.id+".part").length()==376;});elapsed.set(2000);
         assertEquals(DvrJob.State.COMPLETED,next.get(5,TimeUnit.SECONDS).state);
     }
     private static String hls(String... paths){StringBuilder s=new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n");for(String path:paths)s.append("#EXTINF:2,\n").append(path).append('\n');return s.toString();}
@@ -169,7 +170,7 @@ public class DvrRecorderTest {
     @Test public void deliberateNewRecordingQueuesBehindCancelledWriterCleanup()throws Exception{
         DvrJob first=plan(2000);server.enqueue(heldBody());Future<DvrJob> old=recorder().enqueueNext();await(()->new File(root,first.id+".part").length()==376);
         jobs.cancel(first.id,NOW+1);DvrJob second=plan(2000);server.enqueue(heldBody());Future<DvrJob> next=recorder.enqueueNext();
-        assertEquals(DvrJob.State.CANCELLED,old.get(5,TimeUnit.SECONDS).state);await(()->{if(next.isDone())try{DvrJob early=next.get();fail("Next writer ended before data: "+(early==null?"null":early.state+"/"+early.reason));}catch(Exception error){throw new AssertionError(error);}return new File(root,second.id+".part").length()==376;});elapsed.set(2000);
+        assertEquals(DvrJob.State.CANCELLED,old.get(5,TimeUnit.SECONDS).state);await(()->{if(next.isDone())try{DvrJob early=next.get();fail("Next writer ended before data: "+(early==null?"null":early.state+"/"+early.reason+" "+networkFailure()));}catch(Exception error){throw new AssertionError(error);}return new File(root,second.id+".part").length()==376;});elapsed.set(2000);
         DvrJob result=next.get(5,TimeUnit.SECONDS);assertEquals(second.id,result.id);assertEquals(DvrJob.State.COMPLETED,result.state);assertEquals(2,server.getRequestCount());
     }
 }

@@ -16,6 +16,7 @@ public final class DvrRecorder implements Closeable {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService monitor=Executors.newSingleThreadScheduledExecutor();
     private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
+    private volatile String networkFailure;
     private volatile Run running;private boolean recovered,closed;private Future<DvrJob> task;
     private final java.util.List<Future<DvrJob>> queued=new java.util.ArrayList<>();
     private final java.util.Set<String> systemBlocked=ConcurrentHashMap.newKeySet();
@@ -96,7 +97,7 @@ public final class DvrRecorder implements Closeable {
         catch(DvrHlsCapture.Incomplete gap){jobs.fail(claim,DvrJob.Reason.INCOMPLETE,run.now());run.stop(Stop.INVALID);}
         catch(DvrFiles.StorageFailure storage){jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         catch(SourceException source){if(run.stopped.get()==Stop.NONE){jobs.fail(claim,source.kind==SourceException.Kind.UNSUPPORTED_FORMAT?DvrJob.Reason.UNSUPPORTED:DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
-        catch(IOException network){run.sample();if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
+        catch(IOException network){networkFailure=network.getClass().getSimpleName()+java.util.Arrays.toString(java.util.Arrays.copyOf(network.getStackTrace(),Math.min(5,network.getStackTrace().length)));run.sample();if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
         catch(RuntimeException failure){if(run.stopped.get()==Stop.USER)jobs.cancel(claim.job.id,run.now());else if(run.stopped.get()==Stop.SYSTEM)jobs.interrupt(claim,run.now());else jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         finally{
             if(watch!=null)watch.cancel(false);run.retire();Call call=run.call;if(call!=null)call.cancel();Thread.interrupted();
