@@ -10,7 +10,7 @@ public final class VPortalLink {
     private VPortalLink(String endpoint,String key){this.endpoint=endpoint;this.key=key;}
     public static VPortalLink parse(String link)throws SourceException{
         if(link==null||link.length()>8192)throw invalid();
-        String value=link.trim(),prefix="portal::[key:";
+        String value=link.replace('\u00a0',' ').trim().replace("http\\://","http://").replace("https\\://","https://"),prefix="portal::[key:";
         if(!value.startsWith(prefix))throw invalid();
         int close=value.indexOf(']',prefix.length());
         if(close<0)throw invalid();

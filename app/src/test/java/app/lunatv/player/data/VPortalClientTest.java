@@ -7,6 +7,22 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void providerFidIsStableAndArtworkUsesImg()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"fid\":42,\"title\":\"Old title\",\"img\":\"https://example.test/poster.jpg\",\"request\":{\"cmd\":\"play\",\"fid\":42}}]}"));
+            MediaEntry first=new VPortalClient(config(s)).catalogue().movies.get(0);
+            s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"fid\":42,\"title\":\"New title\",\"request\":{\"cmd\":\"play\",\"fid\":42,\"nonce\":2}}]}"));
+            assertEquals(first.id,new VPortalClient(config(s)).catalogue().movies.get(0).id);
+            assertEquals("https://example.test/poster.jpg",first.poster);
+            assertEquals(300,new JSONObject(s.takeRequest().getBody().readUtf8()).getInt("limit"));
+        }
+    }
+    @Test public void accessValidationOnlyRequestsRoot()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Large\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}"));
+            new VPortalClient(config(s)).validateAccess();assertEquals(1,s.getRequestCount());
+        }
+    }
     @Test public void paginationPreservesRouteAndRequiresProgress()throws Exception{
         JSONObject current=new JSONObject("{\"cmd\":\"list\",\"id\":7,\"offset\":10}");
         JSONObject next=VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12}"),2);

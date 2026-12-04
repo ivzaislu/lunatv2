@@ -12,6 +12,10 @@ public class VPortalLinkTest {
         assertFalse(link.toString().contains("synthetic"));assertFalse(config.toString().contains("example.test"));
         VPortalLink.validate(config);
     }
+    @Test public void acceptsCabinetEscapedScheme()throws Exception{
+        SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic]http\\://example.test/api/v1/").configuration("v","Library");
+        assertEquals("http://example.test/api/v1/",config.source.endpoint);
+    }
     @Test public void rejectsMalformedLinksWithoutIncludingSecrets(){
         String[] invalid={"portal::[key:]https://example.test/","portal::[key:secret]file:///tmp/x",
             "portal::[key:secret]https://user:pass@example.test/","portal::[key:secret]https://example.test/?key=x",

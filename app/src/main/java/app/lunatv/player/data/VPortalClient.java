@@ -83,7 +83,7 @@ public final class VPortalClient {
         }catch(JSONException ex){throw invalid();}
     }
     private static String identity(JSONObject row,String container)throws JSONException{
-        String id=row.optString("id","");if(!id.isEmpty())return ChannelIdentity.digest(container+"/id:"+id);
+        String id=row.optString("id",row.optString("fid",""));if(!id.isEmpty())return ChannelIdentity.digest(container+"/id:"+id);
         JSONObject req=row.optJSONObject("request");return ChannelIdentity.digest(container+"/"+(req==null?row.getString("title"):canonical(req)));
     }
     private static String url(String value)throws SourceException{
@@ -98,6 +98,11 @@ public final class VPortalClient {
         Task(JSONObject request,String category,String path,int depth){this(request,category,path,depth,0);}
         Task(JSONObject request,String category,String path,int depth,int season){this.season=season;this.request=request;this.category=category;this.path=path;this.depth=depth;}
     }
+    /** Validate access cheaply; registration must not enumerate the whole media library. */
+    public void validateAccess()throws SourceException{
+        JSONObject root=request(new JSONObject());
+        if(!"videoportal".equals(root.optString("type"))||root.optJSONArray("items")==null||root.optBoolean("truncated"))throw invalid();
+    }
     public Catalogue catalogue()throws SourceException{return scan(new JSONObject(),null);}
     public Catalogue episodes(String request,String parent)throws SourceException{
         try{return scan(new JSONObject(request),parent);}catch(JSONException ex){throw invalid();}
@@ -109,8 +114,10 @@ public final class VPortalClient {
             while(!queue.isEmpty()){
                 interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(!visited.add(canonical(task.request)))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                task.request.put("limit",300);
                 JSONObject data=request(task.request);String type=data.optString("type");
                 if(!(type.equals("videoportal")||type.equals("category")||type.equals("multistream"))||data.optBoolean("truncated"))throw invalid();
+                int pageSeason=VodEpisodeMetadata.season(data.optInt("season",data.optInt("season_number",-1)),data.optString("title",""),task.season);
                 JSONArray items=data.getJSONArray("items");rows+=items.length();if(rows>100000)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 boolean next=false;
                 for(int i=0;i<items.length();i++){
@@ -119,25 +126,25 @@ public final class VPortalClient {
                         if(next)throw invalid();next=true;
                         int count=0;for(int n=0;n<items.length();n++){String t=items.getJSONObject(n).optString("type");if(!t.equals("next")&&!t.equals("search")&&!t.equals("filter"))count++;}
                         JSONObject page=nextRequest(task.request,params(item),count);
-                        queue.addFirst(new Task(page,task.category,task.path,task.depth,task.season));continue;
+                        queue.addFirst(new Task(page,task.category,task.path,task.depth,pageSeason));continue;
                     }
                     if(kind.equals("search")||kind.equals("filter"))continue;
                     String title=item.getString("title");if(title.trim().isEmpty())throw invalid();
-                    String id=identity(item,task.category),poster=item.optString("image",item.optString("poster",item.optString("icon",""))),plot=item.optString("description","");
+                    String id=identity(item,task.category),poster=item.optString("img",item.optString("imglr",item.optString("image",item.optString("poster",item.optString("icon",data.optString("img",data.optString("imglr",""))))))),plot=item.optString("description",data.optString("description",""));
                     if(kind.equals("category")){
                         String path=task.path.isEmpty()?title:task.path+" / "+title;
                         if(parent==null){out.categories.add(new ProviderCategory(id,path,task.category));if(out.categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);}
-                        queue.addLast(new Task(params(item),id,path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season)));
+                        queue.addLast(new Task(params(item),id,path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,pageSeason)));
                     }else if(kind.equals("multistream")&&parent==null){
                         if(!identities.add("series:"+id))throw invalid();
                         out.series.add(new MediaEntry(MediaEntry.Kind.SERIES,id,title,task.category,poster,plot,"","","",0,0,params(item).toString(),Collections.emptyMap()));
-                    }else if(kind.equals("multistream"))queue.addLast(new Task(params(item),task.category,task.path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season)));
+                    }else if(kind.equals("multistream"))queue.addLast(new Task(params(item),task.category,task.path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,pageSeason)));
                     else if(kind.equals("stream")){
                         if(!identities.add("stream:"+id))throw invalid();
                         JSONObject locator=new JSONObject();
                         if(item.optJSONObject("request")!=null)locator.put("request",params(item));
                         else {url(item.getString("url"));locator.put("container",task.request);locator.put("identity",id);locator.put("category",task.category);}
-                        int season=parent==null?0:VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season);
+                        int season=parent==null?0:VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,pageSeason);
                         int episode=parent==null?0:VodEpisodeMetadata.episode(item.optInt("episode",item.optInt("episode_number",-1)),title,sequence.getOrDefault(season,0)+1);
                         sequence.put(season,Math.max(sequence.getOrDefault(season,0),episode));
                         MediaEntry e=new MediaEntry(parent==null?MediaEntry.Kind.MOVIE:MediaEntry.Kind.EPISODE,id,title,task.category,poster,plot,"","",parent==null?"":parent,

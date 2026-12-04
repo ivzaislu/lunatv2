@@ -54,7 +54,7 @@ public final class SourceService {
     public void add(SourceConfiguration config)throws SourceException{
         if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         if(config.source.type==IptvSource.Type.VPORTAL){
-            new VPortalClient(config).catalogue();interrupted();registerLibrary(config);return;
+            new VPortalClient(config).validateAccess();interrupted();registerLibrary(config);return;
         }
         interrupted();Playlist playlist=client(config).fetch(config.source);interrupted();
         db.install(config,playlist);
@@ -94,7 +94,7 @@ public final class SourceService {
     public void edit(StoredSource expected,SourceConfiguration old,SourceConfiguration next)throws SourceException{
         if(expected==null||next==null||!expected.id.equals(next.source.id)||expected.type!=next.source.type)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        if(next.source.type==IptvSource.Type.VPORTAL){new VPortalClient(next).catalogue();interrupted();editLibrary(expected,old,next);return;}
+        if(next.source.type==IptvSource.Type.VPORTAL){new VPortalClient(next).validateAccess();interrupted();editLibrary(expected,old,next);return;}
         interrupted();Playlist playlist=client(next).fetch(next.source);interrupted();
         db.editVerified(expected,old,next,playlist);
     }
