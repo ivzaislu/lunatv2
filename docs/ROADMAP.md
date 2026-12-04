@@ -89,3 +89,12 @@ Native finite playback screen connected to VodActivity: seek timeline, saved pos
 ### Other VOD sources: movies (pending CI)
 
 M3U movie classification uses explicit media-type/type movie/vod or finite file extensions; ambiguous HLS and group names alone remain unclassified. Stream headers and portal commands are encrypted inside the existing VOD payload, backward compatible with existing rows. Stalker movie categories and bounded ordered-list paging use the shared authenticated session; create_link is repeated per playback attempt, with connection/command validation afterward. Provider session credentials are not forwarded to the stream host. VOD refresh remains independent of the live catalogue; classified M3U movies still remain in the original live import. M3U series grouping and Stalker series/season API variants remain a separate substep. Synthetic tests only; no real portal compatibility claim and no APK.
+
+
+### M3U / Stalker series (pending CI)
+
+M3U: explicit series-name, optional series-id, nonnegative season and positive episode attributes; no title/group heuristics. Series IDs are source scoped, episodes preserve stream headers; movie classification excludes series rows. Refreshing one series leaves others untouched.
+
+Stalker: separate type=series categories and paged catalogue; movie_id season pages with cmd and series (episode-number array). Season number must be explicit season/season_number or present as Season N / SN in the name; unknown layouts fail without replacing cached data. Playback requests type=vod create_link with cmd and series=episode number. Reuses finite playback, resume and next-episode service. The type=vod nested season/episode/file variant is not implemented. Synthetic checks only; compatibility remains unconfirmed on devices/real portals.
+
+Protocol reference inspected: https://github.com/DimitarCC/iptv-m3u-reader/blob/main/src/StalkerProvider.py (getSeriesPage/getSeriesById). Independently implemented; no provider identity generation or auth bypass added.

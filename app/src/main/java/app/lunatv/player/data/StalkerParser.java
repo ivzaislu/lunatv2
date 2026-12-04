@@ -65,6 +65,23 @@ public final class StalkerParser {
         }
         return page(body,array,out);
     }
+    /** type=series variant: season rows contain a cmd and an array of episode numbers. */
+    public static List<MediaEntry> seriesEpisodes(String json,String parent)throws JSONException{
+        JSONArray data=rows(payload(json));List<MediaEntry> out=new ArrayList<>();
+        for(int i=0;i<data.length();i++){
+            JSONObject row=data.getJSONObject(i);String id=str(row,"id"),cmd=str(row,"cmd"),name=first(str(row,"name"),str(row,"title"));
+            JSONArray episodes=row.getJSONArray("series");
+            int season=integer(row,"season",integer(row,"season_number",-1));
+            if(season<0){java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)(?:season|s)\\s*(\\d+)").matcher(name);if(m.find())season=Integer.parseInt(m.group(1));}
+            if(id.isEmpty()||cmd.trim().isEmpty()||season<0||episodes.length()==0)throw new JSONException("Invalid season");
+            for(int n=0;n<episodes.length();n++){
+                int number=episodes.getInt(n);if(number<=0)throw new JSONException("Invalid episode");
+                out.add(new MediaEntry(MediaEntry.Kind.EPISODE,id.length()+":"+id+":"+number,name+" · "+number,"",str(row,"screenshot_uri"),str(row,"description"),"","",parent,season,number,cmd,Collections.emptyMap()));
+                if(out.size()>100000)throw new JSONException("Too many episodes");
+            }
+        }
+        return out;
+    }
     public static String resolvedLink(String json) throws JSONException {
         Object js=payload(json);
         String cmd=js instanceof JSONObject?first(str((JSONObject)js,"cmd"),str((JSONObject)js,"url")):

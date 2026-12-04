@@ -25,6 +25,27 @@ public class StalkerClientTest {
     private static RecordedRequest action(MockWebServer server,String action)throws Exception{
         RecordedRequest r=server.takeRequest();assertEquals(action,r.getRequestUrl().queryParameter("action"));return r;
     }
+    @Test public void seriesSeasonsAndEpisodeLinkParameters()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(reply("{\"js\":[{\"id\":\"c\",\"title\":\"Shows\"}]}"));
+            server.enqueue(page(1,"{\"id\":\"show\",\"name\":\"Show\"}"));
+            server.enqueue(page(1,"{\"id\":\"season-id\",\"name\":\"Season 2\",\"cmd\":\"ffmpeg /season/2\",\"series\":[1,2]}"));
+            server.enqueue(reply("{\"js\":{\"cmd\":\"https://example.test/episode.mp4\"}}"));
+            server.start();IptvSource source=source(server,"/");StalkerClient c=client(source);
+            assertEquals(1,c.seriesCategories(source).size());assertEquals("show",c.series(source).get(0).id);
+            java.util.List<app.lunatv.player.model.MediaEntry> episodes=c.episodes(source,"show");
+            assertEquals(2,episodes.size());assertEquals(2,episodes.get(1).season);assertEquals(2,episodes.get(1).episode);
+            assertEquals("show",episodes.get(1).seriesId);assertNotEquals(episodes.get(0).id,episodes.get(1).id);
+            c.resolveMedia(source,episodes.get(1).command,episodes.get(1).episode);
+            action(server,"handshake");action(server,"get_profile");action(server,"get_categories");
+            assertEquals("series",action(server,"get_ordered_list").getRequestUrl().queryParameter("type"));
+            assertEquals("show",action(server,"get_ordered_list").getRequestUrl().queryParameter("movie_id"));
+            assertEquals("2",action(server,"create_link").getRequestUrl().queryParameter("series"));
+        }
+    }
+    @Test public void incompleteSeasonsAreRejected()throws Exception{
+        assertThrows(org.json.JSONException.class,()->StalkerParser.seriesEpisodes("{\"js\":{\"data\":[{\"id\":1,\"name\":\"Unknown\",\"cmd\":\"x\",\"series\":[1]}]}}","show"));
+    }
     @Test public void moviesResolveFreshLinksWithoutExposingSessionToStreams()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");server.enqueue(reply("{\"js\":[{\"id\":\"c\",\"title\":\"Films\"}]}"));

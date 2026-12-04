@@ -43,10 +43,9 @@ public final class VodService {
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         SourceConfiguration config=configuration(source);
         if(config.source.type!=IptvSource.Type.XTREAM){
-            if(kind!=MediaEntry.Kind.MOVIE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
             List<MediaEntry> entries;List<ProviderCategory> categories;
-            if(config.source.type==IptvSource.Type.M3U){entries=M3uVod.movies(new PlaylistClient().fetch(config.source));categories=M3uVod.categories(entries);}
-            else {StalkerClient portal=sources.portal(config);categories=portal.movieCategories(config.source);entries=portal.movies(config.source);}
+            if(config.source.type==IptvSource.Type.M3U){Playlist playlist=new PlaylistClient().fetch(config.source);entries=kind==MediaEntry.Kind.MOVIE?M3uVod.movies(playlist):M3uVod.series(playlist);categories=M3uVod.categories(entries);}
+            else {StalkerClient portal=sources.portal(config);categories=kind==MediaEntry.Kind.MOVIE?portal.movieCategories(config.source):portal.seriesCategories(config.source);entries=kind==MediaEntry.Kind.MOVIE?portal.movies(config.source):portal.series(config.source);}
             commit(config,kind,"",categories,entries);return entries.size();
         }
         XtreamClient client=client(config);
@@ -59,7 +58,12 @@ public final class VodService {
         SourceConfiguration config=configuration(source);
         if(series==null||series.trim().isEmpty()||store.item(source,MediaEntry.Kind.SERIES,"",series)==null)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        List<MediaEntry> entries=client(config).episodes(config.source,series);
+        List<MediaEntry> entries;
+        switch(config.source.type){
+            case M3U:entries=M3uVod.episodes(new PlaylistClient().fetch(config.source),series);break;
+            case STALKER:entries=sources.portal(config).episodes(config.source,series);break;
+            default:entries=client(config).episodes(config.source,series);
+        }
         commit(config,MediaEntry.Kind.EPISODE,series,null,entries);return entries.size();
     }
     private void commit(SourceConfiguration config,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
@@ -102,7 +106,7 @@ public final class VodService {
     public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         SourceConfiguration config=configuration(source);StoredMedia row=playable(source,kind,parent,id);
         String url=row.entry.url;
-        if(config.source.type==IptvSource.Type.STALKER)url=sources.portal(config).resolveMovie(config.source,row.entry.command);
+        if(config.source.type==IptvSource.Type.STALKER)url=sources.portal(config).resolveMedia(config.source,row.entry.command,kind==MediaEntry.Kind.EPISODE?row.entry.episode:0);
         interrupted();
         StoredMedia latest=playable(source,kind,parent,id);
         if(!SourceService.sameConnection(config,configuration(source))||!row.entry.command.equals(latest.entry.command)||!row.entry.url.equals(latest.entry.url))
