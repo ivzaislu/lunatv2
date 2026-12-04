@@ -212,7 +212,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 db.delete("vod_categories","source=?",new String[]{expected.id});
             }
             db.update("sources",row,"id=?",new String[]{expected.id});
-            replaceRows(db,expected.id,playlist.channels,true);saveEpg(db,expected.id,playlist.epgUrls);
+            if(next.source.type!=IptvSource.Type.VPORTAL)replaceRows(db,expected.id,playlist.channels,true);saveEpg(db,expected.id,playlist.epgUrls);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
