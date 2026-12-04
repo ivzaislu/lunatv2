@@ -99,7 +99,7 @@ public final class VodPlayerActivity extends Activity {
                     if(!active||request!=ticket)return;
                     boolean first=item==null;item=ready;next=following;nextButton.setEnabled(next!=null);title.setText(item.entry.name);
                     if(first&&savedDuration==0&&savedPosition==0&&!completed){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;}
-                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id));
+                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()));
                     controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
                 });
             }catch(Exception ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.load_failed);});}

@@ -7,6 +7,20 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void nestedSeasonAndExplicitEpisodeNumbers()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"multistream\",\"items\":[{\"type\":\"category\",\"title\":\"Season 2\",\"request\":{\"cmd\":\"season\",\"id\":2}}]}"));
+            s.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"Episode 7\",\"request\":{\"cmd\":\"play\",\"id\":7}},{\"type\":\"stream\",\"title\":\"Unnamed\",\"request\":{\"cmd\":\"play\",\"id\":8}}]}"));
+            VPortalClient.Catalogue result=new VPortalClient(config(s)).episodes("{\"cmd\":\"show\"}","show");
+            assertEquals(2,result.episodes.get(0).season);assertEquals(7,result.episodes.get(0).episode);assertEquals(8,result.episodes.get(1).episode);
+        }
+    }
+    @Test public void qualityPreferenceChoosesUsableVariant()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"stream\",\"url\":\"https://example.test/auto.mp4\",\"variants\":{\"720p\":\"https://example.test/720.mp4\",\"1080p\":\"https://example.test/1080.mp4\",\"4K\":\"file:///invalid\"}}"));
+            assertEquals("https://example.test/1080.mp4",new VPortalClient(config(s)).resolve("{\"request\":{\"cmd\":\"play\"}}",app.lunatv.player.playback.VodQuality.HIGHEST));
+        }
+    }
     @Test public void nestedCatalogueAndFreshPlayback()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"id\":\"films\",\"title\":\"Films\",\"request\":{\"cmd\":\"list\",\"id\":1}}]}"));

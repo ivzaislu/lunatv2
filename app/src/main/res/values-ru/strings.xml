@@ -216,4 +216,8 @@
     <string name="vod_retry">Повторить</string>
     <string name="vod_playing">Воспроизведение</string>
     <string name="vod_save_failed">Не удалось сохранить позицию</string>
+    <string name="vod_quality">Качество VPortal</string>
+    <string name="vod_quality_auto">Автоматически</string>
+    <string name="vod_quality_low">Минимальное доступное</string>
+    <string name="vod_quality_high">Максимальное доступное</string>
 </resources>

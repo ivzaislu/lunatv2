@@ -851,11 +851,14 @@ public final class MainActivity extends Activity {
             setting(R.string.player_audio_output,getString(audioModeLabel(playbackSettings.audioOutput())),this::chooseAudioOutput),
             setting(R.string.player_preferred_audio,getString(languageLabel(playbackSettings.audioLanguage())),()->choosePreferredLanguage(false)),
             setting(R.string.player_preferred_subtitles,getString(languageLabel(playbackSettings.subtitleLanguage())),()->choosePreferredLanguage(true)),
+            setting(R.string.vod_quality,qualityNames()[playbackSettings.vodQuality().ordinal()],this::chooseVodQuality),
             setting(R.string.player_osd_settings,null,this::chooseOsdSettings),
             setting(R.string.player_info,playback==null?getString(R.string.settings_no_stream):null,()->{
                 if(playback!=null)showPlaybackInfo();else guideToast(R.string.settings_no_stream);
             })));
     }
+    private String[] qualityNames(){return new String[]{getString(R.string.vod_quality_auto),getString(R.string.vod_quality_low),getString(R.string.vod_quality_high)};}
+    private void chooseVodQuality(){choices(R.string.vod_quality,qualityNames(),playbackSettings.vodQuality().ordinal(),which->playbackSettings.setVodQuality(app.lunatv.player.playback.VodQuality.values()[which]));}
     private String timeoutLabel(int seconds){return seconds==0?getString(R.string.player_osd_manual):getString(R.string.player_osd_seconds,seconds);}
     private void chooseOsdSettings(){
         settingsPage(R.string.player_osd_settings,()->Arrays.asList(

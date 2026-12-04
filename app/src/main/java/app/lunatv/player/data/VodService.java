@@ -122,12 +122,13 @@ public final class VodService {
         if(row==null||(!validUrl(row.entry.url)&&!((configuration(source).source.type==IptvSource.Type.STALKER||configuration(source).source.type==IptvSource.Type.VPORTAL)&&!row.entry.command.isEmpty())))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         return row;
     }
-    public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
+    public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{return resolve(source,kind,parent,id,app.lunatv.player.playback.VodQuality.AUTO);}
+    public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id,app.lunatv.player.playback.VodQuality quality)throws SourceException{
         SourceConfiguration config=configuration(source);
         StoredMedia row=playable(source,kind,parent,id);
         String url=row.entry.url;
         if(config.source.type==IptvSource.Type.STALKER)url=sources.portal(config).resolveMedia(config.source,row.entry.command,kind==MediaEntry.Kind.EPISODE?row.entry.episode:0);
-        if(config.source.type==IptvSource.Type.VPORTAL)url=new VPortalClient(config).resolve(row.entry.command);
+        if(config.source.type==IptvSource.Type.VPORTAL)url=new VPortalClient(config).resolve(row.entry.command,quality);
         interrupted();
         StoredMedia latest=playable(source,kind,parent,id);
         if(!SourceService.sameConnection(config,configuration(source))||!row.entry.command.equals(latest.entry.command)||!row.entry.url.equals(latest.entry.url))

@@ -1,6 +1,7 @@
 package app.lunatv.player.data;
 
 import app.lunatv.player.model.*;
+import app.lunatv.player.playback.VodQuality;
 import okhttp3.*;
 import org.json.*;
 import java.io.*;
@@ -61,8 +62,9 @@ public final class VPortalClient {
         public final List<ProviderCategory> categories=new ArrayList<>();
     }
     private static final class Task {
-        final JSONObject request;final String category,path;final int depth;
-        Task(JSONObject request,String category,String path,int depth){this.request=request;this.category=category;this.path=path;this.depth=depth;}
+        final JSONObject request;final String category,path;final int depth,season;
+        Task(JSONObject request,String category,String path,int depth){this(request,category,path,depth,0);}
+        Task(JSONObject request,String category,String path,int depth,int season){this.season=season;this.request=request;this.category=category;this.path=path;this.depth=depth;}
     }
     public Catalogue catalogue()throws SourceException{return scan(new JSONObject(),null);}
     public Catalogue episodes(String request,String parent)throws SourceException{
@@ -70,7 +72,7 @@ public final class VPortalClient {
     }
     private Catalogue scan(JSONObject initial,String parent)throws SourceException{
         Catalogue out=new Catalogue();Deque<Task> queue=new ArrayDeque<>();queue.add(new Task(initial,"","",0));
-        Set<String> visited=new HashSet<>(),identities=new HashSet<>();int sequence=0;
+        Set<String> visited=new HashSet<>(),identities=new HashSet<>();Map<Integer,Integer> sequence=new HashMap<>();
         try{
             while(!queue.isEmpty()){
                 interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
@@ -85,7 +87,7 @@ public final class VPortalClient {
                         if(next)throw invalid();next=true;
                         JSONObject page=new JSONObject(task.request.toString()),provided=params(item);Iterator<String> keys=provided.keys();while(keys.hasNext()){String k=keys.next();page.put(k,provided.get(k));}
                         if(!provided.has("offset"))page.put("offset",task.request.optInt("offset",0)+items.length()-1);
-                        queue.addFirst(new Task(page,task.category,task.path,task.depth));continue;
+                        queue.addFirst(new Task(page,task.category,task.path,task.depth,task.season));continue;
                     }
                     if(kind.equals("search")||kind.equals("filter"))continue;
                     String title=item.getString("title");if(title.trim().isEmpty())throw invalid();
@@ -93,18 +95,21 @@ public final class VPortalClient {
                     if(kind.equals("category")){
                         String path=task.path.isEmpty()?title:task.path+" / "+title;
                         if(parent==null){out.categories.add(new ProviderCategory(id,path,task.category));if(out.categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);}
-                        queue.addLast(new Task(params(item),id,path,task.depth+1));
+                        queue.addLast(new Task(params(item),id,path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season)));
                     }else if(kind.equals("multistream")&&parent==null){
                         if(!identities.add("series:"+id))throw invalid();
                         out.series.add(new MediaEntry(MediaEntry.Kind.SERIES,id,title,task.category,poster,plot,"","","",0,0,params(item).toString(),Collections.emptyMap()));
-                    }else if(kind.equals("multistream"))queue.addLast(new Task(params(item),task.category,task.path,task.depth+1));
+                    }else if(kind.equals("multistream"))queue.addLast(new Task(params(item),task.category,task.path,task.depth+1,VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season)));
                     else if(kind.equals("stream")){
                         if(!identities.add("stream:"+id))throw invalid();
                         JSONObject locator=new JSONObject();
                         if(item.optJSONObject("request")!=null)locator.put("request",params(item));
                         else {url(item.getString("url"));locator.put("container",task.request);locator.put("identity",id);locator.put("category",task.category);}
+                        int season=parent==null?0:VodEpisodeMetadata.season(item.optInt("season",item.optInt("season_number",-1)),title,task.season);
+                        int episode=parent==null?0:VodEpisodeMetadata.episode(item.optInt("episode",item.optInt("episode_number",-1)),title,sequence.getOrDefault(season,0)+1);
+                        sequence.put(season,Math.max(sequence.getOrDefault(season,0),episode));
                         MediaEntry e=new MediaEntry(parent==null?MediaEntry.Kind.MOVIE:MediaEntry.Kind.EPISODE,id,title,task.category,poster,plot,"","",parent==null?"":parent,
-                            parent==null?0:Math.max(0,item.optInt("season",0)),parent==null?0:++sequence,locator.toString(),Collections.emptyMap());
+                            season,episode,locator.toString(),Collections.emptyMap());
                         if(parent==null)out.movies.add(e);else out.episodes.add(e);
                     }else throw invalid();
                 }
@@ -112,7 +117,8 @@ public final class VPortalClient {
             return out;
         }catch(JSONException ex){throw invalid();}
     }
-    public String resolve(String locator)throws SourceException{
+    public String resolve(String locator)throws SourceException{return resolve(locator,VodQuality.AUTO);}
+    public String resolve(String locator,VodQuality quality)throws SourceException{
         try{
             JSONObject ref=new JSONObject(locator),result;
             if(ref.has("request"))result=request(ref.getJSONObject("request"));
@@ -121,8 +127,13 @@ public final class VPortalClient {
                 for(int i=0;i<items.length();i++){JSONObject item=items.getJSONObject(i);if("stream".equals(item.optString("type"))&&identity(item,ref.getString("category")).equals(ref.getString("identity"))){if(result!=null)throw invalid();result=item;}}
                 if(result==null)throw invalid();
             }
-            String link=result.optString("url","");if(!link.isEmpty())return url(link);
-            JSONObject variants=result.optJSONObject("variants");if(variants!=null){Iterator<String> keys=variants.keys();while(keys.hasNext()){String v=variants.optString(keys.next());try{return url(v);}catch(SourceException ignored){}}}
+            String link=result.optString("url","");
+            if(!link.isEmpty()){try{link=url(link);}catch(SourceException ex){link="";}}
+            if(quality==VodQuality.AUTO&&!link.isEmpty())return link;
+            JSONObject variants=result.optJSONObject("variants");Map<String,String> usable=new TreeMap<>();
+            if(variants!=null){Iterator<String> keys=variants.keys();while(keys.hasNext()){String k=keys.next();try{usable.put(k,url(variants.optString(k)));}catch(SourceException ignored){}}}
+            String selected=quality.choose(usable.keySet());if(selected!=null)return usable.get(selected);
+            if(!link.isEmpty())return url(link);
             throw invalid();
         }catch(JSONException ex){throw invalid();}
     }

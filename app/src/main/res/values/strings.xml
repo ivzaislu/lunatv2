@@ -216,4 +216,8 @@
     <string name="vod_retry">Retry</string>
     <string name="vod_playing">Playback</string>
     <string name="vod_save_failed">Could not save progress</string>
+    <string name="vod_quality">VPortal quality</string>
+    <string name="vod_quality_auto">Automatic</string>
+    <string name="vod_quality_low">Lowest available</string>
+    <string name="vod_quality_high">Highest available</string>
 </resources>

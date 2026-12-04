@@ -216,4 +216,8 @@
     <string name="vod_retry">Erneut versuchen</string>
     <string name="vod_playing">Wiedergabe</string>
     <string name="vod_save_failed">Position konnte nicht gespeichert werden</string>
+    <string name="vod_quality">VPortal-Qualität</string>
+    <string name="vod_quality_auto">Automatisch</string>
+    <string name="vod_quality_low">Niedrigste verfügbar</string>
+    <string name="vod_quality_high">Höchste verfügbar</string>
 </resources>

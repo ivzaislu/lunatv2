@@ -12,6 +12,8 @@ public final class PlaybackSettings {
         if(!preferences.contains(BUFFER)&&legacy!=null&&legacy.contains(BUFFER))
             preferences.edit().putString(BUFFER,legacy.getString(BUFFER,"BALANCED")).apply();
     }
+    public VodQuality vodQuality(){return decode(VodQuality.class,preferences.getString("vod_quality","AUTO"),VodQuality.AUTO);}
+    public void setVodQuality(VodQuality quality){preferences.edit().putString("vod_quality",quality.name()).apply();}
     public BufferProfile bufferProfile(){return decode(BufferProfile.class,preferences.getString(BUFFER,"BALANCED"),BufferProfile.BALANCED);}
     public PictureMode pictureMode(){return decode(PictureMode.class,preferences.getString(PICTURE,"FIT"),PictureMode.FIT);}
     public void setBufferProfile(BufferProfile value){preferences.edit().putString(BUFFER,value.name()).apply();}
