@@ -445,4 +445,10 @@
     <string name="bk_epg_restore">EPG wiederherstellen</string>
     <string name="bk_epg_preview">Quellen: %1$d. Manuelle Zuordnungen: %2$d. Neue Quellen sind deaktiviert. Vorhandene Einträge und nicht passende Verbindungen werden übersprungen. Zur Hauptansicht zurückkehren, dann neue EPG-Quellen aktivieren und aktualisieren.</string>
     <string name="bk_epg_done">Quellen: %1$d hinzugefügt, %2$d übersprungen. Zuordnungen: %3$d hinzugefügt, %4$d übersprungen.</string>
+    <string name="bk_parental_scope">Dateien mit Jugendschutzregeln enthalten Wiedergabe- und Altersbeschränkungen, niemals PIN oder Prüfsumme. Zuerst eine PIN auf dem Zielgerät einrichten und passende Quellen wiederherstellen. Der Import vereint Regeln, ohne den lokalen Schutz zu schwächen. Fehlende oder geänderte Quellen verhindern den Import.</string>
+    <string name="bk_parental_export">Jugendschutzregeln exportieren</string>
+    <string name="bk_parental_restore">Jugendschutzregeln wiederherstellen</string>
+    <string name="bk_parental_preview">Regeln in der Datei: %1$d. Die aktuelle PIN ist erforderlich. Vorhandene Beschränkungen bleiben erhalten; die strengere Regelung gilt. Alle referenzierten Verbindungen müssen übereinstimmen. Fortfahren?</string>
+    <string name="bk_parental_pin">Aktuelle PIN eingeben, um Beschränkungen zusammenzuführen. Bei fehlenden oder geänderten Quellen wird der Import abgelehnt. Zuerst passende Verbindungen wiederherstellen.</string>
+    <string name="bk_parental_done">Jugendschutzregeln zusammengeführt. Die lokale PIN bleibt unverändert.</string>
 </resources>

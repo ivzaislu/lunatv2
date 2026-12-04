@@ -68,4 +68,9 @@ public class BackupActivityTest {
         dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
+    @Test public void parentalBackupWithoutConfiguredPinDoesNotOpenDocumentPicker(){
+        click(R.string.bk_parental_export);click(R.string.bk_parental_restore);
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
+    }
+
 }
