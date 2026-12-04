@@ -141,13 +141,13 @@ public final class ChannelDrawer {
         if(oldFocus!=null)oldFocus.clearFocus();
         content.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        open=true;overlay.setVisibility(View.VISIBLE);details.setArtworkActive(true);
+        open=true;overlay.setVisibility(View.VISIBLE);
         panel.animate().cancel();panel.setTranslationX(-width);panel.animate().translationX(0).setDuration(180).start();
         render();
     }
     public void close(){
         if(!open)return;
-        open=false;zone=0;visibleLogos.clear();details.setArtworkActive(false);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
+        open=false;zone=0;visibleLogos.clear();details.setArtworkActive(false);details.show("",null,true);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
         content.setDescendantFocusability(oldFocusMode);content.setImportantForAccessibility(oldAccessibility);
         if(oldFocus!=null&&oldFocus.isShown()&&oldFocus.isEnabled())oldFocus.requestFocus();else content.requestFocus();
         oldFocus=null;listener.closed();
@@ -213,7 +213,7 @@ public final class ChannelDrawer {
         int index=state.focusedIndex();StoredChannel row=state.showingGroups()||index<0||index>=channels.size()?null:channels.get(index);
         if(row==null){cancelGuide();guideState.clear();renderGuide();return;}
         DrawerGuideState.Request request=guideState.focus(row,System.currentTimeMillis(),guideSettings.pastDays(),guideSettings.futureDays(),force);
-        if(request!=null)requestGuide(request);else renderGuide();
+        if(request!=null)requestGuide(request);
     }
     private void stepDay(int delta){
         DrawerGuideState.Request request=guideState.step(delta,System.currentTimeMillis());if(request!=null)requestGuide(request);
@@ -242,7 +242,7 @@ public final class ChannelDrawer {
         details.show(guideState.channel()==null?"":guideState.channel().displayChannel().name,p,!guideState.loading());
     }
     private void activateProgramme(int pos){
-        if(guideState.channel()==null||pos<0||pos>=programmeCount())return;
+        if(guideState.channel()==null||guideState.loading()||pos<0||pos>=programmeCount())return;
         if(guideState.previous()&&pos==0){stepDay(-1);return;}
         if(guideState.next()&&pos==programmeCount()-1){stepDay(1);return;}
         EpgProgramme programme=programmeAt(pos);if(programme==null)return;
@@ -259,7 +259,7 @@ public final class ChannelDrawer {
     private void renderGuide(){
         guideRendering=true;
         StoredChannel row=guideState.channel();
-        guideDay.setText(row==null?"":DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(guideState.from())));
+        guideDay.setText(row==null?"":DateFormat.getDateInstance(DateFormat.MEDIUM,context.getResources().getConfiguration().getLocales().get(0)).format(new Date(guideState.from())));
         guideStatus.setVisibility(View.VISIBLE);
         if(guideState.loading())guideStatus.setText(R.string.loading);
         else if(guideState.failed())guideStatus.setText(R.string.epg_failed);
@@ -331,7 +331,7 @@ public final class ChannelDrawer {
         List<String> urls=new java.util.ArrayList<>();if(!groupPage)for(StoredChannel row:channels)urls.add(row.channel.logo);channelLogos=urls;
         if(groupPage)visibleLogos.clear();
         guideColumn.setVisibility(groupPage?View.GONE:View.VISIBLE);details.setVisibility(groupPage?View.GONE:View.VISIBLE);
-        details.setArtworkActive(open&&!groupPage);
+        if(groupPage)details.setArtworkActive(false);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();lp.width=groupPage?channelWidth:width;panel.setLayoutParams(lp);
         channelHint.setText(groupPage?R.string.drawer_hint:R.string.drawer_epg_hint);
         if(groupPage){zone=0;cancelGuide();guideState.clear();}
@@ -359,6 +359,6 @@ public final class ChannelDrawer {
         if(zone==0)list.requestFocus();
         if(index>=0)list.setSelection(index);
         rendering=false;
-        if(!groupPage){focusGuide(false);list.post(()->{if(open&&!state.showingGroups())updateLogoViewport(list.getFirstVisiblePosition(),list.getChildCount());});}
+        if(!groupPage){focusGuide(false);details.setArtworkActive(open);list.post(()->{if(open&&!state.showingGroups())updateLogoViewport(list.getFirstVisiblePosition(),list.getChildCount());});}
     }
 }

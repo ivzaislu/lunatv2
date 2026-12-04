@@ -1062,6 +1062,7 @@ public final class MainActivity extends Activity {
             handledKeys.remove(key);blockedRepeats.remove(key);
         }
         if(event.getAction()==KeyEvent.ACTION_DOWN&&blockedRepeats.contains(key))return true;
+        if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()>0&&!handledKeys.contains(key)&&remappableKey(key)!=null&&full)return consume(key);
         if(settingsPanel!=null&&settingsPanel.isOpen()){
             if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
                 if(event.getAction()==KeyEvent.ACTION_DOWN)settingsPanel.move(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
@@ -1091,8 +1092,8 @@ public final class MainActivity extends Activity {
             if(event.getRepeatCount()==0)openSettings();return consume(key);
         }
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
-            if(handledKeys.contains(key)&&key!=KeyEvent.KEYCODE_CHANNEL_UP&&key!=KeyEvent.KEYCODE_CHANNEL_DOWN&&
-                key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN&&key!=KeyEvent.KEYCODE_DPAD_LEFT&&key!=KeyEvent.KEYCODE_DPAD_RIGHT)return true;
+            // A held OK/Info assigned to a zap action must use the same throttling as CH +/-.
+            if(handledKeys.contains(key)&&remappableKey(key)==null)return true;
             if(osd.hasFocus()){
                 scheduleOsdHide();
                 if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){

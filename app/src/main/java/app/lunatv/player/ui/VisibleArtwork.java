@@ -38,7 +38,7 @@ final class VisibleArtwork {
             entry.loader=new ProgrammeArtwork(bitmap->{
                 entry.bitmap=bitmap;
                 if(bitmap!=null&&entries.get(key)==entry)changed.run();
-            });
+            },ArtworkPolicy.LOGO_EDGE);
             entries.put(key,entry);entry.loader.show(key);
         }
     }

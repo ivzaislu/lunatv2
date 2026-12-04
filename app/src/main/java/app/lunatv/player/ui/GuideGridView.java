@@ -44,7 +44,7 @@ public final class GuideGridView extends View {
     public GuideGridView(Context context,Listener listener){
         super(context);this.listener=listener;
         clock=android.text.format.DateFormat.getTimeFormat(context);
-        day=DateFormat.getDateInstance(DateFormat.SHORT);
+        day=DateFormat.getDateInstance(DateFormat.SHORT,context.getResources().getConfiguration().getLocales().get(0));
         panel=context.getColor(R.color.panel);card=context.getColor(R.color.card);
         accent=context.getColor(R.color.accent);primary=context.getColor(R.color.text_primary);
         secondary=context.getColor(R.color.text_secondary);background=context.getColor(R.color.background);

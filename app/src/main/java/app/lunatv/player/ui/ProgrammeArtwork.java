@@ -34,13 +34,14 @@ final class ProgrammeArtwork {
     };
     private final Handler main=new Handler(Looper.getMainLooper());
     private final java.util.function.Consumer<Bitmap> sink;
+    private final int maxEdge;
     private Runnable pending;
     private Future<?> task;
     private Call call;
     private String current;
     private long ticket;
-    ProgrammeArtwork(ImageView view){this(bitmap->{view.setImageBitmap(bitmap);view.setVisibility(bitmap==null?View.GONE:View.VISIBLE);});}
-    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink){this.sink=sink;}
+    ProgrammeArtwork(ImageView view){this(bitmap->{view.setImageBitmap(bitmap);view.setVisibility(bitmap==null?View.GONE:View.VISIBLE);},ArtworkPolicy.MAX_EDGE);}
+    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge){this.sink=sink;this.maxEdge=maxEdge;}
     void clear(){
         ticket++;current=null;
         if(pending!=null){main.removeCallbacks(pending);pending=null;}
@@ -50,7 +51,7 @@ final class ProgrammeArtwork {
     }
     void show(String value){
         HttpUrl url=ArtworkPolicy.url(value);
-        String key=url==null?null:cacheKey(url.toString());
+        String key=url==null?null:cacheKey(maxEdge+":"+url.toString());
         if(key==null){clear();return;}
         if(key.equals(current))return;
         clear();current=key;long id=ticket;
@@ -62,14 +63,14 @@ final class ProgrammeArtwork {
             call=request;
             task=WORKER.submit(()->{
                 Bitmap bitmap=null;
-                try{bitmap=read(request);}catch(IOException|RuntimeException ignored){}
+                try{bitmap=read(request,maxEdge);}catch(IOException|RuntimeException ignored){}
                 if(request.isCanceled()||Thread.currentThread().isInterrupted())return;
                 if(bitmap!=null)CACHE.put(key,bitmap);
                 Bitmap result=bitmap;
                 main.post(()->{
                     if(id!=ticket||!key.equals(current))return;
                     call=null;task=null;
-                    if(result!=null)display(result);
+                    if(result!=null)display(result);else current=null;
                 });
             });
         };
@@ -82,7 +83,7 @@ final class ProgrammeArtwork {
             return android.util.Base64.encodeToString(hash,android.util.Base64.NO_WRAP);
         }catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException("Missing digest");}
     }
-    private static Bitmap read(Call call)throws IOException{
+    private static Bitmap read(Call call,int maxEdge)throws IOException{
         try(Response response=call.execute()){
             ResponseBody body=response.body();
             if(response.code()!=200||body==null||body.contentLength()>ArtworkPolicy.MAX_BYTES)return null;
@@ -97,11 +98,11 @@ final class ProgrammeArtwork {
             byte[] encoded=bytes.toByteArray();
             BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
             BitmapFactory.decodeByteArray(encoded,0,encoded.length,options);
-            int sample=ArtworkPolicy.sample(options.outWidth,options.outHeight);
+            int sample=ArtworkPolicy.sample(options.outWidth,options.outHeight,maxEdge);
             if(sample==0||call.isCanceled())return null;
             options.inJustDecodeBounds=false;options.inSampleSize=sample;options.inPreferredConfig=Bitmap.Config.ARGB_8888;
             Bitmap result=BitmapFactory.decodeByteArray(encoded,0,encoded.length,options);
-            if(result!=null&&(result.getWidth()>ArtworkPolicy.MAX_EDGE||result.getHeight()>ArtworkPolicy.MAX_EDGE)){result.recycle();return null;}
+            if(result!=null&&(result.getWidth()>maxEdge||result.getHeight()>maxEdge)){result.recycle();return null;}
             return result;
         }
     }

@@ -26,4 +26,11 @@ public class AppearancePolicyTest {
         assertEquals(4,ArtworkPolicy.sample(4000,3000));
         assertEquals(2,ArtworkPolicy.sample(1025,600));
     }
+    @Test public void logosUseSmallIndependentDecodeLimit(){
+        assertEquals(1,ArtworkPolicy.sample(128,96,ArtworkPolicy.LOGO_EDGE));
+        assertEquals(8,ArtworkPolicy.sample(1024,768,ArtworkPolicy.LOGO_EDGE));
+        assertEquals(32,ArtworkPolicy.sample(4000,3000,ArtworkPolicy.LOGO_EDGE));
+        assertThrows(IllegalArgumentException.class,()->ArtworkPolicy.sample(640,480,0));
+    }
+
 }

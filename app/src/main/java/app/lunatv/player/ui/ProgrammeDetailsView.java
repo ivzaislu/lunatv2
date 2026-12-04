@@ -18,14 +18,13 @@ public final class ProgrammeDetailsView extends ScrollView {
     private final TextView heading,name,channel,time,category,description;
     private final ImageView image;
     private final ProgrammeArtwork artwork;
-    private GuideDensity density=GuideDensity.NORMAL;
     private boolean artworkEnabled=true,artworkActive;
     private EpgProgramme programme;
     private String channelName="";
     private final DateFormat date,clock;
     public ProgrammeDetailsView(Context context){
         super(context);
-        date=DateFormat.getDateInstance(DateFormat.MEDIUM);
+        date=DateFormat.getDateInstance(DateFormat.MEDIUM,context.getResources().getConfiguration().getLocales().get(0));
         clock=android.text.format.DateFormat.getTimeFormat(context);
         setFillViewport(true);setBackgroundColor(context.getColor(R.color.panel));
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(12),dp(10),dp(12),dp(12));
@@ -62,7 +61,7 @@ public final class ProgrammeDetailsView extends ScrollView {
         if(changed)scrollTo(0,0);updateArtwork();
     }
     public void setDensity(GuideDensity value){
-        density=value;heading.setTextSize(value.scaled(18));name.setTextSize(value.scaled(20));
+        heading.setTextSize(value.scaled(18));name.setTextSize(value.scaled(20));
         channel.setTextSize(value.scaled(15));time.setTextSize(value.scaled(15));category.setTextSize(value.scaled(15));description.setTextSize(value.scaled(16));
         LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)image.getLayoutParams();lp.height=dp(value.scaled(110));image.setLayoutParams(lp);
     }
