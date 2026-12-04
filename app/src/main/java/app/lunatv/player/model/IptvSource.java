@@ -8,7 +8,7 @@ import java.util.UUID;
 
 /** Stable identity is independent of the endpoint and of provider credentials. */
 public final class IptvSource {
-    public enum Type { M3U, XTREAM, STALKER }
+    public enum Type { M3U, XTREAM, STALKER, VPORTAL }
     public final String id, name, endpoint;
     public final Type type;
     public final Map<String,String> requestHeaders;

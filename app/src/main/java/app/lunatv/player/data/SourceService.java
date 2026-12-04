@@ -56,6 +56,14 @@ public final class SourceService {
         interrupted();Playlist playlist=client(config).fetch(config.source);interrupted();
         db.install(config,playlist);
     }
+    /** Offline VOD-only registration. Does not claim network/catalogue validation. */
+    public void registerLibrary(SourceConfiguration config)throws SourceException{
+        interrupted();VPortalLink.validate(config);db.register(config);
+    }
+    public void editLibrary(StoredSource expected,SourceConfiguration old,SourceConfiguration next)throws SourceException{
+        interrupted();VPortalLink.validate(next);
+        db.editVerified(expected,old,next,new Playlist(java.util.Collections.emptyList(),java.util.Collections.emptyList(),java.util.Collections.emptyMap()));
+    }
     public void importM3u(String url)throws SourceException{
         interrupted();Playlist p=m3u.fetch(IptvSource.m3u(url));interrupted();db.replace(url,p);
     }

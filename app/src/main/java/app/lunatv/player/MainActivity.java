@@ -582,7 +582,7 @@ public final class MainActivity extends Activity {
             setting(R.string.settings_manage_sources,registryLoaded?Integer.toString(sourceRegistry.size()):getString(R.string.loading),this::managePlaylists)));
     }
     private String sourceType(IptvSource.Type type){
-        switch(type){case XTREAM:return "Xtream Codes";case STALKER:return "Stalker Portal";default:return "M3U / M3U8";}
+        switch(type){case XTREAM:return "Xtream Codes";case STALKER:return "Stalker Portal";case VPORTAL:return "VPortal";default:return "M3U / M3U8";}
     }
     private String sourceName(StoredSource source){return source.name.trim().isEmpty()?sourceType(source.type):source.name;}
     private StoredSource registeredSource(String id){

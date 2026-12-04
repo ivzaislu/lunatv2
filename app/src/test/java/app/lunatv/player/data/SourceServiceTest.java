@@ -24,6 +24,21 @@ public class SourceServiceTest {
     private static SourceConfiguration config(MockWebServer s,String id,IptvSource.Type type){
         return new SourceConfiguration(new IptvSource(id,type,id,s.url("/").toString(),Collections.emptyMap()),"demo","synthetic","02:00:00:00:00:01","AUTO","PAGED");
     }
+    @Test public void libraryRegistrationNeedsNoChannelsAndKeepsCredentialsEncrypted()throws Exception{
+        SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-library-key]https://example.test/api/v1/").configuration("library","Library");
+        service.registerLibrary(config);
+        assertTrue(service.channels().isEmpty());assertEquals(1,service.sources().size());
+        assertEquals("synthetic-library-key",service.configuration("library").password);
+        try(android.database.Cursor row=db.getReadableDatabase().rawQuery("SELECT protected_config FROM sources WHERE id='library'",null)){
+            assertTrue(row.moveToFirst());assertFalse(new String(row.getBlob(0),java.nio.charset.StandardCharsets.ISO_8859_1).contains("synthetic-library-key"));
+        }
+        StoredSource expected=service.source("library");
+        SourceConfiguration next=VPortalLink.parse("portal::[key:changed-key]https://example.test/api/v1/").configuration("library","Renamed");
+        service.editLibrary(expected,config,next);
+        assertEquals("Renamed",service.source("library").name);assertEquals("changed-key",service.configuration("library").password);
+        assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->service.editLibrary(expected,config,next)).kind);
+        service.delete("library");assertTrue(service.sources().isEmpty());
+    }
     @Test public void failedInstallAndRefreshPreserveRegistry()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.enqueue(new MockResponse().setResponseCode(401));

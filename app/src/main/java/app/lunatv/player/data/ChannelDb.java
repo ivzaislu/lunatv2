@@ -193,7 +193,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     void editVerified(StoredSource expected,SourceConfiguration old,SourceConfiguration next,Playlist playlist)throws SourceException{
         if(expected==null||next==null||!expected.id.equals(next.source.id)||expected.type!=next.source.type)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        if(playlist==null||playlist.channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        if(playlist==null||(playlist.channels.isEmpty()&&next.source.type!=IptvSource.Type.VPORTAL))throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{
             try(Cursor c=db.query("sources",new String[]{"type","name","enabled","protected_config"},"id=?",new String[]{expected.id},null,null,null)){
