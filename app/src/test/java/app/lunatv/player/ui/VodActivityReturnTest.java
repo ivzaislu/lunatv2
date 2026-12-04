@@ -43,7 +43,18 @@ public class VodActivityReturnTest {
     @Test public void disabledSourceFallsBackWithoutReusingOtherSourceBookmark()throws Exception{state().source("a");start();choose(5);screen.pause().stop();db.setSourceEnabled("a",false);start();assertEquals("b",state().query().source);assertEquals("b",selected().sourceId);assertEquals("m0",selected().entry.id);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void removedCardFallsBackToAvailableRowAndEmptyRegistryStaysIdle()throws Exception{state().source("a");start();choose(5);String removed=selected().entry.id;screen.pause().stop();VodUiFixtures.movies(db,"a",removed);start();assertEquals("m0",selected().entry.id);screen.pause().stop();db.setSourceEnabled("a",false);db.setSourceEnabled("b",false);start();assertNull(selected());assertNull(state().query().source);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     private View control(String name)throws Exception{return (View)get(activity,name);}
-    private void ok()throws Exception{layout();assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,2,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0)));assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,3,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,1)));assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,4,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0)));Shadows.shadowOf(Looper.getMainLooper()).idle();}
+    private void ok()throws Exception{
+        layout();AlertDialog before=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue("Initial OK down reaches focused button",activity.dispatchKeyEvent(new KeyEvent(1,2,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0)));
+        // Native buttons may leave repeated down unconsumed; action must still wait for release.
+        activity.dispatchKeyEvent(new KeyEvent(1,3,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,1));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse("Held OK must not start a load",(Boolean)get(activity,"busy"));
+        assertFalse("Held OK must not leave the catalogue",activity.isFinishing());
+        assertSame("Held OK must not open a dialog",before,ShadowAlertDialog.getLatestAlertDialog());
+        assertTrue("OK release activates the focused button",activity.dispatchKeyEvent(new KeyEvent(1,4,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0)));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
     private void click(String name)throws Exception{control(name).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();}
     @Test public void registryReadFailureOffersFocusedRetryAndRecoversWithRemoteOk()throws Exception{db.getWritableDatabase().execSQL("ALTER TABLE sources RENAME TO sources_temporarily_unavailable");start();assertTrue(control("retry").hasFocus());assertEquals(View.VISIBLE,control("retry").getVisibility());assertFalse(control("open").isEnabled());assertFalse(control("source").isEnabled());db.getWritableDatabase().execSQL("ALTER TABLE sources_temporarily_unavailable RENAME TO sources");ok();drain();assertNotNull(selected());assertEquals(View.GONE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void emptySearchFocusesSearchAndRemoteOkOpensEditor()throws Exception{state().source("a");state().search("not-in-catalogue");start();assertNull(selected());assertTrue(control("search").hasFocus());assertFalse(control("open").isEnabled());assertFalse(control("parentalButton").isEnabled());ok();assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
