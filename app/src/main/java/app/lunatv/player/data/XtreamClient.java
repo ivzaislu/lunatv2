@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 public final class XtreamClient implements SourceClient {
     public enum Format { AUTO, TS, HLS }
     private static final long LIMIT=32L*1024*1024;
+    private static final java.util.concurrent.ScheduledExecutorService CANCEL=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"xtream-cancel");t.setDaemon(true);return t;});
     private final OkHttpClient client;
     private final String username,password;
     private final Format preferred;
@@ -59,6 +60,7 @@ public final class XtreamClient implements SourceClient {
         return base.newBuilder().addPathSegment(path).addQueryParameter("username",username).addQueryParameter("password",password);
     }
     private String request(IptvSource source,String action,String key,String value)throws SourceException{
+        if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
         HttpUrl.Builder url=authenticated(base(source),"player_api.php");
         if(action!=null)url.addQueryParameter("action",action);
         if(key!=null)url.addQueryParameter(key,value);
@@ -74,7 +76,9 @@ public final class XtreamClient implements SourceClient {
             }
             req=b.build();
         }catch(RuntimeException invalid){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
-        try(Response res=client.newCall(req).execute()){
+        okhttp3.Call call=client.newCall(req);Thread owner=Thread.currentThread();
+        java.util.concurrent.ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
+        try(Response res=call.execute()){
             int code=res.code();
             // The credentials are in the URL itself. Never follow a provider API redirect automatically.
             if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
@@ -86,8 +90,9 @@ public final class XtreamClient implements SourceClient {
             while((count=reader.read(buffer))!=-1)result.append(buffer,0,count);
             return result.toString();
         }catch(SourceException ex){throw ex;}
-        catch(IOException ex){throw new SourceException(SourceException.Kind.NETWORK);}
+        catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK);}
         catch(RuntimeException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+        finally{watcher.cancel(false);}
     }
     public XtreamParser.Account account(IptvSource source)throws SourceException{
         try{

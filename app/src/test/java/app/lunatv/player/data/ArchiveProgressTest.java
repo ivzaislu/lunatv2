@@ -16,12 +16,22 @@ public class ArchiveProgressTest {
     private Context context;private ChannelDb db;private CatchupService service;private CatchupSettings settings;private SourceConfiguration config;private String key;
     @Before public void setup(){
         context=RuntimeEnvironment.getApplication();context.deleteDatabase(NAME);db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());
-        settings=new CatchupSettings(context.getSharedPreferences(NAME,0));settings.setEnabled(true);service=new CatchupService(db,settings);
+        settings=new CatchupSettings(context.getSharedPreferences(NAME,0));settings.setEnabled(true);settings.setResume(true);service=new CatchupService(db,settings);
         config=SourceConfiguration.defaults(new IptvSource("source",IptvSource.Type.M3U,"Demo","https://example.test/list",Collections.emptyMap()));
         Channel channel=new Channel("Demo","https://example.test/live.ts","","","","","","default","/archive/{utc}-{duration}.m3u8",2,Collections.emptyMap(),Collections.emptyMap());
         db.install(config,new Playlist(Collections.singletonList(channel),Collections.emptyList(),Collections.emptyMap()));key=db.channels(null,false,false).get(0).key;
     }
     @After public void cleanup(){db.close();context.deleteDatabase(NAME);}
+    @Test public void preparationAndProgressDoNotResolveProviderLinks()throws Exception{
+        try(okhttp3.mockwebserver.MockWebServer server=new okhttp3.mockwebserver.MockWebServer()){
+            server.start();SourceConfiguration xc=new SourceConfiguration(new IptvSource("xc",IptvSource.Type.XTREAM,"XC",server.url("/").toString(),Collections.emptyMap()),"demo","synthetic","","AUTO","PAGED");
+            Channel channel=new Channel("XC",server.url("/live.ts").toString(),"","","","7","","xtream","",2,Collections.emptyMap(),Collections.emptyMap());
+            db.install(xc,new Playlist(Collections.singletonList(channel),Collections.emptyList(),Collections.emptyMap()));String xcKey=db.channels("xc",false,false).get(0).key;
+            CatchupPolicy.Result prepared=service.prepare(xc,xcKey,START,END,NOW);assertEquals(CatchupPolicy.Availability.AVAILABLE,prepared.availability);assertEquals("",prepared.stream.url);
+            service.saveProgress(xc,xcKey,START,END,1234,NOW);assertEquals(0,server.getRequestCount());
+            settings.setResume(false);assertEquals(0,service.position("xc",xcKey,START,END));settings.setResume(true);assertEquals(1234,service.position("xc",xcKey,START,END));
+        }
+    }
     @Test public void resumeCompletesAtProgrammeEndAndSettingsDisablePlayback()throws Exception{
         assertEquals(CatchupPolicy.Availability.AVAILABLE,service.resolve(config,key,START,END,NOW).availability);
         service.saveProgress(config,key,START,END,1234,NOW);assertEquals(1234,service.position("source",key,START,END));

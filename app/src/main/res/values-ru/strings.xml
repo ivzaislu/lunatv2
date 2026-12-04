@@ -243,4 +243,5 @@
     <string name="archive_enabled">Включить просмотр архива</string>
     <string name="archive_play">Смотреть архив</string>
     <string name="archive_unavailable">Архив недоступен или срок хранения истёк</string>
+    <string name="archive_resume">Продолжать просмотр архива</string>
 </resources>

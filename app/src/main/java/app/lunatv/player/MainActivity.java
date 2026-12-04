@@ -515,7 +515,9 @@ public final class MainActivity extends Activity {
     }
     private void chooseArchiveSettings(){
         app.lunatv.player.data.CatchupSettings settings=AppServices.get(this).catchupSettings;
-        settingsPage(R.string.archive_title,()->Arrays.asList(setting(R.string.archive_enabled,onOff(settings.enabled()),()->choices(R.string.archive_enabled,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},settings.enabled()?1:0,which->settings.setEnabled(which==1)))));
+        settingsPage(R.string.archive_title,()->Arrays.asList(
+            setting(R.string.archive_enabled,onOff(settings.enabled()),()->choices(R.string.archive_enabled,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},settings.enabled()?1:0,which->settings.setEnabled(which==1))),
+            setting(R.string.archive_resume,onOff(settings.resume()),()->choices(R.string.archive_resume,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},settings.resume()?1:0,which->settings.setResume(which==1)))));
     }
     private int remoteKeyLabel(RemoteBinding.Key key){
         switch(key){

@@ -73,11 +73,11 @@ public final class PlaybackController {
     private boolean finite;
     private long resumePosition;
     private long finiteDuration,clipDuration;
-    public long positionMs(){return player!=null&&isCurrentSource(player)?Math.max(0,player.getCurrentPosition()):resumePosition;}
-    public long durationMs(){long d=player!=null&&isCurrentSource(player)?player.getDuration():finiteDuration;return d>0?d:finiteDuration;}
+    public long positionMs(){long p=player!=null&&isCurrentSource(player)?Math.max(0,player.getCurrentPosition()):resumePosition;return clipDuration>0?Math.min(p,clipDuration):p;}
+    public long durationMs(){long d=player!=null&&isCurrentSource(player)?player.getDuration():finiteDuration;long known=d>0?d:finiteDuration;return clipDuration>0?(known>0?Math.min(known,clipDuration):clipDuration):known;}
     public boolean seekable(){return finite&&player!=null&&isCurrentSource(player)&&player.isCurrentMediaItemSeekable();}
     public void seekTo(long position){if(seekable()){resumePosition=Math.max(0,Math.min(position,Math.max(0,durationMs()-1)));monitor.reset();player.seekTo(resumePosition);}}
-    private void capturePosition(){if(finite&&player!=null&&isCurrentSource(player)){resumePosition=Math.max(0,player.getCurrentPosition());long d=player.getDuration();if(d>0)finiteDuration=d;}}
+    private void capturePosition(){if(finite&&player!=null&&isCurrentSource(player)){resumePosition=positionMs();long d=durationMs();if(d>0)finiteDuration=d;}}
     public void playVod(Channel stream,long position){
         playVod(stream,position,null);
     }
@@ -125,7 +125,7 @@ public final class PlaybackController {
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
         if(released)return;
-        this.finite=finite;this.clipDuration=clipDuration;resumePosition=Math.max(0,position);finiteDuration=clipDuration;
+        this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
@@ -231,6 +231,11 @@ public final class PlaybackController {
         view.setPlayer(current);
         return current;
     }
+    static MediaItem mediaItem(String id,String url,long duration){
+        MediaItem.Builder media=new MediaItem.Builder().setMediaId(id).setUri(url);
+        if(duration>0)media.setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setEndPositionMs(duration).build());
+        return media.build();
+    }
     private boolean isCurrentSource(Player current){
         MediaItem item=current.getCurrentMediaItem();
         return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
@@ -280,9 +285,7 @@ public final class PlaybackController {
                 }
             });
         expectedMediaId=(finite?"vod-":"live-")+(++sourceSequence);
-        MediaItem.Builder media=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(stream.url);
-        if(clipDuration>0)media.setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setEndPositionMs(clipDuration).build());
-        MediaItem item=media.build();
+        MediaItem item=mediaItem(expectedMediaId,stream.url,clipDuration);
             if(resetTrackOverrides)applyTrackPreferences(current);
             current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);

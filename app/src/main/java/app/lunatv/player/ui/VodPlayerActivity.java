@@ -125,7 +125,7 @@ public final class VodPlayerActivity extends Activity {
         loading=io.submit(()->{
             try{
                 SourceConfiguration connection=service.connection(source);
-                CatchupPolicy.Result plan=catchup.resolve(connection,archiveKey,archiveStart,archiveEnd,System.currentTimeMillis());
+                CatchupPolicy.Result plan=catchup.prepare(connection,archiveKey,archiveStart,archiveEnd,System.currentTimeMillis());
                 if(plan.availability!=CatchupPolicy.Availability.AVAILABLE)throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
                 long position=catchup.position(source,archiveKey,archiveStart,archiveEnd);
                 handler.post(()->{
@@ -180,6 +180,20 @@ public final class VodPlayerActivity extends Activity {
         if(item==null||playbackConnection==null||controller.durationMs()<=0)return;capture();if(savedDuration<=0)return;
         StoredMedia row=item;long p=Math.min(savedPosition,savedDuration),d=savedDuration,at=System.currentTimeMillis();boolean done=completed;SourceConfiguration connection=playbackConnection;long request=ticket;
         io.submit(()->{try{service.saveProgressVerified(connection,row,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        int key=event.getKeyCode();
+        boolean media=key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY||key==KeyEvent.KEYCODE_MEDIA_PAUSE||key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD||key==KeyEvent.KEYCODE_MEDIA_REWIND;
+        if(media&&active&&controller!=null){
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+                if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)controller.togglePause();
+                else if(key==KeyEvent.KEYCODE_MEDIA_PLAY)controller.setPaused(false);
+                else if(key==KeyEvent.KEYCODE_MEDIA_PAUSE)controller.setPaused(true);
+                else if(controller.seekable()){completed=false;controller.seekTo(controller.positionMs()+(key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD?30000:-30000));}
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
     @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",controller!=null&&controller.wantsPlayback());super.onSaveInstanceState(out);}
     @Override protected void onStop(){

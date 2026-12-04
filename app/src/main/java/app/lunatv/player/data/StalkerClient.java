@@ -57,6 +57,7 @@ public final class StalkerClient implements SourceClient {
     }
     @Override public IptvSource.Type type(){return IptvSource.Type.STALKER;}
     private void check(IptvSource source)throws SourceException{
+        if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
         if(source==null||source.type!=type()||!configured.id.equals(source.id)||
             !configured.endpoint.equals(source.endpoint)||!configured.requestHeaders.equals(source.requestHeaders))
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);

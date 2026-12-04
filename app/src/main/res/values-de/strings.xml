@@ -243,4 +243,5 @@
     <string name="archive_enabled">Archivwiedergabe aktivieren</string>
     <string name="archive_play">Archiv ansehen</string>
     <string name="archive_unavailable">Archiv nicht verfügbar oder Aufbewahrung abgelaufen</string>
+    <string name="archive_resume">Archivwiedergabe fortsetzen</string>
 </resources>

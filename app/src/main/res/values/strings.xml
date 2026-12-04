@@ -243,4 +243,5 @@
     <string name="archive_enabled">Enable archive playback</string>
     <string name="archive_play">Watch archive</string>
     <string name="archive_unavailable">Archive unavailable or retention expired</string>
+    <string name="archive_resume">Resume archive playback</string>
 </resources>
