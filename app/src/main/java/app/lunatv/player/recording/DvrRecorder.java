@@ -38,11 +38,14 @@ public final class DvrRecorder implements Closeable {
     public void stopForSystem(String jobId){if(jobId==null)return;systemBlocked.add(jobId);Run run=running;if(run!=null&&run.claim.job.id.equals(jobId))run.stop(Stop.SYSTEM);}
     private final class Run {
         final DvrService.Claim claim;final long wall,elapsed;final Thread thread=Thread.currentThread();
-        final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;long lastData=-1;boolean hlsPending;
+        final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;private volatile boolean retired;long lastData=-1;boolean hlsPending;
         Run(DvrService.Claim claim){this.claim=claim;wall=claim.job.startedMs;elapsed=clock.elapsedMs();}
         long now(){long delta=clock.elapsedMs()-elapsed;if(delta<0||delta>Long.MAX_VALUE-wall)throw new IllegalStateException("Recording clock unavailable");return wall+delta;}
-        void stop(Stop reason){if(stopped.compareAndSet(Stop.NONE,reason)){Call request=call;if(request!=null)request.cancel();thread.interrupt();}}
+        synchronized void stop(Stop reason){if(!retired&&stopped.compareAndSet(Stop.NONE,reason)){Call request=call;if(request!=null)request.cancel();thread.interrupt();}}
+        // Cancellation must finish delivering its interrupt before this shared worker serves another job.
+        synchronized void retire(){retired=true;Thread.interrupted();}
         void sample(){
+            if(retired)return;
             try{
                 if(thread.isInterrupted()){stop(Stop.USER);return;}
                 if(now()>=claim.job.captureEndMs){stop(Stop.END);return;}
@@ -94,7 +97,7 @@ public final class DvrRecorder implements Closeable {
         catch(IOException network){run.sample();if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
         catch(RuntimeException failure){if(run.stopped.get()==Stop.USER)jobs.cancel(claim.job.id,run.now());else if(run.stopped.get()==Stop.SYSTEM)jobs.interrupt(claim,run.now());else jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         finally{
-            if(watch!=null)watch.cancel(false);Call call=run.call;if(call!=null)call.cancel();Thread.interrupted();
+            if(watch!=null)watch.cancel(false);run.retire();Call call=run.call;if(call!=null)call.cancel();Thread.interrupted();
             try{
                 if(output!=null)output.close();DvrJob finalJob=jobs.get(claim.job.id);
                 if(finalJob!=null&&finalJob.terminal())jobs.reconcileFile(finalJob.id,session.bytes(finalJob.id),session.ready(finalJob),run.now());
