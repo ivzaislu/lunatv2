@@ -62,4 +62,40 @@ public class SourceServiceTest {
             assertEquals(6,s.getRequestCount());
         }
     }
+    @Test public void verifiedEditIsAtomicAndPreservesSourceIdentity()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.enqueue(reply("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\",Old\nhttp://example.test/one.ts\n"));
+            s.enqueue(new MockResponse().setResponseCode(401));
+            s.enqueue(reply("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\",New\nhttp://example.test/two.ts\n"));s.start();
+            SourceConfiguration old=config(s,"a",IptvSource.Type.M3U);service.add(old);
+            String key=service.channels().get(0).key;
+            SourceConfiguration next=SourceConfiguration.defaults(new IptvSource("a",IptvSource.Type.M3U,"Renamed",s.url("/new").toString(),Collections.emptyMap()));
+            StoredSource before=service.source("a");
+            assertThrows(SourceException.class,()->service.edit(before,old,next));
+            assertEquals(old.source.endpoint,service.configuration("a").source.endpoint);
+            assertEquals("Old",service.channels().get(0).channel.name);
+            service.edit(before,old,next);
+            assertEquals(next.source.endpoint,service.configuration("a").source.endpoint);
+            assertEquals("Renamed",service.source("a").name);assertEquals("New",service.channels().get(0).channel.name);
+            assertEquals(key,service.channels().get(0).key);
+        }
+    }
+    @Test public void staleEditCannotOverwriteRenamedSource()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();SourceConfiguration old=config(s,"a",IptvSource.Type.M3U);db.register(old);
+            StoredSource before=service.source("a");service.rename("a","New name");
+            Playlist p=new Playlist(Collections.singletonList(new Channel("A","http://example.test/1","G","1","")),Collections.emptyList(),Collections.emptyMap());
+            assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->db.editVerified(before,old,old,p)).kind);
+            assertEquals("New name",service.source("a").name);assertTrue(service.channels().isEmpty());
+        }
+    }
+    @Test public void manageSourceWithoutNetwork(){
+        IptvSource src=new IptvSource("a",IptvSource.Type.M3U,"Old","https://example.test",Collections.emptyMap());
+        db.install(SourceConfiguration.defaults(src),new Playlist(Collections.singletonList(new Channel("A","https://example.test/live","G","1","")),Collections.emptyList(),Collections.emptyMap()));
+        service.rename("a","New");assertEquals("New",service.source("a").name);
+        service.setEnabled("a",false);assertTrue(service.channels().isEmpty());
+        service.setEnabled("a",true);assertEquals(1,service.channels().size());
+        service.delete("a");assertTrue(service.sources().isEmpty());assertTrue(service.channels().isEmpty());
+    }
+
 }

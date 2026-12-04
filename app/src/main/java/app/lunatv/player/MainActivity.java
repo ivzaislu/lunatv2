@@ -75,6 +75,8 @@ public final class MainActivity extends Activity {
     private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
     private StoredChannel selectedRow;
     private SourceService sources;
+    private List<StoredSource> sourceRegistry=Collections.emptyList();
+    private boolean registryLoaded,sourceEditLoading;
     private EpgCoordinator guide;
     private EpgSettings epgSettings;
     private TextView guideProgramme,osdProgramme;
@@ -151,7 +153,8 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 List<StoredChannel> channels = sources.channels();
-                runOnUiThread(() -> { if (!isDestroyed()) showChannels(channels); });
+                List<StoredSource> registry=sources.sources();
+                runOnUiThread(() -> { if (!isDestroyed()){sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();} });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (!isDestroyed()) status.setText(R.string.load_failed); });
             }
@@ -428,7 +431,85 @@ public final class MainActivity extends Activity {
         settingsPage(R.string.settings_playlists,()->Arrays.asList(
             setting(R.string.source_add,null,()->{if(load.isEnabled())chooseSource();else guideToast(R.string.loading);}),
             setting(R.string.source_refresh,null,()->{if(refreshSources.isEnabled())refreshSources();else guideToast(R.string.loading);}),
-            setting(R.string.settings_manage_sources,getString(R.string.settings_planned),()->plannedSection(R.string.settings_manage_sources))));
+            setting(R.string.settings_manage_sources,registryLoaded?Integer.toString(sourceRegistry.size()):getString(R.string.loading),this::managePlaylists)));
+    }
+    private String sourceType(IptvSource.Type type){
+        switch(type){case XTREAM:return "Xtream Codes";case STALKER:return "Stalker Portal";default:return "M3U / M3U8";}
+    }
+    private String sourceName(StoredSource source){return source.name.trim().isEmpty()?sourceType(source.type):source.name;}
+    private StoredSource registeredSource(String id){
+        for(StoredSource s:sourceRegistry)if(s.id.equals(id))return s;return null;
+    }
+    private void managePlaylists(){
+        settingsPage(R.string.settings_manage_sources,()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            for(StoredSource s:sourceRegistry){
+                String detail=sourceType(s.type)+" · "+onOff(s.enabled);
+                rows.add(new SettingsPanel.Row(sourceName(s),detail,()->playlistDetails(s.id)));
+            }
+            if(rows.isEmpty())rows.add(setting(registryLoaded?R.string.source_add:R.string.loading,null,()->{
+                if(registryLoaded&&load.isEnabled())chooseSource();
+            }));
+            return rows;
+        });
+    }
+    private void playlistDetails(String id){
+        settingsPage(R.string.settings_manage_sources,()->{
+            StoredSource s=registeredSource(id);
+            if(s==null)return Arrays.asList(setting(R.string.source_missing,null,settingsPanel::back));
+            String last=s.updatedAt<=0?getString(R.string.player_unknown):java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(s.updatedAt));
+            return Arrays.asList(
+                new SettingsPanel.Row(sourceName(s),sourceType(s.type),()->renamePlaylist(s)),
+                setting(R.string.source_enabled,onOff(s.enabled),()->sourceJob(()->{sources.setEnabled(id,!s.enabled);return false;},null)),
+                setting(R.string.source_edit,null,()->editPlaylist(s)),
+                setting(R.string.source_refresh_one,last,()->{
+                    if(!s.enabled){guideToast(R.string.source_disabled);return;}
+                    sourceJob(()->{sources.refresh(id);return false;},null);
+                }),
+                setting(R.string.source_delete,null,()->deletePlaylist(s)));
+        });
+    }
+    private void renamePlaylist(StoredSource s){
+        if(!sourceActionReady())return;
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        EditText name=field(form,R.string.source_name,false,false);name.setText(sourceName(s));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.source_rename).setView(form)
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            String value=name.getText().toString().trim();
+            if(value.isEmpty()){name.setError(getString(R.string.source_name));return;}
+            dialog.dismiss();sourceJob(()->{sources.rename(s.id,value);return false;},null);
+        }));
+        dialog.show();
+    }
+    private boolean sourceActionReady(){
+        if(!load.isEnabled()||sourceEditLoading){guideToast(R.string.loading);return false;}
+        return true;
+    }
+    private void sourceJob(CatalogueJob job,String retuneId){
+        if(sourceActionReady())catalogueJob(job,retuneId);
+    }
+    private void deletePlaylist(StoredSource s){
+        if(!sourceActionReady())return;
+        new AlertDialog.Builder(this).setTitle(R.string.source_delete)
+            .setMessage(getString(R.string.source_delete_confirm,sourceName(s)))
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.source_delete,(d,w)->
+                sourceJob(()->{sources.delete(s.id);return false;},null)).show();
+    }
+    private void editPlaylist(StoredSource source){
+        if(!sourceActionReady())return;
+        Object page=settingsPanel.pageToken();sourceEditLoading=true;
+        io.execute(()->{
+            SourceConfiguration config=null;boolean success=false;
+            try{config=sources.configuration(source.id);success=true;}catch(RuntimeException ignored){}
+            final SourceConfiguration old=config;final boolean ready=success;
+            runOnUiThread(()->{
+                sourceEditLoading=false;
+                if(isDestroyed()||!started||!settingsPanel.isCurrent(page))return;
+                if(!ready){guideToast(R.string.load_failed);return;}
+                sourceDialog(source.type,source,old);
+            });
+        });
     }
     private void chooseAppearanceSettings(){
         settingsPage(R.string.settings_appearance,()->Arrays.asList(
@@ -797,6 +878,7 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private void chooseSource(){
+        if(!sourceActionReady())return;
         String[] names={"M3U / M3U8","Xtream Codes","Stalker Portal"};
         new AlertDialog.Builder(this).setTitle(R.string.source_add).setItems(names,(d,which)->sourceDialog(IptvSource.Type.values()[which]))
             .setNegativeButton(android.R.string.cancel,null).show();
@@ -808,15 +890,37 @@ public final class MainActivity extends Activity {
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         container.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
     }
-    private void sourceDialog(IptvSource.Type type){
+    private void sourceDialog(IptvSource.Type type){sourceDialog(type,null,null);}
+    private android.widget.Spinner sourceOption(LinearLayout form,int label,String[] values,int selected){
+        TextView title=label(getString(label),15,color(R.color.text_secondary));form.addView(title);
+        android.widget.Spinner spinner=new android.widget.Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);
+        spinner.setSelection(Math.max(0,Math.min(selected,values.length-1)));form.addView(spinner);return spinner;
+    }
+    private void sourceDialog(IptvSource.Type type,StoredSource existing,SourceConfiguration old){
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
         EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,false,true);
         EditText user=type==IptvSource.Type.XTREAM?field(form,R.string.source_username,false,false):null;
         EditText password=type==IptvSource.Type.XTREAM?field(form,R.string.source_password,true,false):null;
         EditText mac=type==IptvSource.Type.STALKER?field(form,R.string.source_mac,false,false):null;
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.source_add).setView(form)
+        String[] formats={"AUTO","TS","HLS"},modes={"PAGED","ALL"};
+        android.widget.Spinner format=type==IptvSource.Type.XTREAM?sourceOption(form,R.string.source_format,formats,old==null?0:Arrays.asList(formats).indexOf(old.outputFormat)):null;
+        android.widget.Spinner mode=type==IptvSource.Type.STALKER?sourceOption(form,R.string.source_catalogue_mode,
+            new String[]{getString(R.string.source_paged),getString(R.string.source_all)},old==null?0:Arrays.asList(modes).indexOf(old.catalogueMode)):null;
+        if(existing!=null)name.setText(existing.name);
+        if(old!=null){
+            endpoint.setText(old.source.endpoint);
+            if(user!=null){user.setText(old.username);password.setText(old.password);}
+            if(mac!=null)mac.setText(old.registeredMac);
+        }
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(existing==null?R.string.source_add:R.string.source_edit).setView(scroll)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
-        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+        dialog.setOnShowListener(v->{
+            if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            if(!sourceActionReady())return;
             String url=endpoint.getText().toString().trim();
             if(okhttp3.HttpUrl.parse(url)==null){endpoint.setError(getString(R.string.invalid_url));return;}
             if(user!=null&&(user.getText().length()==0||password.getText().length()==0)){
@@ -825,24 +929,33 @@ public final class MainActivity extends Activity {
             if(mac!=null&&!mac.getText().toString().trim().matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
                 mac.setError(getString(R.string.source_credentials_required));return;
             }
-            IptvSource config=new IptvSource(UUID.randomUUID().toString(),type,name.getText().toString().trim(),url,Collections.emptyMap());
+            String label=name.getText().toString().trim();
+            if(label.isEmpty())label=sourceType(type);
+            IptvSource config=new IptvSource(existing==null?UUID.randomUUID().toString():existing.id,type,label,url,
+                old==null?Collections.emptyMap():old.source.requestHeaders);
             SourceConfiguration credentials=new SourceConfiguration(config,user==null?"":user.getText().toString(),
-                password==null?"":password.getText().toString(),mac==null?"":mac.getText().toString().trim(),"AUTO","PAGED");
-            if(password!=null)password.setText("");endpoint.setText("");dialog.dismiss();
-            catalogueJob(()->{sources.add(credentials);return false;});
-        }));
+                password==null?"":password.getText().toString(),mac==null?"":mac.getText().toString().trim(),
+                format==null?"AUTO":formats[format.getSelectedItemPosition()],mode==null?"PAGED":modes[mode.getSelectedItemPosition()]);
+            dialog.dismiss();
+            if(existing==null)sourceJob(()->{sources.add(credentials);return false;},null);
+            else sourceJob(()->{sources.edit(existing,old,credentials);return false;},existing.id);
+        });});
+        dialog.setOnDismissListener(d->{if(password!=null)password.setText("");endpoint.setText("");if(user!=null)user.setText("");if(mac!=null)mac.setText("");});
         dialog.show();
     }
     private interface CatalogueJob{boolean run()throws Exception;}
-    private void catalogueJob(CatalogueJob job){
+    private void catalogueJob(CatalogueJob job){catalogueJob(job,null);}
+    private void catalogueJob(CatalogueJob job,String retuneId){
+        if(!sourceActionReady())return;
         load.setEnabled(false);refreshSources.setEnabled(false);status.setText(R.string.loading);
         io.execute(()->{
             try{
-                boolean failed=job.run();List<StoredChannel> list=sources.channels();
+                boolean failed=job.run();List<StoredChannel> list=sources.channels();List<StoredSource> registry=sources.sources();
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     load.setEnabled(true);refreshSources.setEnabled(true);
-                    showChannels(list);if(failed)status.setText(R.string.load_failed);
+                    sourceRegistry=registry;registryLoaded=true;showChannels(list,retuneId);settingsPanel.refresh();
+                    if(failed){status.setText(R.string.load_failed);if(settingsPanel.isOpen())guideToast(R.string.load_failed);}
                     if(started)requestGuideUpdate(false,false);
                     if(!settingsPanel.isOpen())groupList.requestFocus();
                 });
@@ -850,6 +963,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     load.setEnabled(true);refreshSources.setEnabled(true);status.setText(R.string.load_failed);
+                    if(settingsPanel.isOpen())guideToast(R.string.load_failed);
                 });
             }
         });
@@ -863,7 +977,8 @@ public final class MainActivity extends Activity {
             return failed;
         });
     }
-    private void showChannels(List<StoredChannel> channels){
+    private void showChannels(List<StoredChannel> channels){showChannels(channels,null);}
+    private void showChannels(List<StoredChannel> channels,String retuneId){
         StoredChannel previous=selectedRow;Channel replacement=null;
         all.clear();channelRows.clear();
         for(StoredChannel row:channels){
@@ -878,7 +993,7 @@ public final class MainActivity extends Activity {
             if(replacement!=null){
                 boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
                 StoredChannel next=channelRows.get(replacement);
-                boolean unchanged=previous.samePlayback(next);
+                boolean unchanged=previous.samePlayback(next)&&!previous.sourceId.equals(retuneId);
                 selected=replacement;selectedRow=next;
                 if(started&&(!unchanged||playback==null))tune(replacement,autoplay);
                 else{

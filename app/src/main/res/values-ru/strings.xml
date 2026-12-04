@@ -105,4 +105,16 @@
     <string name="settings_selected">Выбрано</string>
     <string name="settings_no_stream">Нет активного потока</string>
     <string name="settings_back_hint">Назад · Предыдущий экран</string>
+    <string name="source_enabled">Включён</string>
+    <string name="source_edit">Изменить подключение</string>
+    <string name="source_refresh_one">Обновить плейлист</string>
+    <string name="source_delete">Удалить плейлист</string>
+    <string name="source_delete_confirm">Удалить %1$s? Каналы, избранное, история и связанные данные EPG будут удалены.</string>
+    <string name="source_missing">Плейлист удалён</string>
+    <string name="source_rename">Переименовать плейлист</string>
+    <string name="source_disabled">Включите плейлист перед обновлением</string>
+    <string name="source_format">Формат потока</string>
+    <string name="source_catalogue_mode">Режим каталога портала</string>
+    <string name="source_paged">Постраничный</string>
+    <string name="source_all">Все каналы</string>
 </resources>

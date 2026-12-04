@@ -187,6 +187,33 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    /** Commit a verified connection edit without replacing source identity or local preferences. */
+    void editVerified(StoredSource expected,SourceConfiguration old,SourceConfiguration next,Playlist playlist)throws SourceException{
+        if(expected==null||next==null||!expected.id.equals(next.source.id)||expected.type!=next.source.type)
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        if(playlist==null||playlist.channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            try(Cursor c=db.query("sources",new String[]{"type","name","enabled","protected_config"},"id=?",new String[]{expected.id},null,null,null)){
+                if(!c.moveToFirst()||!expected.type.name().equals(c.getString(0))||!expected.name.equals(c.getString(1))||
+                    expected.enabled!=(c.getInt(2)!=0))throw new SourceException(SourceException.Kind.CANCELLED);
+                SourceConfiguration current=c.isNull(3)?null:records.configuration(expected.id,expected.type,c.getString(1),c.getBlob(3));
+                if(!(old==null&&current==null)&&!SourceService.sameConnection(old,current))
+                    throw new SourceException(SourceException.Kind.CANCELLED);
+            }
+            requireExistingKey(db);saveConfig(db,next);
+            ContentValues row=new ContentValues();row.put("name",next.source.name);
+            if(!SourceService.sameConnection(old,next)){
+                row.putNull("legacy_key");
+                // Do not play cached VOD URLs belonging to the former connection.
+                db.delete("vod_items","source=?",new String[]{expected.id});
+                db.delete("vod_categories","source=?",new String[]{expected.id});
+            }
+            db.update("sources",row,"id=?",new String[]{expected.id});
+            replaceRows(db,expected.id,playlist.channels,true);saveEpg(db,expected.id,playlist.epgUrls);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     public void register(IptvSource source){register(SourceConfiguration.defaults(source));}
     public void register(SourceConfiguration config){
         IptvSource source=config.source;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();

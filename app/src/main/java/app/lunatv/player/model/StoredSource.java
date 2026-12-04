@@ -1,6 +1,6 @@
 package app.lunatv.player.model;
 
-/** Registry metadata only. Connection configurations are intentionally not stored here yet. */
+/** Registry metadata only. Connection secrets are retrieved separately from protected storage. */
 public final class StoredSource {
     public final String id,name;
     public final IptvSource.Type type;

@@ -105,4 +105,16 @@
     <string name="settings_selected">Selected</string>
     <string name="settings_no_stream">No active stream</string>
     <string name="settings_back_hint">Back · Previous screen</string>
+    <string name="source_enabled">Enabled</string>
+    <string name="source_edit">Edit connection</string>
+    <string name="source_refresh_one">Refresh playlist</string>
+    <string name="source_delete">Delete playlist</string>
+    <string name="source_delete_confirm">Delete %1$s? Its channels, favourites, history and linked guide data will be removed.</string>
+    <string name="source_missing">Playlist removed</string>
+    <string name="source_rename">Rename playlist</string>
+    <string name="source_disabled">Enable this playlist before refreshing</string>
+    <string name="source_format">Stream format</string>
+    <string name="source_catalogue_mode">Portal catalogue mode</string>
+    <string name="source_paged">Paged</string>
+    <string name="source_all">All channels</string>
 </resources>

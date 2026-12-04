@@ -105,4 +105,16 @@
     <string name="settings_selected">Ausgewählt</string>
     <string name="settings_no_stream">Kein aktiver Stream</string>
     <string name="settings_back_hint">Zurück · Vorheriger Bildschirm</string>
+    <string name="source_enabled">Aktiviert</string>
+    <string name="source_edit">Verbindung bearbeiten</string>
+    <string name="source_refresh_one">Playlist aktualisieren</string>
+    <string name="source_delete">Playlist löschen</string>
+    <string name="source_delete_confirm">%1$s löschen? Sender, Favoriten, Verlauf und zugehörige EPG-Daten werden gelöscht.</string>
+    <string name="source_missing">Playlist entfernt</string>
+    <string name="source_rename">Playlist umbenennen</string>
+    <string name="source_disabled">Playlist vor der Aktualisierung aktivieren</string>
+    <string name="source_format">Streamformat</string>
+    <string name="source_catalogue_mode">Portalkatalog-Modus</string>
+    <string name="source_paged">Seitenweise</string>
+    <string name="source_all">Alle Sender</string>
 </resources>

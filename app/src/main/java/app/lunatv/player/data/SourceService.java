@@ -65,6 +65,26 @@ public final class SourceService {
         Playlist playlist=client(config).fetch(config.source);interrupted();
         db.replaceIfCurrent(config,playlist);
     }
+    public StoredSource source(String id){
+        for(StoredSource source:db.sources())if(source.id.equals(id))return source;
+        throw new IllegalArgumentException("Unknown source");
+    }
+    public SourceConfiguration configuration(String id){return db.configuration(id);}
+    public void rename(String id,String name){
+        if(name==null||name.trim().isEmpty())throw new IllegalArgumentException("Missing source name");
+        source(id);db.renameSource(id,name.trim());
+    }
+    public void setEnabled(String id,boolean enabled){source(id);db.setSourceEnabled(id,enabled);}
+    public void delete(String id){
+        source(id);db.deleteSource(id);
+        synchronized(this){sessions.remove(id);}
+    }
+    public void edit(StoredSource expected,SourceConfiguration old,SourceConfiguration next)throws SourceException{
+        if(expected==null||next==null||!expected.id.equals(next.source.id)||expected.type!=next.source.type)
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        interrupted();Playlist playlist=client(next).fetch(next.source);interrupted();
+        db.editVerified(expected,old,next,playlist);
+    }
     public List<StoredChannel> channels(){return db.channels(null,false,false);}
     public List<StoredSource> sources(){return db.sources();}
     /** Called for every portal playback attempt, including reconnection. */

@@ -69,6 +69,8 @@ public final class SettingsPanel {
         TextView t=new TextView(context);t.setText(value);t.setTextSize(sp);t.setTextColor(tint);return t;
     }
     public boolean isOpen(){return stack.isOpen();}
+    public Object pageToken(){return stack.current();}
+    public boolean isCurrent(Object token){return token!=null&&token==stack.current();}
     public void open(String title,Supplier<List<Row>> rows){
         if(!isOpen()){
             oldFocus=host.findFocus();oldFocusMode=content.getDescendantFocusability();
