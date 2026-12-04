@@ -29,6 +29,9 @@ The sections above describe the original live-player review. The later finite-pl
 | Seek outside finite bounds | Clamp to [0, duration-1]; keep current play/pause intent | Controller test; real seek accuracy deferred |
 | Unknown duration, foreign media identity, nonseekable item or released controller | No seek command | Controller test |
 | Activate next episode twice before onStop | Open exactly one new player with source/series/episode identity | Real Activity action and recorded outgoing Intent; destination decoding deferred |
+| VPortal has a cached later episode or returns episodes out of order across pages | Query provider; choose the smallest later season/episode only after the scan completes; bounded reads expose More; never autoplay the result | MockWebServer and Activity next-button scenarios; actual provider deferred |
+| VPortal successor search fails, returns no successor or completes after stop | Retry remains available on failure; no-next returns focus to Pause; stale UI callback does nothing | Real worker/main queue and Activity lifecycle with synthetic portal data |
+| Finish VOD/archive/DVR before Android calls onStop | Save current progress, invalidate requests and suspend player immediately; DVR read lease closes; repeated finish/stop is harmless | Activity exit tests with fake ExoPlayer and real SQLite/file lease; decoder teardown timing deferred |
 | Leave while DVR open result is queued | Reject old callback and close its read lease so deletion can succeed | Real file lease and lifecycle test |
 
 Media3, physical remote sequences, source credentials/availability, HDMI/AFR and external storage remain stage 6 checks. No APK, ADB or Android Studio run is implied by these automated scenarios.
