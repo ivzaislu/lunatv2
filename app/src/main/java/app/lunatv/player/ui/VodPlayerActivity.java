@@ -27,6 +27,8 @@ public final class VodPlayerActivity extends Activity {
     private VodService service;
     private PlaybackSettings settings;
     private StoredMedia item,next;
+    private SourceConfiguration playbackConnection;
+    private Future<?> loading;
     private String source,parent,id;
     private MediaEntry.Kind kind;
     private boolean active,autoplay=true,dragging;
@@ -91,13 +93,14 @@ public final class VodPlayerActivity extends Activity {
     private void seek(int fraction){if(controller!=null){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
     @Override protected void onStart(){
         super.onStart();if(controller==null)return;active=true;long request=++ticket;
-        io.submit(()->{
+        loading=io.submit(()->{
             try{
+                SourceConfiguration connection=service.connection(source);
                 StoredMedia ready=service.playable(source,kind,parent,id);
                 StoredMedia following=service.nextEpisode(ready);
                 handler.post(()->{
                     if(!active||request!=ticket)return;
-                    boolean first=item==null;item=ready;next=following;nextButton.setEnabled(next!=null);title.setText(item.entry.name);
+                    boolean first=item==null;item=ready;playbackConnection=connection;next=following;nextButton.setEnabled(next!=null);title.setText(item.entry.name);
                     if(first&&savedDuration==0&&savedPosition==0&&!completed){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;}
                     controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()));
                     controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
@@ -112,16 +115,16 @@ public final class VodPlayerActivity extends Activity {
         time.setText(clock(p)+" / "+clock(d));refresh.sample(controller.snapshot().frameRate);save();handler.postDelayed(this,5000);
     }};
     private static String clock(long ms){long s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,s/60%60,s%60);}
-    private void capture(){if(controller!=null){savedPosition=controller.positionMs();savedDuration=controller.durationMs();}}
+    private void capture(){if(controller!=null){savedPosition=controller.positionMs();long duration=controller.durationMs();if(duration>0)savedDuration=duration;}}
     private void save(){
-        if(item==null)return;capture();if(savedDuration<=0)return;
-        StoredMedia row=item;long p=savedPosition,d=savedDuration,at=System.currentTimeMillis();boolean done=completed;
-        io.submit(()->{try{service.saveProgress(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active)status.setText(R.string.vod_save_failed);});}});
+        if(item==null||playbackConnection==null||controller.durationMs()<=0)return;capture();if(savedDuration<=0)return;
+        StoredMedia row=item;long p=Math.min(savedPosition,savedDuration),d=savedDuration,at=System.currentTimeMillis();boolean done=completed;SourceConfiguration connection=playbackConnection;long request=ticket;
+        io.submit(()->{try{service.saveProgressVerified(connection,row,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});
     }
     @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",controller!=null&&controller.wantsPlayback());super.onSaveInstanceState(out);}
     @Override protected void onStop(){
-        if(controller!=null){autoplay=controller.wantsPlayback();save();controller.setPaused(true);refresh.setActive(false);}
-        active=false;ticket++;handler.removeCallbacks(tick);super.onStop();
+        if(controller!=null){autoplay=controller.wantsPlayback();save();controller.suspend();refresh.setActive(false);}
+        active=false;ticket++;if(loading!=null){loading.cancel(true);loading=null;}handler.removeCallbacks(tick);super.onStop();
     }
     @Override protected void onDestroy(){if(controller!=null)controller.release();io.shutdown();super.onDestroy();}
 }

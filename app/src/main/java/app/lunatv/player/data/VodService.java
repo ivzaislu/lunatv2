@@ -32,6 +32,19 @@ public final class VodService {
             return config;
         }catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
     }
+    public SourceConfiguration connection(String source)throws SourceException{return configuration(source);}
+    public void saveProgressVerified(SourceConfiguration expected,StoredMedia row,long position,long duration,boolean completed,long viewedAt)throws SourceException{
+        if(expected==null||!expected.source.id.equals(row.sourceId))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+        try{
+            if(!SourceService.sameConnection(expected,configuration(row.sourceId)))throw new SourceException(SourceException.Kind.CANCELLED);
+            StoredMedia latest=item(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id);
+            if(latest==null||!row.entry.url.equals(latest.entry.url)||!row.entry.command.equals(latest.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);
+            store.saveProgress(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id,position,duration,completed,viewedAt);
+            database.setTransactionSuccessful();
+        }catch(RuntimeException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
+        finally{database.endTransaction();}
+    }
     private static XtreamClient client(SourceConfiguration config)throws SourceException{
         try{return new XtreamClient(config.username,config.password,XtreamClient.Format.valueOf(config.outputFormat));}
         catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}

@@ -7,6 +7,34 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void paginationPreservesRouteAndRequiresProgress()throws Exception{
+        JSONObject current=new JSONObject("{\"cmd\":\"list\",\"id\":7,\"offset\":10}");
+        JSONObject next=VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12}"),2);
+        assertEquals(7,next.getInt("id"));assertEquals(12,next.getInt("offset"));assertEquals(10,current.getInt("offset"));
+        assertThrows(SourceException.class,()->VPortalClient.nextRequest(current,new JSONObject("{\"offset\":9}"),2));
+        assertThrows(SourceException.class,()->VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12,\"id\":8}"),2));
+        assertThrows(SourceException.class,()->VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12.5}"),2));
+        assertThrows(SourceException.class,()->VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12}"),0));
+    }
+    @Test public void fallbackOffsetExcludesSearchRows()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"title\":\"One\",\"id\":1,\"url\":\"https://example.test/one.mp4\"},{\"type\":\"search\"},{\"type\":\"next\",\"request\":{\"limit\":10}}]}"));
+            s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"title\":\"Two\",\"id\":2,\"url\":\"https://example.test/two.mp4\"}]}"));
+            assertEquals(2,new VPortalClient(config(s)).catalogue().movies.size());s.takeRequest();
+            assertEquals(1,new JSONObject(s.takeRequest().getBody().readUtf8()).getInt("offset"));
+        }
+    }
+    @Test public void interruptCancelsInFlightHttpCall()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+            VPortalClient client=new VPortalClient(config(s));java.util.concurrent.atomic.AtomicReference<SourceException> error=new java.util.concurrent.atomic.AtomicReference<>();
+            Thread worker=new Thread(()->{try{client.catalogue();}catch(SourceException ex){error.set(ex);}});
+            worker.start();try{
+                assertNotNull(s.takeRequest(5,java.util.concurrent.TimeUnit.SECONDS));worker.interrupt();worker.join(5000);
+                assertFalse(worker.isAlive());assertNotNull(error.get());assertEquals(SourceException.Kind.CANCELLED,error.get().kind);
+            }finally{worker.interrupt();worker.join(5000);}
+        }
+    }
     @Test public void nestedSeasonAndExplicitEpisodeNumbers()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.start();s.enqueue(reply("{\"type\":\"multistream\",\"items\":[{\"type\":\"category\",\"title\":\"Season 2\",\"request\":{\"cmd\":\"season\",\"id\":2}}]}"));

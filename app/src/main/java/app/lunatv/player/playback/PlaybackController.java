@@ -460,5 +460,10 @@ public final class PlaybackController {
         ExoPlayer old=player;player=null;installedProfile=null;installedAudioOutput=null;expectedMediaId="";view.setPlayer(null);monitor.reset();
         if(old!=null)old.release();
     }
+    /** Foreground ended: cancel resolution/recovery and release decoders, retaining finite position. */
+    public void suspend(){
+        if(released)return;
+        capturePosition();generation++;wantPlay=false;cancelRetry();cancelResolution();disposePlayer();emit(State.PAUSED);
+    }
     public void release(){released=true;generation++;cancelRetry();cancelResolution();resolverWorker.shutdownNow();handler.removeCallbacks(watchdog);disposePlayer();}
 }

@@ -43,12 +43,44 @@ public final class VPortalClient {
         catch(IOException ex){interrupted();throw new SourceException(SourceException.Kind.NETWORK);}
         catch(JSONException|IllegalArgumentException ex){throw invalid();}
     }
-    private static String canonical(JSONObject object)throws JSONException{
-        TreeSet<String> keys=new TreeSet<>();Iterator<String> it=object.keys();while(it.hasNext())keys.add(it.next());
-        JSONObject out=new JSONObject();for(String key:keys){Object v=object.get(key);out.put(key,v instanceof JSONObject?new JSONObject(canonical((JSONObject)v)):v);}return out.toString();
+    private static String canonical(JSONObject object)throws JSONException{return canonicalValue(object,0);}
+    private static String canonicalValue(Object value,int depth)throws JSONException{
+        if(depth>32)throw new JSONException("Request nesting too deep");
+        if(value instanceof JSONObject){
+            JSONObject object=(JSONObject)value;TreeSet<String> keys=new TreeSet<>();Iterator<String> it=object.keys();while(it.hasNext())keys.add(it.next());
+            StringBuilder result=new StringBuilder("{");boolean first=true;
+            for(String key:keys){if(!first)result.append(',');first=false;result.append(JSONObject.quote(key)).append(':').append(canonicalValue(object.get(key),depth+1));}
+            return result.append('}').toString();
+        }
+        if(value instanceof JSONArray){JSONArray array=(JSONArray)value;StringBuilder result=new StringBuilder("[");for(int i=0;i<array.length();i++){if(i>0)result.append(',');result.append(canonicalValue(array.get(i),depth+1));}return result.append(']').toString();}
+        if(value==null||value==JSONObject.NULL)return "null";
+        return value instanceof String?JSONObject.quote((String)value):value.toString();
     }
     private static JSONObject params(JSONObject row)throws JSONException{
         JSONObject value=row.optJSONObject("request");if(value==null||value.length()==0)throw new JSONException("Missing request");return value;
+    }
+    static JSONObject nextRequest(JSONObject current,JSONObject supplied,int contentRows)throws SourceException{
+        try{
+            if(contentRows<=0)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+            JSONObject next=new JSONObject(current.toString());Iterator<String> keys=supplied.keys();
+            while(keys.hasNext()){
+                String key=keys.next();
+                if(key.equals("key")||key.equals("app"))throw invalid();
+                boolean paging=key.equals("offset")||key.equals("limit")||key.equals("page")||key.equals("cursor");
+                if(!paging&&current.has(key)&&!Objects.equals(current.get(key).toString(),supplied.get(key).toString()))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                next.put(key,supplied.get(key));
+            }
+            if(supplied.has("offset")){
+                String offset=supplied.get("offset").toString();
+                if(!offset.matches("[0-9]{1,9}")||Long.parseLong(offset)<=current.optLong("offset",0))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+            }else if(!supplied.has("cursor")&&!supplied.has("page"))next.put("offset",current.optLong("offset",0)+contentRows);
+            if(supplied.has("page")){
+                String page=supplied.get("page").toString();
+                if(!page.matches("[0-9]{1,9}")||Long.parseLong(page)<=current.optLong("page",0))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+            }
+            if(supplied.has("cursor")&&(supplied.optString("cursor").isEmpty()||supplied.optString("cursor").equals(current.optString("cursor"))))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+            return next;
+        }catch(JSONException ex){throw invalid();}
     }
     private static String identity(JSONObject row,String container)throws JSONException{
         String id=row.optString("id","");if(!id.isEmpty())return ChannelIdentity.digest(container+"/id:"+id);
@@ -85,8 +117,8 @@ public final class VPortalClient {
                     JSONObject item=items.getJSONObject(i);String kind=item.getString("type");
                     if(kind.equals("next")){
                         if(next)throw invalid();next=true;
-                        JSONObject page=new JSONObject(task.request.toString()),provided=params(item);Iterator<String> keys=provided.keys();while(keys.hasNext()){String k=keys.next();page.put(k,provided.get(k));}
-                        if(!provided.has("offset"))page.put("offset",task.request.optInt("offset",0)+items.length()-1);
+                        int count=0;for(int n=0;n<items.length();n++){String t=items.getJSONObject(n).optString("type");if(!t.equals("next")&&!t.equals("search")&&!t.equals("filter"))count++;}
+                        JSONObject page=nextRequest(task.request,params(item),count);
                         queue.addFirst(new Task(page,task.category,task.path,task.depth,task.season));continue;
                     }
                     if(kind.equals("search")||kind.equals("filter"))continue;

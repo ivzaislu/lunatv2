@@ -26,6 +26,18 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void oldPlaybackCannotWriteProgressAfterConnectionChanges()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=register(server,"a",IptvSource.Type.XTREAM);
+            MediaEntry entry=new MediaEntry(MediaEntry.Kind.MOVIE,"film","Film","","","","mp4","https://example.test/film.mp4","",0,0);
+            db.vod().replaceCatalogue("a",MediaEntry.Kind.MOVIE,Collections.emptyList(),Collections.singletonList(entry));
+            StoredMedia movie=vod.playable("a",MediaEntry.Kind.MOVIE,"","film");
+            vod.saveProgressVerified(config,movie,20,100,false,123);
+            db.updateConfiguration(new SourceConfiguration(config.source,"new-user",config.password,"","AUTO","PAGED"));
+            assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->vod.saveProgressVerified(config,movie,80,100,false,124)).kind);
+            assertEquals(20,db.vod().item("a",MediaEntry.Kind.MOVIE,"","film").positionMs);
+        }
+    }
     @Test public void portalCacheAndDescendantCategoriesSurviveFailedRefresh()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
