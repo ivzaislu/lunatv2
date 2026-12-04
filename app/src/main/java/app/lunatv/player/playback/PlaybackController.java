@@ -368,7 +368,7 @@ public final class PlaybackController {
             if(state==State.ERROR){retry();return;}
             if(wantPlay)return;
             wantPlay=true;
-            if(finite&&state==State.ENDED){resumePosition=0;start(false);return;}
+            if(finite&&(state==State.ENDED||(player!=null&&isCurrentSource(player)&&player.getPlaybackState()==Player.STATE_ENDED))){resumePosition=0;start(false);return;}
             if(resolving!=null){emit(State.CONNECTING);return;}
             if(player!=null&&isCurrentSource(player)&&player.getPlaybackState()!=Player.STATE_IDLE){
                 player.play();syncState(player);
