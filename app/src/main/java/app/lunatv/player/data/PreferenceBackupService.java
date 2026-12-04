@@ -155,9 +155,11 @@ public final class PreferenceBackupService {
         }catch(JSONException|CharacterCodingException invalid){throw new IllegalArgumentException();}
     }
     private Set<String> matching(Snapshot snapshot){
-        Set<String> result=new HashSet<>();
+        Set<String> result=new HashSet<>(),present=new HashSet<>();
+        for(app.lunatv.player.model.StoredSource source:owner.sources())present.add(source.id);
         for(Map.Entry<String,String> entry:snapshot.connections.entrySet()){
-            interrupted();SourceConfiguration current=owner.configuration(entry.getKey());
+            interrupted();if(!present.contains(entry.getKey()))continue;
+            SourceConfiguration current=owner.configuration(entry.getKey());
             if(current!=null&&entry.getValue().equals(fingerprint(snapshot.salt,current)))result.add(entry.getKey());
         }
         return result;
@@ -165,9 +167,11 @@ public final class PreferenceBackupService {
     public Preview inspect(byte[] file,char[] password){
         byte[] payload=files.open(file,password);
         try{
-            Snapshot snapshot=decode(payload);int eligible=0;Set<String> matches=matching(snapshot);
-            for(List<Object[]> rows:snapshot.tables)for(Object[] row:rows)if(matches.contains(row[0]))eligible++;
-            return new Preview(this,snapshot,eligible);
+            Snapshot snapshot=decode(payload);SQLiteDatabase db=owner.getReadableDatabase();db.beginTransaction();
+            try{int eligible=0;Set<String> matches=matching(snapshot);
+                for(List<Object[]> rows:snapshot.tables)for(Object[] row:rows)if(matches.contains(row[0]))eligible++;
+                db.setTransactionSuccessful();return new Preview(this,snapshot,eligible);
+            }finally{db.endTransaction();}
         }finally{Arrays.fill(payload,(byte)0);}
     }
     private static ContentValues content(int table,Object[] row){
