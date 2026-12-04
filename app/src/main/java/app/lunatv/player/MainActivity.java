@@ -211,6 +211,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        readReminderIntent(getIntent());if(state!=null){reminderSource=state.getString("reminder_source",reminderSource);reminderKey=state.getString("reminder_key",reminderKey);}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -232,6 +233,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { if (!isDestroyed()) status.setText(R.string.load_failed); });
             }
         });
+        if(reminderSource!=null)requestReminderCatalogue();
     }
     private LinearLayout column() {
         LinearLayout l = new LinearLayout(this);
@@ -687,6 +689,7 @@ public final class MainActivity extends Activity {
             setting(R.string.timeshift_title,null,this::chooseTimeshiftSettings),
             setting(R.string.dvr_title,null,this::chooseDvrSettings),
             setting(R.string.mv_title,null,this::chooseMultiviewSettings),
+            setting(R.string.rm_title,null,this::chooseReminderSettings),
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
@@ -714,6 +717,14 @@ public final class MainActivity extends Activity {
     private void openDvr(){startActivity(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
     private app.lunatv.player.ui.MultiviewSettingsPanel multiviewSettingsUi;
     private AlertDialog multiviewDialog;
+    private app.lunatv.player.ui.ReminderSettingsPanel reminderSettingsUi;
+    private String reminderSource,reminderKey;private boolean reminderLoading;private long reminderRequest;
+    private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
+    private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderSource=intent.getStringExtra("source");reminderKey=intent.getStringExtra("channel_key");intent.removeExtra("reminder_live");}}
+    private void applyReminderLive(boolean loaded){if(!started||reminderLoading||reminderSource==null||reminderKey==null)return;for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(reminderSource.equals(entry.getValue().sourceId)&&reminderKey.equals(entry.getValue().key)){reminderSource=null;reminderKey=null;tune(entry.getKey());setFull(true);return;}if(loaded){reminderSource=null;reminderKey=null;guideToast(R.string.load_failed);}}
+    private void requestReminderCatalogue(){reminderLoading=true;long ticket=++reminderRequest;io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()&&reminderRequest==ticket){reminderLoading=false;sourceRegistry=registry;registryLoaded=true;showChannels(channels);}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed()&&reminderRequest==ticket){reminderLoading=false;reminderSource=null;reminderKey=null;guideToast(R.string.load_failed);}});}});}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);readReminderIntent(intent);if(reminderSource!=null)requestReminderCatalogue();}
+    @Override protected void onSaveInstanceState(Bundle state){state.putString("reminder_source",reminderSource);state.putString("reminder_key",reminderKey);super.onSaveInstanceState(state);}
     private void chooseMultiviewSettings(){if(multiviewSettingsUi!=null)multiviewSettingsUi.close();multiviewSettingsUi=new app.lunatv.player.ui.MultiviewSettingsPanel(this,settingsPanel,AppServices.get(this).multiviewSettings,()->{},this::openMultiview);multiviewSettingsUi.open();}
     private void openMultiview(){
         if(!AppServices.get(this).multiviewSettings.enabled()){guideToast(R.string.mv_enable_needed);return;}
@@ -794,6 +805,7 @@ public final class MainActivity extends Activity {
         navigation.setHistory(entries);rebuildGroupList();
         if(ChannelNavigation.HISTORY.equals(navigation.browsingGroup()))renderGroup(true);
         if(channelDrawer.isOpen())channelDrawer.refresh();
+        applyReminderLive(true);
     }
     private void plannedSection(int title){
         settingsPage(title,()->Arrays.asList(setting(R.string.settings_planned,getString(R.string.settings_not_ready),settingsPanel::back)));
@@ -1774,7 +1786,7 @@ public final class MainActivity extends Activity {
                 boolean unchanged=previous.samePlayback(next)&&!previous.sourceId.equals(retuneId);
                 selected=replacement;selectedRow=next;
                 guideGrid.setPlaying(shown.indexOf(replacement));
-                if(started&&(!unchanged||playback==null))tune(replacement,autoplay);
+                if(started&&reminderSource==null&&(!unchanged||playback==null))tune(replacement,autoplay);
                 else{
                     title.setText(replacement.name);osdTitle.setText(replacement.number.isEmpty()?replacement.name:replacement.number+"  "+replacement.name);
                     guideSelection++;setProgramme(null);lookupProgramme();
@@ -1817,6 +1829,8 @@ public final class MainActivity extends Activity {
     private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(programme.title).setMessage(text).setPositiveButton(android.R.string.ok,null);
         long now=System.currentTimeMillis();
+        if(row!=null&&AppServices.get(this).reminderSettings.enabled()&&programme.startMillis>now&&programme.startMillis-now<=app.lunatv.player.data.ReminderService.HORIZON)
+            dialog.setNeutralButton(R.string.rm_add,(d,w)->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,row,programme)));
         if(row!=null&&AppServices.get(this).dvrSettings.enabled()&&now<programme.endMillis&&programme.endMillis-programme.startMillis<=app.lunatv.player.data.DvrPolicy.MAX_DURATION_MS)
             dialog.setNegativeButton(R.string.dvr_epg_record,(d,w)->startActivity(app.lunatv.player.ui.DvrActivity.programmeIntent(this,row,programme)));
         if(row!=null&&AppServices.get(this).catchupSettings.enabled()&&
@@ -1937,11 +1951,13 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         AppServices.get(this).dvrScheduler.refresh();
+        AppServices.get(this).reminderScheduler.refresh();
         started=true;
         focusedProgramme.setArtworkActive(!full);guideGrid.setLogosActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
-        if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
+        boolean reminderRequested=reminderSource!=null;applyReminderLive(registryLoaded);
+        if(!reminderRequested&&selected!=null&&playback==null)tune(selected,resumeAutoplay);
         uiHandler.removeCallbacks(timeshiftTick);uiHandler.post(timeshiftTick);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.post(guideAutoTick);
         uiHandler.removeCallbacks(guideLookupTick);uiHandler.post(guideLookupTick);
@@ -1955,6 +1971,7 @@ public final class MainActivity extends Activity {
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         if(dvrSettingsUi!=null)dvrSettingsUi.close();
         if(multiviewSettingsUi!=null)multiviewSettingsUi.close();
+        if(reminderSettingsUi!=null)reminderSettingsUi.close();
         if(multiviewDialog!=null)multiviewDialog.dismiss();
         if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();

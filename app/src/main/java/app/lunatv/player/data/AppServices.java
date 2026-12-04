@@ -26,6 +26,9 @@ public final class AppServices {
     public final app.lunatv.player.recording.DvrRecorder dvrRecorder;
     public final app.lunatv.player.recording.DvrLibrary recordings;
     public final app.lunatv.player.recording.DvrAlarmScheduler dvrScheduler;
+    public final ReminderSettings reminderSettings;
+    public final ReminderService reminders;
+    public final app.lunatv.player.reminders.ReminderScheduler reminderScheduler;
     public final MultiviewSettings multiviewSettings;
     public final MultiviewService multiview;
     private AppServices(Context app){
@@ -43,7 +46,11 @@ public final class AppServices {
         recordings=new app.lunatv.player.recording.DvrLibrary(dvr,dvrFiles);
         dvrScheduler=new app.lunatv.player.recording.DvrAlarmScheduler(app,dvr);
         dvrSettings.onEnabledChanged(dvrScheduler::enabledChanged);
-        database.onDvrChanged(dvrScheduler::refresh);
+        reminderSettings=new ReminderSettings(app.getSharedPreferences("reminders",Context.MODE_PRIVATE));
+        reminders=database.reminders(reminderSettings);
+        reminderScheduler=new app.lunatv.player.reminders.ReminderScheduler(app,reminders);
+        reminderSettings.onEnabledChanged(enabled->reminderScheduler.enabledChanged(enabled,reminderSettings.revision()));
+        database.onDvrChanged(()->{dvrScheduler.refresh();reminderScheduler.refresh();});
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));
         catchup=new CatchupService(database,catchupSettings,sources);

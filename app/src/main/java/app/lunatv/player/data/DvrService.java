@@ -66,7 +66,7 @@ public final class DvrService {
     }
     private static void field(StringBuilder b,String value){if(value==null){b.append("-1:");return;}b.append(value.length()).append(':').append(value);}
     private static void headers(StringBuilder b,Map<String,String> headers){field(b,""+headers.size());for(Map.Entry<String,String> e:new TreeMap<>(headers).entrySet()){field(b,e.getKey());field(b,e.getValue());}}
-    private static String signature(SourceConfiguration config,StoredChannel channel){
+    static String signature(SourceConfiguration config,StoredChannel channel){
         StringBuilder b=new StringBuilder();field(b,config.source.id);field(b,config.source.type.name());field(b,config.source.endpoint);headers(b,config.source.requestHeaders);
         field(b,config.username);field(b,config.password);field(b,config.registeredMac);field(b,config.outputFormat);field(b,config.catalogueMode);
         field(b,channel.channel.url);headers(b,channel.channel.headers);field(b,channel.channel.attributes.get("stalker_cmd"));return ChannelIdentity.digest(b.toString());

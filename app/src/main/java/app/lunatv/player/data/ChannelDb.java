@@ -31,7 +31,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private final SecretCipher cipher;
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
-        super(context,name,null,11);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        super(context,name,null,12);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
@@ -40,7 +40,8 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("SQLite secure deletion unavailable");
         }
     }
-    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);DvrService.create(db);DvrService.createPlayback(db);}
+    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);DvrService.create(db);DvrService.createPlayback(db);ReminderService.create(db);}
+    public ReminderService reminders(ReminderSettings settings){return new ReminderService(this,cipher,settings);}
     public DvrService dvr(DvrSettings settings){return new DvrService(this,cipher,settings);}
     public EpgStore epg(){return new EpgStore(this,cipher);}
     public VodStore vod(){return new VodStore(this,cipher);}
@@ -111,6 +112,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         if(oldVersion==8){ArchiveProgress.create(db);oldVersion=9;}
         if(oldVersion==9){DvrService.create(db);oldVersion=10;}
         if(oldVersion==10){DvrService.createPlayback(db);oldVersion=11;}
+        if(oldVersion==11){ReminderService.create(db);oldVersion=12;}
         if(oldVersion!=newVersion)throw new IllegalStateException("Missing database migration");
     }
     private static String legacyId(SQLiteDatabase db,String endpoint){
@@ -157,6 +159,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         try(Cursor c=db.rawQuery("SELECT 1 FROM dvr_jobs LIMIT 1",null)){
             if(c.moveToFirst())cipher.requireExistingKey();
         }
+        try(Cursor c=db.rawQuery("SELECT 1 FROM programme_reminders LIMIT 1",null)){if(c.moveToFirst())cipher.requireExistingKey();}
     }
     private static boolean hasConfig(SQLiteDatabase db,String id){
         try(Cursor c=db.query("sources",new String[]{"protected_config"},"id=?",new String[]{id},null,null,null)){
