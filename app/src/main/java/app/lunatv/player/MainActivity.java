@@ -756,10 +756,10 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(timeshiftTick);updateAfrSession();
     }
     private void openScreen(Intent intent){
-        if(!started||isFinishing()||isDestroyed())return;stopForScreen();startActivity(intent);
+        if(!started||!playbackForeground||isFinishing()||isDestroyed())return;stopForScreen();startActivity(intent);
     }
     private void openScreenForResult(Intent intent,int request){
-        if(!started||isFinishing()||isDestroyed())return;stopForScreen();startActivityForResult(intent,request);
+        if(!started||!playbackForeground||isFinishing()||isDestroyed())return;stopForScreen();startActivityForResult(intent,request);
     }
     private void openDvr(){openScreen(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
     private app.lunatv.player.ui.MultiviewSettingsPanel multiviewSettingsUi;
