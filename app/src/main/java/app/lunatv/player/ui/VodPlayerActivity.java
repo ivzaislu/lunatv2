@@ -81,6 +81,7 @@ public final class VodPlayerActivity extends Activity {
             if(!active)return;
             status.setText(s==PlaybackController.State.ERROR?R.string.load_failed:s==PlaybackController.State.ENDED?R.string.vod_completed:R.string.vod_playing);
             pause.setText(s==PlaybackController.State.ERROR?R.string.vod_retry:controller!=null&&controller.wantsPlayback()?R.string.vod_pause:R.string.vod_play);
+            if(s==PlaybackController.State.PLAYING)completed=false;
             if(s==PlaybackController.State.ENDED){completed=true;save();refresh.idle();}
             if(s==PlaybackController.State.ERROR)refresh.idle();
         });
