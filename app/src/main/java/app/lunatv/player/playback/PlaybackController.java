@@ -145,7 +145,8 @@ public final class PlaybackController {
     public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay,ParentalPolicy.Target target){begin(new Channel(title,recording.uri().toString(),"","",""),autoplay,null,null,true,position,0,recording.factory(),false,target);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource,boolean hold,ParentalPolicy.Target target){
         if(released)return;
-        this.parentalTarget=target;
+        // A new request must never capture the previous media position while waiting for PIN.
+        expectedMediaId="";this.parentalTarget=target;
         this.localSource=localSource;heldSource=hold;
         this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
