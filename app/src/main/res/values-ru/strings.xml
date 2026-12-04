@@ -293,7 +293,7 @@
     <string name="dvr_file_unavailable">Файл записи недоступен или повреждён.</string>
     <string name="dvr_playing">Просмотр записи</string>
     <string name="dvr_no_timeline">Перемотка пока недоступна для этого файла</string>
-    <string name="dvr_scheduled">Запись запланирована. Проверяйте её состояние в библиотеке DVR.</string>
+    <string name="dvr_scheduled">Запланировано</string>
     <string name="dvr_recording">Записывается</string>
     <string name="dvr_completed">Готово</string>
     <string name="dvr_cancelled">Отменено</string>
@@ -323,4 +323,5 @@
     <string name="dvr_reason_system">Остановлено или запрещено Android</string>
     <string name="dvr_exact">Доступ к записи по расписанию</string>
     <string name="dvr_exact_needed">Разрешите будильники и напоминания в настройках Android, затем подтвердите запись ещё раз.</string>
+    <string name="dvr_plan_saved">Запись запланирована. Проверяйте её состояние в библиотеке DVR.</string>
 </resources>

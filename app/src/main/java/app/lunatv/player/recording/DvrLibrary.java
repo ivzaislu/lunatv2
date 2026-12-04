@@ -15,7 +15,12 @@ public final class DvrLibrary {
     public DvrLibrary(DvrService jobs,DvrFiles files){this.jobs=jobs;this.files=files;}
     public Open open(String id)throws IOException{
         DvrJob job=jobs.get(id);if(job==null||job.state!=DvrJob.State.COMPLETED)throw new IOException("Recording not ready");
-        DvrFiles.ReadLease lease=files.openCompleted(job);
+        DvrFiles.ReadLease lease;
+        try{lease=files.openCompleted(job);}catch(IOException unavailable){
+            // An externally missing/damaged completed file must not stay playable until another recording starts.
+            try(DvrFiles.Session session=files.lock()){jobs.reconcileFile(id,session.bytes(id),session.ready(job),System.currentTimeMillis());}catch(IOException busyOrUnavailable){unavailable.addSuppressed(busyOrUnavailable);}
+            throw unavailable;
+        }
         try{return new Open(job,new DvrPlayback(id,lease),jobs.playback(id));}catch(RuntimeException failure){lease.close();throw failure;}
     }
     public boolean delete(String id)throws IOException{

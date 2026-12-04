@@ -81,7 +81,15 @@ public final class DvrService {
         return DvrJob.Reason.NONE;
     }
     private static String title(String text){String value=text==null?"":text.trim();return value.length()>512?value.substring(0,512):value;}
+    public static final class Prepared {
+        public final DvrJob job;public final boolean created;
+        private Prepared(DvrJob job,boolean created){this.job=job;this.created=created;}
+    }
     public DvrJob schedule(SourceConfiguration expected,String channelKey,String title,long start,long end,long now)throws DvrException{
+        return prepare(expected,channelKey,title,start,end,now).job;
+    }
+    /** Reports creation atomically, so a screen cannot cancel a pre-existing plan as its own preparation. */
+    public Prepared prepare(SourceConfiguration expected,String channelKey,String title,long start,long end,long now)throws DvrException{
         if(expected==null||channelKey==null||channelKey.isEmpty())throw new DvrException(DvrException.Kind.INVALID_SCHEDULE);
         DvrPolicy.Window window=DvrPolicy.window(start,end,now,settings.beforeMinutes(),settings.afterMinutes());
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();
@@ -94,7 +102,7 @@ public final class DvrService {
             try(Cursor c=db.rawQuery("SELECT * FROM dvr_jobs WHERE source=? AND channel_key=? AND start_ms=? AND end_ms=? AND state IN ('SCHEDULED','RECORDING')",new String[]{expected.source.id,channelKey,""+start,""+end})){
                 if(c.moveToFirst()){
                     if(!fingerprint.equals(payload(c).optString("signature")))throw new DvrException(DvrException.Kind.SOURCE_CHANGED);
-                    DvrJob duplicate=read(c);db.setTransactionSuccessful();return duplicate;
+                    DvrJob duplicate=read(c);db.setTransactionSuccessful();return new Prepared(duplicate,false);
                 }
             }
             try(Cursor c=db.rawQuery("SELECT 1 FROM dvr_jobs WHERE state IN ('SCHEDULED','RECORDING') AND capture_start<? AND capture_end>? LIMIT 1",new String[]{""+window.end,""+window.start})){if(c.moveToFirst())throw new DvrException(DvrException.Kind.CONFLICT);}
@@ -102,7 +110,7 @@ public final class DvrService {
             String id=UUID.randomUUID().toString();JSONObject p=new JSONObject();
             try{p.put("title",title(title));p.put("channel",title(channel.displayChannel().name));p.put("signature",fingerprint);}catch(JSONException invalid){throw new SecretStorageException();}
             ContentValues row=new ContentValues();row.put("id",id);row.put("source",current.source.id);row.put("channel_key",channelKey);row.put("start_ms",start);row.put("end_ms",end);row.put("capture_start",window.start);row.put("capture_end",window.end);row.put("due_ms",window.due);row.put("created_ms",now);row.put("updated_ms",now);row.put("state","SCHEDULED");row.put("reason","NONE");row.put("payload",cipher.seal(scope(current.source.id,id),p.toString()));
-            db.insertOrThrow("dvr_jobs",null,row);DvrJob job=get(db,id);db.setTransactionSuccessful();return job;
+            db.insertOrThrow("dvr_jobs",null,row);DvrJob job=get(db,id);db.setTransactionSuccessful();return new Prepared(job,true);
         }finally{db.endTransaction();}
     }
     private static void end(SQLiteDatabase db,String id,DvrJob.State state,DvrJob.Reason reason,long now){

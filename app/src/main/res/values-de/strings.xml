@@ -293,7 +293,7 @@
     <string name="dvr_file_unavailable">Aufnahmedatei fehlt oder ist beschädigt.</string>
     <string name="dvr_playing">Aufnahme wird wiedergegeben</string>
     <string name="dvr_no_timeline">Spulen für diese Datei noch nicht verfügbar</string>
-    <string name="dvr_scheduled">Aufnahme geplant. Status in der DVR-Bibliothek prüfen.</string>
+    <string name="dvr_scheduled">Geplant</string>
     <string name="dvr_recording">Aufnahme läuft</string>
     <string name="dvr_completed">Bereit</string>
     <string name="dvr_cancelled">Abgebrochen</string>
@@ -323,4 +323,5 @@
     <string name="dvr_reason_system">Von Android gestoppt oder eingeschränkt</string>
     <string name="dvr_exact">Zugriff für geplante Aufnahmen</string>
     <string name="dvr_exact_needed">Alarme und Erinnerungen in Android erlauben, danach die Aufnahme erneut bestätigen.</string>
+    <string name="dvr_plan_saved">Aufnahme geplant. Status in der DVR-Bibliothek prüfen.</string>
 </resources>

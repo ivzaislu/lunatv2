@@ -59,6 +59,6 @@ public class DvrLibraryTest {
     @Test public void missingFileDoesNotOpenAndMigrationKeepsReadyRecording()throws Exception{
         DvrJob job=completed();db.getWritableDatabase().execSQL("DROP TABLE dvr_progress");db.getWritableDatabase().setVersion(10);db.close();db=new ChannelDb(RuntimeEnvironment.getApplication(),NAME,SecretCipherTest.testCipher());jobs=db.dvr(settings);library=new DvrLibrary(jobs,files);
         assertEquals(11,db.getReadableDatabase().getVersion());try(DvrLibrary.Open opened=library.open(job.id)){assertEquals(0,opened.progress.positionMs);}
-        assertTrue(new File(root,job.id+".ts").delete());assertThrows(IOException.class,()->library.open(job.id));assertTrue(library.delete(job.id));
+        assertTrue(new File(root,job.id+".ts").delete());assertThrows(IOException.class,()->library.open(job.id));assertEquals(DvrJob.State.FAILED,jobs.get(job.id).state);assertEquals(DvrJob.Reason.STORAGE,jobs.get(job.id).reason);assertTrue(library.delete(job.id));
     }
 }

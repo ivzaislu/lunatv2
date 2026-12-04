@@ -29,6 +29,14 @@ public class DvrServiceTest {
     }
     @After public void cleanup(){db.close();context.deleteDatabase(NAME);}
     private DvrJob plan(long start,long end)throws Exception{return dvr.schedule(config,key,"Programme synthetic-title",start,end,NOW);}
+    @Test public void repeatPreparationNeverTakesOwnershipOfExistingPlan()throws Exception{
+        DvrService.Prepared first=dvr.prepare(config,key,"Original",NOW+60000,END,NOW);
+        DvrService.Prepared repeated=dvr.prepare(config,key,"Another title",NOW+60000,END,NOW+1);
+        assertTrue(first.created);assertFalse(repeated.created);assertEquals(first.job.id,repeated.job.id);assertEquals("Original",repeated.job.title);
+        // The screen only cancels work which it created when its asynchronous result arrives after onStop.
+        if(repeated.created)dvr.cancel(repeated.job.id,NOW+2);
+        assertEquals(DvrJob.State.SCHEDULED,dvr.get(first.job.id).state);assertEquals(1,dvr.list(100,0).size());
+    }
     private static final class Alarm implements app.lunatv.player.recording.DvrSchedule.Platform {
         boolean ready=true,accepted=true,throwsOnArm;DvrJob armed;long when;List<String> starts=new ArrayList<>();
         public boolean ready(){return ready;}public void cancel(){armed=null;}

@@ -66,6 +66,8 @@ public final class DvrRecorder implements Closeable {
         DvrService.Claim claim=null;
         try(DvrFiles.Session session=files.lock()){
             recover(session);
+            // Each deliberate job starts a fresh exchange; a cancelled predecessor must not lend it a stale socket.
+            client.connectionPool().evictAll();
             if(requestedId!=null&&systemBlocked.contains(requestedId)){jobs.restrict(requestedId,clock.wallMs());return jobs.get(requestedId);}
             claim=jobs.claimNext(clock.wallMs(),requestedId);if(claim==null)return null;
             execute(claim,session);return jobs.get(claim.job.id);
