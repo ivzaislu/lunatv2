@@ -20,8 +20,12 @@ public final class AppServices {
     public final CatchupSettings catchupSettings;
     public final TimeshiftSettings timeshiftSettings;
     public final app.lunatv.player.playback.TimeshiftService timeshift;
+    public final DvrSettings dvrSettings;
+    public final DvrService dvr;
     private AppServices(Context app){
         database=new ChannelDb(app);
+        dvrSettings=new DvrSettings(app.getSharedPreferences("dvr",Context.MODE_PRIVATE));
+        dvr=database.dvr(dvrSettings);
         timeshiftSettings=new TimeshiftSettings(app.getSharedPreferences("timeshift",Context.MODE_PRIVATE));
         android.os.Handler callbacks=new android.os.Handler(android.os.Looper.getMainLooper());
         timeshift=new app.lunatv.player.playback.TimeshiftService(new File(app.getCacheDir(),"timeshift"),task->callbacks.post(task));

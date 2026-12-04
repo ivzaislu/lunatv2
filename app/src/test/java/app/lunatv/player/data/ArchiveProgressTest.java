@@ -46,7 +46,7 @@ public class ArchiveProgressTest {
     }
     @Test public void migratesVersionEightWithoutLosingChannels(){
         db.getWritableDatabase().execSQL("DROP TABLE archive_progress");db.getWritableDatabase().setVersion(8);db.close();
-        db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());assertEquals(9,db.getReadableDatabase().getVersion());assertEquals(1,db.channels(null,false,false).size());
+        db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());assertEquals(10,db.getReadableDatabase().getVersion());assertEquals(1,db.channels(null,false,false).size());
         assertEquals(0,servicePositionAfterMigration());
     }
     private long servicePositionAfterMigration(){return new CatchupService(db).position("source",key,START,END);}

@@ -28,7 +28,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private final SecretCipher cipher;
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
-        super(context,name,null,9);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        super(context,name,null,10);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
@@ -37,7 +37,8 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("SQLite secure deletion unavailable");
         }
     }
-    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);}
+    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);DvrService.create(db);}
+    public DvrService dvr(DvrSettings settings){return new DvrService(this,cipher,settings);}
     public EpgStore epg(){return new EpgStore(this,cipher);}
     public VodStore vod(){return new VodStore(this,cipher);}
     public HistoryStore history(){return new HistoryStore(this);}
@@ -105,6 +106,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         if(oldVersion==6){EpgStore.addOwnership(db);oldVersion=7;}
         if(oldVersion==7){HistoryStore.create(db);oldVersion=8;}
         if(oldVersion==8){ArchiveProgress.create(db);oldVersion=9;}
+        if(oldVersion==9){DvrService.create(db);oldVersion=10;}
         if(oldVersion!=newVersion)throw new IllegalStateException("Missing database migration");
     }
     private static String legacyId(SQLiteDatabase db,String endpoint){
@@ -146,6 +148,9 @@ public final class ChannelDb extends SQLiteOpenHelper {
             if(c.moveToFirst()){cipher.requireExistingKey();return;}
         }
         try(Cursor c=db.rawQuery("SELECT 1 FROM epg_sources LIMIT 1",null)){
+            if(c.moveToFirst())cipher.requireExistingKey();
+        }
+        try(Cursor c=db.rawQuery("SELECT 1 FROM dvr_jobs LIMIT 1",null)){
             if(c.moveToFirst())cipher.requireExistingKey();
         }
     }
@@ -207,6 +212,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             requireExistingKey(db);saveConfig(db,next);
             ContentValues row=new ContentValues();row.put("name",next.source.name);
             if(!SourceService.sameConnection(old,next)){
+                DvrService.invalidateSource(db,expected.id,app.lunatv.player.model.DvrJob.State.FAILED,app.lunatv.player.model.DvrJob.Reason.SOURCE_CHANGED,true);
                 row.putNull("legacy_key");
                 // Do not play cached VOD URLs belonging to the former connection.
                 db.delete("vod_items","source=?",new String[]{expected.id});
@@ -236,7 +242,9 @@ public final class ChannelDb extends SQLiteOpenHelper {
     }
     public void updateConfiguration(SourceConfiguration config){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
-        try{requireExistingKey(db);saveConfig(db,config);db.setTransactionSuccessful();}
+        try{requireExistingKey(db);SourceConfiguration old=configuration(config.source.id);saveConfig(db,config);
+            if(!SourceService.sameConnection(old,config))DvrService.invalidateSource(db,config.source.id,app.lunatv.player.model.DvrJob.State.FAILED,app.lunatv.player.model.DvrJob.Reason.SOURCE_CHANGED,true);
+            db.setTransactionSuccessful();}
         finally{db.endTransaction();}
     }
     public List<String> epgUrls(String id){
@@ -253,14 +261,20 @@ public final class ChannelDb extends SQLiteOpenHelper {
         return out;
     }
     public void setSourceEnabled(String id,boolean enabled){
-        ContentValues row=new ContentValues();row.put("enabled",enabled?1:0);
-        getWritableDatabase().update("sources",row,"id=?",new String[]{id});
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
+            ContentValues row=new ContentValues();row.put("enabled",enabled?1:0);db.update("sources",row,"id=?",new String[]{id});
+            if(!enabled)DvrService.invalidateSource(db,id,app.lunatv.player.model.DvrJob.State.CANCELLED,app.lunatv.player.model.DvrJob.Reason.SOURCE_UNAVAILABLE,false);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
     public void renameSource(String id,String name){
         ContentValues row=new ContentValues();row.put("name",name);
         getWritableDatabase().update("sources",row,"id=?",new String[]{id});
     }
-    public void deleteSource(String id){getWritableDatabase().delete("sources","id=?",new String[]{id});}
+    public void deleteSource(String id){SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
+        DvrService.invalidateSource(db,id,app.lunatv.player.model.DvrJob.State.CANCELLED,app.lunatv.player.model.DvrJob.Reason.SOURCE_UNAVAILABLE,true);
+        db.delete("sources","id=?",new String[]{id});db.setTransactionSuccessful();
+    }finally{db.endTransaction();}}
     /** Only call after a successful complete fetch. Source must already exist and match type. */
     public void replace(IptvSource source,Playlist playlist){
         if(source==null||playlist==null||playlist.channels.isEmpty())throw new IllegalArgumentException("Empty import");
