@@ -15,7 +15,8 @@ public final class DvrRecorder implements Closeable {
     private final DvrService jobs;private final SourceService sources;private final DvrFiles files;private final Clock clock;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService monitor=Executors.newSingleThreadScheduledExecutor();
-    private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
+    private static OkHttpClient newClient(){return new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();}
+    private volatile OkHttpClient client=newClient();
     private volatile String networkFailure;
     private volatile Run running;private boolean recovered,closed;private Future<DvrJob> task;
     private final java.util.List<Future<DvrJob>> queued=new java.util.ArrayList<>();
@@ -67,8 +68,8 @@ public final class DvrRecorder implements Closeable {
         DvrService.Claim claim=null;
         try(DvrFiles.Session session=files.lock()){
             recover(session);
-            // Each deliberate job starts a fresh exchange; a cancelled predecessor must not lend it a stale socket.
-            client.connectionPool().evictAll();
+            // Cancellation can penalize a route in OkHttp. A new user job must not inherit that route history.
+            client.connectionPool().evictAll();client=newClient();
             if(requestedId!=null&&systemBlocked.contains(requestedId)){jobs.restrict(requestedId,clock.wallMs());return jobs.get(requestedId);}
             claim=jobs.claimNext(clock.wallMs(),requestedId);if(claim==null)return null;
             execute(claim,session);return jobs.get(claim.job.id);
