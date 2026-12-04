@@ -30,4 +30,26 @@ public class GuideTimelineTest {
         assertEquals(0,GuideTimeline.aligned(1799999));assertEquals(1800000,GuideTimeline.aligned(1800000));
         assertEquals(-1800000,GuideTimeline.aligned(-1));
     }
+
+    @Test public void boundsPreserveValidWindowAndAnchor(){
+        long now=1700000000000L,start=GuideTimeline.aligned(now);
+        GuideTimeline.Window w=GuideTimeline.boundedWindow(now,7,7,start,now);
+        assertEquals(start,w.from);assertEquals(now,w.anchor);
+        assertEquals(start-7*86400000L,w.min);
+        assertEquals(start+7*86400000L-GuideTimeline.WINDOW,w.max);
+    }
+    @Test public void shrinkingBoundsClampsOldPastAndFutureFocus(){
+        long now=1700000000000L,start=GuideTimeline.aligned(now),day=86400000L;
+        GuideTimeline.Window past=GuideTimeline.boundedWindow(now,1,1,start-7*day,start-7*day+1);
+        assertEquals(start-day,past.from);assertEquals(past.from,past.anchor);
+        GuideTimeline.Window future=GuideTimeline.boundedWindow(now,1,1,start+7*day,start+7*day+1);
+        assertEquals(start+day-GuideTimeline.WINDOW,future.from);
+        assertEquals(future.from+GuideTimeline.WINDOW-1,future.anchor);
+    }
+    @Test public void anchorNeverLeavesHalfOpenWindowEvenWhenBoundsCollapse(){
+        long now=1700000000000L,start=GuideTimeline.aligned(now);
+        GuideTimeline.Window w=GuideTimeline.boundedWindow(now,0,0,start+86400000L,Long.MAX_VALUE);
+        assertEquals(w.min,w.max);assertEquals(start,w.from);
+        assertEquals(start+GuideTimeline.WINDOW-1,w.anchor);
+    }
 }

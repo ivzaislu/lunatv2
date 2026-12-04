@@ -15,6 +15,16 @@ final class GuideTimeline {
         Cell(long start,long end,EpgProgramme programme){this.start=start;this.end=end;this.programme=programme;}
     }
     static long aligned(long time){return Math.floorDiv(time,HALF_HOUR)*HALF_HOUR;}
+    static final class Window {
+        final long min,max,from,anchor;
+        Window(long min,long max,long from,long anchor){this.min=min;this.max=max;this.from=from;this.anchor=anchor;}
+    }
+    static Window boundedWindow(long now,int past,int future,long from,long anchor){
+        long min=aligned(now-past*86400000L);
+        long max=Math.max(min,aligned(now+future*86400000L)-WINDOW);
+        long start=Math.max(min,Math.min(max,from));
+        return new Window(min,max,start,Math.max(start,Math.min(start+WINDOW-1,anchor)));
+    }
     static List<Cell> cells(long from,long until,List<EpgProgramme> input){
         if(from>=until)throw new IllegalArgumentException("Invalid interval");
         List<EpgProgramme> sorted=new ArrayList<>(input);

@@ -2011,8 +2011,8 @@ public final class MainActivity extends Activity {
             if(display==null)throw new IllegalStateException("Catalogue navigation mismatch");
             shown.add(display);logos.add(display.logo);names.add((row.preferences.favorite?"★  ":"")+(display.number.isEmpty()?display.name:display.number+"  "+display.name));
         }
-        guideGrid.setBounds(System.currentTimeMillis(),epgSettings.pastDays(),epgSettings.futureDays());
-        guideGrid.setChannels(names,logos,Math.max(0,navigation.focusedIndex()),preserveScroll);
+        guideGrid.setCatalogue(System.currentTimeMillis(),epgSettings.pastDays(),epgSettings.futureDays(),
+            names,logos,Math.max(0,navigation.focusedIndex()),preserveScroll);
         guideGrid.setPlaying(navigation.playingIndex());
         if(shown.isEmpty())status.setText(R.string.no_channels);
         else if(playback==null)status.setText("");

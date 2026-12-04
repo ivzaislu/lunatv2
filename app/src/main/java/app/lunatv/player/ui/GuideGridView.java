@@ -60,11 +60,19 @@ public final class GuideGridView extends View {
     private float channelWidth(){return Math.min(dp(190),getWidth()*.30f);}
     private int visible(){return Math.max(1,Math.min(16,(int)Math.ceil(Math.max(0,getHeight()-header())/rowHeight())));}
     private int fullRows(){return Math.max(1,Math.min(16,(int)Math.floor(Math.max(0,getHeight()-header())/rowHeight())));}
+    private boolean updateBounds(long now,int past,int future){
+        GuideTimeline.Window window=GuideTimeline.boundedWindow(now,past,future,from,anchor);
+        boolean changed=window.from!=from||window.anchor!=anchor;
+        minFrom=window.min;maxFrom=window.max;from=window.from;anchor=window.anchor;
+        return changed;
+    }
     public void setBounds(long now,int past,int future){
-        minFrom=GuideTimeline.aligned(now-past*86400000L);
-        maxFrom=Math.max(minFrom,GuideTimeline.aligned(now+future*86400000L)-GuideTimeline.WINDOW);
-        long next=Math.max(minFrom,Math.min(maxFrom,from));
-        if(next!=from){from=next;anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,anchor));reload();}
+        if(updateBounds(now,past,future))reload();
+    }
+    /** Replace bounds and row identities together, with no intermediate focus notification. */
+    public void setCatalogue(long now,int past,int future,List<String> labels,List<String> artwork,int selectedRow,boolean preserveScroll){
+        updateBounds(now,past,future);
+        setChannels(labels,artwork,selectedRow,preserveScroll);
     }
     public void setChannels(List<String> labels,int selectedRow){setChannels(labels,selectedRow,false);}
     public void setChannels(List<String> labels,int selectedRow,boolean preserveScroll){setChannels(labels,Collections.emptyList(),selectedRow,preserveScroll);}
