@@ -1,0 +1,34 @@
+package app.lunatv.player.ui;
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.Looper;
+import android.view.*;
+import android.widget.*;
+import app.lunatv.player.R;
+import app.lunatv.player.data.AppServices;
+import java.lang.reflect.*;
+import java.util.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowAlertDialog;
+import static org.junit.Assert.*;
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class BackupActivityTest {
+    private ActivityController<BackupActivity> screen;private BackupActivity activity;
+    @Before public void setup()throws Exception{Field instance=AppServices.class.getDeclaredField("instance");instance.setAccessible(true);AppServices old=(AppServices)instance.get(null);if(old!=null)old.database.close();instance.set(null,null);Context context=RuntimeEnvironment.getApplication();context.deleteDatabase("lunatv.db");context.getSharedPreferences("parental",0).edit().clear().commit();screen=Robolectric.buildActivity(BackupActivity.class).setup();activity=screen.get();}
+    @After public void cleanup()throws Exception{screen.pause().stop().destroy();AppServices.get(activity).database.close();Field instance=AppServices.class.getDeclaredField("instance");instance.setAccessible(true);instance.set(null,null);}
+    private void click(int label){View found=find(activity.getWindow().getDecorView(),activity.getString(label));assertNotNull(found);found.performClick();}
+    private static View find(View view,String label){if(view instanceof Button&&label.contentEquals(((Button)view).getText()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){View v=find(group.getChildAt(i),label);if(v!=null)return v;}}return null;}
+    private static void fields(View view,List<EditText> result){if(view instanceof EditText)result.add((EditText)view);if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)fields(group.getChildAt(i),result);}}
+    private void result(int request,int result,Intent intent)throws Exception{Method method=BackupActivity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);method.setAccessible(true);method.invoke(activity,request,result,intent);Shadows.shadowOf(Looper.getMainLooper()).idle();}
+    @Test public void exportUsesCreateDocumentWithoutStoragePermission(){click(R.string.bk_export);Intent intent=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;assertEquals(Intent.ACTION_CREATE_DOCUMENT,intent.getAction());assertEquals("application/octet-stream",intent.getType());assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));assertEquals("LunaTV-sources.lunabkp",intent.getStringExtra(Intent.EXTRA_TITLE));}
+    @Test public void restoreUsesOpenDocumentAndCancellationDoesNotImport()throws Exception{click(R.string.bk_restore);Intent intent=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;assertEquals(Intent.ACTION_OPEN_DOCUMENT,intent.getAction());assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));result(2,Activity.RESULT_CANCELED,null);assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
+    @Test public void passwordFormMasksDoesNotSaveAndRejectsShortPassword()throws Exception{result(1,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/export")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(2,fields.size());for(EditText field:fields){assertFalse(field.isSaveEnabled());field.setText("short");}assertTrue((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue(dialog.isShowing());for(EditText field:fields)assertEquals(0,field.length());dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
+    @Test public void importPasswordCanBeCancelledWithoutReadingDocument()throws Exception{result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/import")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(1,fields.size());fields.get(0).setText("Backup-12345-pass");dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,fields.get(0).length());assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
+}
