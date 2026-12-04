@@ -132,4 +132,7 @@
     <string name="epg_automatic">Вернуть автоматическую привязку</string>
     <string name="epg_choose_channel">Выбрать канал XMLTV</string>
     <string name="epg_search">Поиск по названию или ID</string>
+    <string name="guide_now">Сейчас</string>
+    <string name="guide_no_data">Нет данных телепрограммы</string>
+    <string name="guide_no_description">Описание отсутствует</string>
 </resources>

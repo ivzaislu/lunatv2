@@ -49,6 +49,16 @@ public final class EpgCoordinator {
         synchronized(UPDATE_LOCK){if(!store.active(feed))throw new IllegalArgumentException("Inactive guide");store.bind(source,key,feed,channel,shift);}
     }
     public void unbind(String source,String key){synchronized(UPDATE_LOCK){store.unbind(source,key);}}
+    /** Read one visible viewport, never an entire provider guide into memory. */
+    public List<List<EpgProgramme>> viewport(List<app.lunatv.player.model.StoredChannel> rows,long from,long until){
+        if(rows.size()>16||from>=until||until-from>7200000L)throw new IllegalArgumentException("Invalid EPG viewport");
+        List<List<EpgProgramme>> result=new java.util.ArrayList<>();
+        for(app.lunatv.player.model.StoredChannel row:rows){
+            if(Thread.currentThread().isInterrupted())throw new IllegalStateException("Guide read interrupted");
+            result.add(store.programmes(store.match(row.sourceId,row.key),from,until,256));
+        }
+        return Collections.unmodifiableList(result);
+    }
     public EpgProgramme current(String sourceId,String channelKey,long now){
         return store.current(store.match(sourceId,channelKey),now);
     }

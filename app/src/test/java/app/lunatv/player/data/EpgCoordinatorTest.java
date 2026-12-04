@@ -190,4 +190,15 @@ public class EpgCoordinatorTest {
         assertEquals(15,store.match("a",key).shiftMinutes);
     }
 
+    @Test public void visibleViewportKeepsInputOrderAndProviderScope()throws Exception{
+        source("a","https://example.test/a.xml");source("b","https://example.test/b.xml");source("c");
+        store.reconcileDiscovered();load(owned("a").id,"A");load(owned("b").id,"B");
+        EpgCoordinator coordinator=new EpgCoordinator(store,new File(context.getCacheDir(),"viewport-test"));
+        List<app.lunatv.player.model.StoredChannel> rows=Arrays.asList(db.channels("b",true,false).get(0),db.channels("c",true,false).get(0),db.channels("a",true,false).get(0));
+        List<List<app.lunatv.player.model.EpgProgramme>> guide=coordinator.viewport(rows,NOW-HOUR,NOW+HOUR);
+        assertEquals(3,guide.size());assertEquals("B",guide.get(0).get(0).title);
+        assertTrue(guide.get(1).isEmpty());assertEquals("A",guide.get(2).get(0).title);
+        assertThrows(IllegalArgumentException.class,()->coordinator.viewport(Collections.nCopies(17,rows.get(0)),NOW-HOUR,NOW+HOUR));
+    }
+
 }

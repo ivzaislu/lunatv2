@@ -132,4 +132,7 @@
     <string name="epg_automatic">Automatische Zuordnung wiederherstellen</string>
     <string name="epg_choose_channel">XMLTV-Sender auswählen</string>
     <string name="epg_search">Name oder ID suchen</string>
+    <string name="guide_now">Jetzt</string>
+    <string name="guide_no_data">Keine Programminformationen</string>
+    <string name="guide_no_description">Keine Beschreibung verfügbar</string>
 </resources>

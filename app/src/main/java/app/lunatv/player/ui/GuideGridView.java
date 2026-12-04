@@ -1,0 +1,197 @@
+package app.lunatv.player.ui;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.text.TextUtils;
+import android.text.TextPaint;
+import android.view.KeyEvent;
+import android.view.View;
+import app.lunatv.player.R;
+import app.lunatv.player.model.EpgProgramme;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+
+/** Canvas grid: fixed channel column, two-hour UTC window, visible rows only. */
+public final class GuideGridView extends View {
+    public interface Listener {
+        void request(long ticket,long from,long until,int first,int count);
+        void focused(int row,EpgProgramme programme,boolean loaded);
+        void activated(int row,EpgProgramme programme,boolean live);
+        void groups();
+    }
+    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final DateFormat clock,day;
+    private final int panel,card,accent,primary,secondary,background;
+    private final Listener listener;
+    private List<String> names=Collections.emptyList();
+    private final Map<Integer,List<GuideTimeline.Cell>> data=new HashMap<>();
+    private long from,anchor,ticket,minFrom,maxFrom;
+    private int first,row,playing=-1,requestedCount;
+    private boolean loading,failed,ready;
+    public GuideGridView(Context context,Listener listener){
+        super(context);this.listener=listener;
+        clock=android.text.format.DateFormat.getTimeFormat(context);
+        day=DateFormat.getDateInstance(DateFormat.SHORT);
+        panel=context.getColor(R.color.panel);card=context.getColor(R.color.card);
+        accent=context.getColor(R.color.accent);primary=context.getColor(R.color.text_primary);
+        secondary=context.getColor(R.color.text_secondary);background=context.getColor(R.color.background);
+        setFocusable(true);setFocusableInTouchMode(true);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        long now=System.currentTimeMillis();from=GuideTimeline.aligned(now);anchor=now;setBounds(now,7,7);
+    }
+    private float dp(float n){return n*getResources().getDisplayMetrics().density;}
+    private float sp(float n){return n*getResources().getDisplayMetrics().scaledDensity;}
+    private float header(){return dp(34);}
+    private float rowHeight(){return dp(50);}
+    private float channelWidth(){return Math.min(dp(190),getWidth()*.30f);}
+    private int visible(){return Math.max(1,Math.min(16,(int)Math.ceil(Math.max(0,getHeight()-header())/rowHeight())));}
+    private int fullRows(){return Math.max(1,Math.min(16,(int)Math.floor(Math.max(0,getHeight()-header())/rowHeight())));}
+    public void setBounds(long now,int past,int future){
+        minFrom=GuideTimeline.aligned(now-past*86400000L);
+        maxFrom=Math.max(minFrom,GuideTimeline.aligned(now+future*86400000L)-GuideTimeline.WINDOW);
+        long next=Math.max(minFrom,Math.min(maxFrom,from));
+        if(next!=from){from=next;anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,anchor));reload();}
+    }
+    public void setChannels(List<String> labels,int selectedRow){
+        names=new ArrayList<>(labels);
+        row=Math.max(0,Math.min(names.size()-1,selectedRow));playing=-1;
+        first=Math.min(row,Math.max(0,names.size()-fullRows()));ready=true;
+        reload();
+    }
+    public void setPlaying(int index){playing=index;invalidate();}
+    public void showNow(){
+        long now=System.currentTimeMillis();
+        from=Math.max(minFrom,Math.min(maxFrom,GuideTimeline.aligned(now)));anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,now));
+        if(playing>=0&&playing<names.size())row=playing;
+        ensureVisible();reload();
+    }
+    private void ensureVisible(){
+        if(row<first)first=row;
+        if(row>=first+fullRows())first=row-fullRows()+1;
+        first=Math.max(0,Math.min(first,Math.max(0,names.size()-fullRows())));
+    }
+    public void reload(){
+        data.clear();failed=false;long id=++ticket;
+        requestedCount=ready&&getWidth()>0&&getHeight()>0&&isShown()?Math.min(visible(),Math.max(0,names.size()-first)):0;
+        loading=requestedCount>0;invalidate();notifyFocus();
+        if(loading)listener.request(id,from,from+GuideTimeline.WINDOW,first,requestedCount);
+    }
+    public void accept(long id,int start,List<List<EpgProgramme>> rows){
+        if(id!=ticket||start!=first)return;
+        loading=false;failed=rows==null;data.clear();
+        if(rows!=null)for(int i=0;i<rows.size()&&i<requestedCount;i++)
+            data.put(start+i,GuideTimeline.cells(from,from+GuideTimeline.WINDOW,rows.get(i)));
+        invalidate();notifyFocus();
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);ensureVisible();reload();}
+    public void deactivate(){ticket++;data.clear();loading=false;requestedCount=0;invalidate();}
+    private List<GuideTimeline.Cell> rowCells(int index){
+        List<GuideTimeline.Cell> cells=data.get(index);
+        return cells==null?GuideTimeline.cells(from,from+GuideTimeline.WINDOW,Collections.emptyList()):cells;
+    }
+    private EpgProgramme focusedProgramme(){
+        if(names.isEmpty()||!data.containsKey(row))return null;
+        List<GuideTimeline.Cell> cells=rowCells(row);return cells.get(GuideTimeline.cellAt(cells,anchor)).programme;
+    }
+    private void notifyFocus(){
+        if(names.isEmpty()){listener.focused(-1,null,false);setContentDescription(getContext().getString(R.string.no_channels));return;}
+        EpgProgramme p=focusedProgramme();
+        listener.focused(row,p,data.containsKey(row));
+        setContentDescription(names.get(row)+(p==null?"":" · "+p.title));
+    }
+    private void vertical(int delta){
+        int next=row+delta;
+        if(next<0||next>=names.size())return;
+        int previous=first;row=next;ensureVisible();
+        if(first!=previous)reload();else{invalidate();notifyFocus();}
+    }
+    private void horizontal(int delta){
+        if(names.isEmpty())return;
+        List<GuideTimeline.Cell> cells=rowCells(row);
+        int next=GuideTimeline.cellAt(cells,anchor)+delta;
+        if(next>=0&&next<cells.size()){
+            GuideTimeline.Cell c=cells.get(next);anchor=c.start+(c.end-c.start)/2;invalidate();notifyFocus();return;
+        }
+        long target=Math.max(minFrom,Math.min(maxFrom,from+delta*GuideTimeline.WINDOW));
+        if(target==from)return;
+        long previous=from;
+        from=target;anchor=delta>0?Math.max(from,previous+GuideTimeline.WINDOW):Math.min(from+GuideTimeline.WINDOW-1,previous-1);
+        reload();
+    }
+    @Override public boolean onKeyDown(int key,KeyEvent e){
+        switch(key){
+            case KeyEvent.KEYCODE_DPAD_UP:if(row==0)return super.onKeyDown(key,e);vertical(-1);return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:vertical(1);return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:horizontal(-1);return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:horizontal(1);return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:
+                if(e.getRepeatCount()==0&&!names.isEmpty()&&!loading){
+                    EpgProgramme p=focusedProgramme();long now=System.currentTimeMillis();
+                    List<GuideTimeline.Cell> cells=rowCells(row);
+                    GuideTimeline.Cell cell=cells.get(GuideTimeline.cellAt(cells,anchor));
+                    boolean live=p!=null?p.startMillis<=now&&now<p.endMillis:cell.start<=now&&now<cell.end;
+                    listener.activated(row,p,live);
+                }
+                return true;
+            case KeyEvent.KEYCODE_PAGE_UP:listener.groups();return true;
+            default:return super.onKeyDown(key,e);
+        }
+    }
+    @Override public boolean onKeyUp(int key,KeyEvent e){
+        if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER)return true;
+        return super.onKeyUp(key,e);
+    }
+    @Override protected void onFocusChanged(boolean gain,int direction,android.graphics.Rect old){
+        super.onFocusChanged(gain,direction,old);invalidate();if(gain)notifyFocus();
+    }
+    private void fill(Canvas c,float l,float t,float r,float b,int color){
+        paint.setStyle(Paint.Style.FILL);paint.setColor(color);if(r>l&&b>t)c.drawRect(l,t,r,b,paint);
+    }
+    private void outline(Canvas c,float l,float t,float r,float b,int color){
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));paint.setColor(color);
+        if(r-l>dp(2)&&b-t>dp(2))c.drawRect(l+dp(1),t+dp(1),r-dp(1),b-dp(1),paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+    private void drawText(Canvas c,String s,float x,float y,float width,float height,int color,float size,boolean bold){
+        if(width<=dp(8))return;
+        text.setColor(color);text.setTextSize(sp(size));text.setTypeface(bold?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+        CharSequence value=TextUtils.ellipsize(s==null?"":s,text,width,TextUtils.TruncateAt.END);
+        c.drawText(value.toString(),x,y+height/2-(text.ascent()+text.descent())/2,text);
+    }
+    private float x(long time){return channelWidth()+(getWidth()-channelWidth())*(float)((time-from)/(double)GuideTimeline.WINDOW);}
+    @Override protected void onDraw(Canvas c){
+        super.onDraw(c);float left=channelWidth(),h=header(),rh=rowHeight();long now=System.currentTimeMillis();
+        c.drawColor(background);fill(c,0,0,getWidth(),h,panel);
+        drawText(c,day.format(new Date(from)),dp(10),0,left-dp(16),h,secondary,14,true);
+        for(int i=0;i<4;i++){long time=from+i*GuideTimeline.HALF_HOUR;float xx=x(time);
+            drawText(c,clock.format(new Date(time)),xx+dp(8),0,(getWidth()-left)/4-dp(10),h,primary,14,true);}
+        if(names.isEmpty()){drawText(c,getContext().getString(R.string.no_channels),dp(12),h,getWidth()-dp(24),rh,secondary,17,false);return;}
+        c.save();c.clipRect(0,h,getWidth(),getHeight());
+        int count=Math.min(visible(),names.size()-first);
+        for(int i=0;i<count;i++){
+            int index=first+i;float top=h+i*rh,bottom=top+rh-dp(3);
+            fill(c,0,top,left-dp(3),bottom,panel);
+            if(index==playing)fill(c,0,top,dp(4),bottom,accent);
+            drawText(c,names.get(index),dp(10),top,left-dp(19),rh,index==playing?accent:primary,16,index==playing);
+            List<GuideTimeline.Cell> cells=rowCells(index);
+            for(GuideTimeline.Cell cell:cells){
+                float l=x(cell.start),r=x(cell.end)-dp(2);
+                EpgProgramme p=cell.programme;boolean live=p!=null&&p.startMillis<=now&&now<p.endMillis;
+                fill(c,l,top,r,bottom,p!=null?card:panel);
+                if(live)fill(c,l,top,r,top+dp(3),accent);
+                String label=p!=null?p.title:!data.containsKey(index)?getContext().getString(failed?R.string.epg_failed:R.string.loading):getContext().getString(R.string.guide_no_data);
+                drawText(c,label,l+dp(8),top,r-l-dp(16),rh,p==null?secondary:primary,15,false);
+                if(hasFocus()&&index==row&&anchor>=cell.start&&anchor<cell.end)outline(c,l,top,r,bottom,accent);
+            }
+        }
+        if(now>=from&&now<from+GuideTimeline.WINDOW)fill(c,x(now),h,x(now)+dp(2),getHeight(),accent);
+        c.restore();
+    }
+}

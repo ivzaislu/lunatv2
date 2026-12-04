@@ -132,4 +132,7 @@
     <string name="epg_automatic">Restore automatic matching</string>
     <string name="epg_choose_channel">Choose XMLTV channel</string>
     <string name="epg_search">Search name or ID</string>
+    <string name="guide_now">Now</string>
+    <string name="guide_no_data">No programme information</string>
+    <string name="guide_no_description">No description available</string>
 </resources>
