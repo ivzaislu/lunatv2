@@ -44,7 +44,7 @@ public final class VodStore {
     }
     private byte[] seal(String source,MediaEntry e,String parent){
         try{
-            JSONObject o=new JSONObject();o.put("url",value(e.url));o.put("poster",value(e.poster));
+            JSONObject o=new JSONObject();o.put("url",value(e.url));o.put("poster",value(e.poster));o.put("command",value(e.command));o.put("headers",new JSONObject(e.headers));
             return cipher.seal(scope(source,e.kind,parent,e.id),o.toString());
         }catch(JSONException ex){throw new SecretStorageException();}
     }
@@ -175,7 +175,7 @@ public final class VodStore {
                 try{
                     JSONObject o=new JSONObject(cipher.open(scope(src,k,par,id),c.getBlob(10)));
                     MediaEntry e=new MediaEntry(k,id,c.getString(4),c.getString(5),o.getString("poster"),c.getString(6),
-                        c.getString(7),o.getString("url"),par,c.getInt(8),c.getInt(9));
+                        c.getString(7),o.getString("url"),par,c.getInt(8),c.getInt(9),o.optString("command",""),readHeaders(o.optJSONObject("headers")));
                     result.add(new StoredMedia(src,e,c.getInt(11)!=0,c.getInt(12)!=0,c.getLong(13),c.getLong(14),c.getLong(15)));
                 }catch(JSONException ex){throw new SecretStorageException();}
             }
@@ -185,6 +185,11 @@ public final class VodStore {
     public void setFavorite(String source,MediaEntry.Kind kind,String parent,String id,boolean favorite){
         ContentValues changes=new ContentValues();changes.put("favorite",favorite?1:0);
         preference(source,kind,value(parent),id,changes);
+    }
+    private static java.util.Map<String,String> readHeaders(JSONObject json)throws JSONException{
+        java.util.Map<String,String> headers=new java.util.LinkedHashMap<>();
+        if(json!=null){java.util.Iterator<String> keys=json.keys();while(keys.hasNext()){String k=keys.next();headers.put(k,json.getString(k));}}
+        return headers;
     }
     public void saveProgress(String source,MediaEntry.Kind kind,String parent,String id,long positionMs,long durationMs,boolean completed,long viewedAt){
         if(kind==MediaEntry.Kind.SERIES||positionMs<0||durationMs<0||viewedAt<=0||(durationMs>0&&positionMs>durationMs))

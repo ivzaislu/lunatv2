@@ -61,7 +61,7 @@ public final class StalkerParser {
             if(id.isEmpty()||name.isEmpty())continue;
             out.add(new MediaEntry(kind,id,name,first(str(o,"category_id"),str(o,"category")),
                 first(str(o,"screenshot_uri"),str(o,"logo")),first(str(o,"description"),str(o,"plot")),
-                "", "",str(o,"series_id"),integer(o,"season",0),integer(o,"episode",0)));
+                "", "",str(o,"series_id"),integer(o,"season",0),integer(o,"episode",0),str(o,"cmd"),Collections.emptyMap()));
         }
         return page(body,array,out);
     }

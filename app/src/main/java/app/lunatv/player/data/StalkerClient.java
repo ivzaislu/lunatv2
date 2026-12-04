@@ -174,6 +174,40 @@ public final class StalkerClient implements SourceClient {
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
         }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
+    public synchronized List<ProviderCategory> movieCategories(IptvSource source)throws SourceException{
+        check(source);
+        try{return StalkerParser.categories(authorized("vod","get_categories",Collections.emptyMap()));}
+        catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    public synchronized List<app.lunatv.player.model.MediaEntry> movies(IptvSource source)throws SourceException{
+        check(source);
+        Map<String,app.lunatv.player.model.MediaEntry> out=new LinkedHashMap<>();int expected=-1,count=0;
+        try{
+            for(int page=1;page<=MAX_PAGES;page++){
+                if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+                Map<String,String> params=new LinkedHashMap<>();params.put("category","*");params.put("p",Integer.toString(page));
+                StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(authorized("vod","get_ordered_list",params),app.lunatv.player.model.MediaEntry.Kind.MOVIE);
+                if(expected<0)expected=rows.totalItems;
+                if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                if(rows.totalItems!=expected||rows.items.size()!=rows.rawCount||(rows.rawCount==0&&count<expected))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                for(app.lunatv.player.model.MediaEntry e:rows.items){
+                    if(e.command.trim().isEmpty()||out.put(e.id,e)!=null)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                }
+                count+=rows.rawCount;if(count>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(count==expected)return new ArrayList<>(out.values());
+            }
+            throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
+    public synchronized String resolveMovie(IptvSource source,String command)throws SourceException{
+        check(source);if(command==null||command.trim().isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        try{
+            String link=StalkerParser.resolvedLink(authorized("vod","create_link",Collections.singletonMap("cmd",command)));
+            HttpUrl url=HttpUrl.parse(link);
+            if(url==null||!url.username().isEmpty()||!url.password().isEmpty())throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            return link;
+        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    }
     /** Returns the current HTTP(S) playback URL, never executes the portal command.
      *  Session headers are not passed to the stream host.
      */

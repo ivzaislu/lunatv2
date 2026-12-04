@@ -13,10 +13,12 @@ public final class VodService {
     private static final int MAX_ITEMS=100000,MAX_CATEGORIES=10000;
     private final ChannelDb db;
     private final VodStore store;
-    public VodService(ChannelDb db){this.db=db;store=db.vod();}
+    private final SourceService sources;
+    public VodService(ChannelDb db){this(db,new SourceService(db));}
+    public VodService(ChannelDb db,SourceService sources){this.db=db;this.sources=sources;store=db.vod();}
     public List<StoredSource> sources(){
         List<StoredSource> out=new ArrayList<>();
-        for(StoredSource s:db.sources())if(s.enabled&&s.type==IptvSource.Type.XTREAM)out.add(s);
+        for(StoredSource s:db.sources())if(s.enabled)out.add(s);
         return Collections.unmodifiableList(out);
     }
     private SourceConfiguration configuration(String source)throws SourceException{
@@ -26,7 +28,7 @@ public final class VodService {
         if(!active)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         try{
             SourceConfiguration config=db.configuration(source);
-            if(config==null||config.source.type!=IptvSource.Type.XTREAM)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
             return config;
         }catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
     }
@@ -39,7 +41,15 @@ public final class VodService {
     }
     public int refresh(String source,MediaEntry.Kind kind)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        SourceConfiguration config=configuration(source);XtreamClient client=client(config);
+        SourceConfiguration config=configuration(source);
+        if(config.source.type!=IptvSource.Type.XTREAM){
+            if(kind!=MediaEntry.Kind.MOVIE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            List<MediaEntry> entries;List<ProviderCategory> categories;
+            if(config.source.type==IptvSource.Type.M3U){entries=M3uVod.movies(new PlaylistClient().fetch(config.source));categories=M3uVod.categories(entries);}
+            else {StalkerClient portal=sources.portal(config);categories=portal.movieCategories(config.source);entries=portal.movies(config.source);}
+            commit(config,kind,"",categories,entries);return entries.size();
+        }
+        XtreamClient client=client(config);
         List<ProviderCategory> categories=kind==MediaEntry.Kind.MOVIE?client.movieCategories(config.source):client.seriesCategories(config.source);
         interrupted();
         List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?client.movies(config.source):client.series(config.source);
@@ -58,7 +68,7 @@ public final class VodService {
         if(entries.size()>MAX_ITEMS||(categories!=null&&categories.size()>MAX_CATEGORIES))
             throw new SourceException(SourceException.Kind.TOO_LARGE);
         for(MediaEntry e:entries){
-            if(e.kind!=MediaEntry.Kind.SERIES&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            if(e.kind!=MediaEntry.Kind.SERIES&&!(config.source.type==IptvSource.Type.STALKER&&!e.command.trim().isEmpty())&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
         }
         try{store.replaceVerified(config,kind,parent,categories,entries);}
         catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
@@ -86,8 +96,18 @@ public final class VodService {
     public StoredMedia playable(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.EPISODE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         StoredMedia row=item(source,kind,parent,id);
-        if(row==null||!validUrl(row.entry.url))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        if(row==null||(!validUrl(row.entry.url)&&!(configuration(source).source.type==IptvSource.Type.STALKER&&!row.entry.command.isEmpty())))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         return row;
+    }
+    public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
+        SourceConfiguration config=configuration(source);StoredMedia row=playable(source,kind,parent,id);
+        String url=row.entry.url;
+        if(config.source.type==IptvSource.Type.STALKER)url=sources.portal(config).resolveMovie(config.source,row.entry.command);
+        interrupted();
+        StoredMedia latest=playable(source,kind,parent,id);
+        if(!SourceService.sameConnection(config,configuration(source))||!row.entry.command.equals(latest.entry.command)||!row.entry.url.equals(latest.entry.url))
+            throw new SourceException(SourceException.Kind.CANCELLED);
+        return new Channel(row.entry.name,url,"","",row.entry.poster,"","","","",0,row.entry.headers,Collections.emptyMap());
     }
     public StoredMedia nextEpisode(StoredMedia current)throws SourceException{
         if(current.entry.kind!=MediaEntry.Kind.EPISODE)return null;

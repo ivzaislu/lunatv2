@@ -79,8 +79,10 @@ public final class PlaybackController {
     public void seekTo(long position){if(seekable()){resumePosition=Math.max(0,Math.min(position,Math.max(0,durationMs()-1)));monitor.reset();player.seekTo(resumePosition);}}
     private void capturePosition(){if(finite&&player!=null&&isCurrentSource(player)){resumePosition=Math.max(0,player.getCurrentPosition());long d=player.getDuration();if(d>0)finiteDuration=d;}}
     public void playVod(Channel stream,long position){
-        begin(stream,true,null,null,true,position);
+        playVod(stream,position,null);
     }
+
+    public void playVod(Channel stream,long position,StreamResolver resolver){begin(stream,true,null,resolver,true,position);}
 
     private int attempts;
     private long generation, sourceSequence;

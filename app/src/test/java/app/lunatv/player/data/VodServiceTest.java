@@ -26,6 +26,17 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void m3uMovieHeadersSurviveStorageAndResolve()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();register(server,"m",IptvSource.Type.M3U);
+            server.enqueue(reply("#EXTM3U\n#EXTINF:-1 media-type=\"movie\" group-title=\"Films\",Film\n#EXTVLCOPT:http-user-agent=MovieAgent\nhttps://example.test/film.m3u8\n#EXTINF:-1,News\nhttps://example.test/live.m3u8\n"));
+            assertEquals(1,vod.refresh("m",MediaEntry.Kind.MOVIE));
+            StoredMedia movie=vod.list("m",MediaEntry.Kind.MOVIE,"",null,"",false,false,10,0).get(0);
+            assertEquals("MovieAgent",movie.entry.headers.get("User-Agent"));
+            assertEquals("MovieAgent",vod.resolve("m",MediaEntry.Kind.MOVIE,"",movie.entry.id).headers.get("User-Agent"));
+            assertEquals("Films",vod.categories("m",MediaEntry.Kind.MOVIE).get(0).name);
+        }
+    }
     @Test public void movieRefreshLoadsCategoriesAndKeepsCachedDataOnFailure()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();register(server,"a",IptvSource.Type.XTREAM);
@@ -58,10 +69,10 @@ public class VodServiceTest {
             assertEquals(3,server.getRequestCount());
         }
     }
-    @Test public void disabledAndUnsupportedSourcesAreExcluded()throws Exception{
+    @Test public void disabledSourcesAreExcluded()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();register(server,"a",IptvSource.Type.XTREAM);register(server,"b",IptvSource.Type.M3U);
-            assertEquals(1,vod.sources().size());db.setSourceEnabled("a",false);
+            assertEquals(2,vod.sources().size());db.setSourceEnabled("a",false);db.setSourceEnabled("b",false);
             assertTrue(vod.sources().isEmpty());
             assertThrows(SourceException.class,()->vod.refresh("a",MediaEntry.Kind.MOVIE));
             assertThrows(SourceException.class,()->vod.refresh("b",MediaEntry.Kind.MOVIE));

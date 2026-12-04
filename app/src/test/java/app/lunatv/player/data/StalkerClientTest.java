@@ -25,6 +25,25 @@ public class StalkerClientTest {
     private static RecordedRequest action(MockWebServer server,String action)throws Exception{
         RecordedRequest r=server.takeRequest();assertEquals(action,r.getRequestUrl().queryParameter("action"));return r;
     }
+    @Test public void moviesResolveFreshLinksWithoutExposingSessionToStreams()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(reply("{\"js\":[{\"id\":\"c\",\"title\":\"Films\"}]}"));
+            server.enqueue(page(1,"{\"id\":1,\"name\":\"Film\",\"cmd\":\"ffmpeg /vod/1\"}"));
+            server.enqueue(reply("{\"js\":{\"cmd\":\"ffmpeg https://example.test/film.mp4?t=1\"}}"));
+            server.enqueue(reply("{\"js\":{\"cmd\":\"ffmpeg https://example.test/film.mp4?t=2\"}}"));
+            server.start();IptvSource source=source(server,"/");StalkerClient c=client(source);
+            assertEquals(1,c.movieCategories(source).size());
+            app.lunatv.player.model.MediaEntry film=c.movies(source).get(0);
+            assertEquals("",film.url);assertEquals("ffmpeg /vod/1",film.command);
+            assertTrue(c.resolveMovie(source,film.command).endsWith("t=1"));
+            assertTrue(c.resolveMovie(source,film.command).endsWith("t=2"));
+            action(server,"handshake");action(server,"get_profile");
+            assertEquals("vod",action(server,"get_categories").getRequestUrl().queryParameter("type"));
+            assertEquals("vod",action(server,"get_ordered_list").getRequestUrl().queryParameter("type"));
+            assertEquals(film.command,action(server,"create_link").getRequestUrl().queryParameter("cmd"));
+            action(server,"create_link");
+        }
+    }
     @Test public void handshakeProfilePagingAndFreshLink()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");genres(server);server.enqueue(page(2,row(1)));server.enqueue(page(2,row(2)));

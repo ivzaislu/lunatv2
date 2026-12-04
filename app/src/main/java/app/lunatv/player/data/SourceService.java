@@ -27,7 +27,7 @@ public final class SourceService {
             a.username.equals(b.username)&&a.password.equals(b.password)&&a.registeredMac.equals(b.registeredMac)&&
             a.outputFormat.equals(b.outputFormat)&&a.catalogueMode.equals(b.catalogueMode);
     }
-    private synchronized StalkerClient portal(SourceConfiguration config)throws SourceException{
+    synchronized StalkerClient portal(SourceConfiguration config)throws SourceException{
         Session existing=sessions.get(config.source.id);
         if(existing!=null&&sameConnection(existing.config,config))return existing.client;
         try{

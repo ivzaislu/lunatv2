@@ -84,3 +84,8 @@ VOD: CI интеграции Xtream подтверждён (170 тестов), m
 ### VOD playback implementation (pending CI)
 
 Native finite playback screen connected to VodActivity: seek timeline, saved position, resume, explicit restart and next episode across seasons. PlaybackController uses a finite mode with ENDED instead of live reconnect, retains position on recovery and buffer/audio rebuild, and keeps existing media identity guards. Shared PlaybackSettings supply buffer, audio/language, picture mode and AFR. SQLite writes use the screen IO queue every five seconds and on stop/end; errors are visible. Next episode is an explicit action, not automatic playback. Hardware checks remain stage 6. No APK built.
+
+
+### Other VOD sources: movies (pending CI)
+
+M3U movie classification uses explicit media-type/type movie/vod or finite file extensions; ambiguous HLS and group names alone remain unclassified. Stream headers and portal commands are encrypted inside the existing VOD payload, backward compatible with existing rows. Stalker movie categories and bounded ordered-list paging use the shared authenticated session; create_link is repeated per playback attempt, with connection/command validation afterward. Provider session credentials are not forwarded to the stream host. VOD refresh remains independent of the live catalogue; classified M3U movies still remain in the original live import. M3U series grouping and Stalker series/season API variants remain a separate substep. Synthetic tests only; no real portal compatibility claim and no APK.
