@@ -1850,6 +1850,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==206&&result==RESULT_OK&&data!=null&&data.getBooleanExtra("settings_restored",false)){recreate();return;}
         if(request==206){io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()){sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed())guideToast(R.string.load_failed);});}});}
         if(result==RESULT_OK&&data!=null&&(request==204&&data.getBooleanExtra("archive_live",false)||request==205&&data.getBooleanExtra("multiview_live",false))){
             for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(entry.getValue().sourceId.equals(data.getStringExtra("source"))&&entry.getValue().key.equals(data.getStringExtra("channel_key"))){tune(entry.getKey());setFull(true);break;}

@@ -55,6 +55,9 @@ public final class SettingsBackupService {
         return Collections.unmodifiableList(s);
     }
     private static <T extends Enum<T>> boolean isEnum(Class<T> type,String value){try{Enum.valueOf(type,value);return true;}catch(IllegalArgumentException ex){return false;}}
+    public static final class IncompleteRestoreException extends IllegalStateException {
+        IncompleteRestoreException(){super("Settings restore incomplete");}
+    }
     public static final class Preview {
         public final int count;
         private final SettingsBackupService owner;private final Map<Field,Object> values;
@@ -131,7 +134,7 @@ public final class SettingsBackupService {
             // A failed commit may already have modified the in-memory preference map.
             Collections.reverse(attempted);boolean rollback=true;
             for(String group:attempted)try{rollback=write(group,previous.get(group))&&rollback;}catch(RuntimeException ex){rollback=false;}
-            if(!rollback)throw new IllegalStateException("Settings restore incomplete");
+            if(!rollback)throw new IncompleteRestoreException();
             throw failure;
         }
     }

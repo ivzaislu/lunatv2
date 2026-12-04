@@ -429,4 +429,10 @@
     <string name="bk_preview_text">Quellen: %1$d. Bestehende IDs: %2$d. Bestehende IDs werden übersprungen, neue Quellen deaktiviert angelegt. Zahlen werden beim Speichern erneut geprüft. Katalog, Einstellungen, PIN und geplante Aufgaben werden nicht wiederhergestellt. Fortfahren?</string>
     <string name="bk_restore_done">Hinzugefügt: %1$d. Übersprungen: %2$d. Neue Quellen separat aktivieren und aktualisieren.</string>
     <string name="bk_stopped">Der Bildschirm wurde während des Vorgangs verlassen. Quellenliste prüfen; eine unvollständige Exportdatei kann bestehen bleiben.</string>
+    <string name="bk_settings_scope">Die Einstellungsdatei enthält Wiedergabe, Darstellung, Fernbedienung, EPG, Verlaufsschalter und Archivoptionen. Quellen, PIN, Verlaufseinträge, Aufnahmen, Timer und Geräteberechtigungen sind nicht enthalten.</string>
+    <string name="bk_settings_export">Einstellungen exportieren</string>
+    <string name="bk_settings_restore">Einstellungen wiederherstellen</string>
+    <string name="bk_settings_preview">%1$d unterstützte Einstellungen ersetzen? Die vorhandenen Werte werden überschrieben. Bei der Rückkehr zur Hauptansicht wird die Oberfläche neu geladen; die Wiedergabe kann unterbrochen werden.</string>
+    <string name="bk_settings_done">%1$d Einstellungen wiederhergestellt. Zur Hauptansicht zurückkehren, um neu zu laden.</string>
+    <string name="bk_settings_incomplete">Die Wiederherstellung ist möglicherweise unvollständig. Einstellungen nach der Rückkehr zur Hauptansicht prüfen.</string>
 </resources>
