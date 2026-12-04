@@ -1,0 +1,58 @@
+package app.lunatv.player.ui;
+
+import app.lunatv.player.model.*;
+import org.junit.Test;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import static org.junit.Assert.*;
+
+public class ChannelNavigationTest {
+    private static StoredChannel row(String source,String key,String group){
+        return new StoredChannel(1,source,key,new Channel(key,"https://example.test/live",group,key,""),ChannelPreferences.DEFAULT,IptvSource.Type.M3U);
+    }
+    private static List<StoredSource> sources(){return Arrays.asList(new StoredSource("a",IptvSource.Type.M3U,"A",true,0),new StoredSource("b",IptvSource.Type.M3U,"B",true,0));}
+    @Test public void sameNamedGroupsAreScopedToPlaylist(){
+        ChannelNavigation n=new ChannelNavigation();
+        n.replace(Arrays.asList(row("a","1","News"),row("b","1","News")),sources());
+        assertEquals(5,n.groups().size());
+        n.browse(ChannelNavigation.categoryGroup("a","News"));assertEquals("a",n.visible().get(0).sourceId);
+        n.browse(ChannelNavigation.categoryGroup("b","News"));assertEquals("b",n.visible().get(0).sourceId);
+    }
+    @Test public void refreshRestoresGroupAndFocusByIdentity(){
+        ChannelNavigation n=new ChannelNavigation();
+        n.replace(Arrays.asList(row("a","1","News"),row("a","2","News")),sources());
+        String group=ChannelNavigation.categoryGroup("a","News");
+        n.browse(group);n.remember(1);
+        n.replace(Arrays.asList(row("a","2","News"),row("a","1","News")),sources());
+        assertEquals(group,n.browsingGroup());assertEquals(0,n.focusedIndex());
+        n.browse(ChannelNavigation.ALL);n.remember(1);n.browse(group);assertEquals(0,n.focusedIndex());
+    }
+    @Test public void browsingDoesNotChangePlaybackZapScope(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel one=row("a","1","News"),two=row("a","2","News"),other=row("b","1","News");
+        n.replace(Arrays.asList(one,two,other),sources());n.browse(ChannelNavigation.categoryGroup("a","News"));n.select(one);
+        n.browse(ChannelNavigation.categoryGroup("b","News"));
+        assertSame(two,n.adjacent(1));n.zapped(two);assertSame(one,n.adjacent(1));
+        assertSame(one,n.adjacent(-1));assertEquals(-1,n.playingIndex());
+    }
+    @Test public void deletedGroupFallsBackAndDeletedChannelIsNotSelected(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","1","News"),b=row("b","1","News");
+        n.replace(Arrays.asList(a,b),sources());n.browse(ChannelNavigation.categoryGroup("a","News"));n.select(a);
+        n.replace(Collections.singletonList(b),sources());assertEquals(ChannelNavigation.ALL,n.browsingGroup());
+        assertEquals(ChannelNavigation.ALL,n.playbackGroup());assertNull(n.playing());assertSame(b,n.adjacent(1));
+        n.replace(Collections.emptyList(),sources());assertNull(n.adjacent(-1));assertEquals(-1,n.focusedIndex());
+    }
+    @Test public void customGroupAndHiddenRowsAreRespected(){
+        StoredChannel base=row("a","1","News");
+        StoredChannel custom=new StoredChannel(1,"a","1",base.channel,new ChannelPreferences(false,false,null,"Custom",null),base.sourceType);
+        StoredChannel hidden=new StoredChannel(2,"a","2",base.channel,new ChannelPreferences(false,true,null,null,null),base.sourceType);
+        ChannelNavigation n=new ChannelNavigation();n.replace(Arrays.asList(custom,hidden),sources());
+        assertEquals(1,n.visible().size());n.browse(ChannelNavigation.categoryGroup("a","Custom"));assertSame(custom,n.visible().get(0));
+    }
+    @Test public void movedPlayingChannelFallsBackToAllWithoutStopping(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","1","News");
+        n.replace(Collections.singletonList(a),sources());n.browse(ChannelNavigation.categoryGroup("a","News"));n.select(a);
+        StoredChannel changed=row("a","1","Movies");n.replace(Collections.singletonList(changed),sources());
+        assertSame(changed,n.playing());assertEquals(ChannelNavigation.ALL,n.playbackGroup());
+    }
+}

@@ -59,13 +59,20 @@ public final class GuideGridView extends View {
         long next=Math.max(minFrom,Math.min(maxFrom,from));
         if(next!=from){from=next;anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,anchor));reload();}
     }
-    public void setChannels(List<String> labels,int selectedRow){
+    public void setChannels(List<String> labels,int selectedRow){setChannels(labels,selectedRow,false);}
+    public void setChannels(List<String> labels,int selectedRow,boolean preserveScroll){
         names=new ArrayList<>(labels);
         row=Math.max(0,Math.min(names.size()-1,selectedRow));playing=-1;
-        first=Math.min(row,Math.max(0,names.size()-fullRows()));ready=true;
+        if(!preserveScroll)first=Math.min(row,Math.max(0,names.size()-fullRows()));
+        ensureVisible();ready=true;
         reload();
     }
     public void setPlaying(int index){playing=index;invalidate();}
+    public void focusRow(int index){
+        if(index<0||index>=names.size())return;
+        int previous=first;row=index;ensureVisible();
+        if(previous!=first)reload();else{invalidate();notifyFocus();}
+    }
     public void showNow(){
         long now=System.currentTimeMillis();
         from=Math.max(minFrom,Math.min(maxFrom,GuideTimeline.aligned(now)));anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,now));

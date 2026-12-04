@@ -43,6 +43,7 @@ import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
 import app.lunatv.player.ui.SettingsPanel;
 import app.lunatv.player.ui.GuideGridView;
+import app.lunatv.player.ui.ChannelNavigation;
 import java.util.concurrent.Future;
 import java.util.Arrays;
 import java.util.function.IntConsumer;
@@ -61,7 +62,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import android.os.SystemClock;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -71,9 +71,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService guideIo=Executors.newSingleThreadExecutor();
     private final ExecutorService guideReadIo=Executors.newSingleThreadExecutor();
-    private final List<Channel> all = new ArrayList<>();
+    private final ChannelNavigation navigation=new ChannelNavigation();
+    private final Map<String,Channel> displays=new java.util.LinkedHashMap<>();
     private final List<Channel> shown = new ArrayList<>();
-    private final List<String> groups = new ArrayList<>();
+    private List<ChannelNavigation.Group> groups=Collections.emptyList();
+    private ArrayAdapter<String> groupAdapter;
     private ListView groupList;
     private LinearLayout groupPanel, root, toolbar, rightPanel, previewDetails;
     private GuideGridView guideGrid;
@@ -252,7 +254,7 @@ public final class MainActivity extends Activity {
             public void request(long ticket,long from,long until,int first,int count){requestViewport(ticket,from,until,first,count);}
             public void focused(int row,EpgProgramme programme,boolean loaded){showFocusedProgramme(row,programme,loaded);}
             public void activated(int row,EpgProgramme programme,boolean live){activateGuideRow(row,programme,live);}
-            public void groups(){groupList.requestFocus();}
+            public void groups(){focusGroups();}
         });
         LinearLayout.LayoutParams gridParams=new LinearLayout.LayoutParams(-1,0,6);gridParams.topMargin=dp(8);
         rightPanel.addView(guideGrid,gridParams);
@@ -261,6 +263,14 @@ public final class MainActivity extends Activity {
         content.addView(rightPanel,body);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         groupList.setOnItemClickListener((parent,view,pos,id)->{showGroup(pos);guideGrid.requestFocus();});
+        groupList.setOnKeyListener((v,key,event)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+                int pos=groupList.getSelectedItemPosition();if(pos>=0)showGroup(pos);
+                guideGrid.requestFocus();
+            }
+            return true;
+        });
         videoFrame.setOnClickListener(v->{if(selected!=null){if(full)showOsd(true);else setFull(true);}});
         FrameLayout screen=new FrameLayout(this);
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
@@ -399,12 +409,13 @@ public final class MainActivity extends Activity {
         if(full)videoFrame.requestFocus();
     }
     private void zap(int direction){
-        if(shown.isEmpty())return;
-        int pos=shown.indexOf(selected);
-        if(pos<0)pos=direction>0?-1:0;
-        int next=(pos+direction+shown.size())%shown.size();
-        if(shown.get(next)==selected&&playback!=null&&playback.state()!=PlaybackController.State.ERROR)return;
-        tune(shown.get(next));
+        StoredChannel next=navigation.adjacent(direction);
+        if(next==null)return;
+        Channel display=displays.get(ChannelNavigation.identity(next));
+        if(display==null)return;
+        if(display==selected&&playback!=null&&playback.state()!=PlaybackController.State.ERROR)return;
+        navigation.zapped(next);tune(display);
+        if(navigation.browsingGroup().equals(navigation.playbackGroup()))guideGrid.focusRow(navigation.playingIndex());
     }
     private void chooseTrack(int type){
         if(playback==null)return;
@@ -794,7 +805,9 @@ public final class MainActivity extends Activity {
         return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, strings) {
             @Override public View getView(int position, View convert, android.view.ViewGroup parent) {
                 TextView text = (TextView) super.getView(position, convert, parent);
-                text.setTextColor(color(R.color.text_primary));
+                boolean active=position==navigation.groupIndex();
+                text.setTextColor(color(active?R.color.accent:R.color.text_primary));
+                text.setTypeface(android.graphics.Typeface.DEFAULT,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
                 text.setTextSize(17);
                 text.setMinHeight(dp(52));
                 text.setSingleLine(true);
@@ -1180,15 +1193,17 @@ public final class MainActivity extends Activity {
     private void showChannels(List<StoredChannel> channels){showChannels(channels,null);}
     private void showChannels(List<StoredChannel> channels,String retuneId){
         StoredChannel previous=selectedRow;Channel replacement=null;
-        all.clear();channelRows.clear();
+        String oldGroup=navigation.browsingGroup();
+        navigation.replace(channels,sourceRegistry);
+        displays.clear();channelRows.clear();
         for(StoredChannel row:channels){
-            Channel display=row.displayChannel();all.add(display);channelRows.put(display,row);
+            Channel display=row.displayChannel();displays.put(ChannelNavigation.identity(row),display);channelRows.put(display,row);
             if(previous!=null&&previous.sourceId.equals(row.sourceId)&&previous.key.equals(row.key))replacement=display;
         }
-        groups.clear();groups.add(getString(R.string.all_channels));
-        LinkedHashSet<String> unique=new LinkedHashSet<>();
-        for(Channel c:all)if(!c.group.isEmpty())unique.add(c.group);
-        groups.addAll(unique);groupList.setAdapter(rows(groups));showGroup(0);
+        groups=navigation.groups();List<String> labels=new ArrayList<>();
+        for(ChannelNavigation.Group g:groups)labels.add(groupLabel(g));
+        groupAdapter=rows(labels);groupList.setAdapter(groupAdapter);
+        groupList.setSelection(navigation.groupIndex());renderGroup(oldGroup.equals(navigation.browsingGroup()));
         if(previous!=null){
             if(replacement!=null){
                 boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
@@ -1226,6 +1241,7 @@ public final class MainActivity extends Activity {
     private void showFocusedProgramme(int row,EpgProgramme p,boolean loaded){
         if(focusedProgramme==null)return;
         if(row<0||row>=shown.size()){focusedProgramme.setText("");return;}
+        navigation.remember(row);
         String channel=shown.get(row).name;
         if(p==null){focusedProgramme.setText(channel+" · "+getString(loaded?R.string.guide_no_data:R.string.loading));return;}
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
@@ -1243,20 +1259,37 @@ public final class MainActivity extends Activity {
             return;
         }
         Channel channel=shown.get(row);
-        if(selected==channel&&playback!=null){setFull(true);return;}tune(channel);
+        navigation.select(channelRows.get(channel));
+        if(selected==channel&&playback!=null&&playback.state()!=PlaybackController.State.ERROR){setFull(true);return;}tune(channel);
     }
-    private void showGroup(int pos) {
-        shown.clear();
-        List<String> names = new ArrayList<>();
-        for (Channel c : all) {
-            if (pos == 0 || groups.get(pos).equals(c.group)) {
-                shown.add(c); names.add(c.name);
-            }
+    private String groupLabel(ChannelNavigation.Group group){
+        String name;
+        if(ChannelNavigation.ALL.equals(group.id))name=getString(R.string.all_channels);
+        else if(group.entireSource)name=group.sourceName;
+        else name="  "+(group.name.isEmpty()?getString(R.string.group_ungrouped):group.name);
+        return name+" ("+group.count+")";
+    }
+    private void focusGroups(){
+        groupList.setSelection(navigation.groupIndex());groupList.requestFocus();
+    }
+    private void showGroup(int pos){
+        if(pos<0||pos>=groups.size())return;
+        String old=navigation.browsingGroup();navigation.browse(groups.get(pos).id);
+        renderGroup(old.equals(navigation.browsingGroup()));
+        if(groupAdapter!=null)groupAdapter.notifyDataSetChanged();
+    }
+    private void renderGroup(boolean preserveScroll){
+        shown.clear();List<String> names=new ArrayList<>();
+        for(StoredChannel row:navigation.visible()){
+            Channel display=displays.get(ChannelNavigation.identity(row));
+            if(display==null)throw new IllegalStateException("Catalogue navigation mismatch");
+            shown.add(display);names.add(display.number.isEmpty()?display.name:display.number+"  "+display.name);
         }
         guideGrid.setBounds(System.currentTimeMillis(),epgSettings.pastDays(),epgSettings.futureDays());
-        guideGrid.setChannels(names,Math.max(0,shown.indexOf(selected)));guideGrid.setPlaying(shown.indexOf(selected));
-        if (shown.isEmpty()) status.setText(R.string.no_channels);
-        else status.setText("");
+        guideGrid.setChannels(names,Math.max(0,navigation.focusedIndex()),preserveScroll);
+        guideGrid.setPlaying(navigation.playingIndex());
+        if(shown.isEmpty())status.setText(R.string.no_channels);
+        else if(playback==null)status.setText("");
     }
     private void setFull(boolean value) {
         full = value;
@@ -1281,7 +1314,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
-        else if(full)setFull(false);else if(guideGrid.hasFocus())groupList.requestFocus();else super.onBackPressed();
+        else if(full)setFull(false);else if(guideGrid.hasFocus())focusGroups();else super.onBackPressed();
     }
     @Override protected void onStart(){
         super.onStart();

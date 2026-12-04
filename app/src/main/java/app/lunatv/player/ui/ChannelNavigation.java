@@ -1,0 +1,122 @@
+package app.lunatv.player.ui;
+
+import app.lunatv.player.model.StoredChannel;
+import app.lunatv.player.model.StoredSource;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Main-thread catalogue navigation shared by the guide and future player drawer.
+ * Browsing and playback scope are independent; identity never depends on display text or row index.
+ */
+public final class ChannelNavigation {
+    public static final String ALL="all";
+    public static final class Group {
+        public final String id,sourceId,name,sourceName;
+        public final boolean entireSource;
+        public final int count;
+        Group(String id,String sourceId,String name,String sourceName,boolean entireSource,int count){
+            this.id=id;this.sourceId=sourceId;this.name=name;this.sourceName=sourceName;this.entireSource=entireSource;this.count=count;
+        }
+    }
+    private static final class Bucket {
+        final String id,source,name,sourceName;
+        final boolean entire;
+        final List<StoredChannel> rows=new ArrayList<>();
+        Bucket(String id,String source,String name,String sourceName,boolean entire){this.id=id;this.source=source;this.name=name;this.sourceName=sourceName;this.entire=entire;}
+        Group info(){return new Group(id,source,name,sourceName,entire,rows.size());}
+    }
+    private final Map<String,Bucket> buckets=new LinkedHashMap<>();
+    private final Map<String,String> focus=new LinkedHashMap<>();
+    private final Map<String,StoredChannel> catalogue=new LinkedHashMap<>();
+    private String browsing=ALL,playbackGroup=ALL,playing;
+    public ChannelNavigation(){buckets.put(ALL,new Bucket(ALL,null,"","",false));}
+    public static String identity(StoredChannel row){return row==null?null:row.sourceId.length()+":"+row.sourceId+row.key;}
+    public static String sourceGroup(String source){return "source:"+source.length()+":"+source;}
+    public static String categoryGroup(String source,String name){return "category:"+source.length()+":"+source+name;}
+    private static String displayGroup(StoredChannel row){return row.preferences.customGroup==null?row.channel.group:row.preferences.customGroup;}
+    public void replace(List<StoredChannel> channels,List<StoredSource> sources){
+        Map<String,String> labels=new LinkedHashMap<>();
+        for(StoredSource s:sources)labels.put(s.id,s.name.trim().isEmpty()?s.type.name():s.name);
+        buckets.clear();catalogue.clear();
+        Bucket all=new Bucket(ALL,null,"","",false);buckets.put(ALL,all);
+        Map<String,Bucket> sourceBuckets=new LinkedHashMap<>();
+        Map<String,Map<String,Bucket>> categories=new LinkedHashMap<>();
+        for(StoredChannel row:channels){
+            if(row.preferences.hidden)continue;
+            String key=identity(row);
+            if(catalogue.putIfAbsent(key,row)!=null)continue;
+            all.rows.add(row);
+            String label=labels.get(row.sourceId);if(label==null)label=row.sourceType.name();
+            final String sourceLabel=label;
+            Bucket source=sourceBuckets.computeIfAbsent(row.sourceId,id->new Bucket(sourceGroup(id),id,sourceLabel,sourceLabel,true));
+            source.rows.add(row);
+            String category=displayGroup(row);if(category==null)category="";
+            final String name=category;
+            Bucket group=categories.computeIfAbsent(row.sourceId,id->new LinkedHashMap<>())
+                .computeIfAbsent(name,n->new Bucket(categoryGroup(row.sourceId,n),row.sourceId,n,sourceLabel,false));
+            group.rows.add(row);
+        }
+        // Keep the provider/database order, not alphabetical order or localized names.
+        for(Bucket source:sourceBuckets.values()){
+            buckets.put(source.id,source);
+            for(Bucket category:categories.get(source.source).values())buckets.put(category.id,category);
+        }
+        focus.keySet().retainAll(buckets.keySet());
+        if(!buckets.containsKey(browsing))browsing=ALL;
+        if(!buckets.containsKey(playbackGroup))playbackGroup=ALL;
+        if(playing!=null&&!catalogue.containsKey(playing)){playing=null;playbackGroup=ALL;}
+        if(playing!=null&&indexOf(buckets.get(playbackGroup).rows,playing)<0)playbackGroup=ALL;
+    }
+    public List<Group> groups(){
+        List<Group> result=new ArrayList<>();
+        for(Bucket b:buckets.values())result.add(b.info());
+        return Collections.unmodifiableList(result);
+    }
+    public String browsingGroup(){return browsing;}
+    public String playbackGroup(){return playbackGroup;}
+    public int groupIndex(){
+        int i=0;for(String id:buckets.keySet()){if(id.equals(browsing))return i;i++;}return 0;
+    }
+    public List<StoredChannel> visible(){return Collections.unmodifiableList(buckets.get(browsing).rows);}
+    public void browse(String id){browsing=buckets.containsKey(id)?id:ALL;}
+    public void remember(int row){
+        List<StoredChannel> rows=visible();
+        if(row>=0&&row<rows.size())focus.put(browsing,identity(rows.get(row)));
+    }
+    public int focusedIndex(){
+        List<StoredChannel> rows=visible();
+        int i=indexOf(rows,focus.get(browsing));
+        if(i<0)i=indexOf(rows,playing);
+        return i<0?(rows.isEmpty()?-1:0):i;
+    }
+    public int playingIndex(){return indexOf(visible(),playing);}
+    public StoredChannel playing(){return catalogue.get(playing);}
+    /** Explicit selection starts a playback session scoped to the current browsing group. */
+    public void select(StoredChannel row){
+        String key=identity(row);if(key==null||!catalogue.containsKey(key))return;
+        playbackGroup=indexOf(visible(),key)>=0?browsing:ALL;
+        playing=key;
+    }
+    public StoredChannel adjacent(int delta){
+        if(delta!=1&&delta!=-1)throw new IllegalArgumentException("Invalid channel direction");
+        List<StoredChannel> rows=buckets.get(playbackGroup).rows;
+        if(rows.isEmpty())return null;
+        int i=indexOf(rows,playing);
+        int next=i<0?(delta>0?0:rows.size()-1):Math.floorMod(i+delta,rows.size());
+        return rows.get(next);
+    }
+    public void zapped(StoredChannel row){
+        String key=identity(row);
+        if(key!=null&&indexOf(buckets.get(playbackGroup).rows,key)>=0)playing=key;
+    }
+    public int indexInVisible(StoredChannel row){return indexOf(visible(),identity(row));}
+    private static int indexOf(List<StoredChannel> rows,String key){
+        if(key==null)return -1;
+        for(int i=0;i<rows.size();i++)if(Objects.equals(identity(rows.get(i)),key))return i;
+        return -1;
+    }
+}

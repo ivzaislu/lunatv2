@@ -135,4 +135,5 @@
     <string name="guide_now">Сейчас</string>
     <string name="guide_no_data">Нет данных телепрограммы</string>
     <string name="guide_no_description">Описание отсутствует</string>
+    <string name="group_ungrouped">Без группы</string>
 </resources>
