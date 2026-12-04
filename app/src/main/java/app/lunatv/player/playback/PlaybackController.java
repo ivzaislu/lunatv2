@@ -147,6 +147,7 @@ public final class PlaybackController {
     public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay,ParentalPolicy.Target target){begin(new Channel(title,recording.uri().toString(),"","",""),autoplay,null,null,true,position,0,recording.factory(),false,target);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource,boolean hold,ParentalPolicy.Target target){
         if(released)return;
+        withdrawParental();
         // A new request must never capture the previous media position while waiting for PIN.
         expectedMediaId="";this.parentalTarget=target;
         this.localSource=localSource;heldSource=hold;
@@ -277,11 +278,12 @@ public final class PlaybackController {
         MediaItem item=current.getCurrentMediaItem();
         return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
     }
+    private void withdrawParental(){if(context instanceof android.app.Activity)parentalAccess.withdraw((android.app.Activity)context,this);}
     private boolean canPlay(){return !parental.protects(parentalTarget)||context instanceof android.app.Activity&&parentalAccess.allowed((android.app.Activity)context);}
     private void lockVideo(){capturePosition();cancelRetry();cancelResolution();disposePlayer();emit(State.LOCKED);}
     private void start(boolean resetTrackOverrides) {
         if(!parental.ready()){long ticket=generation;parentalAccess.execute(()->{parental.initialize();handler.post(()->{if(!released&&generation==ticket)start(resetTrackOverrides);});});return;}
-        if(!canPlay()){long ticket=generation;lockVideo();if(context instanceof android.app.Activity)parentalAccess.request((android.app.Activity)context,()->{if(!released&&generation==ticket&&canPlay())start(resetTrackOverrides);},()->{if(!released&&generation==ticket){wantPlay=false;emit(State.LOCKED);}});return;}
+        if(!canPlay()){long ticket=generation;lockVideo();if(context instanceof android.app.Activity)parentalAccess.request((android.app.Activity)context,this,()->{if(!released&&generation==ticket&&canPlay())start(resetTrackOverrides);},()->{if(!released&&generation==ticket){wantPlay=false;emit(State.LOCKED);}});return;}
         if(heldSource){wantPlay=false;emit(State.PAUSED);return;}
         cancelResolution();
         monitor.reset();rebufferStarted=-1;playedSource=false;
@@ -523,7 +525,7 @@ public final class PlaybackController {
     /** Foreground ended: cancel resolution/recovery and release decoders, retaining finite position. */
     public void suspend(){
         if(released)return;
-        capturePosition();generation++;wantPlay=false;cancelRetry();cancelResolution();disposePlayer();emit(State.PAUSED);
+        withdrawParental();capturePosition();generation++;wantPlay=false;cancelRetry();cancelResolution();disposePlayer();emit(State.PAUSED);
     }
-    public void release(){parental.unlisten(parentalChanged);released=true;generation++;cancelRetry();cancelResolution();resolverWorker.shutdownNow();handler.removeCallbacks(watchdog);disposePlayer();}
+    public void release(){withdrawParental();parental.unlisten(parentalChanged);released=true;generation++;cancelRetry();cancelResolution();resolverWorker.shutdownNow();handler.removeCallbacks(watchdog);disposePlayer();}
 }

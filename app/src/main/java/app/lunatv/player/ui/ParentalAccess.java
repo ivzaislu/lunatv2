@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.concurrent.*;
 /** One PIN prompt per Activity; its two multiview controllers share the same screen grant. */
 public final class ParentalAccess {
-    private static final class Pending {final Runnable yes,no;Pending(Runnable yes,Runnable no){this.yes=yes;this.no=no;}}
+    private static final class Pending {final Object consumer;final Runnable yes,no;Pending(Object consumer,Runnable yes,Runnable no){this.consumer=consumer;this.yes=yes;this.no=no;}}
     private static final class Owner {final Object token=new Object();final List<Pending> pending=new ArrayList<>();AlertDialog dialog;Future<?> verification;volatile char[] checking;boolean retired,busy;}
     private final Map<Activity,Owner> owners=new WeakHashMap<>();private final Set<Activity> stopped=Collections.newSetFromMap(new WeakHashMap<>());private final ParentalService service;private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -21,9 +21,10 @@ public final class ParentalAccess {
     public static EditText pin(Activity activity,int hint){EditText field=new EditText(activity);field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});field.setHint(hint);field.setSaveEnabled(false);return field;}
     public static char[] take(EditText field){char[] pin=new char[field.length()];TextUtils.getChars(field.getText(),0,pin.length,pin,0);field.getText().clear();return pin;}
     public static String message(Activity activity,ParentalService.Check result){switch(result.status){case OK:return activity.getString(R.string.pc_saved);case WRONG:return activity.getString(R.string.pc_wrong);case WAIT:return activity.getString(R.string.pc_wait,(result.waitMs+999)/1000);case INVALID:return activity.getString(R.string.pc_invalid);default:return activity.getString(R.string.pc_unavailable);}}
-    public void request(Activity activity,Runnable yes,Runnable no){
+    public void request(Activity activity,Runnable yes,Runnable no){request(activity,new Object(),yes,no);}
+    public void request(Activity activity,Object consumer,Runnable yes,Runnable no){
         if(stopped.contains(activity)||activity.isFinishing()||activity.isDestroyed()){no.run();return;}if(allowed(activity)){yes.run();return;}
-        Owner owner=owners.get(activity);if(owner==null){owner=new Owner();owners.put(activity,owner);}Owner current=owner;current.pending.add(new Pending(yes,no));if(current.dialog!=null)return;
+        Owner owner=owners.get(activity);if(owner==null){owner=new Owner();owners.put(activity,owner);}Owner current=owner;current.pending.removeIf(p->p.consumer==consumer);current.pending.add(new Pending(consumer,yes,no));if(current.dialog!=null)return;
         EditText field=pin(activity,R.string.pc_pin);AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(R.string.settings_parental).setMessage(R.string.pc_prompt).setView(field).setPositiveButton(android.R.string.ok,null).setNegativeButton(android.R.string.cancel,(d,w)->cancel(activity,current)).create();current.dialog=dialog;dialog.setOnDismissListener(d->field.getText().clear());dialog.setOnCancelListener(d->cancel(activity,current));
         dialog.show();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);field.requestFocus();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(current.busy||current.retired)return;current.busy=true;char[] pin=take(field);current.checking=pin;dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.setMessage(activity.getString(R.string.pc_working));
@@ -33,6 +34,8 @@ public final class ParentalAccess {
             });});
         });
     }
+    /** Superseded playback has no yes/no callback; other panes keep their request. UI thread only. */
+    public void withdraw(Activity activity,Object consumer){Owner owner=owners.get(activity);if(owner==null)return;boolean removed=owner.pending.removeIf(p->p.consumer==consumer);if(removed&&owner.pending.isEmpty())close(activity);}
     private void cancel(Activity activity,Owner owner){owner.retired=true;if(owner.checking!=null)Arrays.fill(owner.checking,'\0');owner.checking=null;if(owner.verification!=null)owner.verification.cancel(true);if(owners.get(activity)==owner)owners.remove(activity);service.leave(owner.token);List<Pending> pending=new ArrayList<>(owner.pending);owner.pending.clear();owner.dialog=null;for(Pending action:pending)action.no.run();}
     private void close(Activity activity){Owner owner=owners.remove(activity);if(owner==null)return;owner.retired=true;if(owner.checking!=null)Arrays.fill(owner.checking,'\0');owner.checking=null;if(owner.verification!=null)owner.verification.cancel(true);service.leave(owner.token);if(owner.dialog!=null)owner.dialog.dismiss();owner.pending.clear();owner.dialog=null;}
 }
