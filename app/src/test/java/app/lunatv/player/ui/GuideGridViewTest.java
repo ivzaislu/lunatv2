@@ -57,4 +57,20 @@ public class GuideGridViewTest {
         assertTrue(grid.onKeyDown(info,new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,info)));
         assertEquals(1,log.detailsOpened);
     }
+    private static final class ActivationScreen implements AutoCloseable,GuideGridView.Listener {
+        final org.robolectric.android.controller.ActivityController<android.app.Activity> screen=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup();
+        final GuideGridView grid;long ticket,from,until;int first,count,activations;boolean live;EpgProgramme programme;
+        ActivationScreen(long now){grid=new GuideGridView(screen.get(),this);screen.get().setContentView(grid);grid.measure(android.view.View.MeasureSpec.makeMeasureSpec(1280,1073741824),android.view.View.MeasureSpec.makeMeasureSpec(720,1073741824));grid.layout(0,0,1280,720);grid.setCatalogue(now,1,1,Collections.singletonList("No EPG channel"),Collections.emptyList(),0,false);assertEquals(1,count);assertTrue(grid.requestFocus());}
+        public void request(long ticket,long from,long until,int first,int count){this.ticket=ticket;this.from=from;this.until=until;this.first=first;this.count=count;}
+        public void focused(int row,EpgProgramme p,boolean loaded){}
+        public void activated(int row,EpgProgramme p,boolean live){assertEquals(0,row);activations++;programme=p;this.live=live;}
+        public void groups(){}
+        void answer(List<EpgProgramme> rows){grid.accept(ticket,first,rows==null?null:Collections.singletonList(rows));}
+        void ok(int repeat){int key=android.view.KeyEvent.KEYCODE_DPAD_CENTER;screen.get().dispatchKeyEvent(new android.view.KeyEvent(10,11,android.view.KeyEvent.ACTION_DOWN,key,repeat));}
+        public void close(){screen.pause().stop().destroy();}
+    }
+    @Test public void emptyScheduleOutsideNowStillActivatesLiveChannel(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()+30*86400000L)){s.answer(Collections.emptyList());s.ok(0);assertEquals(1,s.activations);assertTrue(s.live);assertNull(s.programme);s.ok(3);assertEquals(1,s.activations);}}
+    @Test public void loadingAndFailedSchedulesDoNotBlockChannelActivation(){for(boolean failed:new boolean[]{false,true})try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()-30*86400000L)){if(failed){s.answer(null);assertTrue(s.grid.loadFailed());}s.ok(0);assertEquals(1,s.activations);assertTrue(s.live);assertNull(s.programme);}}
+    @Test public void knownPastCurrentAndFutureProgrammesKeepTheirActions(){for(int offset:new int[]{-30,0,30})try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()+offset*86400000L)){EpgProgramme programme=new EpgProgramme("channel",s.from,s.until,"Programme","","","");s.answer(Collections.singletonList(programme));s.ok(0);assertEquals(1,s.activations);assertSame(programme,s.programme);assertEquals(offset==0,s.live);}}
+    @Test public void emptyCatalogueCannotActivateOldChannel(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis())){s.grid.setChannels(Collections.emptyList(),0);s.ok(0);assertEquals(0,s.activations);}}
 }

@@ -164,11 +164,10 @@ public final class GuideGridView extends View {
             case KeyEvent.KEYCODE_DPAD_LEFT:horizontal(-1);return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:horizontal(1);return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:
-                if(e.getRepeatCount()==0&&!names.isEmpty()&&!viewport.loading()){
+                if(e.getRepeatCount()==0&&!names.isEmpty()){
                     EpgProgramme p=focusedProgramme();long now=System.currentTimeMillis();
-                    List<GuideTimeline.Cell> cells=rowCells(row);
-                    GuideTimeline.Cell cell=cells.get(GuideTimeline.cellAt(cells,anchor));
-                    boolean live=p!=null?p.startMillis<=now&&now<p.endMillis:cell.start<=now&&now<cell.end;
+                    // A missing schedule must never prevent tuning the selected channel.
+                    boolean live=p==null||p.startMillis<=now&&now<p.endMillis;
                     listener.activated(row,p,live);
                 }
                 return true;
