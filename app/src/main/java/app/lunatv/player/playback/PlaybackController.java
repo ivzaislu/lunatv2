@@ -237,7 +237,7 @@ public final class PlaybackController {
         droppedFrames=0;audioUnderruns=0;videoDecoder="";audioDecoder="";transferStats=null;
         if(channel==null){failSource();return;}
         if(resolver==null){startResolved(channel,resetTrackOverrides);return;}
-        stopSource();
+        stopSource(false);
         final long ticket=resolutionGate.next();
         final StreamResolver request=resolver;
         emit(wantPlay?State.CONNECTING:State.PAUSED);
@@ -337,8 +337,9 @@ public final class PlaybackController {
         stopSource();emit(State.RETRYING);
         if(pendingRetry==retry)handler.postDelayed(retry,delay);
     }
-    private void stopSource(){
-        capturePosition();
+    private void stopSource(){stopSource(true);}
+    private void stopSource(boolean preservePosition){
+        if(preservePosition)capturePosition();
         expectedMediaId="";monitor.reset();
         if(player!=null){
             changing=true;

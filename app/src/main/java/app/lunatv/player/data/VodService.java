@@ -7,7 +7,7 @@ import java.util.List;
 import okhttp3.HttpUrl;
 
 /** Blocking VOD facade shared by UI and future local web service.
- * Currently supports Xtream only. All network and database calls belong on an IO worker.
+ * Xtream catalogues and M3U/Stalker movies. All network and database calls belong on an IO worker.
  */
 public final class VodService {
     private static final int MAX_ITEMS=100000,MAX_CATEGORIES=10000;
