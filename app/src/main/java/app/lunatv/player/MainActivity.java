@@ -75,8 +75,7 @@ import app.lunatv.player.playback.TimeshiftNavigation;
 import app.lunatv.player.data.TimeshiftSettings;
 import android.widget.SeekBar;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
+import app.lunatv.player.playback.RemotePressState;
 import android.os.SystemClock;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -136,9 +135,8 @@ public final class MainActivity extends Activity {
     private Channel selected;
     private Button load;
     private boolean full;
-    private final Set<Integer> handledKeys=new HashSet<>();
+    private final RemotePressState remotePress=new RemotePressState();
     private long lastZapAt;
-    private final Set<Integer> blockedRepeats=new HashSet<>();
     private FrameLayout videoFrame;
     private LinearLayout osd;
     private TextView osdTitle, osdState, videoMessage, osdGroup, osdClock, osdFormat;
@@ -1278,7 +1276,7 @@ public final class MainActivity extends Activity {
         streamInfoDialog.show();uiHandler.postDelayed(diagnosticsTick,1000);
     }
     private boolean consume(int key){
-        handledKeys.add(key);return true;
+        return remotePress.consume(key);
     }
     private RemoteBinding.Key remappableKey(int key){
         switch(key){
@@ -1300,7 +1298,7 @@ public final class MainActivity extends Activity {
         if(action==RemoteBinding.Action.NEXT||action==RemoteBinding.Action.PREVIOUS){
             remoteZap(action==RemoteBinding.Action.NEXT?1:-1,event);
         }else{
-            blockedRepeats.add(key);
+            remotePress.blockRepeats(key);
             if(event.getRepeatCount()==0){
                 switch(action){
                     case CHANNELS:openChannelDrawer();break;
@@ -1320,18 +1318,24 @@ public final class MainActivity extends Activity {
         // Keep individual clicks immediate; throttle held-key repeats only.
         if(event.getRepeatCount()==0||now-lastZapAt>=250){lastZapAt=now;zap(direction);}
     }
+    private RemotePressState.Owner remoteOwner(){
+        if(settingsPanel!=null&&settingsPanel.isOpen())return RemotePressState.Owner.SETTINGS;
+        if(channelDrawer!=null&&channelDrawer.isOpen())return RemotePressState.Owner.DRAWER;
+        if(!full)return RemotePressState.Owner.GUIDE;
+        return osd!=null&&osd.hasFocus()?RemotePressState.Owner.OSD:RemotePressState.Owner.VIDEO;
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
-        if(event.getAction()==KeyEvent.ACTION_UP){blockedRepeats.remove(key);if(handledKeys.remove(key))return true;}
-        if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
-            // A new physical press must not inherit a missed key-up from a dialog or focus loss.
-            handledKeys.remove(key);blockedRepeats.remove(key);
+        boolean remappable=remappableKey(key)!=null;
+        RemotePressState.Owner owner=remappable?remoteOwner():null;
+        if(event.getAction()==KeyEvent.ACTION_UP&&remotePress.release(key,owner))return true;
+        if(event.getAction()==KeyEvent.ACTION_DOWN){
+            remotePress.beginDown(key,event.getRepeatCount(),owner);
+            if(remotePress.suppressDown(key,event.getRepeatCount(),owner,full&&remappable))return consume(key);
         }
-        if(event.getAction()==KeyEvent.ACTION_DOWN&&blockedRepeats.contains(key))return true;
-        if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()>0&&!handledKeys.contains(key)&&remappableKey(key)!=null&&full)return consume(key);
         if(settingsPanel!=null&&settingsPanel.isOpen()){
             if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
-                if(event.getAction()==KeyEvent.ACTION_DOWN)settingsPanel.move(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+                if(event.getAction()==KeyEvent.ACTION_DOWN){settingsPanel.move(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);return consume(key);}
                 return true;
             }
             if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||
@@ -1343,12 +1347,12 @@ public final class MainActivity extends Activity {
         if(channelDrawer!=null&&channelDrawer.isOpen()){
             if(key==KeyEvent.KEYCODE_MENU&&event.getAction()==KeyEvent.ACTION_DOWN){
                 if(event.getRepeatCount()==0){channelDrawer.close();openSettings();}
-                blockedRepeats.add(key);return consume(key);
+                remotePress.blockRepeats(key);return consume(key);
             }
             if(channelDrawer.handleKey(key,event)){
                 if(event.getAction()==KeyEvent.ACTION_DOWN){
                     // Suppress a held OK/Right after the drawer closes.
-                    if(!channelDrawer.isOpen())blockedRepeats.add(key);
+                    if(!channelDrawer.isOpen())remotePress.blockRepeats(key);
                     return consume(key);
                 }
                 return true;
@@ -1360,7 +1364,7 @@ public final class MainActivity extends Activity {
         }
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
             // A held OK/Info assigned to a zap action must use the same throttling as CH +/-.
-            if(handledKeys.contains(key)&&remappableKey(key)==null)return true;
+            if(remotePress.handled(key)&&remappableKey(key)==null)return true;
             if(osd.hasFocus()&&!timeshiftPanel.hasFocus()){
                 scheduleOsdHide();
                 if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
@@ -1368,7 +1372,7 @@ public final class MainActivity extends Activity {
                 }
                 if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
                     if(key==KeyEvent.KEYCODE_DPAD_DOWN&&timeshiftSettings.enabled()&&event.getRepeatCount()==0)timeshiftBack.requestFocus();
-                    if(key==KeyEvent.KEYCODE_DPAD_UP&&event.getRepeatCount()==0)hideOsd();blockedRepeats.add(key);return consume(key);
+                    if(key==KeyEvent.KEYCODE_DPAD_UP&&event.getRepeatCount()==0)hideOsd();remotePress.blockRepeats(key);return consume(key);
                 }
             }
             if(!osd.hasFocus()&&runRemoteBinding(key,event))return true;
@@ -1387,7 +1391,7 @@ public final class MainActivity extends Activity {
                 showOsd(false);return consume(key);
             }
             // The focus may have moved to an OSD button after the first key-down.
-            if(handledKeys.contains(key))return true;
+            if(remotePress.handled(key))return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -1974,7 +1978,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused)scheduleOsdHide();else{
-            uiHandler.removeCallbacks(hideControls);handledKeys.clear();blockedRepeats.clear();
+            uiHandler.removeCallbacks(hideControls);remotePress.clear();
         }
     }
     @Override public void onBackPressed() {
@@ -2019,7 +2023,7 @@ public final class MainActivity extends Activity {
         if(settingsPanel!=null)settingsPanel.close();
         if(channelDrawer!=null)channelDrawer.close();
         hideOsd();
-        handledKeys.clear();blockedRepeats.clear();
+        remotePress.clear();
         if (playback != null) {
             resumeAutoplay=viewingWantsPlayback();playback.release();playback=null;
         }
