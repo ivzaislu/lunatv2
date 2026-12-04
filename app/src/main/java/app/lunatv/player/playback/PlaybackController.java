@@ -165,7 +165,7 @@ public final class PlaybackController {
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
-        if(heldSource){cancelResolution();disposePlayer();emit(State.PAUSED);}else start(true);
+        if(heldSource){cancelResolution();disposePlayer();if(canPlay())emit(State.PAUSED);else lockVideo();}else start(true);
     }
     public void setProfile(BufferProfile next) {
         if(released||profile==next)return;
@@ -292,6 +292,7 @@ public final class PlaybackController {
     private void lockVideo(){capturePosition();cancelRetry();cancelResolution();disposePlayer();emit(State.LOCKED);}
     private void start(boolean resetTrackOverrides) {
         if(!canPlay()){long ticket=generation;lockVideo();if(context instanceof android.app.Activity)parentalAccess.request((android.app.Activity)context,()->{if(!released&&generation==ticket&&canPlay())start(resetTrackOverrides);},()->{if(!released&&generation==ticket){wantPlay=false;emit(State.LOCKED);}});return;}
+        if(heldSource){wantPlay=false;emit(State.PAUSED);return;}
         cancelResolution();
         monitor.reset();rebufferStarted=-1;playedSource=false;
         attemptStarted=SystemClock.elapsedRealtime();firstFrameMs=-1;
@@ -423,11 +424,13 @@ public final class PlaybackController {
         state=next;listener.changed(next,attempts);
     }
     public void retry(){
-        if(channel!=null&&!released&&!heldSource){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
+        if(channel!=null&&!released&&(!heldSource||state==State.LOCKED)){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
     }
     public void togglePause(){if(state==State.ERROR||state==State.LOCKED)retry();else setPaused(wantPlay);}
     public void setPaused(boolean pause){
-        if(released||channel==null||heldSource)return;
+        if(released||channel==null)return;
+        if(!pause&&state==State.LOCKED){retry();return;}
+        if(heldSource)return;
         if(pause&&state==State.ERROR)return;
         if(pause&&state==State.LOCKED){wantPlay=false;return;}
         if(pause){
