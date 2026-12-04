@@ -185,7 +185,7 @@ public final class MainActivity extends Activity {
     private BufferProfile bufferProfile;
     private PictureMode pictureMode;
     private DisplayRefreshController refreshController;
-    private boolean started;
+    private boolean started,playbackForeground;
     private boolean resumeAutoplay=true;
     private AlertDialog streamInfoDialog;
     private final Runnable diagnosticsTick=new Runnable(){
@@ -278,7 +278,7 @@ public final class MainActivity extends Activity {
         Button settingsButton=new Button(this);
         settingsButton.setText(R.string.settings_title);
         settingsButton.setOnClickListener(v->openSettings());
-        Button vodButton=new Button(this);vodButton.setText(R.string.vod_title);vodButton.setOnClickListener(v->startActivity(new android.content.Intent(this,app.lunatv.player.ui.VodActivity.class)));toolbar.addView(vodButton);
+        Button vodButton=new Button(this);vodButton.setText(R.string.vod_title);vodButton.setOnClickListener(v->openScreen(new android.content.Intent(this,app.lunatv.player.ui.VodActivity.class)));toolbar.addView(vodButton);
         toolbar.addView(settingsButton);
         Button nowButton=new Button(this);nowButton.setText(R.string.guide_now);
         nowButton.setOnClickListener(v->{guideGrid.showNow();guideGrid.requestFocus();});toolbar.addView(nowButton);
@@ -610,6 +610,8 @@ public final class MainActivity extends Activity {
         guideGrid.setPlaying(shown.indexOf(c));
         guideSelection++;setProgramme(null);lookupProgramme();
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
+        resumeAutoplay=autoplay;
+        if(!started||!playbackForeground)return;
         if(playback==null){playback=new PlaybackController(this,playerView,playbackSettings,this::onPlaybackState);playback.setLiveStreamListener(this::captureLiveStream);}
         refreshController.newSource();
         final StoredChannel current=selectedRow;
@@ -725,7 +727,7 @@ public final class MainActivity extends Activity {
             setting(R.string.mv_title,null,this::chooseMultiviewSettings),
             setting(R.string.rm_title,null,this::chooseReminderSettings),
             setting(R.string.settings_parental,null,this::chooseParentalSettings),
-            setting(R.string.settings_other,null,()->settingsPage(R.string.settings_other,()->Arrays.asList(setting(R.string.bk_title,null,()->startActivityForResult(new Intent(this,app.lunatv.player.ui.BackupActivity.class),206))))),
+            setting(R.string.settings_other,null,()->settingsPage(R.string.settings_other,()->Arrays.asList(setting(R.string.bk_title,null,()->openScreenForResult(new Intent(this,app.lunatv.player.ui.BackupActivity.class),206))))),
             setting(R.string.settings_about,null,this::chooseAbout)));
     }
     private void chooseArchiveSettings(){
@@ -748,7 +750,18 @@ public final class MainActivity extends Activity {
             }),
             setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->new AlertDialog.Builder(this).setTitle(R.string.timeshift_support).setMessage(R.string.timeshift_help).setPositiveButton(android.R.string.ok,null).show())));
     }
-    private void openDvr(){startActivity(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
+    private void stopForScreen(){
+        resumeAutoplay=viewingWantsPlayback();playbackForeground=false;started=false;remotePress.clear();
+        stopTimeshift();if(playback!=null){playback.release();playback=null;}
+        uiHandler.removeCallbacks(timeshiftTick);updateAfrSession();
+    }
+    private void openScreen(Intent intent){
+        if(!started||isFinishing()||isDestroyed())return;stopForScreen();startActivity(intent);
+    }
+    private void openScreenForResult(Intent intent,int request){
+        if(!started||isFinishing()||isDestroyed())return;stopForScreen();startActivityForResult(intent,request);
+    }
+    private void openDvr(){openScreen(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
     private app.lunatv.player.ui.MultiviewSettingsPanel multiviewSettingsUi;
     private AlertDialog multiviewDialog;
     private app.lunatv.player.ui.ReminderSettingsPanel reminderSettingsUi;
@@ -758,7 +771,7 @@ public final class MainActivity extends Activity {
     private app.lunatv.player.ui.ParentalPolicyUi parentalRulesUi;
     private void editParentalRule(app.lunatv.player.data.ParentalPolicy.Target target,String label){if(parentalRulesUi!=null)parentalRulesUi.close();AppServices services=AppServices.get(this);parentalRulesUi=new app.lunatv.player.ui.ParentalPolicyUi(this,services.parental,services.parentalAccess,settingsPanel::refresh);parentalRulesUi.target(target,label);}
     private void chooseParentalSettings(){if(parentalSettingsUi!=null)parentalSettingsUi.close();AppServices services=AppServices.get(this);parentalSettingsUi=new app.lunatv.player.ui.ParentalSettingsPanel(this,settingsPanel,services.parental,services.parentalAccess);parentalSettingsUi.open();}
-    private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
+    private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->openScreen(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
     private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderLaunch.request(intent.getStringExtra("source"),intent.getStringExtra("channel_key"));intent.removeExtra("reminder_live");}}
     private boolean openExternalLive(String sourceId,String channelKey){
         StoredChannel row=navigation.selectExternal(sourceId,channelKey);
@@ -775,8 +788,7 @@ public final class MainActivity extends Activity {
     private void openMultiview(){
         if(!AppServices.get(this).multiviewSettings.enabled()){guideToast(R.string.mv_enable_needed);return;}
         multiviewDialog=new AlertDialog.Builder(this).setTitle(R.string.mv_title).setMessage(R.string.mv_launch_confirm).setPositiveButton(android.R.string.ok,(d,w)->{if(!started)return;
-            resumeAutoplay=viewingWantsPlayback();stopTimeshift();if(playback!=null){playback.release();playback=null;}updateAfrSession();
-            startActivityForResult(app.lunatv.player.ui.MultiviewActivity.intent(this,selectedRow),205);
+            openScreenForResult(app.lunatv.player.ui.MultiviewActivity.intent(this,selectedRow),205);
         }).setNegativeButton(android.R.string.cancel,null).create();multiviewDialog.show();
     }
     private void chooseDvrSettings(){if(dvrSettingsUi!=null)dvrSettingsUi.close();dvrSettingsUi=new app.lunatv.player.ui.DvrSettingsPanel(this,settingsPanel,AppServices.get(this).dvrSettings,()->{},this::openDvr);dvrSettingsUi.open();}
@@ -1219,7 +1231,7 @@ public final class MainActivity extends Activity {
     }
     private void updateAfrSession(){
         uiHandler.removeCallbacks(refreshTick);
-        boolean active=started&&full&&playbackSettings.afrEnabled();
+        boolean active=started&&playbackForeground&&full&&playbackSettings.afrEnabled();
         refreshController.setActive(active);
         if(active)uiHandler.post(refreshTick);
     }
@@ -1941,9 +1953,9 @@ public final class MainActivity extends Activity {
         StoredChannel current=currentProgrammeChannel(row);
         if(!programmeActionAvailable(action,current,programme,System.currentTimeMillis())){guideToast(R.string.load_failed);return;}
         switch(action){
-            case REMINDER:startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,current,programme));break;
-            case RECORD:startActivity(app.lunatv.player.ui.DvrActivity.programmeIntent(this,current,programme));break;
-            case ARCHIVE:startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,current.sourceId,current.key,programme),204);break;
+            case REMINDER:openScreen(app.lunatv.player.ui.RemindersActivity.intent(this,current,programme));break;
+            case RECORD:openScreen(app.lunatv.player.ui.DvrActivity.programmeIntent(this,current,programme));break;
+            case ARCHIVE:openScreenForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,current.sourceId,current.key,programme),204);break;
         }
     }
     private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
@@ -2121,7 +2133,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         AppServices.get(this).dvrScheduler.refresh();
         AppServices.get(this).reminderScheduler.refresh();
-        started=true;
+        started=true;playbackForeground=false;
         focusedProgramme.setArtworkActive(!full);guideGrid.setLogosActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
@@ -2133,13 +2145,18 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(guideLookupTick);uiHandler.post(guideLookupTick);
         updateAfrSession();
     }
+    @Override protected void onResume(){
+        super.onResume();playbackForeground=true;
+        if(!reminderLaunch.pending()&&selected!=null&&playback==null)tune(selected,resumeAutoplay);
+        updateAfrSession();
+    }
     @Override protected void onStop() {
         // Do not overwrite the saved selection if the initial catalogue read failed or is unfinished.
         if(registryLoaded&&!startupNavigationPending){
             liveNavigationPrefs.edit().putString("group",navigation.browsingGroup())
                 .putString("focus",navigation.focusedIdentity()).apply();
         }
-        started=false;focusedProgramme.setArtworkActive(false);guideGrid.setLogosActive(false);guideSelection++;guidePending=false;updateAfrSession();
+        started=false;playbackForeground=false;focusedProgramme.setArtworkActive(false);guideGrid.setLogosActive(false);guideSelection++;guidePending=false;updateAfrSession();
         guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);
