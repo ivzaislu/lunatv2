@@ -65,6 +65,7 @@ public final class PlaybackController {
     private Channel channel;
     private String adaptiveKey="";
     private StreamResolver resolver;
+    private DataSource.Factory localSource;
     private final ExecutorService resolverWorker=Executors.newSingleThreadExecutor();
     private final ResolutionGate resolutionGate=new ResolutionGate();
     private Future<?> resolving;
@@ -122,9 +123,18 @@ public final class PlaybackController {
         if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");
         begin(stream,true,null,resolver,true,position,duration);
     }
+    /** Caller owns the retained range and closes it after switching away or releasing this controller. */
+    public void playTimeshift(TimeshiftPlayback playback,long position){
+        Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
+        begin(local,true,null,null,true,position,playback.durationMs,playback.factory());
+    }
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
+        begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,null);
+    }
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource){
         if(released)return;
+        this.localSource=localSource;
         this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
@@ -287,7 +297,7 @@ public final class PlaybackController {
         expectedMediaId=(finite?"vod-":"live-")+(++sourceSequence);
         MediaItem item=mediaItem(expectedMediaId,stream.url,clipDuration);
             if(resetTrackOverrides)applyTrackPreferences(current);
-            current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
+            current.setMediaSource(new DefaultMediaSourceFactory(localSource!=null?localSource:http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
             current.prepare();

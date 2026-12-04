@@ -2,6 +2,7 @@ package app.lunatv.player.playback;
 
 import java.io.*;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 /** Ephemeral segment storage. IO belongs on a worker; no URLs, credentials or provider commands are stored. */
 public final class TimeshiftRing implements Closeable {
@@ -52,8 +53,12 @@ public final class TimeshiftRing implements Closeable {
     }
     /** Copies exactly size bytes; does not close or read beyond the caller-owned input. */
     public void append(long expected,InputStream input,long size,long start,long end)throws IOException{
+        append(expected,input,size,start,end,()->true);
+    }
+    void append(long expected,InputStream input,long size,long start,long end,BooleanSupplier valid)throws IOException{
         Objects.requireNonNull(input);final File partial,ready;
         synchronized(this){
+            if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
             reserve(expected,size,start,end);long id=++sequence;
             partial=new File(directory,id+".part");ready=new File(directory,id+".seg");
         }
@@ -64,6 +69,7 @@ public final class TimeshiftRing implements Closeable {
                 byte[] buffer=new byte[32768];long left=size;
                 while(left>0){
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Time-shift write cancelled");
+                    if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
                     synchronized(this){current(expected);}
                     int n=input.read(buffer,0,(int)Math.min(buffer.length,left));
                     if(n<0)throw new EOFException("Incomplete time-shift segment");
@@ -73,6 +79,7 @@ public final class TimeshiftRing implements Closeable {
             }
             synchronized(this){
                 current(expected);
+                if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
                 if(!partial.renameTo(ready))throw new IOException("Cannot publish time-shift segment");
                 entries.addLast(new Entry(ready,start,end,size));used+=size;reserved=0;committed=true;
             }
@@ -105,6 +112,32 @@ public final class TimeshiftRing implements Closeable {
             InputStream input=new FileInputStream(entry.file);entry.readers++;return new Reader(entry,input);
         }
         throw new IOException("Position outside available time-shift segments");
+    }
+    /** Pins a coherent finite range without opening a file descriptor for every segment. */
+    public synchronized Snapshot retain(long expected)throws IOException{
+        current(expected);if(entries.isEmpty())throw new IOException("Empty time-shift buffer");
+        List<Entry> copy=new ArrayList<>(entries);for(Entry entry:copy)entry.readers++;
+        return new Snapshot(copy);
+    }
+    public final class Snapshot implements Closeable {
+        private final List<Entry> held;
+        private boolean finished;
+        private Snapshot(List<Entry> held){this.held=held;}
+        public List<Segment> segments(){List<Segment> result=new ArrayList<>();for(Entry e:held)result.add(e.segment);return Collections.unmodifiableList(result);}
+        public Reader open(int index)throws IOException{
+            synchronized(TimeshiftRing.this){
+                if(finished||index<0||index>=held.size())throw new IOException("Retired time-shift snapshot");
+                Entry entry=held.get(index);InputStream input=new FileInputStream(entry.file);entry.readers++;return new Reader(entry,input);
+            }
+        }
+        @Override public void close()throws IOException{
+            synchronized(TimeshiftRing.this){
+                if(!finished){finished=true;for(Entry entry:held)entry.readers--;}
+                // Retry a failed removal on subsequent close, without releasing leases twice.
+                for(Entry entry:held)if(entry.retired&&entry.readers==0&&retired.contains(entry)){delete(entry);retired.remove(entry);}
+                removeEmptyDirectory();
+            }
+        }
     }
     /** Retire the old channel, while open readers keep only their own immutable file alive. */
     public synchronized long reset()throws IOException{
