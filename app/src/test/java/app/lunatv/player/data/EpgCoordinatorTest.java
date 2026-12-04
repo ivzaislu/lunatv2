@@ -201,4 +201,13 @@ public class EpgCoordinatorTest {
         assertThrows(IllegalArgumentException.class,()->coordinator.viewport(Collections.nCopies(17,rows.get(0)),NOW-HOUR,NOW+HOUR));
     }
 
+    @Test public void channelDayUsesProviderScopedMatchingAndValidatesWindow()throws Exception{
+        source("a","https://example.test/a.xml");source("b","https://example.test/b.xml");
+        store.reconcileDiscovered();load(owned("a").id,"A");load(owned("b").id,"B");
+        EpgCoordinator coordinator=new EpgCoordinator(store,new File(context.getCacheDir(),"channel-day-test"));
+        app.lunatv.player.model.StoredChannel row=db.channels("b",true,false).get(0);
+        assertEquals("B",coordinator.channelDay(row,NOW-HOUR,NOW+23*HOUR).get(0).title);
+        assertThrows(IllegalArgumentException.class,()->coordinator.channelDay(row,NOW,NOW+28*HOUR));
+    }
+
 }

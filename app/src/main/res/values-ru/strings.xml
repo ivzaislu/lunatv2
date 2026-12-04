@@ -161,4 +161,10 @@
     <string name="channel_move_up">Выше в плейлисте</string>
     <string name="channel_move_down">Ниже в плейлисте</string>
     <string name="channel_provider_value">Как у провайдера</string>
+    <string name="guide_details">Информация о передаче</string>
+    <string name="guide_duration">%1$d мин</string>
+    <string name="guide_previous_day">‹ Предыдущий день</string>
+    <string name="guide_next_day">Следующий день ›</string>
+    <string name="drawer_epg_hint">Влево: группы · Вправо: EPG · OK: эфир</string>
+    <string name="drawer_programme_hint">Вверх/вниз: передачи · Вправо: описание · Влево: каналы</string>
 </resources>

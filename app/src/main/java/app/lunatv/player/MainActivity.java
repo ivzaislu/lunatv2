@@ -48,6 +48,7 @@ import app.lunatv.player.ui.SettingsPanel;
 import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
 import app.lunatv.player.ui.ChannelDrawer;
+import app.lunatv.player.ui.ProgrammeDetailsView;
 import java.util.concurrent.Future;
 import java.util.Arrays;
 import java.util.function.IntConsumer;
@@ -81,9 +82,9 @@ public final class MainActivity extends Activity {
     private List<ChannelNavigation.Group> groups=Collections.emptyList();
     private ArrayAdapter<String> groupAdapter;
     private ListView groupList;
-    private LinearLayout groupPanel, root, toolbar, rightPanel, previewDetails;
+    private LinearLayout groupPanel, root, toolbar, rightPanel, previewDetails,guideArea;
     private GuideGridView guideGrid;
-    private TextView focusedProgramme;
+    private ProgrammeDetailsView focusedProgramme;
     private Future<?> viewportTask;
     private final ExecutorService viewportIo=Executors.newSingleThreadExecutor();
     private SettingsPanel settingsPanel;
@@ -257,9 +258,10 @@ public final class MainActivity extends Activity {
         previewDetails.addView(title);
         guideProgramme=label("",15,color(R.color.text_primary));guideProgramme.setMaxLines(2);
         guideProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);previewDetails.addView(guideProgramme);
-        focusedProgramme=label("",15,color(R.color.text_secondary));focusedProgramme.setMaxLines(4);
-        focusedProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        previewDetails.addView(focusedProgramme,new LinearLayout.LayoutParams(-1,0,1));
+        focusedProgramme=new ProgrammeDetailsView(this);focusedProgramme.setFocusable(false);
+        Button programmeInfo=new Button(this);programmeInfo.setText(R.string.guide_details);
+        programmeInfo.setOnClickListener(v->showGuideDetails());
+        previewDetails.addView(programmeInfo);
         status=label("",14,color(R.color.text_secondary));previewDetails.addView(status);
         LinearLayout.LayoutParams detailParams=new LinearLayout.LayoutParams(0,-1,6);detailParams.leftMargin=dp(8);
         preview.addView(previewDetails,detailParams);
@@ -269,9 +271,14 @@ public final class MainActivity extends Activity {
             public void focused(int row,EpgProgramme programme,boolean loaded){showFocusedProgramme(row,programme,loaded);}
             public void activated(int row,EpgProgramme programme,boolean live){activateGuideRow(row,programme,live);}
             public void groups(){focusGroups();}
+            public void details(){showGuideDetails();}
         });
+        guideArea=new LinearLayout(this);guideArea.setOrientation(LinearLayout.HORIZONTAL);
+        guideArea.addView(guideGrid,new LinearLayout.LayoutParams(0,-1,72));
+        LinearLayout.LayoutParams programmeParams=new LinearLayout.LayoutParams(0,-1,28);programmeParams.leftMargin=dp(6);
+        guideArea.addView(focusedProgramme,programmeParams);
         LinearLayout.LayoutParams gridParams=new LinearLayout.LayoutParams(-1,0,6);gridParams.topMargin=dp(8);
-        rightPanel.addView(guideGrid,gridParams);
+        rightPanel.addView(guideArea,gridParams);
         content.addView(groupPanel,new LinearLayout.LayoutParams(0,-1,2));
         LinearLayout.LayoutParams body=new LinearLayout.LayoutParams(0,-1,8);body.leftMargin=dp(8);
         content.addView(rightPanel,body);
@@ -288,7 +295,7 @@ public final class MainActivity extends Activity {
         videoFrame.setOnClickListener(v->{if(selected!=null){if(full)showOsd(true);else setFull(true);}});
         FrameLayout screen=new FrameLayout(this);
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
-        channelDrawer=new ChannelDrawer(this,screen,root,navigation,new ChannelDrawer.Listener(){
+        channelDrawer=new ChannelDrawer(this,screen,root,navigation,guide,epgSettings,new ChannelDrawer.Listener(){
             public void selected(StoredChannel row){playDrawerChannel(row);}
             public void closed(){if(full)videoFrame.requestFocus();}
         });
@@ -1052,7 +1059,7 @@ public final class MainActivity extends Activity {
                 settingsPanel.refresh();
                 if(notify)guideToast(error?R.string.epg_failed:R.string.epg_updated);
                 guideSelection++;lookupProgramme();
-                if(!full)guideGrid.reload();
+                if(!full)guideGrid.reload();else if(channelDrawer.isOpen())channelDrawer.refreshGuide();
                 if(guidePending){guidePending=false;requestGuideUpdate(false,false);}
             });
         });
@@ -1432,13 +1439,14 @@ public final class MainActivity extends Activity {
     }
     private void showFocusedProgramme(int row,EpgProgramme p,boolean loaded){
         if(focusedProgramme==null)return;
-        if(row<0||row>=shown.size()){focusedProgramme.setText("");updateFavoriteButton(null);return;}
+        if(row<0||row>=shown.size()){focusedProgramme.show("",null,true);updateFavoriteButton(null);return;}
         navigation.remember(row);updateFavoriteButton(channelRows.get(shown.get(row)));
-        String channel=shown.get(row).name;
-        if(p==null){focusedProgramme.setText(channel+" · "+getString(loaded?R.string.guide_no_data:R.string.loading));return;}
-        java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
-        String time=java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(new java.util.Date(p.startMillis))+" · "+clock.format(new java.util.Date(p.startMillis))+" – "+clock.format(new java.util.Date(p.endMillis));
-        focusedProgramme.setText(channel+" · "+time+"\n"+p.title+(p.description.isEmpty()?"":"\n"+p.description));
+        focusedProgramme.show(shown.get(row).name,p,loaded);
+    }
+    private void showGuideDetails(){
+        EpgProgramme p=focusedProgramme.programme();if(p==null)return;
+        new AlertDialog.Builder(this).setTitle(p.title).setMessage(focusedProgramme.fullText())
+            .setPositiveButton(android.R.string.ok,null).show();
     }
     private void activateGuideRow(int row,EpgProgramme programme,boolean live){
         if(row<0||row>=shown.size())return;
@@ -1524,7 +1532,7 @@ public final class MainActivity extends Activity {
         int visibility = value ? View.GONE : View.VISIBLE;
         groupPanel.setVisibility(visibility);
         LinearLayout.LayoutParams body=(LinearLayout.LayoutParams)rightPanel.getLayoutParams();body.leftMargin=value?0:dp(8);rightPanel.setLayoutParams(body);
-        guideGrid.setVisibility(visibility);previewDetails.setVisibility(visibility);
+        guideArea.setVisibility(visibility);guideGrid.setVisibility(visibility);previewDetails.setVisibility(visibility);
         if(value){guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);}
         toolbar.setVisibility(visibility);
         title.setVisibility(visibility);guideProgramme.setVisibility(visibility);
@@ -1541,7 +1549,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
-        if(channelDrawer!=null&&channelDrawer.isOpen()){channelDrawer.close();return;}
+        if(channelDrawer!=null&&channelDrawer.isOpen()){channelDrawer.back();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
         else if(full)setFull(false);else if(guideGrid.hasFocus())focusGroups();else super.onBackPressed();
     }
@@ -1571,6 +1579,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(channelDrawer!=null)channelDrawer.destroy();
         guideIo.shutdownNow();guideReadIo.shutdownNow();viewportIo.shutdownNow();io.shutdownNow();
         // Process-owned services remain valid for in-flight work and the next Activity.
         super.onDestroy();

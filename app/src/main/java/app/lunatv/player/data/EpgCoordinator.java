@@ -59,6 +59,11 @@ public final class EpgCoordinator {
         }
         return Collections.unmodifiableList(result);
     }
+    /** One channel and one local calendar day (including DST changes). */
+    public List<EpgProgramme> channelDay(app.lunatv.player.model.StoredChannel row,long from,long until){
+        if(row==null||from>=until||until-from>27*3600000L)throw new IllegalArgumentException("Invalid guide day");
+        return store.programmes(store.match(row.sourceId,row.key),from,until,2000);
+    }
     public EpgProgramme current(String sourceId,String channelKey,long now){
         return store.current(store.match(sourceId,channelKey),now);
     }
