@@ -46,7 +46,7 @@ public final class PreferenceBackupService {
         byte[] bytes=value.getBytes(StandardCharsets.UTF_8);digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());digest.update(bytes);
         Arrays.fill(bytes,(byte)0);
     }
-    private static String fingerprint(String salt,SourceConfiguration c){
+    static String fingerprint(String salt,SourceConfiguration c){
         try{
             MessageDigest d=MessageDigest.getInstance("SHA-256");part(d,SCOPE);part(d,salt);
             part(d,c.source.id);part(d,c.source.type.name());part(d,c.source.endpoint);

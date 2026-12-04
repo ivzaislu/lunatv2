@@ -60,6 +60,24 @@ public final class EpgStore {
             db.insertOrThrow("epg_sources",null,row);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    /** Insert a validated portable feed inside the caller's restore transaction.
+     * Newly restored feeds remain disabled until the user explicitly enables them.
+     */
+    void restoreFeed(SQLiteDatabase db,EpgSource source){
+        validateEndpoint(source.endpoint);owner.requireExistingKey(db);
+        ContentValues row=new ContentValues();row.put("id",source.id);row.put("name",source.name);
+        row.put("endpoint",cipher.seal(scope("endpoint",source.id,""),source.endpoint));
+        row.put("enabled",0);row.put("priority",source.priority);row.put("shift_minutes",source.shiftMinutes);
+        if(source.ownerSource!=null)row.put("owner_source",source.ownerSource);
+        db.insertOrThrow("epg_sources",null,row);
+    }
+    static String discoveredId(String source,String endpoint){
+        String canonical=canonicalEndpoint(endpoint);
+        return canonical==null?null:"discovered:"+ChannelIdentity.digest(source.length()+":"+source+canonical);
+    }
+    static boolean sameEndpoint(String first,String second){
+        String canonical=canonicalEndpoint(first);return canonical!=null&&canonical.equals(canonicalEndpoint(second));
+    }
     /** Materialize discovered feeds, independently scoped by playlist. Preserve unchanged feed settings. */
     public void reconcileDiscovered(){
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
