@@ -53,6 +53,9 @@ public final class ChannelDrawer {
     private boolean guideRendering;
     private int zone; // 0 channels/groups, 1 programmes, 2 details
     private GuideDensity density=GuideDensity.NORMAL;
+    private boolean logosEnabled=true;
+    private List<String> channelLogos=Collections.emptyList();
+    private final VisibleArtwork visibleLogos=new VisibleArtwork(this::updateVisibleLogoViews);
     private final TextView heading,subtitle;
     private final ListView list;
     private final ChannelNavigation navigation;
@@ -102,6 +105,10 @@ public final class ChannelDrawer {
             }
             public void onNothingSelected(AdapterView<?> parent){}
         });
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener(){
+            public void onScrollStateChanged(android.widget.AbsListView view,int state){}
+            public void onScroll(android.widget.AbsListView view,int first,int count,int total){updateLogoViewport(first,count);}
+        });
         list.setOnItemClickListener((parent,v,pos,id)->activate(pos));
         list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
@@ -140,13 +147,14 @@ public final class ChannelDrawer {
     }
     public void close(){
         if(!open)return;
-        open=false;zone=0;details.setArtworkActive(false);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
+        open=false;zone=0;visibleLogos.clear();details.setArtworkActive(false);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
         content.setDescendantFocusability(oldFocusMode);content.setImportantForAccessibility(oldAccessibility);
         if(oldFocus!=null&&oldFocus.isShown()&&oldFocus.isEnabled())oldFocus.requestFocus();else content.requestFocus();
         oldFocus=null;listener.closed();
     }
-    public void applyAppearance(GuideDensity value,boolean artwork){
-        density=value;details.setDensity(value);details.setArtworkEnabled(artwork);
+    public void applyAppearance(GuideDensity value,boolean artwork,boolean logos){
+        density=value;logosEnabled=logos;details.setDensity(value);details.setArtworkEnabled(artwork);
+        if(!logos)visibleLogos.clear();
         if(open)render();
     }
     public void refresh(){if(open){state.reconcile();render();}}
@@ -296,9 +304,32 @@ public final class ChannelDrawer {
         if(g.entireSource)return g.sourceName;
         return "  "+(g.name.isEmpty()?context.getString(R.string.group_ungrouped):g.name);
     }
+    private void updateLogoViewport(int first,int count){
+        if(open&&logosEnabled&&!state.showingGroups())visibleLogos.update(channelLogos,first,count);else visibleLogos.clear();
+    }
+    private void bindLogo(TextView view,String url){
+        android.graphics.Bitmap bitmap=logosEnabled?visibleLogos.get(url):null;
+        android.graphics.drawable.Drawable drawable=null;
+        if(bitmap!=null){
+            drawable=new android.graphics.drawable.BitmapDrawable(context.getResources(),bitmap);
+            int size=dp(density.scaled(28));float factor=Math.min((float)size/bitmap.getWidth(),(float)size/bitmap.getHeight());
+            drawable.setBounds(0,0,Math.max(1,Math.round(bitmap.getWidth()*factor)),Math.max(1,Math.round(bitmap.getHeight()*factor)));
+        }
+        view.setCompoundDrawablePadding(dp(6));view.setCompoundDrawables(drawable,null,null,null);
+    }
+    private void updateVisibleLogoViews(){
+        if(!open||state.showingGroups())return;
+        int first=list.getFirstVisiblePosition();
+        for(int i=0;i<list.getChildCount();i++){
+            View child=list.getChildAt(i);int index=first+i;
+            if(child instanceof TextView&&index>=0&&index<channelLogos.size())bindLogo((TextView)child,channelLogos.get(index));
+        }
+    }
     private void render(){
         rendering=true;
         boolean groupPage=state.showingGroups();groups=navigation.groups();channels=state.rows();
+        List<String> urls=new java.util.ArrayList<>();if(!groupPage)for(StoredChannel row:channels)urls.add(row.channel.logo);channelLogos=urls;
+        if(groupPage)visibleLogos.clear();
         guideColumn.setVisibility(groupPage?View.GONE:View.VISIBLE);details.setVisibility(groupPage?View.GONE:View.VISIBLE);
         details.setArtworkActive(open&&!groupPage);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();lp.width=groupPage?channelWidth:width;panel.setLayoutParams(lp);
@@ -321,13 +352,13 @@ public final class ChannelDrawer {
                 else{StoredChannel row=channels.get(i);Channel c=row.displayChannel();active=ChannelNavigation.identity(row).equals(ChannelNavigation.identity(navigation.playing()));
                     title=(active?"▶  ":"")+(row.preferences.favorite?"★  ":"")+(c.number.isEmpty()?"":c.number+"  ")+c.name;}
                 v.setText(title);v.setTextColor(color(active?R.color.accent:R.color.text_primary));v.setTypeface(active?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
-                v.setBackgroundColor(color(R.color.card));return v;
+                v.setBackgroundColor(color(R.color.card));bindLogo(v,groupPage?null:channelLogos.get(i));return v;
             }
         });
         int index=groupPage?state.groupIndex():state.focusedIndex();
         if(zone==0)list.requestFocus();
         if(index>=0)list.setSelection(index);
         rendering=false;
-        if(!groupPage)focusGuide(false);
+        if(!groupPage){focusGuide(false);list.post(()->{if(open&&!state.showingGroups())updateLogoViewport(list.getFirstVisiblePosition(),list.getChildCount());});}
     }
 }

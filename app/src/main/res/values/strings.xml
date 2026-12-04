@@ -172,4 +172,8 @@
     <string name="guide_density_normal">Normal</string>
     <string name="guide_density_large">Large</string>
     <string name="guide_artwork">Programme images</string>
+    <string name="app_language">App language</string>
+    <string name="language_system">System language</string>
+    <string name="language_restart">Apply language now? The screen will restart and current playback will stop.</string>
+    <string name="channel_logos">Channel logos</string>
 </resources>

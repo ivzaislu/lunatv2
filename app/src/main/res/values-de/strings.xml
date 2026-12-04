@@ -172,4 +172,8 @@
     <string name="guide_density_normal">Normal</string>
     <string name="guide_density_large">Groß</string>
     <string name="guide_artwork">Sendungsbilder</string>
+    <string name="app_language">App-Sprache</string>
+    <string name="language_system">Systemsprache</string>
+    <string name="language_restart">Sprache jetzt anwenden? Der Bildschirm wird neu gestartet und die aktuelle Wiedergabe beendet.</string>
+    <string name="channel_logos">Senderlogos</string>
 </resources>

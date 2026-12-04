@@ -38,6 +38,9 @@ public final class GuideGridView extends View {
     private int first,row,playing=-1,requestedCount;
     private boolean loading,failed,ready;
     private GuideDensity density=GuideDensity.NORMAL;
+    private List<String> logos=Collections.emptyList();
+    private final VisibleArtwork visibleLogos=new VisibleArtwork(this::invalidate);
+    private boolean logosEnabled=true,logosActive;
     public GuideGridView(Context context,Listener listener){
         super(context);this.listener=listener;
         clock=android.text.format.DateFormat.getTimeFormat(context);
@@ -63,13 +66,21 @@ public final class GuideGridView extends View {
         if(next!=from){from=next;anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,anchor));reload();}
     }
     public void setChannels(List<String> labels,int selectedRow){setChannels(labels,selectedRow,false);}
-    public void setChannels(List<String> labels,int selectedRow,boolean preserveScroll){
-        names=new ArrayList<>(labels);
+    public void setChannels(List<String> labels,int selectedRow,boolean preserveScroll){setChannels(labels,Collections.emptyList(),selectedRow,preserveScroll);}
+    public void setChannels(List<String> labels,List<String> artwork,int selectedRow,boolean preserveScroll){
+        names=new ArrayList<>(labels);logos=new ArrayList<>(artwork);
         row=Math.max(0,Math.min(names.size()-1,selectedRow));playing=-1;
         if(!preserveScroll)first=Math.min(row,Math.max(0,names.size()-fullRows()));
         ensureVisible();ready=true;
         reload();
     }
+    public void setLogosEnabled(boolean enabled){logosEnabled=enabled;updateLogos();invalidate();}
+    public void setLogosActive(boolean active){logosActive=active;updateLogos();invalidate();}
+    private void updateLogos(){
+        if(logosEnabled&&logosActive&&isShown()&&getWidth()>0&&getHeight()>0)visibleLogos.update(logos,first,visible());
+        else visibleLogos.clear();
+    }
+    @Override protected void onDetachedFromWindow(){visibleLogos.clear();super.onDetachedFromWindow();}
     public void setPlaying(int index){playing=index;invalidate();}
     public void focusRow(int index){
         if(index<0||index>=names.size())return;
@@ -90,7 +101,7 @@ public final class GuideGridView extends View {
     public void reload(){
         data.clear();failed=false;long id=++ticket;
         requestedCount=ready&&getWidth()>0&&getHeight()>0&&isShown()?Math.min(visible(),Math.max(0,names.size()-first)):0;
-        loading=requestedCount>0;invalidate();notifyFocus();
+        loading=requestedCount>0;updateLogos();invalidate();notifyFocus();
         if(loading)listener.request(id,from,from+GuideTimeline.WINDOW,first,requestedCount);
     }
     public void accept(long id,int start,List<List<EpgProgramme>> rows){
@@ -101,7 +112,7 @@ public final class GuideGridView extends View {
         invalidate();notifyFocus();
     }
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);ensureVisible();reload();}
-    public void deactivate(){ticket++;data.clear();loading=false;requestedCount=0;invalidate();}
+    public void deactivate(){ticket++;data.clear();loading=false;requestedCount=0;visibleLogos.clear();invalidate();}
     private List<GuideTimeline.Cell> rowCells(int index){
         List<GuideTimeline.Cell> cells=data.get(index);
         return cells==null?GuideTimeline.cells(from,from+GuideTimeline.WINDOW,Collections.emptyList()):cells;
@@ -190,7 +201,19 @@ public final class GuideGridView extends View {
             int index=first+i;float top=h+i*rh,bottom=top+rh-dp(3);
             fill(c,0,top,left-dp(3),bottom,panel);
             if(index==playing)fill(c,0,top,dp(4),bottom,accent);
-            drawText(c,names.get(index),dp(10),top,left-dp(19),rh,index==playing?accent:primary,16,index==playing);
+            float labelStart=dp(10);
+            if(logosEnabled&&logosActive&&index<logos.size()&&left>dp(90)){
+                android.graphics.Bitmap logo=visibleLogos.get(logos.get(index));
+                if(logo!=null){
+                    float size=Math.min(dp(34),rh-dp(10));
+                    float factor=Math.min(size/logo.getWidth(),size/logo.getHeight());
+                    float w=logo.getWidth()*factor,b=logo.getHeight()*factor;
+                    paint.setFilterBitmap(true);
+                    c.drawBitmap(logo,null,new android.graphics.RectF(dp(8)+(size-w)/2,top+(rh-b)/2,dp(8)+(size+w)/2,top+(rh+b)/2),paint);
+                    labelStart=dp(14)+size;
+                }
+            }
+            drawText(c,names.get(index),labelStart,top,left-labelStart-dp(9),rh,index==playing?accent:primary,16,index==playing);
             List<GuideTimeline.Cell> cells=rowCells(index);
             for(GuideTimeline.Cell cell:cells){
                 float l=x(cell.start),r=x(cell.end)-dp(2);

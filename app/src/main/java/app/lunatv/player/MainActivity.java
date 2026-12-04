@@ -42,6 +42,7 @@ import app.lunatv.player.model.EpgChannel;
 import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
 import app.lunatv.player.data.AppearanceSettings;
+import app.lunatv.player.data.AppLanguage;
 import app.lunatv.player.ui.GuideDensity;
 import app.lunatv.player.data.HistoryService;
 import app.lunatv.player.model.HistoryEntry;
@@ -164,6 +165,14 @@ public final class MainActivity extends Activity {
     };
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     private int color(int res) { return getColor(res); }
+    @Override protected void attachBaseContext(android.content.Context base){
+        AppearanceSettings preferences=new AppearanceSettings(base.getSharedPreferences("appearance",MODE_PRIVATE));
+        java.util.Locale locale=preferences.language().locale();
+        if(locale==null){super.attachBaseContext(base);return;}
+        android.content.res.Configuration config=new android.content.res.Configuration(base.getResources().getConfiguration());
+        config.setLocale(locale);config.setLayoutDirection(locale);
+        super.attachBaseContext(base.createConfigurationContext(config));
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -731,21 +740,37 @@ public final class MainActivity extends Activity {
     }
     private void applyAppearance(){
         GuideDensity density=appearance.density();
-        guideGrid.setDensity(density);
+        guideGrid.setDensity(density);guideGrid.setLogosEnabled(appearance.logos());guideGrid.setLogosActive(started&&!full);
         focusedProgramme.setDensity(density);
         focusedProgramme.setArtworkEnabled(appearance.artwork());
         focusedProgramme.setArtworkActive(started&&!full);
-        channelDrawer.applyAppearance(density,appearance.artwork());
+        channelDrawer.applyAppearance(density,appearance.artwork(),appearance.logos());
+    }
+    private void chooseLanguage(){
+        String[] names={getString(R.string.language_system),"Русский","Deutsch","English"};
+        choices(R.string.app_language,names,appearance.language().ordinal(),which->{
+            AppLanguage language=AppLanguage.values()[which];
+            if(language==appearance.language())return;
+            new AlertDialog.Builder(this).setTitle(R.string.app_language)
+                .setMessage(R.string.language_restart)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->{
+                    appearance.setLanguage(language);
+                    recreate();
+                }).show();
+        });
     }
     private void chooseAppearanceSettings(){
         settingsPage(R.string.settings_appearance,()->Arrays.asList(
             setting(R.string.settings_theme,getString(R.string.settings_graphite),()->{}),
+            setting(R.string.app_language,appearance.language()==AppLanguage.SYSTEM?getString(R.string.language_system):new String[]{"","Русский","Deutsch","English"}[appearance.language().ordinal()],this::chooseLanguage),
             setting(R.string.guide_density,densityNames()[appearance.density().ordinal()],()->choices(R.string.guide_density,densityNames(),appearance.density().ordinal(),which->{
                 appearance.setDensity(GuideDensity.values()[which]);applyAppearance();
             })),
             setting(R.string.guide_artwork,onOff(appearance.artwork()),()->choices(R.string.guide_artwork,new String[]{onOff(false),onOff(true)},appearance.artwork()?1:0,which->{
                 appearance.setArtwork(which==1);applyAppearance();
             })),
+            setting(R.string.channel_logos,onOff(appearance.logos()),()->choices(R.string.channel_logos,new String[]{onOff(false),onOff(true)},appearance.logos()?1:0,which->{appearance.setLogos(which==1);applyAppearance();})),
             setting(R.string.player_osd_settings,null,this::chooseOsdSettings)));
     }
     private void chooseAbout(){
@@ -1534,21 +1559,21 @@ public final class MainActivity extends Activity {
         if(groupAdapter!=null)groupAdapter.notifyDataSetChanged();
     }
     private void renderGroup(boolean preserveScroll){
-        shown.clear();List<String> names=new ArrayList<>();
+        shown.clear();List<String> names=new ArrayList<>(),logos=new ArrayList<>();
         for(StoredChannel row:navigation.visible()){
             Channel display=displays.get(ChannelNavigation.identity(row));
             if(display==null)throw new IllegalStateException("Catalogue navigation mismatch");
-            shown.add(display);names.add((row.preferences.favorite?"★  ":"")+(display.number.isEmpty()?display.name:display.number+"  "+display.name));
+            shown.add(display);logos.add(display.logo);names.add((row.preferences.favorite?"★  ":"")+(display.number.isEmpty()?display.name:display.number+"  "+display.name));
         }
         guideGrid.setBounds(System.currentTimeMillis(),epgSettings.pastDays(),epgSettings.futureDays());
-        guideGrid.setChannels(names,Math.max(0,navigation.focusedIndex()),preserveScroll);
+        guideGrid.setChannels(names,logos,Math.max(0,navigation.focusedIndex()),preserveScroll);
         guideGrid.setPlaying(navigation.playingIndex());
         if(shown.isEmpty())status.setText(R.string.no_channels);
         else if(playback==null)status.setText("");
     }
     private void setFull(boolean value) {
         if(!value&&channelDrawer.isOpen())channelDrawer.close();
-        full = value;focusedProgramme.setArtworkActive(started&&!value);
+        full = value;focusedProgramme.setArtworkActive(started&&!value);guideGrid.setLogosActive(started&&!value);
         int visibility = value ? View.GONE : View.VISIBLE;
         groupPanel.setVisibility(visibility);
         LinearLayout.LayoutParams body=(LinearLayout.LayoutParams)rightPanel.getLayoutParams();body.leftMargin=value?0:dp(8);rightPanel.setLayoutParams(body);
@@ -1576,7 +1601,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         started=true;
-        focusedProgramme.setArtworkActive(!full);
+        focusedProgramme.setArtworkActive(!full);guideGrid.setLogosActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
         if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
@@ -1585,7 +1610,7 @@ public final class MainActivity extends Activity {
         updateAfrSession();
     }
     @Override protected void onStop() {
-        started=false;focusedProgramme.setArtworkActive(false);guideSelection++;guidePending=false;updateAfrSession();
+        started=false;focusedProgramme.setArtworkActive(false);guideGrid.setLogosActive(false);guideSelection++;guidePending=false;updateAfrSession();
         guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);

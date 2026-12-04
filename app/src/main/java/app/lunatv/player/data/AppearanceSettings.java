@@ -12,6 +12,10 @@ public final class AppearanceSettings {
         if(value==null)throw new IllegalArgumentException("Missing guide density");
         preferences.edit().putString("guide_density",value.name()).apply();
     }
+    public AppLanguage language(){return AppLanguage.decode(preferences.getString("language","SYSTEM"));}
+    public void setLanguage(AppLanguage language){if(language==null)throw new IllegalArgumentException("Missing language");preferences.edit().putString("language",language.name()).apply();}
+    public boolean logos(){return preferences.getBoolean("channel_logos",true);}
+    public void setLogos(boolean enabled){preferences.edit().putBoolean("channel_logos",enabled).apply();}
     public boolean artwork(){return preferences.getBoolean("programme_artwork",true);}
     public void setArtwork(boolean enabled){preferences.edit().putBoolean("programme_artwork",enabled).apply();}
 }

@@ -172,4 +172,8 @@
     <string name="guide_density_normal">Обычный</string>
     <string name="guide_density_large">Крупный</string>
     <string name="guide_artwork">Изображения передач</string>
+    <string name="app_language">Язык приложения</string>
+    <string name="language_system">Язык системы</string>
+    <string name="language_restart">Применить язык сейчас? Экран перезапустится, текущее воспроизведение остановится.</string>
+    <string name="channel_logos">Логотипы каналов</string>
 </resources>

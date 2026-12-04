@@ -33,19 +33,20 @@ final class ProgrammeArtwork {
         @Override protected int sizeOf(String key,Bitmap bitmap){return bitmap.getAllocationByteCount();}
     };
     private final Handler main=new Handler(Looper.getMainLooper());
-    private final ImageView view;
+    private final java.util.function.Consumer<Bitmap> sink;
     private Runnable pending;
     private Future<?> task;
     private Call call;
     private String current;
     private long ticket;
-    ProgrammeArtwork(ImageView view){this.view=view;}
+    ProgrammeArtwork(ImageView view){this(bitmap->{view.setImageBitmap(bitmap);view.setVisibility(bitmap==null?View.GONE:View.VISIBLE);});}
+    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink){this.sink=sink;}
     void clear(){
         ticket++;current=null;
         if(pending!=null){main.removeCallbacks(pending);pending=null;}
         if(call!=null){call.cancel();call=null;}
         if(task!=null){task.cancel(true);task=null;}
-        view.setImageDrawable(null);view.setVisibility(View.GONE);
+        sink.accept(null);
     }
     void show(String value){
         HttpUrl url=ArtworkPolicy.url(value);
@@ -74,7 +75,7 @@ final class ProgrammeArtwork {
         };
         main.postDelayed(pending,180);
     }
-    private void display(Bitmap image){view.setImageBitmap(image);view.setVisibility(View.VISIBLE);}
+    private void display(Bitmap image){sink.accept(image);}
     private static String cacheKey(String value){
         try{
             byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
