@@ -132,6 +132,10 @@ public final class VPortalClient {
     public Catalogue episodes(String request,String parent)throws SourceException{
         try{return scan(new JSONObject(request),parent);}catch(JSONException ex){throw invalid();}
     }
+    public SectionCursor episodeCursor(String request,String parent)throws SourceException{
+        if(parent==null||parent.trim().isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        try{return new SectionCursor(new JSONObject(request),parent,"","");}catch(JSONException ex){throw invalid();}
+    }
     private Catalogue scan(JSONObject initial,String parent)throws SourceException{return scan(initial,parent,"","");}
     public SectionCursor sectionCursor(Section section)throws SourceException{
         try{return new SectionCursor(new JSONObject(section.request),null,section.id,section.name);}catch(JSONException ex){throw invalid();}

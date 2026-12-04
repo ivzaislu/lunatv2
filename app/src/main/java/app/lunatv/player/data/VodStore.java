@@ -79,6 +79,18 @@ public final class VodStore {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    void mergeEpisodesVerified(SourceConfiguration expected,StoredMedia series,List<MediaEntry> entries)throws SourceException{
+        SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
+        try{
+            try(Cursor c=db.rawQuery("SELECT enabled FROM sources WHERE id=?",new String[]{expected.source.id})){
+                if(!c.moveToFirst()||c.getInt(0)==0)throw new SourceException(SourceException.Kind.CANCELLED);
+            }
+            StoredMedia current=item(expected.source.id,MediaEntry.Kind.SERIES,"",series.entry.id);
+            if(!expected.source.id.equals(series.sourceId)||!SourceService.sameConnection(expected,owner.configuration(expected.source.id))||Thread.currentThread().isInterrupted()||current==null||!current.entry.command.equals(series.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);
+            replace(expected.source.id,MediaEntry.Kind.EPISODE,series.entry.id,null,entries,series.entry.id,true);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void replaceSectionVerified(SourceConfiguration expected,MediaEntry.Kind kind,String section,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
         mergeSectionVerified(expected,kind,section,categories,entries,false);
     }

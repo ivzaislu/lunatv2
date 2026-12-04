@@ -26,6 +26,25 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void episodePagesPreserveProgressAndRejectChangedSeries()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);
+            MediaEntry show=new MediaEntry(MediaEntry.Kind.SERIES,"show","Show","","","","","","",0,0,"{\"cmd\":\"show\",\"fid\":1}",Collections.emptyMap());
+            db.vod().replaceCatalogue("v",MediaEntry.Kind.SERIES,Collections.emptyList(),Collections.singletonList(show));
+            VodService.SectionSession session=vod.openEpisodes("v","show");
+            server.enqueue(reply("{\"type\":\"multistream\",\"title\":\"Season 2\",\"items\":[{\"type\":\"stream\",\"title\":\"Episode 1\",\"fid\":101,\"request\":{\"cmd\":\"play\",\"fid\":101}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}"));
+            VodService.Slice first=session.page(0,1);assertTrue(first.more);StoredMedia episode=first.rows.get(0);assertEquals("show",episode.entry.seriesId);assertEquals(2,episode.entry.season);
+            vod.saveProgressVerified(config,episode,40,100,false,123);
+            server.enqueue(reply("{\"type\":\"multistream\",\"items\":[{\"type\":\"stream\",\"title\":\"Episode 2\",\"fid\":102,\"request\":{\"cmd\":\"play\",\"fid\":102}}]}"));
+            VodService.Slice second=session.page(1,1);assertFalse(second.more);assertEquals(2,second.rows.get(0).entry.season);assertEquals(2,second.rows.get(0).entry.episode);
+            assertEquals(40,vod.item("v",MediaEntry.Kind.EPISODE,"show",episode.entry.id).positionMs);
+            MediaEntry changed=new MediaEntry(MediaEntry.Kind.SERIES,"show","Show","","","","","","",0,0,"{\"cmd\":\"show\",\"fid\":9}",Collections.emptyMap());
+            db.vod().replaceCatalogue("v",MediaEntry.Kind.SERIES,Collections.emptyList(),Collections.singletonList(changed));
+            assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->session.page(0,1)).kind);
+            assertEquals(2,server.getRequestCount());
+        }
+    }
     @Test public void incrementalPageRemainsCachedWhenNextPageFails()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");

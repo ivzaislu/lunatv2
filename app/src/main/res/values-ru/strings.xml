@@ -224,4 +224,5 @@
     <string name="vod_portal_section">Раздел медиатеки</string>
     <string name="vod_choose_section">Выберите раздел для загрузки. Поиск и история охватывают сохранённые разделы.</string>
     <string name="vod_partial">Раздел загружен частично. «Далее» загружает продолжение; поиск — по сохранённому.</string>
+    <string name="vod_cached_episodes">Сезон и фильтры показывают загруженные серии. Для продолжения загрузки выберите все сезоны.</string>
 </resources>

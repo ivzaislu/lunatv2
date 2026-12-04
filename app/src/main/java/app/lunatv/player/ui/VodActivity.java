@@ -240,7 +240,17 @@ public final class VodActivity extends Activity {
                     if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 }
             }
-            if((!portal||q.kind==MediaEntry.Kind.EPISODE)&&(force||(fetchEmpty&&items.isEmpty()&&q.offset==0&&q.category==null&&q.season==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL))){
+            if(portal&&q.kind==MediaEntry.Kind.EPISODE&&q.season==null&&q.filter==VodBrowseState.Filter.ALL&&q.search.isEmpty()){
+                streaming=true;
+                try{
+                    if(force||sectionSession==null||!sectionSession.matches(q.source,q.kind,q.parent)){
+                        sectionSession=service.openEpisodes(q.source,q.parent);portalOffsets.clear();
+                    }
+                    VodService.Slice slice=sectionSession.page(q.offset,VodBrowseState.PAGE+1);items=slice.rows;remoteMore=slice.more;
+                }catch(SourceException|RuntimeException ex){failed=true;streaming=false;items=read(q);}
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+            }
+            if(!portal&&(force||(fetchEmpty&&items.isEmpty()&&q.offset==0&&q.category==null&&q.season==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL))){
                 try{if(q.kind==MediaEntry.Kind.EPISODE)service.refreshEpisodes(q.source,q.parent);else service.refresh(q.source,q.kind);}
                 catch(SourceException|RuntimeException ex){failed=true;}
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
@@ -253,7 +263,7 @@ public final class VodActivity extends Activity {
             if(result.rows.isEmpty()&&q.offset>0&&!result.remoteMore){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
             boolean hasMore=result.remoteMore||result.rows.size()>VodBrowseState.PAGE;
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
-            status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
+            status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
             if(!rows.isEmpty())grid.requestFocus();
         });
     }

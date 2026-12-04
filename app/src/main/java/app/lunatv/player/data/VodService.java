@@ -81,20 +81,26 @@ public final class VodService {
     }
     public final class SectionSession {
         private final SourceConfiguration config;private final MediaEntry.Kind kind;private final String section;
+        private final StoredMedia series;
         private final VPortalClient.SectionCursor cursor;private final List<String> ids=new ArrayList<>();private boolean failed;
-        private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor){this.config=config;this.kind=kind;this.section=section;this.cursor=cursor;}
+        private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor){this(config,kind,section,cursor,null);}
+        private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor,StoredMedia series){this.series=series;this.config=config;this.kind=kind;this.section=section;this.cursor=cursor;}
         public boolean matches(String source,MediaEntry.Kind kind,String section){return !failed&&config.source.id.equals(source)&&this.kind==kind&&this.section.equals(section);}
         public Slice page(int offset,int limit)throws SourceException{
             if(offset<0||limit<1||limit>500||failed)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
             try{
                 if(!SourceService.sameConnection(config,configuration(config.source.id)))throw new SourceException(SourceException.Kind.CANCELLED);
+                if(series!=null){
+                    StoredMedia current=store.item(config.source.id,MediaEntry.Kind.SERIES,"",series.entry.id);
+                    if(current==null||!current.entry.command.equals(series.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);
+                }
                 int requests=0;
                 while(ids.size()<offset+limit&&cursor.hasMore()&&requests++<4){
-                    VPortalClient.Catalogue batch=cursor.next();List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?batch.movies:batch.series;
-                    store.mergeSectionVerified(config,kind,section,batch.categories,entries,true);
+                    VPortalClient.Catalogue batch=cursor.next();List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?batch.movies:kind==MediaEntry.Kind.SERIES?batch.series:batch.episodes;
+                    if(series==null)store.mergeSectionVerified(config,kind,section,batch.categories,entries,true);else store.mergeEpisodesVerified(config,series,entries);
                     for(MediaEntry entry:entries)ids.add(entry.id);
                 }
-                List<StoredMedia> rows=new ArrayList<>();for(int n=offset;n<Math.min(ids.size(),offset+limit);n++){StoredMedia row=store.item(config.source.id,kind,"",ids.get(n));if(row!=null)rows.add(row);}
+                List<StoredMedia> rows=new ArrayList<>();for(int n=offset;n<Math.min(ids.size(),offset+limit);n++){StoredMedia row=store.item(config.source.id,kind,series==null?"":series.entry.id,ids.get(n));if(row!=null)rows.add(row);}
                 return new Slice(rows,cursor.hasMore()||ids.size()>offset+limit);
             }catch(SourceException ex){failed=true;throw ex;}
             catch(RuntimeException ex){failed=true;throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
@@ -109,6 +115,13 @@ public final class VodService {
         SourceConfiguration config=configuration(source);VPortalClient client=new VPortalClient(config);
         for(VPortalClient.Section section:client.sections())if(section.id.equals(sectionId))return new SectionSession(config,kind,sectionId,client.sectionCursor(section));
         throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+    }
+    public SectionSession openEpisodes(String source,String parent)throws SourceException{
+        SourceConfiguration config=configuration(source);
+        if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        StoredMedia series=store.item(source,MediaEntry.Kind.SERIES,"",parent);
+        if(series==null||series.entry.command.isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        return new SectionSession(config,MediaEntry.Kind.EPISODE,parent,new VPortalClient(config).episodeCursor(series.entry.command,parent),series);
     }
     public int refreshSection(String source,MediaEntry.Kind kind,String sectionId)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
