@@ -261,4 +261,7 @@
     <string name="timeshift_error">Aufnahme nicht verfügbar · Netzwerk und HLS/TS-Format prüfen</string>
     <string name="timeshift_full">Puffer voll · zu Live wechseln oder Bereich aktualisieren</string>
     <string name="timeshift_range">%1$s / %2$s</string>
+    <string name="timeshift_expired">Die Position liegt nicht mehr im Puffer. Einen verfügbaren Bereich wählen oder zu Live wechseln.</string>
+    <string name="timeshift_reset_confirm">Diese Änderung startet den aktuellen Sender neu und löscht seinen lokalen Puffer. Fortfahren?</string>
+    <string name="timeshift_live_programme">Jetzt live: %s</string>
 </resources>

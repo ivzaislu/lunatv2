@@ -261,4 +261,7 @@
     <string name="timeshift_error">Recording unavailable · check network and HLS/TS format</string>
     <string name="timeshift_full">Buffer full · return to live or update the range</string>
     <string name="timeshift_range">%1$s / %2$s</string>
+    <string name="timeshift_expired">The requested position has left the buffer. Rewind within the available range or return to live.</string>
+    <string name="timeshift_reset_confirm">This change will restart the current channel and clear its local buffer. Continue?</string>
+    <string name="timeshift_live_programme">Now live: %s</string>
 </resources>

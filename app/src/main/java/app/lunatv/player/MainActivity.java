@@ -71,6 +71,7 @@ import app.lunatv.player.model.Channel;
 import app.lunatv.player.playback.PlaybackController;
 import app.lunatv.player.playback.TimeshiftService;
 import app.lunatv.player.playback.TimeshiftPlayback;
+import app.lunatv.player.playback.TimeshiftNavigation;
 import app.lunatv.player.data.TimeshiftSettings;
 import android.widget.SeekBar;
 import java.util.ArrayList;
@@ -114,6 +115,7 @@ public final class MainActivity extends Activity {
     private EpgCoordinator guide;
     private EpgSettings epgSettings;
     private TextView guideProgramme,osdProgramme;
+    private String liveProgrammeText="";
     private boolean guideBusy,guidePending,guideLookupBusy;
     private List<EpgFeedInfo> guideRegistry=Collections.emptyList();
     private boolean guideRegistryLoaded;
@@ -150,21 +152,23 @@ public final class MainActivity extends Activity {
     private TimeshiftSettings timeshiftSettings;
     private TimeshiftPlayback timeshiftPlayback;
     private Channel capturedStream;
-    private long timeshiftToken,timeshiftTicket,lastTimeshiftTrim=-1;
-    private boolean timeshiftPending,timeshiftContinue,timeshiftDragging;
+    private long timeshiftToken;
+    private final TimeshiftNavigation timeshiftNavigation=new TimeshiftNavigation();
+    private boolean timeshiftDragging;
     private LinearLayout timeshiftPanel;
     private TextView timeshiftText;
     private SeekBar timeshiftTimeline;
     private Button timeshiftBack;
+    private AlertDialog timeshiftSettingsDialog;
     private final Runnable timeshiftTick=new Runnable(){
         @Override public void run(){
             if(!started)return;
             updateTimeshiftUi();
-            if(timeshiftPlayback!=null&&playback!=null&&timeshiftContinue&&!timeshiftPending&&playback.state()==PlaybackController.State.ENDED){
-                TimeshiftService.Status buffer=timeshift.status();long end=timeshiftPlayback.startMs+timeshiftPlayback.durationMs;
-                if(buffer.endMs>end||(buffer.phase==TimeshiftService.Phase.FULL&&lastTimeshiftTrim!=end)){
-                    lastTimeshiftTrim=end;enterTimeshift(end,false);
-                }
+            if(timeshiftPlayback!=null&&playback!=null){
+                TimeshiftService.Status buffer=timeshift.status();
+                if(playback.state()==PlaybackController.State.ENDED)timeshiftNavigation.ended();
+                TimeshiftNavigation.Request request=timeshiftNavigation.continuation(buffer.endMs,buffer.phase==TimeshiftService.Phase.FULL);
+                if(request!=null)requestTimeshift(request,buffer);
             }
             uiHandler.postDelayed(this,1000);
         }
@@ -364,10 +368,7 @@ public final class MainActivity extends Activity {
         LinearLayout row=new LinearLayout(this);
         timeshiftBack=timeshiftButton(row,R.string.timeshift_back,()->seekTimeshift(-30000));
         timeshiftButton(row,R.string.timeshift_forward,()->seekTimeshift(30000));
-        timeshiftButton(row,R.string.timeshift_refresh,()->{
-            if(timeshiftPlayback==null)enterTimeshift(-1,false);
-            else enterTimeshift(timeshiftPlayback.startMs+playback.positionMs(),!playback.wantsPlayback()&&playback.state()!=PlaybackController.State.ENDED);
-        });
+        timeshiftButton(row,R.string.timeshift_refresh,this::refreshTimeshiftRange);
         timeshiftButton(row,R.string.live_tv,this::returnToLive);
         timeshiftPanel.addView(row,new LinearLayout.LayoutParams(-1,dp(44)));osd.addView(timeshiftPanel);
         updateTimeshiftUi();
@@ -384,67 +385,108 @@ public final class MainActivity extends Activity {
         capturedStream=stream;timeshiftToken=timeshift.start(stream,timeshiftSettings.limits());updateTimeshiftUi();
     }
     private void stopTimeshift(){
-        timeshiftTicket++;timeshiftPending=false;timeshiftContinue=false;lastTimeshiftTrim=-1;capturedStream=null;
+        timeshiftNavigation.reset();capturedStream=null;
         if(timeshiftPlayback!=null){if(playback!=null)playback.suspend();timeshift.release(timeshiftPlayback);timeshiftPlayback=null;}
         if(timeshift!=null)timeshift.stop();
     }
-    private void returnToLive(){if(selected!=null){tune(selected,true);showOsd(false);}}
+    private void returnToLive(){
+        if(selected==null||playback==null)return;
+        timeshiftNavigation.reset();
+        TimeshiftPlayback old=timeshiftPlayback;timeshiftPlayback=null;
+        if(old!=null){
+            playback.suspend();refreshController.newSource();final StoredChannel current=selectedRow;
+            playback.play(selected,true,current==null?null:current.sourceId+":"+current.key,
+                current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null);
+            timeshift.release(old);
+        }else{
+            playback.setPaused(false);
+            if(capturedStream!=null&&timeshift.status().phase==TimeshiftService.Phase.ERROR)captureLiveStream(capturedStream);
+        }
+        updateTimeshiftUi();showOsd(false);
+    }
     private void enterTimeshift(long absolute,boolean pause){
-        if(playback==null||!timeshiftSettings.enabled()||timeshiftPending)return;
+        if(playback==null||!timeshiftSettings.enabled())return;
         TimeshiftService.Status buffer=timeshift.status();
         if(buffer.token!=timeshiftToken||!buffer.available()){
             guideToast(buffer.phase==TimeshiftService.Phase.ERROR?R.string.timeshift_error:R.string.timeshift_wait);return;
         }
         long desired=absolute<0?Math.max(buffer.startMs,buffer.endMs-1000):absolute;
+        TimeshiftNavigation.Request request=timeshiftNavigation.request(desired,!pause);
+        if(pause)playback.setPaused(true);
+        requestTimeshift(request,buffer);
+    }
+    private void requestTimeshift(TimeshiftNavigation.Request request,TimeshiftService.Status buffer){
+        long desired=request.positionMs;
         long keepFrom=Math.max(buffer.startMs,desired-(buffer.phase==TimeshiftService.Phase.FULL?1000:30000));
-        timeshiftPending=true;long ticket=timeshiftTicket;
         timeshift.snapshot(timeshiftToken,keepFrom,range->{
-            if(!started||ticket!=timeshiftTicket||playback==null){timeshift.release(range);return;}
-            timeshiftPending=false;if(range==null){guideToast(R.string.timeshift_wait);return;}
-            TimeshiftPlayback old=timeshiftPlayback;playback.suspend();timeshiftPlayback=range;timeshiftContinue=!pause;
-            playback.playTimeshift(range,Math.max(0,Math.min(range.durationMs-1,desired-range.startMs)),!pause);
-            timeshift.release(old);updateTimeshiftUi();showOsd(false);
+            if(!started||playback==null||!timeshiftNavigation.current(request)){timeshift.release(range);return;}
+            if(range==null){timeshiftNavigation.failed(request);if(!request.boundary)guideToast(R.string.timeshift_wait);return;}
+            TimeshiftNavigation.Decision decision=timeshiftNavigation.accept(request,range.startMs,range.startMs+range.durationMs);
+            if(!decision.accepted){timeshift.release(range);return;}
+            TimeshiftPlayback old=timeshiftPlayback;timeshiftPlayback=range;playback.suspend();
+            if(decision.startPlayer)playback.playTimeshift(range,decision.positionMs,decision.play);
+            else{playback.holdTimeshift(range,decision.positionMs);onPlaybackState(playback.state(),0);}
+            timeshift.release(old);if(decision.expired)guideToast(R.string.timeshift_expired);
+            if(!timeshiftDragging)timeshiftTimeline.setProgress((int)(decision.positionMs*10000/Math.max(1,range.durationMs)));
+            updateTimeshiftUi();if(!request.boundary)showOsd(false);
         });
+    }
+    private void refreshTimeshiftRange(){
+        if(playback==null)return;
+        if(timeshiftPlayback==null){enterTimeshift(-1,false);return;}
+        TimeshiftService.Status buffer=timeshift.status();
+        if(buffer.token!=timeshiftToken||!buffer.available()){guideToast(R.string.timeshift_wait);return;}
+        requestTimeshift(timeshiftNavigation.refresh(playback.positionMs()),buffer);
     }
     private void togglePlaybackPause(){
         if(playback==null)return;
-        if(playback.state()==PlaybackController.State.ERROR){timeshiftContinue=true;playback.retry();return;}
-        pausePlayback(playback.wantsPlayback());
+        if(playback.state()==PlaybackController.State.ERROR){timeshiftNavigation.setPaused(false);playback.retry();return;}
+        pausePlayback(timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback());
     }
     private void pausePlayback(boolean pause){
         if(playback==null)return;
+        if(timeshiftNavigation.pending()){
+            timeshiftNavigation.setPaused(pause);if(pause||playback.state()!=PlaybackController.State.ENDED)playback.setPaused(pause);return;
+        }
         if(timeshiftPlayback==null){
             if(pause&&timeshiftSettings.enabled())enterTimeshift(-1,true);else playback.setPaused(pause);
         }else{
-            timeshiftContinue=!pause;
-            if(!pause&&playback.state()==PlaybackController.State.ENDED)enterTimeshift(timeshiftPlayback.startMs+timeshiftPlayback.durationMs,false);
-            else playback.setPaused(pause);
+            timeshiftNavigation.setPaused(pause);
+            if(playback.state()==PlaybackController.State.ENDED)timeshiftNavigation.ended();
+            if(!timeshiftNavigation.waiting())playback.setPaused(pause);
+            onPlaybackState(playback.state(),0);
         }
     }
     private void seekTimeshift(long delta){
         if(playback==null||!timeshiftSettings.enabled())return;
+        if(timeshiftNavigation.pending()){enterTimeshift(Math.max(0,timeshiftNavigation.requestedPosition()+delta),!timeshiftNavigation.wantsPlayback());return;}
         if(timeshiftPlayback==null){enterTimeshift(Math.max(0,timeshift.status().endMs+Math.min(-1000,delta)),false);return;}
-        long next=playback.positionMs()+delta;
-        if(next>=timeshiftPlayback.durationMs&&timeshift.status().endMs>timeshiftPlayback.startMs+timeshiftPlayback.durationMs)
-            enterTimeshift(timeshiftPlayback.startMs+next,!playback.wantsPlayback());
+        long next=timeshiftNavigation.relativePosition(playback.positionMs())+delta;
+        if(timeshiftNavigation.waiting()||timeshiftNavigation.pending()||(next>=timeshiftPlayback.durationMs&&timeshift.status().endMs>timeshiftPlayback.startMs+timeshiftPlayback.durationMs))
+            enterTimeshift(Math.max(0,timeshiftPlayback.startMs+next),!timeshiftNavigation.wantsPlayback());
         else playback.seekTo(next);
         updateTimeshiftUi();
     }
     private void seekTimeshiftProgress(int progress){
-        if(timeshiftPlayback!=null&&playback!=null)playback.seekTo(timeshiftPlayback.durationMs*progress/10000);
+        if(timeshiftPlayback!=null&&playback!=null){
+            long position=timeshiftPlayback.durationMs*progress/10000;
+            if(timeshiftNavigation.waiting()||timeshiftNavigation.pending())enterTimeshift(timeshiftPlayback.startMs+position,!timeshiftNavigation.wantsPlayback());
+            else playback.seekTo(position);
+        }
     }
     private String timeshiftTime(long ms){long seconds=Math.max(0,ms)/1000;return String.format(java.util.Locale.getDefault(),"%d:%02d",seconds/60,seconds%60);}
     private void updateTimeshiftUi(){
         if(timeshiftPanel==null||timeshiftSettings==null)return;
+        updateOsdProgramme();
         timeshiftPanel.setVisibility(timeshiftSettings.enabled()?View.VISIBLE:View.GONE);
         TimeshiftService.Status buffer=timeshift.status();
         int label=buffer.phase==TimeshiftService.Phase.ERROR?R.string.timeshift_error:buffer.phase==TimeshiftService.Phase.RETRYING?R.string.timeshift_retrying:buffer.phase==TimeshiftService.Phase.FULL?R.string.timeshift_full:buffer.available()?R.string.timeshift_recording:R.string.timeshift_wait;
         String text=getString(label)+" · "+timeshiftTime(buffer.endMs-buffer.startMs);
         boolean local=timeshiftPlayback!=null&&playback!=null;
-        if(local){long position=playback.positionMs();text+=" · "+getString(R.string.timeshift_range,timeshiftTime(position),timeshiftTime(timeshiftPlayback.durationMs));
+        if(local){long position=timeshiftNavigation.relativePosition(playback.positionMs());text+=" · "+getString(R.string.timeshift_range,timeshiftTime(position),timeshiftTime(timeshiftPlayback.durationMs));
             if(!timeshiftDragging&&!timeshiftTimeline.hasFocus())timeshiftTimeline.setProgress((int)Math.min(10000,position*10000/Math.max(1,timeshiftPlayback.durationMs)));
         }
-        timeshiftTimeline.setEnabled(local&&playback.seekable());timeshiftText.setText(text);
+        timeshiftTimeline.setEnabled(local&&(timeshiftNavigation.waiting()||playback.seekable()));timeshiftText.setText(text);
     }
     private void makeOsd(){
         osd=column();osd.setPadding(dp(24),dp(12),dp(24),dp(16));
@@ -547,6 +589,7 @@ public final class MainActivity extends Activity {
         if(full&&(playbackSettings.osdOnTune()||osd.getVisibility()==View.VISIBLE))showOsd(false);
     }
     private void onPlaybackState(PlaybackController.State state,int attempt){
+        if(timeshiftPlayback!=null&&state==PlaybackController.State.ENDED)timeshiftNavigation.ended();
         int res;
         switch(state){
             case CONNECTING:res=R.string.player_connecting;break;
@@ -559,6 +602,7 @@ public final class MainActivity extends Activity {
             default:res=R.string.player_idle;
         }
         String text=getString(res);
+        if(timeshiftPlayback!=null&&timeshiftNavigation.waiting())text=getString(timeshiftNavigation.expired()?R.string.timeshift_expired:timeshiftNavigation.wantsPlayback()?R.string.timeshift_wait:R.string.player_paused);
         if(started&&selectedRow!=null&&historyGate.claim(state==PlaybackController.State.PLAYING,history.enabled())){
             history.record(selectedRow.sourceId,selectedRow.key,System.currentTimeMillis(),this::applyHistory);
         }
@@ -567,8 +611,10 @@ public final class MainActivity extends Activity {
         osdState.setText(text);status.setText(text);
         pauseButton.setText(state==PlaybackController.State.ERROR?R.string.player_retry:
             state==PlaybackController.State.PAUSED||state==PlaybackController.State.ENDED?R.string.player_play:R.string.player_pause);
+        if(timeshiftPlayback!=null&&timeshiftNavigation.waiting())pauseButton.setText(timeshiftNavigation.wantsPlayback()?R.string.player_pause:R.string.player_play);
         boolean busy=state==PlaybackController.State.CONNECTING||state==PlaybackController.State.BUFFERING||
             state==PlaybackController.State.RETRYING||state==PlaybackController.State.ERROR;
+        busy|=timeshiftPlayback!=null&&timeshiftNavigation.waiting();
         videoMessage.setText(text);videoMessage.setVisibility(busy?View.VISIBLE:View.GONE);
     }
     private void showOsd(boolean focus){
@@ -651,18 +697,27 @@ public final class MainActivity extends Activity {
     private void chooseTimeshiftSettings(){
         int[] windows={5,15,30,60},quotas={128,256,512,1024};
         settingsPage(R.string.timeshift_title,()->Arrays.asList(
-            setting(R.string.timeshift_enabled,onOff(timeshiftSettings.enabled()),()->choices(R.string.timeshift_enabled,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},timeshiftSettings.enabled()?1:0,which->{timeshiftSettings.setEnabled(which==1);applyTimeshiftSettings();})),
+            setting(R.string.timeshift_enabled,onOff(timeshiftSettings.enabled()),()->choices(R.string.timeshift_enabled,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},timeshiftSettings.enabled()?1:0,which->{if(timeshiftSettings.enabled()!=(which==1))changeTimeshiftSettings(()->timeshiftSettings.setEnabled(which==1));})),
             setting(R.string.timeshift_window,getString(R.string.timeshift_minutes,timeshiftSettings.minutes()),()->{
                 String[] names=new String[windows.length];int selected=0;for(int i=0;i<windows.length;i++){names[i]=getString(R.string.timeshift_minutes,windows[i]);if(windows[i]==timeshiftSettings.minutes())selected=i;}
-                choices(R.string.timeshift_window,names,selected,which->{timeshiftSettings.setMinutes(windows[which]);applyTimeshiftSettings();});
+                choices(R.string.timeshift_window,names,selected,which->{if(timeshiftSettings.minutes()!=windows[which])changeTimeshiftSettings(()->timeshiftSettings.setMinutes(windows[which]));});
             }),
             setting(R.string.timeshift_quota,timeshiftSettings.megabytes()+" MiB",()->{
                 String[] names=new String[quotas.length];int selected=0;for(int i=0;i<quotas.length;i++){names[i]=quotas[i]+" MiB";if(quotas[i]==timeshiftSettings.megabytes())selected=i;}
-                choices(R.string.timeshift_quota,names,selected,which->{timeshiftSettings.setMegabytes(quotas[which]);applyTimeshiftSettings();});
+                choices(R.string.timeshift_quota,names,selected,which->{if(timeshiftSettings.megabytes()!=quotas[which])changeTimeshiftSettings(()->timeshiftSettings.setMegabytes(quotas[which]));});
             }),
             setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->new AlertDialog.Builder(this).setTitle(R.string.timeshift_support).setMessage(R.string.timeshift_help).setPositiveButton(android.R.string.ok,null).show())));
     }
-    private void applyTimeshiftSettings(){if(selected!=null)tune(selected,playback==null||playback.wantsPlayback());else stopTimeshift();updateTimeshiftUi();}
+    private boolean viewingWantsPlayback(){return playback==null?resumeAutoplay:timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback();}
+    private void applyTimeshiftSettings(){if(selected!=null)tune(selected,viewingWantsPlayback());else stopTimeshift();updateTimeshiftUi();}
+    private void changeTimeshiftSettings(Runnable change){
+        Runnable apply=()->{change.run();applyTimeshiftSettings();if(settingsPanel!=null)settingsPanel.refresh();};
+        if(selected==null||playback==null){apply.run();return;}
+        if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
+        timeshiftSettingsDialog=new AlertDialog.Builder(this).setTitle(R.string.timeshift_title).setMessage(R.string.timeshift_reset_confirm)
+            .setPositiveButton(android.R.string.ok,(dialog,which)->{if(started)apply.run();}).setNegativeButton(android.R.string.cancel,null).create();
+        timeshiftSettingsDialog.setOnDismissListener(dialog->timeshiftSettingsDialog=null);timeshiftSettingsDialog.show();
+    }
     private int remoteKeyLabel(RemoteBinding.Key key){
         switch(key){
             case UP:return R.string.remote_up;
@@ -1303,8 +1358,13 @@ public final class MainActivity extends Activity {
             java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
             text=clock.format(new java.util.Date(p.startMillis))+" – "+clock.format(new java.util.Date(p.endMillis))+"  "+p.title;
         }
-        guideProgramme.setText(text);osdProgramme.setText(text);
-        osdProgramme.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
+        liveProgrammeText=text;guideProgramme.setText(text);updateOsdProgramme();
+    }
+    private void updateOsdProgramme(){
+        if(osdProgramme==null)return;
+        String text=liveProgrammeText;
+        if(timeshiftPlayback!=null&&!text.isEmpty())text=getString(R.string.timeshift_live_programme,text);
+        osdProgramme.setText(text);osdProgramme.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
     }
     private void lookupProgramme(){
         if(!started||selectedRow==null||guideLookupBusy||isDestroyed())return;
@@ -1694,7 +1754,7 @@ public final class MainActivity extends Activity {
         rebuildGroupList();renderGroup(oldGroup.equals(navigation.browsingGroup()));
         if(previous!=null){
             if(replacement!=null){
-                boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
+                boolean autoplay=viewingWantsPlayback();
                 StoredChannel next=channelRows.get(replacement);
                 boolean unchanged=previous.samePlayback(next)&&!previous.sourceId.equals(retuneId);
                 selected=replacement;selectedRow=next;
@@ -1874,12 +1934,13 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
+        if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();
         if(channelDrawer!=null)channelDrawer.close();
         hideOsd();
         handledKeys.clear();blockedRepeats.clear();
         if (playback != null) {
-            resumeAutoplay=timeshiftPlayback!=null?timeshiftContinue:playback.wantsPlayback();playback.release();playback=null;
+            resumeAutoplay=viewingWantsPlayback();playback.release();playback=null;
         }
         stopTimeshift();uiHandler.removeCallbacks(timeshiftTick);
         super.onStop();

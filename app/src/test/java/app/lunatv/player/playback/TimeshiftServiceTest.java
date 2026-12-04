@@ -63,12 +63,17 @@ public class TimeshiftServiceTest {
             server.start();server.enqueue(new MockResponse().setBody(list("a.ts","b.ts")));server.enqueue(segment());server.enqueue(segment());
             long token=service.start(channel(server,"/live"),limits());await(()->service.status().endMs==4000);
             TimeshiftPlayback held=snapshot(service,token,0);
+            TimeshiftNavigation navigation=new TimeshiftNavigation();navigation.accept(navigation.request(1000,true),held.startMs,held.startMs+held.durationMs);navigation.ended();
             server.enqueue(new MockResponse().setBody(list("a.ts","b.ts","c.ts")));server.enqueue(segment());
             await(()->service.status().phase==TimeshiftService.Phase.FULL);assertEquals(4000,service.status().endMs);
-            TimeshiftPlayback tail=snapshot(service,token,3999);assertEquals(2000,tail.startMs);service.release(held);
+            TimeshiftNavigation.Request trim=navigation.continuation(service.status().endMs,true);
+            TimeshiftPlayback tail=snapshot(service,token,trim.positionMs-1);assertEquals(2000,tail.startMs);
+            assertFalse(navigation.accept(trim,tail.startMs,tail.startMs+tail.durationMs).startPlayer);assertNull(navigation.continuation(4000,true));service.release(held);
             server.enqueue(new MockResponse().setBody(list("a.ts","b.ts","c.ts")));server.enqueue(segment());
             await(()->service.status().endMs==6000);assertEquals(TimeshiftService.Phase.RECORDING,service.status().phase);assertEquals(2000,service.status().startMs);
-            service.release(tail);
+            TimeshiftNavigation.Request continuation=navigation.continuation(service.status().endMs,false);
+            TimeshiftPlayback next=snapshot(service,token,0);TimeshiftNavigation.Decision ready=navigation.accept(continuation,next.startMs,next.startMs+next.durationMs);
+            assertTrue(ready.startPlayer);assertTrue(ready.play);assertEquals(2000,ready.positionMs);service.release(tail);service.release(next);
         }
     }
     @Test public void temporaryServerFailureRecoversWithoutDiscardingBufferedVideo()throws Exception{

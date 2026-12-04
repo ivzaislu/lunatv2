@@ -66,6 +66,7 @@ public final class PlaybackController {
     private String adaptiveKey="";
     private StreamResolver resolver;
     private DataSource.Factory localSource;
+    private boolean heldSource;
     private java.util.function.Consumer<Channel> liveStreamListener;
     public void setLiveStreamListener(java.util.function.Consumer<Channel> listener){liveStreamListener=listener;}
     private final ExecutorService resolverWorker=Executors.newSingleThreadExecutor();
@@ -133,18 +134,26 @@ public final class PlaybackController {
         Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
         begin(local,autoplay,null,null,true,position,playback.durationMs,playback.factory());
     }
+    /** Keeps the current local factory/settings without preparing a decoder at an unavailable boundary. */
+    public void holdTimeshift(TimeshiftPlayback playback,long position){
+        Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
+        begin(local,false,null,null,true,position,playback.durationMs,playback.factory(),true);
+    }
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
         begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,null);
     }
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource){
+        begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,localSource,false);
+    }
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource,boolean hold){
         if(released)return;
-        this.localSource=localSource;
+        this.localSource=localSource;heldSource=hold;
         this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
-        start(true);
+        if(heldSource){cancelResolution();disposePlayer();emit(State.PAUSED);}else start(true);
     }
     public void setProfile(BufferProfile next) {
         if(released||profile==next)return;
@@ -153,12 +162,12 @@ public final class PlaybackController {
         if(player!=null&&isCurrentSource(player)&&installedProfile==effectiveProfile()&&
             player.getPlayerError()==null&&pendingRetry==null&&state!=State.ERROR)return;
         cancelRetry();generation++;attempts=0;
-        if(channel!=null)start(false);
+        if(channel!=null&&!heldSource)start(false);
     }
     public void setAudioOutput(AudioOutputMode next){
         if(released||audioOutput==next)return;
         capturePosition();audioOutput=next;cancelRetry();generation++;attempts=0;
-        if(channel!=null)start(true);
+        if(channel!=null&&!heldSource)start(true);
     }
     public AudioOutputMode audioOutput(){return audioOutput;}
     public void setAudioLanguage(TrackLanguage next){
@@ -384,11 +393,11 @@ public final class PlaybackController {
         state=next;listener.changed(next,attempts);
     }
     public void retry(){
-        if(channel!=null&&!released){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
+        if(channel!=null&&!released&&!heldSource){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
     }
     public void togglePause(){if(state==State.ERROR)retry();else setPaused(wantPlay);}
     public void setPaused(boolean pause){
-        if(released||channel==null)return;
+        if(released||channel==null||heldSource)return;
         if(pause&&state==State.ERROR)return;
         if(pause){
             wantPlay=false;cancelRetry();monitor.reset();

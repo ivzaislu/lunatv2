@@ -261,4 +261,7 @@
     <string name="timeshift_error">Запись недоступна · проверьте сеть и формат HLS/TS</string>
     <string name="timeshift_full">Буфер заполнен · вернитесь в эфир или обновите диапазон</string>
     <string name="timeshift_range">%1$s / %2$s</string>
+    <string name="timeshift_expired">Позиция вышла за пределы буфера. Выберите доступный участок или вернитесь в эфир.</string>
+    <string name="timeshift_reset_confirm">Изменение перезапустит текущий канал и очистит его локальный буфер. Продолжить?</string>
+    <string name="timeshift_live_programme">Сейчас в эфире: %s</string>
 </resources>
