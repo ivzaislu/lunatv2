@@ -33,6 +33,28 @@ public class VodStoreTest {
     private void movies(String src,MediaEntry... e){vod.replaceCatalogue(src,MediaEntry.Kind.MOVIE,cats(),Arrays.asList(e));}
     private List<StoredMedia> movies(String src,boolean favorites,boolean history){return vod.list(src,MediaEntry.Kind.MOVIE,"",null,null,favorites,history,100,0);}
     private static MediaEntry sectionFilm(String id,String category){return new MediaEntry(MediaEntry.Kind.MOVIE,id,id,category,"","","mp4","https://example.test/"+id,"",0,0);}
+    @Test public void completedSweepRemovesOnlyUnchangedMissingRecords()throws Exception{
+        SourceConfiguration config=db.configuration("a");
+        List<ProviderCategory> cats=Collections.singletonList(new ProviderCategory("one","One",""));
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",cats,Arrays.asList(sectionFilm("missing","one"),sectionFilm("updated","one"),sectionFilm("kept","one")));
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"two",Collections.singletonList(new ProviderCategory("two","Two","")),Collections.singletonList(sectionFilm("other","two")));
+        vod.saveProgress("a",MediaEntry.Kind.MOVIE,"","missing",50,100,false,123);
+        VodStore.Snapshot snapshot=vod.snapshot(config,MediaEntry.Kind.MOVIE,"one",null);
+        vod.mergeSectionVerified(config,MediaEntry.Kind.MOVIE,"one",cats,Arrays.asList(sectionFilm("updated","one"),sectionFilm("new","one")),true);
+        assertEquals(1,vod.finishVerified(snapshot,Collections.singleton("kept")));
+        assertNull(vod.item("a",MediaEntry.Kind.MOVIE,"","missing"));assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","updated"));
+        assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","new"));assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","other"));
+        vod.mergeSectionVerified(config,MediaEntry.Kind.MOVIE,"one",cats,Collections.singletonList(sectionFilm("missing","one")),true);
+        assertEquals(50,vod.item("a",MediaEntry.Kind.MOVIE,"","missing").positionMs);
+    }
+    @Test public void emptySweepPreservesCacheAndDisabledSourceRejectsCleanup()throws Exception{
+        SourceConfiguration config=db.configuration("a");List<ProviderCategory> cats=Collections.singletonList(new ProviderCategory("one","One",""));
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",cats,Arrays.asList(sectionFilm("one","one"),sectionFilm("two","one")));
+        VodStore.Snapshot snapshot=vod.snapshot(config,MediaEntry.Kind.MOVIE,"one",null);
+        assertEquals(0,vod.finishVerified(snapshot,Collections.emptySet()));assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","one"));
+        db.setSourceEnabled("a",false);assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->vod.finishVerified(snapshot,Collections.singleton("two"))).kind);
+        db.setSourceEnabled("a",true);assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","one"));
+    }
     @Test public void sectionRefreshPreservesOtherSectionsAndProgress()throws Exception{
         SourceConfiguration config=db.configuration("a");
         vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",Collections.singletonList(new ProviderCategory("one","One","")),Collections.singletonList(sectionFilm("film1","one")));

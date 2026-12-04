@@ -81,7 +81,7 @@ public final class VodService {
     }
     public final class SectionSession {
         private final SourceConfiguration config;private final MediaEntry.Kind kind;private final String section;
-        private final StoredMedia series;
+        private final StoredMedia series;private boolean authoritative=true,finished;private VodStore.Snapshot snapshot;
         private final VPortalClient.SectionCursor cursor;private final List<String> ids=new ArrayList<>();private final java.util.Set<String> selectedIds=new java.util.HashSet<>();private boolean failed;
         private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor){this(config,kind,section,cursor,null);}
         private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor,StoredMedia series){this.series=series;this.config=config;this.kind=kind;this.section=section;this.cursor=cursor;}
@@ -125,6 +125,7 @@ public final class VodService {
                     StoredMedia current=store.item(config.source.id,MediaEntry.Kind.SERIES,"",series.entry.id);
                     if(current==null||!current.entry.command.equals(series.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);
                 }
+                if(authoritative&&snapshot==null)snapshot=store.snapshot(config,kind,section,series);
                 int requests=0;
                 while(ids.size()<offset+limit&&cursor.hasMore()&&requests++<4){
                     VPortalClient.Catalogue batch=cursor.next();List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?batch.movies:kind==MediaEntry.Kind.SERIES?batch.series:batch.episodes;
@@ -132,6 +133,7 @@ public final class VodService {
                     if(series==null)store.mergeSectionVerified(config,kind,section,batch.categories,entries,true);else store.mergeEpisodesVerified(config,series,entries);
                     for(MediaEntry entry:entries)if(selectedIds.add(entry.id))ids.add(entry.id);
                 }
+                if(authoritative&&!finished&&!cursor.hasMore()){store.finishVerified(snapshot,selectedIds);finished=true;}
                 List<StoredMedia> rows=new ArrayList<>();for(int n=offset;n<Math.min(ids.size(),offset+limit);n++){StoredMedia row=store.item(config.source.id,kind,series==null?"":series.entry.id,ids.get(n));if(row!=null)rows.add(row);}
                 return new Slice(rows,cursor.hasMore()||ids.size()>offset+limit);
             }catch(SourceException ex){failed=true;throw ex;}
@@ -159,7 +161,7 @@ public final class VodService {
     public SectionSession openSearch(String source,MediaEntry.Kind kind,String query)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         SourceConfiguration config=configuration(source);
-        return new SectionSession(config,kind,searchScope(query),new VPortalClient(config).searchCursor(query));
+        SectionSession session=new SectionSession(config,kind,searchScope(query),new VPortalClient(config).searchCursor(query));session.authoritative=false;return session;
     }
     public int refreshSection(String source,MediaEntry.Kind kind,String sectionId)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);

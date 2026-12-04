@@ -79,6 +79,55 @@ public final class VodStore {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    static final class Snapshot {
+        final SourceConfiguration expected;final MediaEntry.Kind kind;final String scope,parent,seriesCommand;
+        final java.util.Map<String,byte[]> versions=new java.util.LinkedHashMap<>();
+        Snapshot(SourceConfiguration expected,MediaEntry.Kind kind,String scope,StoredMedia series){this.expected=expected;this.kind=kind;this.scope=scope;parent=series==null?"":series.entry.id;seriesCommand=series==null?null:series.entry.command;}
+    }
+    private static byte[] fingerprint(byte[] payload){
+        try{return java.security.MessageDigest.getInstance("SHA-256").digest(payload);}catch(java.security.NoSuchAlgorithmException ex){throw new AssertionError(ex);}
+    }
+    Snapshot snapshot(SourceConfiguration expected,MediaEntry.Kind kind,String scope,StoredMedia series)throws SourceException{
+        Snapshot snapshot=new Snapshot(expected,kind,scope,series);
+        String sql="SELECT media_id,payload FROM vod_items WHERE source=? AND kind=? AND parent_id=?";
+        List<String> args=new ArrayList<>();Collections.addAll(args,expected.source.id,kind.name(),snapshot.parent);
+        if(series==null){
+            sql+=" AND category_id IN (WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.category_id FROM vod_categories c JOIN tree t ON c.parent_id=t.id WHERE c.source=? AND c.kind=?) SELECT id FROM tree)";
+            Collections.addAll(args,scope,expected.source.id,kind.name());
+        }
+        try(Cursor c=owner.getReadableDatabase().rawQuery(sql,args.toArray(new String[0]))){
+            while(c.moveToNext()){
+                if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+                if(snapshot.versions.size()>=100000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                snapshot.versions.put(c.getString(0),fingerprint(c.getBlob(1)));
+            }
+        }
+        return snapshot;
+    }
+    /** Called only once the cursor has validated every page. Preferences remain for returning provider IDs. */
+    int finishVerified(Snapshot snapshot,Set<String> seen)throws SourceException{
+        if(seen.isEmpty())return 0;
+        SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();int deleted=0;
+        try{
+            String source=snapshot.expected.source.id;
+            try(Cursor c=db.rawQuery("SELECT enabled FROM sources WHERE id=?",new String[]{source})){
+                if(!c.moveToFirst()||c.getInt(0)==0)throw new SourceException(SourceException.Kind.CANCELLED);
+            }
+            if(!SourceService.sameConnection(snapshot.expected,owner.configuration(source)))throw new SourceException(SourceException.Kind.CANCELLED);
+            if(snapshot.seriesCommand!=null){StoredMedia series=item(source,MediaEntry.Kind.SERIES,"",snapshot.parent);if(series==null||!snapshot.seriesCommand.equals(series.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);}
+            for(java.util.Map.Entry<String,byte[]> entry:snapshot.versions.entrySet()){
+                if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+                if(seen.contains(entry.getKey()))continue;
+                String[] keys=keys(source,snapshot.kind,snapshot.parent,entry.getKey());
+                try(Cursor c=db.query("vod_items",new String[]{"payload"},KEY_WHERE,keys,null,null,null)){
+                    if(!c.moveToFirst()||!java.util.Arrays.equals(entry.getValue(),fingerprint(c.getBlob(0))))continue;
+                }
+                deleted+=db.delete("vod_items",KEY_WHERE,keys);
+                if(snapshot.kind==MediaEntry.Kind.SERIES)db.delete("vod_items","source=? AND kind='EPISODE' AND parent_id=?",new String[]{source,entry.getKey()});
+            }
+            db.setTransactionSuccessful();return deleted;
+        }finally{db.endTransaction();}
+    }
     void mergeEpisodesVerified(SourceConfiguration expected,StoredMedia series,List<MediaEntry> entries)throws SourceException{
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
         try{

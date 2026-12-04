@@ -26,6 +26,20 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void partialSectionDoesNotPruneUntilLastPage()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);String root="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}";
+            server.enqueue(reply(root));String section=vod.portalSections("v").get(0).id;
+            MediaEntry stale=new MediaEntry(MediaEntry.Kind.MOVIE,"stale","Stale",section,"","","","","",0,0,"{\"request\":{\"cmd\":\"play\",\"fid\":999}}",Collections.emptyMap());
+            db.vod().replaceSectionVerified(config,MediaEntry.Kind.MOVIE,section,Collections.singletonList(new ProviderCategory(section,"Films","")),Collections.singletonList(stale));
+            server.enqueue(reply(root));VodService.SectionSession session=vod.openSection("v",MediaEntry.Kind.MOVIE,section);
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"One\",\"fid\":1,\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}"));
+            assertTrue(session.page(0,1).more);assertNotNull(vod.item("v",MediaEntry.Kind.MOVIE,"","stale"));
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"Two\",\"fid\":2,\"request\":{\"cmd\":\"play\",\"fid\":2}}]}"));
+            assertFalse(session.page(1,1).more);assertNull(vod.item("v",MediaEntry.Kind.MOVIE,"","stale"));
+        }
+    }
     @Test public void serverSearchReusesCachedIdentityAndPreservesProgressAndMetadata()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
