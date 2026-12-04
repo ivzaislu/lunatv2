@@ -1,0 +1,94 @@
+package app.lunatv.player.data;
+
+import app.lunatv.player.model.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import okhttp3.HttpUrl;
+
+/** Blocking VOD facade shared by UI and future local web service.
+ * Currently supports Xtream only. All network and database calls belong on an IO worker.
+ */
+public final class VodService {
+    private static final int MAX_ITEMS=100000,MAX_CATEGORIES=10000;
+    private final ChannelDb db;
+    private final VodStore store;
+    public VodService(ChannelDb db){this.db=db;store=db.vod();}
+    public List<StoredSource> sources(){
+        List<StoredSource> out=new ArrayList<>();
+        for(StoredSource s:db.sources())if(s.enabled&&s.type==IptvSource.Type.XTREAM)out.add(s);
+        return Collections.unmodifiableList(out);
+    }
+    private SourceConfiguration configuration(String source)throws SourceException{
+        interrupted();
+        boolean active=false;
+        for(StoredSource s:sources())if(s.id.equals(source)){active=true;break;}
+        if(!active)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        try{
+            SourceConfiguration config=db.configuration(source);
+            if(config==null||config.source.type!=IptvSource.Type.XTREAM)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            return config;
+        }catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
+    }
+    private static XtreamClient client(SourceConfiguration config)throws SourceException{
+        try{return new XtreamClient(config.username,config.password,XtreamClient.Format.valueOf(config.outputFormat));}
+        catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_SOURCE);}
+    }
+    private static void interrupted()throws SourceException{
+        if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+    }
+    public int refresh(String source,MediaEntry.Kind kind)throws SourceException{
+        if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        SourceConfiguration config=configuration(source);XtreamClient client=client(config);
+        List<ProviderCategory> categories=kind==MediaEntry.Kind.MOVIE?client.movieCategories(config.source):client.seriesCategories(config.source);
+        interrupted();
+        List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?client.movies(config.source):client.series(config.source);
+        commit(config,kind,"",categories,entries);return entries.size();
+    }
+    public int refreshEpisodes(String source,String series)throws SourceException{
+        SourceConfiguration config=configuration(source);
+        if(series==null||series.trim().isEmpty()||store.item(source,MediaEntry.Kind.SERIES,"",series)==null)
+            throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        List<MediaEntry> entries=client(config).episodes(config.source,series);
+        commit(config,MediaEntry.Kind.EPISODE,series,null,entries);return entries.size();
+    }
+    private void commit(SourceConfiguration config,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
+        interrupted();
+        if(entries.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        if(entries.size()>MAX_ITEMS||(categories!=null&&categories.size()>MAX_CATEGORIES))
+            throw new SourceException(SourceException.Kind.TOO_LARGE);
+        for(MediaEntry e:entries){
+            if(e.kind!=MediaEntry.Kind.SERIES&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+        }
+        try{store.replaceVerified(config,kind,parent,categories,entries);}
+        catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+        catch(IllegalStateException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
+    }
+    private static boolean validUrl(String value){
+        HttpUrl url=value==null?null:HttpUrl.parse(value);
+        return url!=null&&url.username().isEmpty()&&url.password().isEmpty();
+    }
+    public List<ProviderCategory> categories(String source,MediaEntry.Kind kind)throws SourceException{
+        configuration(source);return store.categories(source,kind);
+    }
+    public List<StoredMedia> list(String source,MediaEntry.Kind kind,String parent,String category,String search,boolean favorites,boolean history,int limit,int offset)throws SourceException{
+        configuration(source);return store.list(source,kind,parent,category,search,favorites,history,limit,offset);
+    }
+    public StoredMedia item(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
+        configuration(source);return store.item(source,kind,parent,id);
+    }
+    public StoredMedia playable(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
+        if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.EPISODE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        StoredMedia row=item(source,kind,parent,id);
+        if(row==null||!validUrl(row.entry.url))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        return row;
+    }
+    public void setFavorite(String source,MediaEntry.Kind kind,String parent,String id,boolean favorite)throws SourceException{
+        if(item(source,kind,parent,id)==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        store.setFavorite(source,kind,parent,id,favorite);
+    }
+    public void saveProgress(String source,MediaEntry.Kind kind,String parent,String id,long position,long duration,boolean completed,long viewedAt)throws SourceException{
+        if(item(source,kind,parent,id)==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        store.saveProgress(source,kind,parent,id,position,duration,completed,viewedAt);
+    }
+}

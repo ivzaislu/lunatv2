@@ -1,0 +1,80 @@
+package app.lunatv.player.data;
+
+import android.content.Context;
+import app.lunatv.player.model.*;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.SQLiteMode;
+import java.util.Collections;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28,manifest=Config.NONE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+public class VodServiceTest {
+    private static final String NAME="vod-service-test.db";
+    private Context context;private ChannelDb db;private VodService vod;
+    @Before public void setup(){context=RuntimeEnvironment.getApplication();context.deleteDatabase(NAME);db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());vod=new VodService(db);}
+    @After public void cleanup(){db.close();context.deleteDatabase(NAME);}
+    private SourceConfiguration register(MockWebServer server,String id,IptvSource.Type type){
+        SourceConfiguration config=new SourceConfiguration(new IptvSource(id,type,id,server.url("/").toString(),Collections.emptyMap()),"demo","synthetic","","AUTO","PAGED");
+        db.register(config);return config;
+    }
+    private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void movieRefreshLoadsCategoriesAndKeepsCachedDataOnFailure()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();register(server,"a",IptvSource.Type.XTREAM);
+            server.enqueue(reply("[{\"category_id\":\"1\",\"category_name\":\"Drama\"}]"));
+            server.enqueue(reply("[{\"stream_id\":7,\"name\":\"Film\",\"category_id\":\"1\",\"container_extension\":\"mp4\"}]"));
+            assertEquals(1,vod.refresh("a",MediaEntry.Kind.MOVIE));
+            assertEquals("Drama",vod.categories("a",MediaEntry.Kind.MOVIE).get(0).name);
+            assertTrue(vod.playable("a",MediaEntry.Kind.MOVIE,"","7").entry.url.endsWith("/movie/demo/synthetic/7.mp4"));
+            vod.setFavorite("a",MediaEntry.Kind.MOVIE,"","7",true);
+            vod.saveProgress("a",MediaEntry.Kind.MOVIE,"","7",50,100,false,123);
+            server.enqueue(reply("[]"));server.enqueue(reply("[]"));
+            assertEquals(SourceException.Kind.EMPTY_PLAYLIST,assertThrows(SourceException.class,()->vod.refresh("a",MediaEntry.Kind.MOVIE)).kind);
+            StoredMedia movie=vod.list("a",MediaEntry.Kind.MOVIE,"",null,null,true,true,10,0).get(0);
+            assertEquals(50,movie.positionMs);assertTrue(movie.favorite);
+            assertEquals("Drama",vod.categories("a",MediaEntry.Kind.MOVIE).get(0).name);
+        }
+    }
+    @Test public void seriesAndEpisodesLoadSeparately()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();register(server,"a",IptvSource.Type.XTREAM);
+            server.enqueue(reply("[]"));
+            server.enqueue(reply("[{\"series_id\":1,\"name\":\"Show\"}]"));
+            assertEquals(1,vod.refresh("a",MediaEntry.Kind.SERIES));
+            server.enqueue(reply("{\"episodes\":{\"2\":[{\"id\":9,\"title\":\"Episode\",\"episode_num\":1}]}}"));
+            assertEquals(1,vod.refreshEpisodes("a","1"));
+            StoredMedia item=vod.playable("a",MediaEntry.Kind.EPISODE,"1","9");
+            assertEquals(2,item.entry.season);assertTrue(item.entry.url.endsWith("/series/demo/synthetic/9.mp4"));
+            assertThrows(SourceException.class,()->vod.playable("a",MediaEntry.Kind.SERIES,"","1"));
+            assertThrows(SourceException.class,()->vod.refreshEpisodes("a","missing"));
+            assertEquals(3,server.getRequestCount());
+        }
+    }
+    @Test public void disabledAndUnsupportedSourcesAreExcluded()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();register(server,"a",IptvSource.Type.XTREAM);register(server,"b",IptvSource.Type.M3U);
+            assertEquals(1,vod.sources().size());db.setSourceEnabled("a",false);
+            assertTrue(vod.sources().isEmpty());
+            assertThrows(SourceException.class,()->vod.refresh("a",MediaEntry.Kind.MOVIE));
+            assertThrows(SourceException.class,()->vod.refresh("b",MediaEntry.Kind.MOVIE));
+            assertEquals(0,server.getRequestCount());
+        }
+    }
+    @Test public void staleConnectionCannotCommitVodCatalogue()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration old=register(server,"a",IptvSource.Type.XTREAM);
+            db.updateConfiguration(new SourceConfiguration(old.source,"changed","synthetic","","AUTO","PAGED"));
+            MediaEntry movie=new MediaEntry(MediaEntry.Kind.MOVIE,"1","Movie","","","","mp4","https://example.test/1.mp4","",0,0);
+            assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->db.vod().replaceVerified(old,MediaEntry.Kind.MOVIE,"",Collections.emptyList(),Collections.singletonList(movie))).kind);
+            assertNull(db.vod().item("a",MediaEntry.Kind.MOVIE,"","1"));
+        }
+    }
+}

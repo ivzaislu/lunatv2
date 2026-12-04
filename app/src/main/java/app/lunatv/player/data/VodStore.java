@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase;
 import app.lunatv.player.model.MediaEntry;
 import app.lunatv.player.model.ProviderCategory;
 import app.lunatv.player.model.StoredMedia;
+import app.lunatv.player.model.SourceConfiguration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -60,6 +61,23 @@ public final class VodStore {
     public void replaceEpisodes(String source,String seriesId,List<MediaEntry> entries){
         if(blank(seriesId))throw new IllegalArgumentException("Missing series");
         replace(source,MediaEntry.Kind.EPISODE,seriesId,null,entries);
+    }
+    /** Hold the database transaction across connection validation and catalogue replacement.
+     * A stale network response must not recreate content after connection edit or disable.
+     */
+    void replaceVerified(SourceConfiguration expected,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
+        SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
+        try{
+            String source=expected.source.id;
+            try(Cursor c=db.rawQuery("SELECT enabled FROM sources WHERE id=?",new String[]{source})){
+                if(!c.moveToFirst()||c.getInt(0)==0)throw new SourceException(SourceException.Kind.CANCELLED);
+            }
+            if(!SourceService.sameConnection(expected,owner.configuration(source))||Thread.currentThread().isInterrupted())
+                throw new SourceException(SourceException.Kind.CANCELLED);
+            if(kind==MediaEntry.Kind.EPISODE)replaceEpisodes(source,parent,entries);
+            else replaceCatalogue(source,kind,categories,entries);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
     private void replace(String source,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries){
         if(blank(source)||entries==null||entries.isEmpty())throw new IllegalArgumentException("Empty VOD update");
@@ -117,10 +135,20 @@ public final class VodStore {
         if(limit<1||limit>500||offset<0)throw new IllegalArgumentException("Invalid page");
         if(kind==MediaEntry.Kind.EPISODE&&blank(parent))throw new IllegalArgumentException("Missing series");
         if(kind!=MediaEntry.Kind.EPISODE&&!blank(parent))throw new IllegalArgumentException("Unexpected series");
+        return query(source,kind,parent,category,search,favorites,history,limit,offset,null);
+    }
+    public StoredMedia item(String source,MediaEntry.Kind kind,String parent,String id){
+        if(blank(source)||blank(id)||kind==null||(kind==MediaEntry.Kind.EPISODE&&blank(parent))||(kind!=MediaEntry.Kind.EPISODE&&!blank(parent)))
+            throw new IllegalArgumentException("Invalid media identity");
+        List<StoredMedia> result=query(source,kind,parent,null,null,false,false,1,0,id);
+        return result.isEmpty()?null:result.get(0);
+    }
+    private List<StoredMedia> query(String source,MediaEntry.Kind kind,String parent,String category,String search,boolean favorites,boolean history,int limit,int offset,String idFilter){
         String sql="SELECT v.source,v.kind,v.parent_id,v.media_id,v.name,v.category_id,v.plot,v.extension,v.season,v.episode,v.payload,p.favorite,p.completed,p.position_ms,p.duration_ms,p.last_viewed FROM vod_items v JOIN sources s ON s.id=v.source LEFT JOIN vod_preferences p ON p.source=v.source AND p.kind=v.kind AND p.parent_id=v.parent_id AND p.media_id=v.media_id WHERE s.enabled=1 AND v.kind=? AND v.parent_id=?";
         List<String> args=new ArrayList<>();args.add(kind.name());args.add(value(parent));
         if(source!=null){sql+=" AND v.source=?";args.add(source);}
         if(category!=null){sql+=" AND v.category_id=?";args.add(category);}
+        if(idFilter!=null){sql+=" AND v.media_id=?";args.add(idFilter);}
         if(!blank(search)){sql+=" AND v.search_name LIKE ? ESCAPE '!'";args.add(search.toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%");}
         if(favorites)sql+=" AND p.favorite=1";
         if(history)sql+=" AND p.last_viewed>0";
