@@ -36,6 +36,8 @@ The sections above describe the original live-player review. The later finite-pl
 | Catalogue callback or explicit archive-Live result arrives while Main is stopped or only STARTED | Update selection/intent without constructing player; create playback after onResume | Main Activity lifecycle tests for result before and after onStart; no real decoder |
 | Return without an explicit Live action, including paused or pending TimeShift | Restore the retained channel with previous play/pause intent in Live; do not resurrect discarded temporary TimeShift buffer | Main Activity cancel/TimeShift tests; real capture/network continuity deferred |
 | Returned Live channel is unavailable | Retain previous channel and play/pause intent; report unavailable result without starting a background player | Main Activity result test; actual source removal races deferred |
+| Press OK on a channel row without an EPG programme (empty, loading or failed schedule, any time window) | Tune that channel in Live with the existing preview/fullscreen behavior; EPG availability must not block playback | Native KeyEvents in Main Activity and attached grid tests; controller stops at PIN, device/network playback deferred |
+| Press OK on a known programme | Current programme opens Live; past/future programme keeps its existing details/archive/reminder route | Grid activation test; no action inferred from an empty time cell |
 | Leave while DVR open result is queued | Reject old callback and close its read lease so deletion can succeed | Real file lease and lifecycle test |
 
 Media3, physical remote sequences, source credentials/availability, HDMI/AFR and external storage remain stage 6 checks. No APK, ADB or Android Studio run is implied by these automated scenarios.
