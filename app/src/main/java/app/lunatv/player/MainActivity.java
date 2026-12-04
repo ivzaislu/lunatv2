@@ -43,6 +43,8 @@ import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
 import app.lunatv.player.data.AppearanceSettings;
 import app.lunatv.player.data.AppLanguage;
+import app.lunatv.player.data.RemoteSettings;
+import app.lunatv.player.playback.RemoteBinding;
 import app.lunatv.player.ui.GuideDensity;
 import app.lunatv.player.data.HistoryService;
 import app.lunatv.player.model.HistoryEntry;
@@ -97,6 +99,7 @@ public final class MainActivity extends Activity {
     private SourceService sources;
     private HistoryService history;
     private AppearanceSettings appearance;
+    private RemoteSettings remote;
     private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
@@ -180,7 +183,7 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         AppServices services=AppServices.get(this);
-        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;appearance=services.appearance;
+        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;appearance=services.appearance;remote=services.remote;
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -501,10 +504,54 @@ public final class MainActivity extends Activity {
             setting(R.string.epg_title,null,this::chooseEpgSettings),
             setting(R.string.settings_appearance,null,this::chooseAppearanceSettings),
             setting(R.string.settings_playback,null,this::choosePlaybackSettings),
-            setting(R.string.settings_remote,getString(R.string.settings_planned),()->plannedSection(R.string.settings_remote)),
+            setting(R.string.settings_remote,null,this::chooseRemoteSettings),
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
+    }
+    private int remoteKeyLabel(RemoteBinding.Key key){
+        switch(key){
+            case UP:return R.string.remote_up;
+            case DOWN:return R.string.remote_down;
+            case LEFT:return R.string.remote_left;
+            case RIGHT:return R.string.remote_right;
+            case OK:return R.string.remote_ok;
+            case CHANNEL_UP:return R.string.remote_channel_up;
+            case CHANNEL_DOWN:return R.string.remote_channel_down;
+            default:return R.string.remote_info;
+        }
+    }
+    private int remoteActionLabel(RemoteBinding.Action action){
+        switch(action){
+            case NEXT:return R.string.remote_next;
+            case PREVIOUS:return R.string.remote_previous;
+            case CHANNELS:return R.string.drawer_channels;
+            case OSD:return R.string.remote_osd;
+            case GUIDE:return R.string.player_guide;
+            case SETTINGS:return R.string.settings_title;
+            case INFO:return R.string.player_info;
+            case PAUSE:return R.string.remote_pause;
+            default:return R.string.remote_none;
+        }
+    }
+    private void chooseRemoteSettings(){
+        settingsPage(R.string.settings_remote,()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            for(RemoteBinding.Key key:RemoteBinding.Key.values()){
+                rows.add(setting(remoteKeyLabel(key),getString(remoteActionLabel(remote.action(key))),()->chooseRemoteAction(key)));
+            }
+            rows.add(setting(R.string.remote_reset,null,()->new AlertDialog.Builder(this)
+                .setTitle(R.string.remote_reset).setMessage(R.string.remote_reset_confirm)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->{remote.reset();settingsPanel.refresh();}).show()));
+            return rows;
+        });
+    }
+    private void chooseRemoteAction(RemoteBinding.Key key){
+        RemoteBinding.Action[] actions=RemoteBinding.Action.values();
+        String[] names=new String[actions.length];
+        for(int i=0;i<actions.length;i++)names[i]=getString(remoteActionLabel(actions[i]));
+        choices(remoteKeyLabel(key),names,remote.action(key).ordinal(),which->remote.setAction(key,actions[which]));
     }
     private void chooseGeneralSettings(){
         settingsPage(R.string.settings_general,()->Arrays.asList(
@@ -967,6 +1014,41 @@ public final class MainActivity extends Activity {
     private boolean consume(int key){
         handledKeys.add(key);return true;
     }
+    private RemoteBinding.Key remappableKey(int key){
+        switch(key){
+            case KeyEvent.KEYCODE_DPAD_UP:return RemoteBinding.Key.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN:return RemoteBinding.Key.DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT:return RemoteBinding.Key.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:return RemoteBinding.Key.RIGHT;
+            case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:return RemoteBinding.Key.OK;
+            case KeyEvent.KEYCODE_CHANNEL_UP:return RemoteBinding.Key.CHANNEL_UP;
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:return RemoteBinding.Key.CHANNEL_DOWN;
+            case KeyEvent.KEYCODE_INFO:return RemoteBinding.Key.INFO;
+            default:return null;
+        }
+    }
+    private boolean runRemoteBinding(int key,KeyEvent event){
+        RemoteBinding.Key binding=remappableKey(key);
+        if(binding==null)return false;
+        RemoteBinding.Action action=remote.action(binding);
+        if(action==RemoteBinding.Action.NEXT||action==RemoteBinding.Action.PREVIOUS){
+            remoteZap(action==RemoteBinding.Action.NEXT?1:-1,event);
+        }else{
+            blockedRepeats.add(key);
+            if(event.getRepeatCount()==0){
+                switch(action){
+                    case CHANNELS:openChannelDrawer();break;
+                    case OSD:showOsd(true);break;
+                    case GUIDE:setFull(false);break;
+                    case SETTINGS:hideOsd();openSettings();break;
+                    case INFO:if(playback!=null)showPlaybackInfo();else guideToast(R.string.settings_no_stream);break;
+                    case PAUSE:if(playback!=null)playback.togglePause();showOsd(false);break;
+                    default:break;
+                }
+            }
+        }
+        consume(key);return true;
+    }
     private void remoteZap(int direction,KeyEvent event){
         long now=SystemClock.elapsedRealtime();
         // Keep individual clicks immediate; throttle held-key repeats only.
@@ -1020,6 +1102,7 @@ public final class MainActivity extends Activity {
                     if(key==KeyEvent.KEYCODE_DPAD_UP&&event.getRepeatCount()==0)hideOsd();blockedRepeats.add(key);return consume(key);
                 }
             }
+            if(!osd.hasFocus()&&runRemoteBinding(key,event))return true;
             if(key==KeyEvent.KEYCODE_CHANNEL_UP||key==KeyEvent.KEYCODE_CHANNEL_DOWN){
                 remoteZap(key==KeyEvent.KEYCODE_CHANNEL_UP?1:-1,event);return consume(key);
             }
@@ -1029,17 +1112,6 @@ public final class MainActivity extends Activity {
                     else playback.setPaused(key==KeyEvent.KEYCODE_MEDIA_PAUSE);
                 }
                 showOsd(false);return consume(key);
-            }
-            if(!osd.hasFocus()){
-                if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
-                    remoteZap(key==KeyEvent.KEYCODE_DPAD_UP?1:-1,event);return consume(key);
-                }
-                if(key==KeyEvent.KEYCODE_DPAD_LEFT){
-                    if(event.getRepeatCount()==0)openChannelDrawer();blockedRepeats.add(key);return consume(key);
-                }
-                if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_DPAD_RIGHT){
-                    if(event.getRepeatCount()==0)showOsd(true);blockedRepeats.add(key);return consume(key);
-                }
             }
             // The focus may have moved to an OSD button after the first key-down.
             if(handledKeys.contains(key))return true;

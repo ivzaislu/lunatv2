@@ -176,4 +176,19 @@
     <string name="language_system">Язык системы</string>
     <string name="language_restart">Применить язык сейчас? Экран перезапустится, текущее воспроизведение остановится.</string>
     <string name="channel_logos">Логотипы каналов</string>
+    <string name="remote_up">Вверх (полный экран)</string>
+    <string name="remote_down">Вниз (полный экран)</string>
+    <string name="remote_left">Влево (полный экран)</string>
+    <string name="remote_right">Вправо (полный экран)</string>
+    <string name="remote_ok">OK (полный экран)</string>
+    <string name="remote_channel_up">Канал + (полный экран)</string>
+    <string name="remote_channel_down">Канал − (полный экран)</string>
+    <string name="remote_info">Info (полный экран)</string>
+    <string name="remote_next">Следующий канал</string>
+    <string name="remote_previous">Предыдущий канал</string>
+    <string name="remote_osd">Показать управление плеером</string>
+    <string name="remote_pause">Пуск / пауза</string>
+    <string name="remote_none">Без действия</string>
+    <string name="remote_reset">Сбросить кнопки пульта</string>
+    <string name="remote_reset_confirm">Восстановить стандартные действия кнопок полноэкранного плеера?</string>
 </resources>

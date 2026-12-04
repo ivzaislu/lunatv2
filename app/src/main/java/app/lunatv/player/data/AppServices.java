@@ -14,6 +14,7 @@ public final class AppServices {
     public final EpgSettings epgSettings;
     public final HistoryService history;
     public final AppearanceSettings appearance;
+    public final RemoteSettings remote;
     private AppServices(Context app){
         database=new ChannelDb(app);
         sources=new SourceService(database);
@@ -21,6 +22,7 @@ public final class AppServices {
         epgSettings=new EpgSettings(app.getSharedPreferences("epg",Context.MODE_PRIVATE));
         history=new HistoryService(database.history(),app.getSharedPreferences("history",Context.MODE_PRIVATE));
         appearance=new AppearanceSettings(app.getSharedPreferences("appearance",Context.MODE_PRIVATE));
+        remote=new RemoteSettings(app.getSharedPreferences("remote",Context.MODE_PRIVATE));
     }
     public static synchronized AppServices get(Context context){
         if(instance==null)instance=new AppServices(context.getApplicationContext());

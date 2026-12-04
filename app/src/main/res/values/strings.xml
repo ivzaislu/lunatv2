@@ -176,4 +176,19 @@
     <string name="language_system">System language</string>
     <string name="language_restart">Apply language now? The screen will restart and current playback will stop.</string>
     <string name="channel_logos">Channel logos</string>
+    <string name="remote_up">Up (fullscreen)</string>
+    <string name="remote_down">Down (fullscreen)</string>
+    <string name="remote_left">Left (fullscreen)</string>
+    <string name="remote_right">Right (fullscreen)</string>
+    <string name="remote_ok">OK (fullscreen)</string>
+    <string name="remote_channel_up">Channel + (fullscreen)</string>
+    <string name="remote_channel_down">Channel − (fullscreen)</string>
+    <string name="remote_info">Info (fullscreen)</string>
+    <string name="remote_next">Next channel</string>
+    <string name="remote_previous">Previous channel</string>
+    <string name="remote_osd">Show player controls</string>
+    <string name="remote_pause">Play / pause</string>
+    <string name="remote_none">No action</string>
+    <string name="remote_reset">Reset remote buttons</string>
+    <string name="remote_reset_confirm">Restore the default fullscreen remote actions?</string>
 </resources>

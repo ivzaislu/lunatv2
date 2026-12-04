@@ -176,4 +176,19 @@
     <string name="language_system">Systemsprache</string>
     <string name="language_restart">Sprache jetzt anwenden? Der Bildschirm wird neu gestartet und die aktuelle Wiedergabe beendet.</string>
     <string name="channel_logos">Senderlogos</string>
+    <string name="remote_up">Nach oben (Vollbild)</string>
+    <string name="remote_down">Nach unten (Vollbild)</string>
+    <string name="remote_left">Nach links (Vollbild)</string>
+    <string name="remote_right">Nach rechts (Vollbild)</string>
+    <string name="remote_ok">OK (Vollbild)</string>
+    <string name="remote_channel_up">Sender + (Vollbild)</string>
+    <string name="remote_channel_down">Sender − (Vollbild)</string>
+    <string name="remote_info">Info (Vollbild)</string>
+    <string name="remote_next">Nächster Sender</string>
+    <string name="remote_previous">Vorheriger Sender</string>
+    <string name="remote_osd">Player-Steuerung anzeigen</string>
+    <string name="remote_pause">Wiedergabe / Pause</string>
+    <string name="remote_none">Keine Aktion</string>
+    <string name="remote_reset">Fernbedienung zurücksetzen</string>
+    <string name="remote_reset_confirm">Standardaktionen der Vollbild-Fernbedienung wiederherstellen?</string>
 </resources>
