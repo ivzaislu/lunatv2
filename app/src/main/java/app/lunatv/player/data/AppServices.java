@@ -18,8 +18,10 @@ public final class AppServices {
     public final VodService vod;
     public final CatchupService catchup;
     public final CatchupSettings catchupSettings;
+    public final TimeshiftSettings timeshiftSettings;
     private AppServices(Context app){
         database=new ChannelDb(app);
+        timeshiftSettings=new TimeshiftSettings(app.getSharedPreferences("timeshift",Context.MODE_PRIVATE));
         sources=new SourceService(database);
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));
