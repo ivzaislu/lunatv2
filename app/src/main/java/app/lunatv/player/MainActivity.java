@@ -728,7 +728,14 @@ public final class MainActivity extends Activity {
     private void chooseParentalSettings(){if(parentalSettingsUi!=null)parentalSettingsUi.close();AppServices services=AppServices.get(this);parentalSettingsUi=new app.lunatv.player.ui.ParentalSettingsPanel(this,settingsPanel,services.parental,services.parentalAccess);parentalSettingsUi.open();}
     private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
     private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderLaunch.request(intent.getStringExtra("source"),intent.getStringExtra("channel_key"));intent.removeExtra("reminder_live");}}
-    private void applyReminderLive(boolean loaded){if(!started)return;app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.ready();if(target==null)return;for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(target.source.equals(entry.getValue().sourceId)&&target.key.equals(entry.getValue().key)){reminderLaunch.cancel();tune(entry.getKey());setFull(true);return;}if(loaded){reminderLaunch.cancel();guideToast(R.string.load_failed);}}
+    private boolean openExternalLive(String sourceId,String channelKey){
+        StoredChannel row=navigation.selectExternal(sourceId,channelKey);
+        if(row==null)return false;
+        Channel display=displays.get(ChannelNavigation.identity(row));
+        if(display==null)return false;
+        tune(display);setFull(true);return true;
+    }
+    private void applyReminderLive(boolean loaded){if(!started)return;app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.ready();if(target==null)return;if(openExternalLive(target.source,target.key))return;if(loaded){reminderLaunch.cancel();guideToast(R.string.load_failed);}}
     private void requestReminderCatalogue(){long ticket=reminderLaunch.beginRead();io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.loaded(ticket)){sourceRegistry=registry;registryLoaded=true;showChannels(channels);}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.failed(ticket))guideToast(R.string.load_failed);});}});}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);readReminderIntent(intent);if(reminderLaunch.pending())requestReminderCatalogue();}
     @Override protected void onSaveInstanceState(Bundle state){app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.saved();if(target!=null){state.putString("reminder_source",target.source);state.putString("reminder_key",target.key);}super.onSaveInstanceState(state);}
@@ -1853,7 +1860,7 @@ public final class MainActivity extends Activity {
         if(request==206&&result==RESULT_OK&&data!=null&&data.getBooleanExtra("settings_restored",false)){recreate();return;}
         if(request==206){io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()){sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed())guideToast(R.string.load_failed);});}});}
         if(result==RESULT_OK&&data!=null&&(request==204&&data.getBooleanExtra("archive_live",false)||request==205&&data.getBooleanExtra("multiview_live",false))){
-            for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(entry.getValue().sourceId.equals(data.getStringExtra("source"))&&entry.getValue().key.equals(data.getStringExtra("channel_key"))){tune(entry.getKey());setFull(true);break;}
+            if(!openExternalLive(data.getStringExtra("source"),data.getStringExtra("channel_key")))guideToast(R.string.load_failed);
         }
     }
     private void activateGuideRow(int row,EpgProgramme programme,boolean live){

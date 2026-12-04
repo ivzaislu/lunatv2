@@ -171,6 +171,13 @@ public final class ChannelNavigation {
         }else historyZapOrder=Collections.emptyList();
         return true;
     }
+    /** Explicit Live entry from another screen; preserve guide browsing and use its scope if eligible. */
+    public StoredChannel selectExternal(String sourceId,String channelKey){
+        if(sourceId==null||channelKey==null)return null;
+        StoredChannel row=catalogue.get(sourceId.length()+":"+sourceId+channelKey);
+        if(row==null)return null;
+        return selectInGroup(row,browsing)||selectInGroup(row,ALL)?row:null;
+    }
     public StoredChannel adjacent(int delta){
         if(delta!=1&&delta!=-1)throw new IllegalArgumentException("Invalid channel direction");
         List<StoredChannel> rows=zapRows();

@@ -104,4 +104,35 @@ public class ChannelNavigationTest {
         n.setHistory(Collections.emptyList());assertEquals(ChannelNavigation.ALL,n.playbackGroup());assertSame(c,n.playing());
     }
 
+
+    @Test public void externalLiveSelectsExactSourceAndFallsBackWithoutChangingBrowseGroup(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News"),c=row("b","2","News");
+        n.replace(Arrays.asList(a,b,c),sources());n.browse(ChannelNavigation.sourceGroup("a"));n.select(a);
+        assertSame(b,n.selectExternal("b","1"));assertSame(b,n.playing());
+        assertEquals(ChannelNavigation.ALL,n.playbackGroup());assertEquals(ChannelNavigation.sourceGroup("a"),n.browsingGroup());
+        assertSame(c,n.adjacent(1));assertSame(a,n.adjacent(-1));
+    }
+    @Test public void externalLiveKeepsEligibleBrowseScopeAndIndependentFocus(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News"),c=row("b","2","News");
+        n.replace(Arrays.asList(a,b,c),sources());n.browse(ChannelNavigation.sourceGroup("b"));n.remember(1);
+        assertSame(b,n.selectExternal("b","1"));assertEquals(ChannelNavigation.sourceGroup("b"),n.playbackGroup());
+        assertEquals(0,n.playingIndex());assertEquals(1,n.focusedIndex());assertSame(c,n.adjacent(-1));
+    }
+    @Test public void externalLiveRejectsHiddenMissingAndMalformedTargetsWithoutChangingSession(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News");
+        StoredChannel hidden=new StoredChannel(2,"b","hidden",b.channel,new ChannelPreferences(false,true,null,null,null),b.sourceType);
+        n.replace(Arrays.asList(a,b,hidden),sources());n.browse(ChannelNavigation.sourceGroup("b"));n.select(b);
+        assertNull(n.selectExternal("b","hidden"));assertNull(n.selectExternal("missing","1"));
+        assertNull(n.selectExternal(null,"1"));assertNull(n.selectExternal("b",null));
+        assertSame(b,n.playing());assertEquals(ChannelNavigation.sourceGroup("b"),n.playbackGroup());
+    }
+    @Test public void externalLiveCannotRestartRemovedChannel(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News");
+        n.replace(Arrays.asList(a,b),sources());assertSame(b,n.selectExternal("b","1"));
+        n.replace(Collections.singletonList(a),sources());assertNull(n.selectExternal("b","1"));assertNull(n.playing());
+    }
 }
