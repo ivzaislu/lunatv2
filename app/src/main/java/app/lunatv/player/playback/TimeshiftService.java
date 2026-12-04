@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 /** One process-owned writer. Control requests and lease cleanup never queue behind HTTP refresh. */
 @UnstableApi
 public final class TimeshiftService implements Closeable {
-    public enum Phase { STOPPED, STARTING, RECORDING, FULL, ERROR }
+    public enum Phase { STOPPED, STARTING, RECORDING, FULL, RETRYING, ERROR }
     public static final class Status {
         public final long token,startMs,endMs;
         public final Phase phase;
@@ -27,6 +27,7 @@ public final class TimeshiftService implements Closeable {
     private volatile HlsTimeshiftCapture capture;
     private volatile TimeshiftRing ring;
     private boolean cleaned;
+    private int failures;
     private volatile boolean closed;
     public TimeshiftService(File root,Executor callbacks){this.root=root;this.callbacks=callbacks;}
     public Status status(){return status;}
@@ -50,6 +51,7 @@ public final class TimeshiftService implements Closeable {
             if(ring!=null){ring.close();if(ring.bytes()>0){worker.schedule(()->begin(token,stream,limits),250,TimeUnit.MILLISECONDS);return;}ring=null;}
             if(!cleaned){TimeshiftStorage.clearAbandoned(root);cleaned=true;}
             ring=new TimeshiftRing(root,limits);
+            failures=0;
             HlsTimeshiftCapture next=new HlsTimeshiftCapture(ring,limits,stream.url,stream.headers);
             synchronized(this){if(!current(token)){next.close();return;}capture=next;}
             refresh(token);
@@ -58,8 +60,13 @@ public final class TimeshiftService implements Closeable {
     private void refresh(long token){
         if(!current(token))return;
         long delay=1500;
-        try{int added=capture.refresh();publish(token,Phase.RECORDING);if(added==8)delay=100;}
-        catch(TimeshiftRing.CapacityException full){publish(token,Phase.FULL);delay=2500;}
+        try{int added=capture.refresh();failures=0;publish(token,Phase.RECORDING);if(added==8)delay=100;}
+        catch(TimeshiftRing.CapacityException full){failures=0;publish(token,Phase.FULL);delay=2500;}
+        catch(HlsTimeshiftCapture.RequestFailure request){
+            delay=request.retryable?RetryPolicy.delayMs(failures++):-1;
+            if(delay<0){if(capture!=null)capture.close();publish(token,Phase.ERROR);return;}
+            publish(token,Phase.RETRYING);
+        }
         catch(IOException|RuntimeException failure){if(capture!=null)capture.close();publish(token,Phase.ERROR);return;}
         if(current(token))worker.schedule(()->refresh(token),delay,TimeUnit.MILLISECONDS);
     }

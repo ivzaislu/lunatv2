@@ -10,13 +10,19 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Worker-only bounded refresh. Supports complete clear MPEG-TS media playlists, not master/LL-HLS/DASH. */
+/** Worker-only bounded refresh of complete clear MPEG-TS segments, including a pinned master variant. */
 @UnstableApi
 public final class HlsTimeshiftCapture implements Closeable {
+    public static final class RequestFailure extends IOException {
+        public final boolean retryable;
+        RequestFailure(boolean retryable){super("Time-shift request failed");this.retryable=retryable;}
+    }
     private final TimeshiftRing ring;
     private final TimeshiftLimits limits;
     private final long generation;
     private final HttpUrl playlist;
+    private HttpUrl mediaUrl;
+    private HlsMultivariantPlaylist master=HlsMultivariantPlaylist.EMPTY;
     private final Map<String,String> headers;
     private final OkHttpClient client;
     private final AtomicBoolean busy=new AtomicBoolean();
@@ -45,23 +51,47 @@ public final class HlsTimeshiftCapture implements Closeable {
         }
         request.header("Accept-Encoding","identity");
         Call call=client.newCall(request.build());active=call;
-        try{check();Response response=call.execute();if(!response.isSuccessful()||response.body()==null){response.close();throw new IOException("Time-shift HTTP response rejected");}return response;}
-        catch(IOException ex){call.cancel();throw new IOException("Time-shift request failed");}
+        try{check();Response response=call.execute();if(response.code()!=200||response.body()==null){int code=response.code();response.close();throw new RequestFailure(RetryPolicy.retryHttpStatus(code));}return response;}
+        catch(RequestFailure ex){call.cancel();throw ex;}
+        catch(IOException ex){call.cancel();check();throw new RequestFailure(true);}
     }
-    private HlsMediaPlaylist load()throws IOException{
-        try(Response response=get(playlist);InputStream input=response.body().byteStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
+    private HttpUrl safeUrl(HttpUrl base,String value)throws IOException{
+        HttpUrl url=base.resolve(value);
+        if(url==null||!url.username().isEmpty()||!url.password().isEmpty()||(playlist.isHttps()&&!url.isHttps())||(base.isHttps()&&!url.isHttps()))throw new IOException("Invalid time-shift resource URL");
+        return url;
+    }
+    private HlsPlaylist parse(HttpUrl url,HlsMultivariantPlaylist parent)throws IOException{
+        try(Response response=get(url);InputStream input=new NetworkInput(response.body().byteStream());ByteArrayOutputStream data=new ByteArrayOutputStream()){
             byte[] buffer=new byte[8192];int n;
             while((n=input.read(buffer))!=-1){check();if(data.size()+n>1024*1024)throw new IOException("Time-shift playlist too large");data.write(buffer,0,n);}
-            HlsPlaylist parsed=new HlsPlaylistParser().parse(Uri.parse(playlist.toString()),new ByteArrayInputStream(data.toByteArray()));
-            if(!(parsed instanceof HlsMediaPlaylist))throw new IOException("Time-shift requires an HLS media playlist");
-            HlsMediaPlaylist media=(HlsMediaPlaylist)parsed;
-            if(media.segments.isEmpty()||media.segments.size()>512||!media.trailingParts.isEmpty()||media.mediaSequence<0)throw new IOException("Unsupported time-shift playlist");
-            for(HlsMediaPlaylist.Segment segment:media.segments){
-                if(segment.initializationSegment!=null||segment.fullSegmentEncryptionKeyUri!=null||segment.drmInitData!=null||segment.byteRangeLength!=C.LENGTH_UNSET||segment.hasGapTag||segment.relativeDiscontinuitySequence!=0||!segment.parts.isEmpty()||segment.durationUs<1000||segment.durationUs/1000>limits.windowMs)
-                    throw new IOException("Unsupported time-shift segment layout");
-            }
-            return media;
+            return new HlsPlaylistParser(parent,null).parse(Uri.parse(url.toString()),new ByteArrayInputStream(data.toByteArray()));
         }
+    }
+    private HlsMediaPlaylist load()throws IOException{
+        HttpUrl selected=mediaUrl==null?playlist:mediaUrl;
+        HlsPlaylist parsed=parse(selected,master);
+        if(parsed instanceof HlsMultivariantPlaylist&&mediaUrl==null){
+            master=(HlsMultivariantPlaylist)parsed;
+            if(master.variants.isEmpty()||master.variants.size()>64||!master.sessionKeyDrmInitData.isEmpty())throw new IOException("Unsupported time-shift master playlist");
+            HlsMultivariantPlaylist.Variant chosen=null;long bandwidth=Long.MAX_VALUE;
+            for(HlsMultivariantPlaylist.Variant variant:master.variants){
+                // Separate audio/video renditions and iframe-only streams need a different recorder.
+                if(variant.audioGroupId!=null||variant.videoGroupId!=null||(variant.format.roleFlags&C.ROLE_FLAG_TRICK_PLAY)!=0)continue;
+                long rate=variant.format.peakBitrate>0?variant.format.peakBitrate:Long.MAX_VALUE-1;
+                if(chosen==null||rate<bandwidth){chosen=variant;bandwidth=rate;}
+            }
+            if(chosen==null)throw new IOException("Time-shift requires a muxed HLS variant");
+            selected=safeUrl(playlist,chosen.url.toString());
+            parsed=parse(selected,master);
+        }
+        if(!(parsed instanceof HlsMediaPlaylist))throw new IOException("Nested HLS master playlists are unsupported");
+        HlsMediaPlaylist media=(HlsMediaPlaylist)parsed;
+        if(media.segments.isEmpty()||media.segments.size()>512||!media.trailingParts.isEmpty()||media.mediaSequence<0)throw new IOException("Unsupported time-shift playlist");
+        for(HlsMediaPlaylist.Segment segment:media.segments){
+            if(segment.initializationSegment!=null||segment.fullSegmentEncryptionKeyUri!=null||segment.drmInitData!=null||segment.byteRangeLength!=C.LENGTH_UNSET||segment.hasGapTag||segment.relativeDiscontinuitySequence!=0||!segment.parts.isEmpty()||segment.durationUs<1000||segment.durationUs/1000>limits.windowMs)
+                throw new IOException("Unsupported time-shift segment layout");
+        }
+        mediaUrl=selected;return media;
     }
     /** Fetches at most eight new segments. First refresh starts with the latest three complete segments. */
     public int refresh()throws IOException{
@@ -82,13 +112,15 @@ public final class HlsTimeshiftCapture implements Closeable {
             int added=0;
             while(nextSequence<after&&added<8){
                 check();HlsMediaPlaylist.Segment segment=media.segments.get((int)(nextSequence-media.mediaSequence));
-                HttpUrl url=playlist.resolve(segment.url);
-                if(url==null||!url.username().isEmpty()||!url.password().isEmpty()||(playlist.isHttps()&&!url.isHttps()))throw new IOException("Invalid time-shift segment URL");
+                HttpUrl url=safeUrl(mediaUrl,segment.url);
                 long duration=segment.durationUs/1000;if(endMs>Long.MAX_VALUE-duration)throw new IOException("Time-shift duration overflow");
                 try(Response response=get(url)){
                     long size=response.body().contentLength();
-                    if(size<376||size>limits.segmentBytes||size%188!=0)throw new IOException("Time-shift requires bounded complete MPEG-TS segments");
-                    try(InputStream input=new TransportStream(response.body().byteStream())){ring.append(generation,input,size,endMs,endMs+duration,()->!closed);}
+                    if(size!=-1&&(size<376||size>limits.segmentBytes||size%188!=0))throw new IOException("Time-shift requires bounded complete MPEG-TS segments");
+                    try(InputStream input=new TransportStream(new NetworkInput(response.body().byteStream()))){
+                        if(size==-1)ring.appendUnknown(generation,input,limits.segmentBytes,endMs,endMs+duration,()->!closed);
+                        else ring.append(generation,input,size,endMs,endMs+duration,()->!closed);
+                    }
                 }
                 endMs+=duration;previousUrl=segment.url;previousDurationUs=segment.durationUs;nextSequence++;added++;
             }
@@ -97,11 +129,17 @@ public final class HlsTimeshiftCapture implements Closeable {
     }
     /** Does not own the ring: the screen/service closes the ring after readers detach. */
     @Override public void close(){synchronized(ring){closed=true;}Call call=active;if(call!=null)call.cancel();}
+    private final class NetworkInput extends FilterInputStream {
+        NetworkInput(InputStream input){super(input);}
+        @Override public int read()throws IOException{check();try{return in.read();}catch(IOException ex){check();throw new RequestFailure(true);}}
+        @Override public int read(byte[] b,int off,int size)throws IOException{check();try{return in.read(b,off,size);}catch(IOException ex){check();throw new RequestFailure(true);}}
+    }
     private static final class TransportStream extends FilterInputStream {
         private long offset;
         TransportStream(InputStream input){super(input);}
         private void validate(int value)throws IOException{if(offset%188==0&&value!=0x47)throw new IOException("Invalid MPEG-TS sync byte");offset++;}
-        @Override public int read()throws IOException{int value=in.read();if(value>=0)validate(value);return value;}
-        @Override public int read(byte[] bytes,int off,int size)throws IOException{int n=in.read(bytes,off,size);for(int i=0;i<n;i++)validate(bytes[off+i]&255);return n;}
+        private void end()throws IOException{if(offset<376||offset%188!=0)throw new IOException("Incomplete MPEG-TS packet");}
+        @Override public int read()throws IOException{int value=in.read();if(value>=0)validate(value);else end();return value;}
+        @Override public int read(byte[] bytes,int off,int size)throws IOException{int n=in.read(bytes,off,size);for(int i=0;i<n;i++)validate(bytes[off+i]&255);if(n<0)end();return n;}
     }
 }

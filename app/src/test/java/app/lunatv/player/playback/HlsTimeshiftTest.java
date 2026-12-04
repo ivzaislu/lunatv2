@@ -88,7 +88,7 @@ public class HlsTimeshiftTest {
         try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
             server.start();
             try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/live").toString(),Collections.emptyMap())){
-                server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(new MockResponse().setChunkedBody(new Buffer().write(ts()),188));
+                server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(new MockResponse().setChunkedBody(new Buffer().write(ts(),0,375),188));
                 assertThrows(IOException.class,capture::refresh);assertEquals(0,ring.bytes());
                 server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(new MockResponse().setBody(new Buffer().write(new byte[752])));
                 assertThrows(IOException.class,capture::refresh);assertEquals(0,ring.bytes());
@@ -97,15 +97,86 @@ public class HlsTimeshiftTest {
             }
         }
     }
-    @Test public void rejectsEncryptedMasterAndRedirectWithoutFollowing()throws Exception{
+    @Test public void rejectsEncryptedNestedMasterAndRedirectWithoutFollowing()throws Exception{
         try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
             server.start();
             try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/live").toString(),Collections.emptyMap())){
                 server.enqueue(new MockResponse().setBody(list(0,"a.ts").replace("#EXTINF:","#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:")));
                 assertThrows(IOException.class,capture::refresh);
-                server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000\nvariant.m3u8\n"));assertThrows(IOException.class,capture::refresh);
+                String nested="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000\nvariant.m3u8\n";
+                server.enqueue(new MockResponse().setBody(nested));server.enqueue(new MockResponse().setBody(nested));assertThrows(IOException.class,capture::refresh);
                 server.enqueue(new MockResponse().setResponseCode(302).addHeader("Location","/secret"));assertThrows(IOException.class,capture::refresh);
-                assertEquals(3,server.getRequestCount());assertTrue(ring.snapshot().isEmpty());
+                assertEquals(4,server.getRequestCount());assertTrue(ring.snapshot().isEmpty());
+            }
+        }
+    }
+    @Test public void masterChoosesLowestMuxedVariantAndResolvesRelativeSegments()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
+            server.start();server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nhigh/list.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nlow/list.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"external\"\nseparate.m3u8\n"));
+            server.enqueue(new MockResponse().setBody(list(0,"clip.ts")));server.enqueue(segment());
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/root.m3u8").toString(),Collections.singletonMap("Authorization","synthetic"))){
+                assertEquals(1,capture.refresh());assertEquals("/root.m3u8",server.takeRequest().getPath());
+                RecordedRequest variant=server.takeRequest();assertEquals("/low/list.m3u8",variant.getPath());assertEquals("synthetic",variant.getHeader("Authorization"));
+                assertEquals("/low/clip.ts",server.takeRequest().getPath());
+                server.enqueue(new MockResponse().setBody(list(0,"clip.ts")));assertEquals(0,capture.refresh());assertEquals("/low/list.m3u8",server.takeRequest().getPath());assertEquals(4,server.getRequestCount());
+            }
+        }
+    }
+    @Test public void masterOnCdnNeverReceivesSourceCredentials()throws Exception{
+        try(MockWebServer root=new MockWebServer();MockWebServer cdn=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
+            root.start();cdn.start();root.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\n"+cdn.url("/video/list.m3u8")+"\n"));
+            cdn.enqueue(new MockResponse().setBody(list(0,"clip.ts")));cdn.enqueue(segment());
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),root.url("/root").toString(),Collections.singletonMap("Cookie","synthetic"))){
+                assertEquals(1,capture.refresh());assertEquals("synthetic",root.takeRequest().getHeader("Cookie"));
+                assertNull(cdn.takeRequest().getHeader("Cookie"));RecordedRequest clip=cdn.takeRequest();assertEquals("/video/clip.ts",clip.getPath());assertNull(clip.getHeader("Cookie"));
+            }
+        }
+    }
+    @Test public void masterRejectsSeparateAudioAndCredentialBearingVariantUrls()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
+            server.start();server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Audio\",URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100000,AUDIO=\"a\"\nvideo.m3u8\n"));
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/root").toString(),Collections.emptyMap())){
+                assertThrows(IOException.class,capture::refresh);assertEquals(1,server.getRequestCount());
+                server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nhttp://u:synthetic@example.test/private.m3u8\n"));
+                IOException invalid=assertThrows(IOException.class,capture::refresh);assertFalse(invalid.toString().contains("synthetic"));assertEquals(2,server.getRequestCount());assertTrue(ring.snapshot().isEmpty());
+            }
+        }
+    }
+    @Test public void chunkedTsIsBoundedWithoutReservingMaximumSegmentSize()throws Exception{
+        TimeshiftLimits large=new TimeshiftLimits(1504,60000,1504,0,4);
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),large)){
+            server.start();server.enqueue(new MockResponse().setBody(list(0,"a.ts","b.ts")));
+            server.enqueue(new MockResponse().setChunkedBody(new Buffer().write(ts()),37));server.enqueue(new MockResponse().setChunkedBody(new Buffer().write(ts()),51));
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,large,server.url("/live").toString(),Collections.emptyMap())){
+                assertEquals(2,capture.refresh());assertEquals(752,ring.bytes());assertEquals(4000,ring.snapshot().get(1).endMs);
+            }
+        }
+    }
+    @Test public void oversizedChunkedBodyIsRemovedAndSameSequenceCanBeRetried()throws Exception{
+        TimeshiftLimits small=new TimeshiftLimits(752,60000,376,0,2);
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),small)){
+            server.start();server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(new MockResponse().setChunkedBody(new Buffer().write(ts()).write(ts()),37));
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,small,server.url("/live").toString(),Collections.emptyMap())){
+                assertThrows(IOException.class,capture::refresh);assertEquals(0,ring.bytes());assertTrue(ring.snapshot().isEmpty());
+                server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(segment());assertEquals(1,capture.refresh());assertEquals(0,ring.snapshot().get(0).startMs);
+            }
+        }
+    }
+    @Test public void requestFailuresClassifyOnlyTransientStatusAndHideUrl()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
+            server.start();
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/private?key=synthetic").toString(),Collections.emptyMap())){
+                server.enqueue(new MockResponse().setResponseCode(503));HlsTimeshiftCapture.RequestFailure temporary=assertThrows(HlsTimeshiftCapture.RequestFailure.class,capture::refresh);assertTrue(temporary.retryable);assertFalse(temporary.toString().contains("synthetic"));assertNull(temporary.getCause());
+                server.enqueue(new MockResponse().setResponseCode(403));assertFalse(assertThrows(HlsTimeshiftCapture.RequestFailure.class,capture::refresh).retryable);
+            }
+        }
+    }
+    @Test public void partialNetworkBodyRetriesWithoutPublishingTruncatedSegment()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),limits())){
+            server.start();server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(segment().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
+            try(HlsTimeshiftCapture capture=new HlsTimeshiftCapture(ring,limits(),server.url("/live").toString(),Collections.emptyMap())){
+                assertTrue(assertThrows(HlsTimeshiftCapture.RequestFailure.class,capture::refresh).retryable);assertTrue(ring.snapshot().isEmpty());assertEquals(0,ring.bytes());
+                server.enqueue(new MockResponse().setBody(list(0,"a.ts")));server.enqueue(segment());assertEquals(1,capture.refresh());assertEquals(0,ring.snapshot().get(0).startMs);
             }
         }
     }

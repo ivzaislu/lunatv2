@@ -250,7 +250,8 @@
     <string name="timeshift_quota">Лимит диска</string>
     <string name="timeshift_minutes">%d мин</string>
     <string name="timeshift_support">Поддерживаемые потоки</string>
-    <string name="timeshift_help">Только HLS/TS без шифрования. Используется дополнительное подключение к потоку. Буфер очищается при смене канала или уходе с экрана.</string>
+    <string name="timeshift_help">HLS/TS без шифрования, включая master-плейлисты. Записывается совместный аудио/видео-вариант с наименьшим битрейтом через дополнительное подключение. Буфер очищается при смене канала или уходе с экрана.</string>
+    <string name="timeshift_retrying">Восстановление записи в буфер</string>
     <string name="timeshift_back">−30 с</string>
     <string name="timeshift_forward">+30 с</string>
     <string name="timeshift_refresh">Обновить диапазон</string>

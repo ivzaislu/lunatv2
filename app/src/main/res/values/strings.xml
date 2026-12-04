@@ -250,7 +250,8 @@
     <string name="timeshift_quota">Disk limit</string>
     <string name="timeshift_minutes">%d min</string>
     <string name="timeshift_support">Supported streams</string>
-    <string name="timeshift_help">Clear HLS/TS only. Uses an additional stream connection. The buffer is cleared when changing channels or leaving this screen.</string>
+    <string name="timeshift_help">Clear HLS/TS, including master playlists. Records the lowest-bandwidth muxed variant through an additional connection. Buffer is cleared on channel change or leaving this screen.</string>
+    <string name="timeshift_retrying">Restoring buffer recording</string>
     <string name="timeshift_back">−30 s</string>
     <string name="timeshift_forward">+30 s</string>
     <string name="timeshift_refresh">Update range</string>

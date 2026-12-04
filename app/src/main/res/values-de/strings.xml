@@ -250,7 +250,8 @@
     <string name="timeshift_quota">Speicherlimit</string>
     <string name="timeshift_minutes">%d Min.</string>
     <string name="timeshift_support">Unterstützte Streams</string>
-    <string name="timeshift_help">Nur unverschlüsseltes HLS/TS. Benötigt eine zusätzliche Streamverbindung. Der Puffer wird beim Senderwechsel oder Verlassen des Bildschirms gelöscht.</string>
+    <string name="timeshift_help">Unverschlüsseltes HLS/TS einschließlich Master-Playlists. Aufnahme der gemeinsamen Audio/Video-Variante mit niedrigster Bitrate über eine zusätzliche Verbindung. Puffer wird beim Senderwechsel oder Verlassen des Bildschirms gelöscht.</string>
+    <string name="timeshift_retrying">Pufferaufnahme wird wiederhergestellt</string>
     <string name="timeshift_back">−30 s</string>
     <string name="timeshift_forward">+30 s</string>
     <string name="timeshift_refresh">Bereich aktualisieren</string>

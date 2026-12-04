@@ -51,4 +51,27 @@ public class TimeshiftRingTest {
         try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,Long.MAX_VALUE,3))){assertThrows(IOException.class,()->ring.append(ring.generation(),data(),4,0,1000));assertEquals(0,ring.bytes());}
         try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,0,1))){long g=ring.generation();ring.append(g,data(),4,0,1000);try(TimeshiftRing.Reader reader=ring.open(g,0)){long next=ring.reset();assertThrows(IOException.class,()->ring.append(next,data(),4,0,1000));}}
     }
+    @Test public void unknownLengthCountsActualBytesAndHonoursPinnedQuota()throws Exception{
+        try(TimeshiftRing ring=ring()){
+            long g=ring.generation();ring.append(g,data(),4,0,1000);
+            try(TimeshiftRing.Reader pin=ring.open(g,0)){
+                ring.appendUnknown(g,new ByteArrayInputStream(new byte[]{5,6}),4,1000,2000,()->true);assertEquals(6,ring.bytes());
+                assertThrows(TimeshiftRing.CapacityException.class,()->ring.appendUnknown(g,data(),4,2000,3000,()->true));assertEquals(6,ring.bytes());assertEquals(2,ring.snapshot().size());
+            }
+            ring.appendUnknown(g,new ByteArrayInputStream(new byte[]{7}),4,2000,3000,()->true);assertEquals(7,ring.bytes());
+        }
+    }
+    @Test public void resetRejectsUnknownLengthWriteAfterPartialReservation()throws Exception{
+        try(TimeshiftRing ring=ring()){
+            CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);AtomicReference<Throwable> error=new AtomicReference<>();long g=ring.generation();
+            InputStream blocked=new InputStream(){int reads;
+                @Override public int read(){return -1;}
+                @Override public int read(byte[] b,int off,int len){if(reads++==0){b[off]=1;b[off+1]=2;return 2;}entered.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException ex){throw new RuntimeException(ex);}return -1;}
+            };
+            Thread writer=new Thread(()->{try{ring.appendUnknown(g,blocked,4,0,1000,()->true);}catch(Throwable ex){error.set(ex);}});writer.start();
+            try{assertTrue(entered.await(5,TimeUnit.SECONDS));assertEquals(2,ring.bytes());assertTrue(ring.snapshot().isEmpty());ring.reset();}
+            finally{release.countDown();writer.join(5000);}
+            assertFalse(writer.isAlive());assertTrue(error.get() instanceof IOException);assertTrue(ring.snapshot().isEmpty());assertEquals(0,ring.bytes());
+        }
+    }
 }

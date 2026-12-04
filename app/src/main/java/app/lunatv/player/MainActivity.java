@@ -438,7 +438,7 @@ public final class MainActivity extends Activity {
         if(timeshiftPanel==null||timeshiftSettings==null)return;
         timeshiftPanel.setVisibility(timeshiftSettings.enabled()?View.VISIBLE:View.GONE);
         TimeshiftService.Status buffer=timeshift.status();
-        int label=buffer.phase==TimeshiftService.Phase.ERROR?R.string.timeshift_error:buffer.phase==TimeshiftService.Phase.FULL?R.string.timeshift_full:buffer.available()?R.string.timeshift_recording:R.string.timeshift_wait;
+        int label=buffer.phase==TimeshiftService.Phase.ERROR?R.string.timeshift_error:buffer.phase==TimeshiftService.Phase.RETRYING?R.string.timeshift_retrying:buffer.phase==TimeshiftService.Phase.FULL?R.string.timeshift_full:buffer.available()?R.string.timeshift_recording:R.string.timeshift_wait;
         String text=getString(label)+" · "+timeshiftTime(buffer.endMs-buffer.startMs);
         boolean local=timeshiftPlayback!=null&&playback!=null;
         if(local){long position=playback.positionMs();text+=" · "+getString(R.string.timeshift_range,timeshiftTime(position),timeshiftTime(timeshiftPlayback.durationMs));
@@ -660,7 +660,7 @@ public final class MainActivity extends Activity {
                 String[] names=new String[quotas.length];int selected=0;for(int i=0;i<quotas.length;i++){names[i]=quotas[i]+" MiB";if(quotas[i]==timeshiftSettings.megabytes())selected=i;}
                 choices(R.string.timeshift_quota,names,selected,which->{timeshiftSettings.setMegabytes(quotas[which]);applyTimeshiftSettings();});
             }),
-            setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->guideToast(R.string.timeshift_help))));
+            setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->new AlertDialog.Builder(this).setTitle(R.string.timeshift_support).setMessage(R.string.timeshift_help).setPositiveButton(android.R.string.ok,null).show())));
     }
     private void applyTimeshiftSettings(){if(selected!=null)tune(selected,playback==null||playback.wantsPlayback());else stopTimeshift();updateTimeshiftUi();}
     private int remoteKeyLabel(RemoteBinding.Key key){

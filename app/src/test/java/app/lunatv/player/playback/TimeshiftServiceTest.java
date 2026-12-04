@@ -71,4 +71,27 @@ public class TimeshiftServiceTest {
             service.release(tail);
         }
     }
+    @Test public void temporaryServerFailureRecoversWithoutDiscardingBufferedVideo()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setBody(list("a.ts")));server.enqueue(segment());
+            long token=service.start(channel(server,"/live"),limits());await(()->service.status().endMs==2000);
+            server.enqueue(new MockResponse().setResponseCode(503));server.enqueue(new MockResponse().setBody(list("a.ts","b.ts")));server.enqueue(segment());
+            await(()->service.status().phase==TimeshiftService.Phase.RETRYING);assertEquals(2000,service.status().endMs);
+            TimeshiftPlayback held=snapshot(service,token,0);assertEquals(2000,held.durationMs);
+            await(()->service.status().endMs==4000);assertEquals(token,service.status().token);assertEquals(TimeshiftService.Phase.RECORDING,service.status().phase);service.release(held);
+        }
+    }
+    @Test public void stoppingDuringBackoffPreventsDelayedNetworkRequest()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setResponseCode(503));service.start(channel(server,"/live"),limits());
+            assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));await(()->service.status().phase==TimeshiftService.Phase.RETRYING);service.stop();
+            assertNull(server.takeRequest(1500,TimeUnit.MILLISECONDS));assertEquals(TimeshiftService.Phase.STOPPED,service.status().phase);assertEquals(0,service.status().endMs);
+        }
+    }
+    @Test public void deniedAccessIsTerminalInsteadOfBeingRetried()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setResponseCode(403));service.start(channel(server,"/live"),limits());
+            await(()->service.status().phase==TimeshiftService.Phase.ERROR);assertEquals(1,server.getRequestCount());assertFalse(service.status().available());
+        }
+    }
 }

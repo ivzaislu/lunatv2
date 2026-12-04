@@ -59,32 +59,56 @@ public final class TimeshiftRing implements Closeable {
         append(expected,input,size,start,end,()->true);
     }
     void append(long expected,InputStream input,long size,long start,long end,BooleanSupplier valid)throws IOException{
+        append(expected,input,size,start,end,valid,false);
+    }
+    /** Unknown-length network bodies grow their disk reservation as bytes arrive, never in RAM. */
+    void appendUnknown(long expected,InputStream input,long maxBytes,long start,long end,BooleanSupplier valid)throws IOException{
+        append(expected,input,maxBytes,start,end,valid,true);
+    }
+    private void grow(long expected,long size,BooleanSupplier valid)throws IOException{
+        current(expected);if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
+        long extra=Math.max(0,size-reserved),usable=directory.getUsableSpace();
+        if(usable<limits.freeReserveBytes||extra>usable-limits.freeReserveBytes)throw new IOException("Insufficient time-shift disk space");
+        while(!entries.isEmpty()&&used>limits.bytes-size){
+            Entry oldest=entries.getFirst();if(oldest.readers>0)throw new CapacityException("Time-shift reader pins retention boundary");
+            delete(oldest);entries.removeFirst();
+        }
+        if(used>limits.bytes-size)throw new CapacityException("Retired time-shift reader consumes budget");
+        reserved=size;
+    }
+    private void append(long expected,InputStream input,long size,long start,long end,BooleanSupplier valid,boolean unknown)throws IOException{
         Objects.requireNonNull(input);final File partial,ready;
         synchronized(this){
             if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
-            reserve(expected,size,start,end);long id=++sequence;
+            if(size<1||size>limits.segmentBytes)throw new IOException("Invalid time-shift segment limit");
+            reserve(expected,unknown?1:size,start,end);long id=++sequence;
+            if(unknown)reserved=0;
             partial=new File(directory,id+".part");ready=new File(directory,id+".seg");
         }
         boolean committed=false;
+        long written=0;
         try{
             if(!partial.createNewFile())throw new IOException("Time-shift staging collision");
             try(OutputStream output=new FileOutputStream(partial)){
                 byte[] buffer=new byte[32768];long left=size;
-                while(left>0){
+                while(left>0||unknown){
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Time-shift write cancelled");
                     if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
                     synchronized(this){current(expected);}
+                    if(left==0){if(input.read()!=-1)throw new IOException("Time-shift segment exceeds limit");break;}
                     int n=input.read(buffer,0,(int)Math.min(buffer.length,left));
-                    if(n<0)throw new EOFException("Incomplete time-shift segment");
-                    if(n==0){int one=input.read();if(one<0)throw new EOFException("Incomplete time-shift segment");output.write(one);left--;}
-                    else {output.write(buffer,0,n);left-=n;}
+                    if(n<0){if(unknown)break;throw new EOFException("Incomplete time-shift segment");}
+                    if(n==0){int one=input.read();if(one<0){if(unknown)break;throw new EOFException("Incomplete time-shift segment");}buffer[0]=(byte)one;n=1;}
+                    if(unknown)synchronized(this){grow(expected,written+n,valid);}
+                    output.write(buffer,0,n);left-=n;written+=n;
                 }
             }
             synchronized(this){
                 current(expected);
                 if(!valid.getAsBoolean())throw new InterruptedIOException("Time-shift producer retired");
+                if(written==0)throw new EOFException("Empty time-shift segment");
                 if(!partial.renameTo(ready))throw new IOException("Cannot publish time-shift segment");
-                entries.addLast(new Entry(ready,start,end,size));used+=size;reserved=0;committed=true;
+                entries.addLast(new Entry(ready,start,end,written));used+=written;reserved=0;committed=true;
             }
         }finally{
             synchronized(this){
