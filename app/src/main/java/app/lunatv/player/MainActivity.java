@@ -76,6 +76,7 @@ import app.lunatv.player.data.TimeshiftSettings;
 import android.widget.SeekBar;
 import java.util.ArrayList;
 import app.lunatv.player.playback.RemotePressState;
+import app.lunatv.player.playback.LiveCataloguePolicy;
 import android.os.SystemClock;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -135,6 +136,7 @@ public final class MainActivity extends Activity {
     private Channel selected;
     private Button load;
     private boolean full;
+    private boolean focusAfterLiveLoss;
     private final RemotePressState remotePress=new RemotePressState();
     private long lastZapAt;
     private FrameLayout videoFrame;
@@ -356,7 +358,8 @@ public final class MainActivity extends Activity {
             public boolean programme(StoredChannel row,EpgProgramme programme,String text){showArchiveProgramme(row,programme,text);return true;}
         });
         settingsPanel=new SettingsPanel(this,screen,root,()->{
-            if(settingsPanel.isOpen())uiHandler.removeCallbacks(hideControls);else scheduleOsdHide();
+            if(settingsPanel.isOpen())uiHandler.removeCallbacks(hideControls);
+            else{scheduleOsdHide();restoreFocusAfterLiveLoss();}
         });
         setContentView(screen);
         load.requestFocus();
@@ -580,6 +583,7 @@ public final class MainActivity extends Activity {
     private void tune(Channel c){tune(c,true);}
     private void tune(Channel c,boolean autoplay){
         reminderLaunch.cancel();
+        focusAfterLiveLoss=false;
         stopTimeshift();
         StoredChannel row=channelRows.get(c);
         if(row!=null)selectedRow=row;
@@ -1812,30 +1816,55 @@ public final class MainActivity extends Activity {
         displays.clear();channelRows.clear();
         for(StoredChannel row:channels){
             Channel display=row.displayChannel();displays.put(ChannelNavigation.identity(row),display);channelRows.put(display,row);
-            if(previous!=null&&previous.sourceId.equals(row.sourceId)&&previous.key.equals(row.key))replacement=display;
+            if(previous!=null&&!row.preferences.hidden&&previous.sourceId.equals(row.sourceId)&&previous.key.equals(row.key))replacement=display;
         }
         rebuildGroupList();renderGroup(oldGroup.equals(navigation.browsingGroup()));
-        if(previous!=null){
-            if(replacement!=null){
+        StoredChannel next=replacement==null?null:channelRows.get(replacement);
+        LiveCataloguePolicy.Change change=LiveCataloguePolicy.change(previous!=null,next!=null,
+            previous!=null&&previous.samePlayback(next),previous!=null&&previous.sourceId.equals(retuneId));
+        switch(change){
+            case KEEP:case RETUNE:
                 boolean autoplay=viewingWantsPlayback();
-                StoredChannel next=channelRows.get(replacement);
-                boolean unchanged=previous.samePlayback(next)&&!previous.sourceId.equals(retuneId);
                 selected=replacement;selectedRow=next;
                 guideGrid.setPlaying(shown.indexOf(replacement));
-                if(started&&!reminderLaunch.pending()&&(!unchanged||playback==null))tune(replacement,autoplay);
+                if(started&&!reminderLaunch.pending()&&(change==LiveCataloguePolicy.Change.RETUNE||playback==null))tune(replacement,autoplay);
                 else{
                     title.setText(replacement.name);osdTitle.setText(replacement.number.isEmpty()?replacement.name:replacement.number+"  "+replacement.name);
                     guideSelection++;setProgramme(null);lookupProgramme();
                 }
-            }else{
-                selected=null;selectedRow=null;guideGrid.setPlaying(-1);guideSelection++;setProgramme(null);
-                if(playback!=null){playback.release();playback=null;}
-                stopTimeshift();
-                refreshController.idle();title.setText(R.string.empty_guide);videoMessage.setVisibility(View.GONE);
-            }
+                break;
+            case LOST:
+                clearLostLiveChannel();
+                break;
+            default:break;
         }
         if(channelDrawer.isOpen())channelDrawer.refresh();
         applyReminderLive(true);
+    }
+    private void clearLostLiveChannel(){
+        selected=null;selectedRow=null;guideGrid.setPlaying(-1);guideSelection++;setProgramme(null);
+        if(playback!=null){playback.release();playback=null;}
+        stopTimeshift();refreshController.idle();
+        resumeAutoplay=true;
+        title.setText(R.string.empty_guide);videoMessage.setText("");videoMessage.setVisibility(View.GONE);
+        osdTitle.setText("");osdGroup.setText("");osdFormat.setText("");osdState.setText("");
+        pauseButton.setText(R.string.player_play);
+        status.setText(shown.isEmpty()?R.string.no_channels:R.string.player_idle);
+        if(full)setFull(false);else hideOsd();
+        focusAfterLiveLoss=true;restoreFocusAfterLiveLoss();
+    }
+    private void restoreFocusAfterLiveLoss(){
+        if(!focusAfterLiveLoss)return;
+        if(selected!=null||full){focusAfterLiveLoss=false;return;}
+        LiveCataloguePolicy.Focus target=LiveCataloguePolicy.afterLoss(started,settingsPanel.isOpen(),
+            !shown.isEmpty(),!navigation.inGroup(ChannelNavigation.ALL).isEmpty());
+        switch(target){
+            case DEFER:return;
+            case CHANNELS:guideGrid.requestFocus();break;
+            case ADD_SOURCE:if(load.isEnabled())load.requestFocus();else focusGroups();break;
+            case GROUPS:focusGroups();break;
+        }
+        focusAfterLiveLoss=false;
     }
     private void requestViewport(long ticket,long from,long until,int first,int count){
         if(!started||full||isDestroyed()||first<0||first+count>shown.size())return;
@@ -1997,6 +2026,7 @@ public final class MainActivity extends Activity {
         if(!full)guideGrid.reload();
         boolean reminderRequested=reminderLaunch.pending();applyReminderLive(registryLoaded);
         if(!reminderRequested&&selected!=null&&playback==null)tune(selected,resumeAutoplay);
+        restoreFocusAfterLiveLoss();
         uiHandler.removeCallbacks(timeshiftTick);uiHandler.post(timeshiftTick);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.post(guideAutoTick);
         uiHandler.removeCallbacks(guideLookupTick);uiHandler.post(guideLookupTick);
