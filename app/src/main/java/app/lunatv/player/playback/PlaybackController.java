@@ -422,7 +422,7 @@ public final class PlaybackController {
     /** Explicit finite restart, including ERROR/LOCKED where the current timeline cannot seek. */
     public void restart(){
         if(released||channel==null||!finite||heldSource)return;
-        withdrawParental();cancelRetry();generation++;attempts=0;wantPlay=true;resumePosition=0;
+        capturePosition();withdrawParental();cancelRetry();generation++;attempts=0;wantPlay=true;resumePosition=0;
         // lockVideo must not capture the previous position while the new zero start awaits a PIN.
         expectedMediaId="";start(false);
     }
