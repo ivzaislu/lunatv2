@@ -54,8 +54,9 @@ public class ReminderServiceTest {
         jobs.cancel(first.id);jobs.delete(first.id);assertEquals(-1,jobs.offsetOf(first.id));
     }
     @Test public void disablingFullHistoryDoesNotSkipRowsWhileCursorWindowChanges(){
-        char[] chars=new char[512];Arrays.fill(chars,'\u6f22');String title=new String(chars);db.renameChannel("source",a,title);
+        char[] chars=new char[512];Arrays.fill(chars,'\u6f22');String title=new String(chars);db.renameChannel("source",a,title.substring(0,200));
         for(int i=0;i<1000;i++)jobs.add("source",a,new EpgProgramme("",START+i*1000,END+i*1000,title,"","",""),NOW);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT SUM(length(payload)) FROM programme_reminders",null)){assertTrue(c.moveToFirst());assertTrue(c.getLong(0)>2*1024*1024);}
         settings.setEnabled(false);jobs.disable(settings.revision());int cancelled=0;for(int page=0;page<=900;page+=100)for(ProgrammeReminder row:jobs.list(page)){assertEquals(ProgrammeReminder.State.CANCELLED,row.state);cancelled++;}assertEquals(1000,cancelled);
     }
     @Test public void validatesFutureWindowAndKeepsOriginalLeadTimeForDuplicates(){
