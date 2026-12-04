@@ -1,5 +1,6 @@
 package app.lunatv.player.playback;
 
+import app.lunatv.player.data.ParentalPolicy;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -72,6 +73,7 @@ public final class PlaybackController {
     private StreamResolver resolver;
     private DataSource.Factory localSource;
     private boolean heldSource;
+    private ParentalPolicy.Target parentalTarget;
     private java.util.function.Consumer<Channel> liveStreamListener;
     public void setLiveStreamListener(java.util.function.Consumer<Channel> listener){liveStreamListener=listener;}
     private final ExecutorService resolverWorker=Executors.newSingleThreadExecutor();
@@ -91,7 +93,8 @@ public final class PlaybackController {
         playVod(stream,position,null);
     }
 
-    public void playVod(Channel stream,long position,StreamResolver resolver){begin(stream,true,null,resolver,true,position);}
+    public void playVod(Channel stream,long position,StreamResolver resolver){playVod(stream,position,resolver,null);}
+    public void playVod(Channel stream,long position,StreamResolver resolver,ParentalPolicy.Target target){begin(stream,true,null,resolver,true,position,0,null,false,target);}
 
     private int attempts;
     private long generation, sourceSequence;
@@ -128,38 +131,21 @@ public final class PlaybackController {
     }
     public void play(Channel channel){play(channel,true);}
     public void play(Channel channel,boolean autoplay){play(channel,autoplay,null,null);}
-    public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver) {
-        begin(channel,autoplay,stableKey,resolver,false,0);
-    }
-    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver){
-        if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");
-        begin(stream,true,null,resolver,true,position,duration);
-    }
-    /** Caller owns the retained range and closes it after switching away or releasing this controller. */
-    public void playTimeshift(TimeshiftPlayback playback,long position){
-        playTimeshift(playback,position,true);
-    }
-    public void playTimeshift(TimeshiftPlayback playback,long position,boolean autoplay){
-        Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
-        begin(local,autoplay,null,null,true,position,playback.durationMs,playback.factory());
-    }
-    /** Keeps the current local factory/settings without preparing a decoder at an unavailable boundary. */
-    public void holdTimeshift(TimeshiftPlayback playback,long position){
-        Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
-        begin(local,false,null,null,true,position,playback.durationMs,playback.factory(),true);
-    }
-    public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay){
-        begin(new Channel(title,recording.uri().toString(),"","",""),autoplay,null,null,true,position,0,recording.factory());
-    }
-    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
-    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
-        begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,null);
-    }
-    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource){
-        begin(channel,autoplay,stableKey,resolver,finite,position,clipDuration,localSource,false);
-    }
-    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource,boolean hold){
+    public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver){play(channel,autoplay,stableKey,resolver,null);}
+    public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,ParentalPolicy.Target target){begin(channel,autoplay,stableKey,resolver,false,0,0,null,false,target);}
+    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver){playArchive(stream,position,duration,resolver,null);}
+    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver,ParentalPolicy.Target target){if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");begin(stream,true,null,resolver,true,position,duration,null,false,target);}
+    /** Caller owns the retained range and releases it after switching away. */
+    public void playTimeshift(TimeshiftPlayback playback,long position){playTimeshift(playback,position,true);}
+    public void playTimeshift(TimeshiftPlayback playback,long position,boolean autoplay){playTimeshift(playback,position,autoplay,null);}
+    public void playTimeshift(TimeshiftPlayback playback,long position,boolean autoplay,ParentalPolicy.Target target){begin(new Channel("TimeShift",playback.uri().toString(),"","",""),autoplay,null,null,true,position,playback.durationMs,playback.factory(),false,target);}
+    public void holdTimeshift(TimeshiftPlayback playback,long position){holdTimeshift(playback,position,null);}
+    public void holdTimeshift(TimeshiftPlayback playback,long position,ParentalPolicy.Target target){begin(new Channel("TimeShift",playback.uri().toString(),"","",""),false,null,null,true,position,playback.durationMs,playback.factory(),true,target);}
+    public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay){playRecording(recording,title,position,autoplay,null);}
+    public void playRecording(app.lunatv.player.recording.DvrPlayback recording,String title,long position,boolean autoplay,ParentalPolicy.Target target){begin(new Channel(title,recording.uri().toString(),"","",""),autoplay,null,null,true,position,0,recording.factory(),false,target);}
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration,DataSource.Factory localSource,boolean hold,ParentalPolicy.Target target){
         if(released)return;
+        this.parentalTarget=target;
         this.localSource=localSource;heldSource=hold;
         this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
@@ -288,9 +274,10 @@ public final class PlaybackController {
         MediaItem item=current.getCurrentMediaItem();
         return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
     }
-    private boolean canPlay(){return !parental.required()||context instanceof android.app.Activity&&parentalAccess.allowed((android.app.Activity)context);}
+    private boolean canPlay(){return !parental.protects(parentalTarget)||context instanceof android.app.Activity&&parentalAccess.allowed((android.app.Activity)context);}
     private void lockVideo(){capturePosition();cancelRetry();cancelResolution();disposePlayer();emit(State.LOCKED);}
     private void start(boolean resetTrackOverrides) {
+        if(!parental.ready()){long ticket=generation;parentalAccess.execute(()->{parental.initialize();handler.post(()->{if(!released&&generation==ticket)start(resetTrackOverrides);});});return;}
         if(!canPlay()){long ticket=generation;lockVideo();if(context instanceof android.app.Activity)parentalAccess.request((android.app.Activity)context,()->{if(!released&&generation==ticket&&canPlay())start(resetTrackOverrides);},()->{if(!released&&generation==ticket){wantPlay=false;emit(State.LOCKED);}});return;}
         if(heldSource){wantPlay=false;emit(State.PAUSED);return;}
         cancelResolution();
@@ -341,7 +328,7 @@ public final class PlaybackController {
         MediaItem item=mediaItem(expectedMediaId,stream.url,clipDuration);
             if(resetTrackOverrides)applyTrackPreferences(current);
             DataSource.Factory delegate=localSource!=null?localSource:http;Object owner=context instanceof android.app.Activity?parentalAccess.token((android.app.Activity)context):null;
-            DataSource.Factory guarded=()->new ParentalDataSource(delegate.createDataSource(),parental,owner);
+            ParentalPolicy.Target target=parentalTarget;DataSource.Factory guarded=()->new ParentalDataSource(delegate.createDataSource(),parental,owner,target);
             current.setMediaSource(new DefaultMediaSourceFactory(guarded).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);

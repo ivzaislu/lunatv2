@@ -38,6 +38,7 @@ public final class AppServices {
         parental=database.parental(app.getSharedPreferences("parental",Context.MODE_PRIVATE));
         database.additionalProtectedData(parental::required);
         parentalAccess=new app.lunatv.player.ui.ParentalAccess((android.app.Application)app,parental);
+        parentalAccess.execute(parental::initialize);
         dvrSettings=new DvrSettings(app.getSharedPreferences("dvr",Context.MODE_PRIVATE));
         dvr=database.dvr(dvrSettings);
         timeshiftSettings=new TimeshiftSettings(app.getSharedPreferences("timeshift",Context.MODE_PRIVATE));

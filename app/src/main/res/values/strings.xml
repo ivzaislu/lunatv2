@@ -380,7 +380,7 @@
     <string name="pc_lock">Lock playback now</string>
     <string name="pc_locked">Playback locked — press Play and enter PIN</string>
     <string name="pc_help">Protection scope</string>
-    <string name="pc_help_text">This first mode requires a PIN for all video playback and a current PIN to change or remove protection. Channel and programme names, catalogues and notifications remain visible. A grant belongs to the current screen and is revoked when it stops, when PIN changes or on manual lock. Existing scheduled DVR/TimeShift capture is not parental-filtered. Selective channel/age restrictions are not implemented yet. This is local app control; clearing app data or controlling Android can bypass it. There is no default PIN or recovery bypass. Losing the key or PIN can prevent access.</string>
+    <string name="pc_help_text">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; age filtering is not included. PIN changes and removal always require the current PIN. Screen access expires when the screen stops. No default or recovery PIN. This is local app protection: Android settings, clearing data and modified apps can bypass it. Lost PIN or Keystore key may prevent access.</string>
     <string name="pc_pin">PIN</string>
     <string name="pc_old">Current PIN</string>
     <string name="pc_new">New PIN</string>
@@ -393,4 +393,15 @@
     <string name="pc_invalid">Use 4–8 digits and matching new PIN entries.</string>
     <string name="pc_unavailable">PIN storage is unavailable. Access remains locked.</string>
     <string name="pc_saved">Protection settings saved</string>
+    <string name="pc_mode">Scope</string>
+    <string name="pc_all_video">All video</string>
+    <string name="pc_selected">Selected items</string>
+    <string name="pc_rules_list">Protected items</string>
+    <string name="pc_add_rule">Add PIN requirement</string>
+    <string name="pc_remove_rule">Remove PIN requirement</string>
+    <string name="pc_first_pin">Create a PIN in the parental settings first.</string>
+    <string name="pc_no_rules">No selected items</string>
+    <string name="pc_series_rule">Whole series</string>
+    <string name="pc_policy_help">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; age filtering is not included.</string>
+    <string name="pc_source_edit_guard">Source changes require the current parental PIN. This prevents adding or editing a source to bypass selected restrictions.</string>
 </resources>

@@ -399,7 +399,7 @@ public final class MainActivity extends Activity {
         if(old!=null){
             playback.suspend();refreshController.newSource();final StoredChannel current=selectedRow;
             playback.play(selected,true,current==null?null:current.sourceId+":"+current.key,
-                current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null);
+                current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null,liveParentalTarget());
             timeshift.release(old);
         }else{
             playback.setPaused(false);
@@ -427,8 +427,8 @@ public final class MainActivity extends Activity {
             TimeshiftNavigation.Decision decision=timeshiftNavigation.accept(request,range.startMs,range.startMs+range.durationMs);
             if(!decision.accepted){timeshift.release(range);return;}
             TimeshiftPlayback old=timeshiftPlayback;timeshiftPlayback=range;playback.suspend();
-            if(decision.startPlayer)playback.playTimeshift(range,decision.positionMs,decision.play);
-            else{playback.holdTimeshift(range,decision.positionMs);onPlaybackState(playback.state(),0);}
+            if(decision.startPlayer)playback.playTimeshift(range,decision.positionMs,decision.play,liveParentalTarget());
+            else{playback.holdTimeshift(range,decision.positionMs,liveParentalTarget());onPlaybackState(playback.state(),0);}
             timeshift.release(old);if(decision.expired)guideToast(R.string.timeshift_expired);
             if(!timeshiftDragging)timeshiftTimeline.setProgress((int)(decision.positionMs*10000/Math.max(1,range.durationMs)));
             updateTimeshiftUi();if(!request.boundary)showOsd(false);
@@ -589,7 +589,7 @@ public final class MainActivity extends Activity {
         refreshController.newSource();
         final StoredChannel current=selectedRow;
         playback.play(c,autoplay,current==null?null:current.sourceId+":"+current.key,
-            current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null);
+            current!=null&&current.sourceType==IptvSource.Type.STALKER?()->sources.resolve(current.sourceId,current.key):null,liveParentalTarget());
         if(full&&(playbackSettings.osdOnTune()||osd.getVisibility()==View.VISIBLE))showOsd(false);
     }
     private void onPlaybackState(PlaybackController.State state,int attempt){
@@ -722,6 +722,9 @@ public final class MainActivity extends Activity {
     private app.lunatv.player.ui.ReminderSettingsPanel reminderSettingsUi;
     private final app.lunatv.player.playback.ReminderLaunch reminderLaunch=new app.lunatv.player.playback.ReminderLaunch();
     private app.lunatv.player.ui.ParentalSettingsPanel parentalSettingsUi;
+    private app.lunatv.player.data.ParentalPolicy.Target liveParentalTarget(){StoredChannel row=channelRows.get(selected);return row==null?null:app.lunatv.player.data.ParentalPolicy.Target.channel(row.sourceId,row.key);}
+    private app.lunatv.player.ui.ParentalPolicyUi parentalRulesUi;
+    private void editParentalRule(app.lunatv.player.data.ParentalPolicy.Target target,String label){if(parentalRulesUi!=null)parentalRulesUi.close();AppServices services=AppServices.get(this);parentalRulesUi=new app.lunatv.player.ui.ParentalPolicyUi(this,services.parental,services.parentalAccess,settingsPanel::refresh);parentalRulesUi.target(target,label);}
     private void chooseParentalSettings(){if(parentalSettingsUi!=null)parentalSettingsUi.close();AppServices services=AppServices.get(this);parentalSettingsUi=new app.lunatv.player.ui.ParentalSettingsPanel(this,settingsPanel,services.parental,services.parentalAccess);parentalSettingsUi.open();}
     private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
     private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderLaunch.request(intent.getStringExtra("source"),intent.getStringExtra("channel_key"));intent.removeExtra("reminder_live");}}
@@ -846,6 +849,7 @@ public final class MainActivity extends Activity {
             String last=s.updatedAt<=0?getString(R.string.player_unknown):java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(s.updatedAt));
             return Arrays.asList(
                 new SettingsPanel.Row(sourceName(s),sourceType(s.type),()->renamePlaylist(s)),
+                setting(R.string.settings_parental,null,()->editParentalRule(app.lunatv.player.data.ParentalPolicy.Target.source(id),s.name)),
                 setting(R.string.source_enabled,onOff(s.enabled),()->sourceJob(()->{sources.setEnabled(id,!s.enabled);return false;},null)),
                 setting(R.string.source_edit,null,()->editPlaylist(s)),
                 setting(R.string.channel_manage,null,()->openChannelEditor(s.id)),
@@ -928,6 +932,7 @@ public final class MainActivity extends Activity {
                 setting(R.string.channel_rename,c.name,()->editChannelText(row,false)),
                 setting(R.string.channel_group,c.group.isEmpty()?getString(R.string.group_ungrouped):c.group,()->editChannelText(row,true)),
                 setting(R.string.channel_hidden,onOff(row.preferences.hidden),()->editorJob(()->sources.hideChannel(row.sourceId,row.key,!row.preferences.hidden))),
+                setting(R.string.settings_parental,null,()->editParentalRule(app.lunatv.player.data.ParentalPolicy.Target.channel(row.sourceId,row.key),c.name)),
                 setting(R.string.channel_move_up,null,()->editorJob(()->sources.moveChannel(row.sourceId,row.key,-1))),
                 setting(R.string.channel_move_down,null,()->editorJob(()->sources.moveChannel(row.sourceId,row.key,1))));
         });
@@ -997,7 +1002,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void sourceJob(CatalogueJob job,String retuneId){
-        if(sourceActionReady())catalogueJob(job,retuneId);
+        if(sourceActionReady()){if(parentalRulesUi!=null)parentalRulesUi.close();AppServices services=AppServices.get(this);parentalRulesUi=new app.lunatv.player.ui.ParentalPolicyUi(this,services.parental,services.parentalAccess,()->{});parentalRulesUi.authorize(()->{if(started&&sourceActionReady())catalogueJob(job,retuneId);});}
     }
     private void deletePlaylist(StoredSource s){
         if(!sourceActionReady())return;
@@ -1977,6 +1982,7 @@ public final class MainActivity extends Activity {
         if(multiviewSettingsUi!=null)multiviewSettingsUi.close();
         if(reminderSettingsUi!=null)reminderSettingsUi.close();
         if(parentalSettingsUi!=null)parentalSettingsUi.close();
+        if(parentalRulesUi!=null)parentalRulesUi.close();
         if(multiviewDialog!=null)multiviewDialog.dismiss();
         if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();

@@ -43,6 +43,7 @@ public final class VodActivity extends Activity {
     private List<StoredMedia> rows=Collections.emptyList();
     private List<String> urls=Collections.emptyList();
     private StoredMedia selected;
+    private ParentalPolicyUi parentalUi;
     private GridView grid;
     private Button movies,series,source,category,filter,search,refresh,previous,next,open,favorite,info;
     private TextView heading,status,page,title,meta,plot;
@@ -110,6 +111,7 @@ public final class VodActivity extends Activity {
         open=button(actions,R.string.vod_episodes,this::openSelected);
         favorite=button(actions,R.string.channels_add_favorite,this::toggleFavorite);
         info=button(actions,R.string.guide_details,this::showInfo);
+        button(right,R.string.settings_parental,this::editParental);
         LinearLayout paging=new LinearLayout(this);root.addView(paging);
         previous=button(paging,R.string.player_previous,()->changePage(-1));
         page=text(16,R.color.text_secondary);page.setGravity(Gravity.CENTER);paging.addView(page,new LinearLayout.LayoutParams(0,-1,1));
@@ -151,7 +153,7 @@ public final class VodActivity extends Activity {
             loadPage(false,true,null);
         });
     }
-    @Override protected void onStop(){started=false;cancel();visible.clear();detailArtwork.clear();super.onStop();}
+    @Override protected void onStop(){if(parentalUi!=null)parentalUi.close();started=false;cancel();visible.clear();detailArtwork.clear();super.onStop();}
     @Override protected void onDestroy(){cancel();visible.clear();detailArtwork.clear();worker.shutdownNow();super.onDestroy();}
     @Override public void onBackPressed(){if(state.back())loadPage(false,false,state.restoreId());else finish();}
     private void changeKind(MediaEntry.Kind kind){
@@ -332,6 +334,7 @@ public final class VodActivity extends Activity {
         if(selected.entry.kind!=MediaEntry.Kind.SERIES){startActivity(VodPlayerActivity.intent(this,selected));return;}
         state.enter(selected);loadPage(false,true,null);
     }
+    private void editParental(){if(selected==null)return;StoredMedia row=selected;AppServices services=AppServices.get(this);if(parentalUi!=null)parentalUi.close();parentalUi=new ParentalPolicyUi(this,services.parental,services.parentalAccess,()->{});String label=row.entry.kind==MediaEntry.Kind.EPISODE?getString(R.string.pc_series_rule)+" "+state.seriesTitle():row.entry.name;parentalUi.target(ParentalPolicy.Target.media(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id),label);}
     private void showInfo(){
         if(selected==null)return;
         new AlertDialog.Builder(this).setTitle(selected.entry.name).setMessage(plot.getText())

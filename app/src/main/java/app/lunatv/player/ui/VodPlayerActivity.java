@@ -115,7 +115,7 @@ public final class VodPlayerActivity extends Activity {
                     if(!active||request!=ticket)return;
                     boolean first=item==null;item=ready;playbackConnection=connection;next=following;nextButton.setText(R.string.vod_next_episode);nextButton.setEnabled(next!=null||(ready.entry.kind==MediaEntry.Kind.EPISODE&&connection.source.type==IptvSource.Type.VPORTAL));title.setText(item.entry.name);
                     if(first&&savedDuration==0&&savedPosition==0&&!completed){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;}
-                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()));
+                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()),ParentalPolicy.Target.media(source,kind,parent,id));
                     controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
                 });
             }catch(Exception ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.load_failed);});}
@@ -135,7 +135,7 @@ public final class VodPlayerActivity extends Activity {
                     controller.playArchive(plan.stream,savedPosition,plan.durationMs,()->{
                         CatchupPolicy.Result ready=catchup.resolve(connection,archiveKey,archiveStart,archiveEnd,System.currentTimeMillis());
                         if(ready.availability!=CatchupPolicy.Availability.AVAILABLE)throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);return ready.stream;
-                    });
+                    },ParentalPolicy.Target.channel(source,archiveKey));
                     controller.setPaused(!autoplay);refresh.setActive(settings.afrEnabled());handler.post(tick);
                 });
             }catch(SourceException|RuntimeException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.archive_unavailable);});}

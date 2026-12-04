@@ -380,7 +380,7 @@
     <string name="pc_lock">Wiedergabe jetzt sperren</string>
     <string name="pc_locked">Wiedergabe gesperrt — Play drücken und PIN eingeben</string>
     <string name="pc_help">Umfang des Schutzes</string>
-    <string name="pc_help_text">Dieser erste Modus verlangt eine PIN für jede Videowiedergabe und die aktuelle PIN zum Ändern oder Entfernen des Schutzes. Sendernamen, Sendungen, Kataloge und Benachrichtigungen bleiben sichtbar. Freigabe gilt für den aktuellen Bildschirm und endet beim Verlassen, PIN-Wechsel oder manuellem Sperren. Bereits geplante DVR/TimeShift-Aufnahme wird noch nicht durch Elternregeln gefiltert. Einzelne Sender- und Altersregeln sind noch nicht implementiert. Lokale App-Kontrolle: Löschen der App-Daten oder Android-Verwaltung können sie umgehen. Keine Standard-PIN und kein Wiederherstellungsumweg. Verlust von Schlüssel oder PIN kann den Zugriff sperren.</string>
+    <string name="pc_help_text">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; Altersfilter sind noch nicht enthalten. PIN-Änderung und Entfernung benötigen immer die aktuelle PIN. Bildschirmzugriff endet beim Stoppen des Bildschirms. Keine Standard- oder Wiederherstellungs-PIN. Lokaler App-Schutz: Android-Einstellungen, gelöschte App-Daten und veränderte Apps können ihn umgehen. Verlorene PIN oder Keystore-Schlüssel können den Zugriff sperren.</string>
     <string name="pc_pin">PIN</string>
     <string name="pc_old">Aktuelle PIN</string>
     <string name="pc_new">Neue PIN</string>
@@ -393,4 +393,15 @@
     <string name="pc_invalid">4–8 Ziffern und übereinstimmende neue PIN-Eingaben verwenden.</string>
     <string name="pc_unavailable">PIN-Speicher nicht verfügbar. Zugriff bleibt gesperrt.</string>
     <string name="pc_saved">Schutzeinstellungen gespeichert</string>
+    <string name="pc_mode">Schutzumfang</string>
+    <string name="pc_all_video">Alle Videos</string>
+    <string name="pc_selected">Ausgewählte Inhalte</string>
+    <string name="pc_rules_list">Geschützte Inhalte</string>
+    <string name="pc_add_rule">PIN-Abfrage hinzufügen</string>
+    <string name="pc_remove_rule">PIN-Abfrage entfernen</string>
+    <string name="pc_first_pin">Zuerst eine PIN in den Jugendschutzeinstellungen erstellen.</string>
+    <string name="pc_no_rules">Keine ausgewählten Inhalte</string>
+    <string name="pc_series_rule">Ganze Serie</string>
+    <string name="pc_policy_help">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; Altersfilter sind noch nicht enthalten.</string>
+    <string name="pc_source_edit_guard">Quellenänderungen benötigen die aktuelle PIN. So lassen sich ausgewählte Sperren nicht durch neue oder bearbeitete Quellen umgehen.</string>
 </resources>
