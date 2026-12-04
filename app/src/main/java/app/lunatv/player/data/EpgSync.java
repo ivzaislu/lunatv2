@@ -27,6 +27,14 @@ public final class EpgSync {
     public EpgSync(EpgStore store,File cache){this(store,new EpgClient(),cache,Thread::sleep);}
     EpgSync(EpgStore store,EpgClient client,File cache,Sleeper sleeper){this.store=store;this.client=client;this.cache=cache;this.sleeper=sleeper;}
     public synchronized int refresh(EpgSource source,long now,int pastDays,int futureDays)throws SourceException{
+        return refreshInternal(source,null,now,pastDays,futureDays);
+    }
+    synchronized int editEndpoint(EpgSource old,String endpoint,long now,int pastDays,int futureDays)throws SourceException{
+        if(old==null||old.ownerSource!=null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        EpgSource candidate=new EpgSource(old.id,old.name,endpoint,true,old.priority,old.shiftMinutes,old.updatedAt);
+        return refreshInternal(candidate,old,now,pastDays,futureDays);
+    }
+    private int refreshInternal(EpgSource source,EpgSource editOld,long now,int pastDays,int futureDays)throws SourceException{
         if(source==null||!source.enabled||now<=0||pastDays<0||pastDays>30||futureDays<1||futureDays>30)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         File temp;
@@ -46,8 +54,8 @@ public final class EpgSync {
             if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
             try(FileInputStream input=new FileInputStream(temp)){
                 // Include up to two days of padding for additive feed/channel time shifts.
-                return store.replaceIfActive(source,input,Math.subtractExact(now,(pastDays+2)*DAY),
-                    Math.addExact(now,(futureDays+2)*DAY),now);
+                long from=Math.subtractExact(now,(pastDays+2)*DAY),until=Math.addExact(now,(futureDays+2)*DAY);
+                return editOld==null?store.replaceIfActive(source,input,from,until,now):store.replaceEdited(editOld,source.endpoint,input,from,until,now);
             }catch(SourceException ex){throw ex;}
             catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.INVALID_RESPONSE);}
             catch(RuntimeException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}

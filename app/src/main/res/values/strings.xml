@@ -117,4 +117,19 @@
     <string name="source_catalogue_mode">Portal catalogue mode</string>
     <string name="source_paged">Paged</string>
     <string name="source_all">All channels</string>
+    <string name="epg_manage">Manage EPG sources</string>
+    <string name="epg_mapping">Manual channel mapping</string>
+    <string name="epg_select_channel">Select a TV channel first</string>
+    <string name="epg_independent">Independent source</string>
+    <string name="epg_discovered">From playlist: %1$s</string>
+    <string name="epg_priority">Priority (lower first)</string>
+    <string name="epg_shift">Time shift (minutes)</string>
+    <string name="epg_minutes">%1$d min</string>
+    <string name="epg_delete_confirm">Delete this EPG source, its guide data and manual bindings?</string>
+    <string name="epg_address_managed">Address managed by playlist</string>
+    <string name="epg_properties">EPG source settings</string>
+    <string name="epg_range">Enter a value from %1$d to %2$d</string>
+    <string name="epg_automatic">Restore automatic matching</string>
+    <string name="epg_choose_channel">Choose XMLTV channel</string>
+    <string name="epg_search">Search name or ID</string>
 </resources>

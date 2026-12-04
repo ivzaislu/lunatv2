@@ -117,4 +117,19 @@
     <string name="source_catalogue_mode">Portalkatalog-Modus</string>
     <string name="source_paged">Seitenweise</string>
     <string name="source_all">Alle Sender</string>
+    <string name="epg_manage">EPG-Quellen verwalten</string>
+    <string name="epg_mapping">Manuelle Senderzuordnung</string>
+    <string name="epg_select_channel">Zuerst einen TV-Sender auswählen</string>
+    <string name="epg_independent">Unabhängige Quelle</string>
+    <string name="epg_discovered">Aus Playlist: %1$s</string>
+    <string name="epg_priority">Priorität (kleinere zuerst)</string>
+    <string name="epg_shift">Zeitversatz (Minuten)</string>
+    <string name="epg_minutes">%1$d Min.</string>
+    <string name="epg_delete_confirm">Diese EPG-Quelle, Programmdaten und manuelle Zuordnungen löschen?</string>
+    <string name="epg_address_managed">Adresse wird von der Playlist verwaltet</string>
+    <string name="epg_properties">EPG-Quelleneinstellungen</string>
+    <string name="epg_range">Wert von %1$d bis %2$d eingeben</string>
+    <string name="epg_automatic">Automatische Zuordnung wiederherstellen</string>
+    <string name="epg_choose_channel">XMLTV-Sender auswählen</string>
+    <string name="epg_search">Name oder ID suchen</string>
 </resources>

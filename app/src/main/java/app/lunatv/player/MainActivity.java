@@ -37,6 +37,9 @@ import app.lunatv.player.data.EpgSettings;
 import app.lunatv.player.data.EpgCoordinator;
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
+import app.lunatv.player.model.EpgFeedInfo;
+import app.lunatv.player.model.EpgChannel;
+import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
 import app.lunatv.player.ui.SettingsPanel;
 import java.util.Arrays;
@@ -81,6 +84,8 @@ public final class MainActivity extends Activity {
     private EpgSettings epgSettings;
     private TextView guideProgramme,osdProgramme;
     private boolean guideBusy,guidePending,guideLookupBusy;
+    private List<EpgFeedInfo> guideRegistry=Collections.emptyList();
+    private boolean guideRegistryLoaded;
     private long guideSelection;
     private final Runnable guideAutoTick=new Runnable(){
         @Override public void run(){if(!started)return;requestGuideUpdate(false,false);uiHandler.postDelayed(this,15*60*1000L);}
@@ -810,31 +815,43 @@ public final class MainActivity extends Activity {
         });
     }
     private void guideToast(int resource){android.widget.Toast.makeText(this,resource,android.widget.Toast.LENGTH_SHORT).show();}
-    private void requestGuideUpdate(boolean force,boolean notify){
+    private interface GuideJob{boolean run()throws Exception;}
+    private void guideJob(GuideJob job,boolean notify){
         if(!started||isDestroyed())return;
         if(guideBusy){if(notify)guideToast(R.string.epg_busy);else guidePending=true;return;}
         guideBusy=true;
-        int hours=epgSettings.intervalHours(),past=epgSettings.pastDays(),future=epgSettings.futureDays();
         guideIo.execute(()->{
-            boolean failed=false;
-            try{
-                for(app.lunatv.player.data.EpgSync.Result result:guide.update(force,System.currentTimeMillis(),hours,past,future))
-                    if(result.failure!=null)failed=true;
-            }catch(Exception e){failed=true;}
-            final boolean error=failed;
+            boolean failed=false;List<EpgFeedInfo> registry=null;
+            try{failed=job.run();}catch(Exception e){failed=true;}
+            try{registry=guide.feeds();}catch(RuntimeException e){failed=true;}
+            final boolean error=failed;final List<EpgFeedInfo> feeds=registry;
             runOnUiThread(()->{
                 guideBusy=false;
-                if(isDestroyed()||!started)return;
+                if(isDestroyed())return;
+                if(feeds!=null){guideRegistry=feeds;guideRegistryLoaded=true;}
+                if(!started)return;
+                settingsPanel.refresh();
                 if(notify)guideToast(error?R.string.epg_failed:R.string.epg_updated);
                 guideSelection++;lookupProgramme();
                 if(guidePending){guidePending=false;requestGuideUpdate(false,false);}
             });
         });
     }
+    private void requestGuideUpdate(boolean force,boolean notify){
+        int hours=epgSettings.intervalHours(),past=epgSettings.pastDays(),future=epgSettings.futureDays();
+        guideJob(()->{
+            boolean failed=false;
+            for(app.lunatv.player.data.EpgSync.Result result:guide.update(force,System.currentTimeMillis(),hours,past,future))
+                if(result.failure!=null)failed=true;
+            return failed;
+        },notify);
+    }
     private void chooseEpgSettings(){
         settingsPage(R.string.epg_title,()->Arrays.asList(
             setting(R.string.epg_refresh,null,()->requestGuideUpdate(true,true)),
             setting(R.string.epg_add,null,this::addGuideSource),
+            setting(R.string.epg_manage,guideRegistryLoaded?Integer.toString(guideRegistry.size()):getString(R.string.loading),this::manageGuideSources),
+            setting(R.string.epg_mapping,selectedRow==null?getString(R.string.epg_select_channel):selectedRow.displayChannel().name,this::openManualMapping),
             setting(R.string.epg_interval,epgSettings.intervalHours()==0?getString(R.string.player_off):getString(R.string.epg_hours,epgSettings.intervalHours()),
                 ()->chooseGuideValue(R.string.epg_interval,new int[]{0,1,3,6,12,24,48,72,168},epgSettings.intervalHours(),true,epgSettings::setIntervalHours)),
             setting(R.string.epg_past,getString(R.string.epg_days,epgSettings.pastDays()),
@@ -851,31 +868,199 @@ public final class MainActivity extends Activity {
         }
         choices(title,labels,Math.max(0,selected),which->{setting.set(values[which]);requestGuideUpdate(false,false);});
     }
-    private void addGuideSource(){
+    private EpgFeedInfo guideInfo(String id){
+        for(EpgFeedInfo feed:guideRegistry)if(feed.id.equals(id))return feed;return null;
+    }
+    private String guideOrigin(EpgFeedInfo feed){
+        if(feed.ownerSource==null)return getString(R.string.epg_independent);
+        return getString(R.string.epg_discovered,feed.ownerName==null||feed.ownerName.isEmpty()?getString(R.string.settings_playlists):feed.ownerName);
+    }
+    private String guideName(EpgFeedInfo feed){return feed.name.isEmpty()?"XMLTV":feed.name;}
+    private void manageGuideSources(){
+        settingsPage(R.string.epg_manage,()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            for(EpgFeedInfo feed:guideRegistry)rows.add(new SettingsPanel.Row(guideName(feed),guideOrigin(feed)+" · "+onOff(feed.active()),()->guideDetails(feed.id)));
+            if(rows.isEmpty())rows.add(setting(guideRegistryLoaded?R.string.epg_add:R.string.loading,null,()->{if(guideRegistryLoaded)addGuideSource();}));
+            return rows;
+        });
+    }
+    private void guideDetails(String id){
+        settingsPage(R.string.epg_manage,()->{
+            EpgFeedInfo f=guideInfo(id);
+            if(f==null)return Arrays.asList(setting(R.string.source_missing,null,settingsPanel::back));
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            rows.add(new SettingsPanel.Row(guideName(f),guideOrigin(f),()->guideProperties(f)));
+            rows.add(setting(R.string.source_enabled,onOff(f.enabled),()->guideJob(()->{guide.configure(id,f.name,!f.enabled,f.priority,f.shiftMinutes);return false;},true)));
+            rows.add(setting(R.string.epg_priority,Integer.toString(f.priority),()->guideProperties(f)));
+            rows.add(setting(R.string.epg_shift,getString(R.string.epg_minutes,f.shiftMinutes),()->guideProperties(f)));
+            String last=f.updatedAt<=0?getString(R.string.player_unknown):java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(f.updatedAt));
+            rows.add(setting(R.string.epg_refresh,last,()->{
+                if(!f.active()){guideToast(R.string.source_disabled);return;}
+                int past=epgSettings.pastDays(),future=epgSettings.futureDays();
+                guideJob(()->{guide.refreshOne(id,System.currentTimeMillis(),past,future);return false;},true);
+            }));
+            if(f.ownerSource==null){
+                rows.add(setting(R.string.source_edit,null,()->editGuideAddress(f)));
+                rows.add(setting(R.string.source_delete,null,()->{
+                    if(guideBusy){guideToast(R.string.epg_busy);return;}
+                    new AlertDialog.Builder(this).setTitle(R.string.source_delete).setMessage(R.string.epg_delete_confirm)
+                        .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.source_delete,(d,w)->
+                            guideJob(()->{guide.deleteIndependent(id);return false;},true)).show();
+                }));
+            }else rows.add(setting(R.string.source_endpoint,getString(R.string.epg_address_managed),()->guideToast(R.string.epg_address_managed)));
+            return rows;
+        });
+    }
+    private Integer numberField(EditText field,int min,int max){
+        try{
+            int n=Integer.parseInt(field.getText().toString().trim());
+            if(n>=min&&n<=max)return n;
+        }catch(NumberFormatException ignored){}
+        field.setError(getString(R.string.epg_range,min,max));return null;
+    }
+    private EditText integerField(LinearLayout form,int hint,int current){
+        EditText field=field(form,hint,false,false);
+        field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        field.setText(Integer.toString(current));return field;
+    }
+    private void guideProperties(EpgFeedInfo feed){
+        if(guideBusy){guideToast(R.string.epg_busy);return;}
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
-        EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,false,true);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.epg_add).setView(form)
+        EditText name=field(form,R.string.source_name,false,false);name.setText(feed.name);
+        form.addView(label(getString(R.string.epg_priority),15,color(R.color.text_secondary)));
+        EditText priority=integerField(form,R.string.epg_priority,feed.priority);
+        form.addView(label(getString(R.string.epg_shift),15,color(R.color.text_secondary)));
+        EditText shift=integerField(form,R.string.epg_shift,feed.shiftMinutes);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.epg_properties).setView(form)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
-            okhttp3.HttpUrl url=okhttp3.HttpUrl.parse(endpoint.getText().toString().trim());
-            if(url==null||!url.username().isEmpty()||!url.password().isEmpty()){
-                endpoint.setError(getString(R.string.invalid_url));return;
-            }
+            Integer rank=numberField(priority,0,10000),minutes=numberField(shift,-1440,1440);
+            if(rank==null||minutes==null)return;
+            String value=name.getText().toString().trim();if(value.isEmpty())value="XMLTV";
+            final String saved=value;
             if(guideBusy){guideToast(R.string.epg_busy);return;}
-            String label=name.getText().toString().trim();EpgSource feed=new EpgSource(UUID.randomUUID().toString(),label.isEmpty()?"XMLTV":label,url.toString(),true,100,0,0);
-            endpoint.setText("");dialog.dismiss();guideBusy=true;
-            guideIo.execute(()->{
-                boolean failed=false;
-                try{guide.add(feed);}catch(RuntimeException ex){failed=true;}
-                final boolean error=failed;
-                runOnUiThread(()->{
-                    guideBusy=false;if(isDestroyed()||!started)return;
-                    if(error)guideToast(R.string.epg_failed);
-                    else requestGuideUpdate(true,true);
+            dialog.dismiss();guideJob(()->{guide.configure(feed.id,saved,feed.enabled,rank,minutes);return false;},true);
+        }));dialog.show();
+    }
+    private void editGuideAddress(EpgFeedInfo feed){
+        if(guideBusy){guideToast(R.string.epg_busy);return;}
+        Object page=settingsPanel.pageToken();
+        guideReadIo.execute(()->{
+            EpgSource old=null;try{old=guide.source(feed.id);}catch(RuntimeException ignored){}
+            final EpgSource value=old;
+            runOnUiThread(()->{
+                if(isDestroyed()||!started||!settingsPanel.isCurrent(page))return;
+                if(value==null){guideToast(R.string.epg_failed);return;}
+                guideAddressDialog(value);
+            });
+        });
+    }
+    private void addGuideSource(){guideAddressDialog(null);}
+    private void guideAddressDialog(EpgSource old){
+        if(guideBusy){guideToast(R.string.epg_busy);return;}
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        EditText name=old==null?field(form,R.string.source_name,false,false):null;
+        EditText endpoint=field(form,R.string.source_endpoint,false,true);
+        if(old!=null)endpoint.setText(old.endpoint);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(old==null?R.string.epg_add:R.string.source_edit).setView(form)
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->{
+            if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+                okhttp3.HttpUrl url=okhttp3.HttpUrl.parse(endpoint.getText().toString().trim());
+                if(url==null||!url.username().isEmpty()||!url.password().isEmpty()){endpoint.setError(getString(R.string.invalid_url));return;}
+                if(guideBusy){guideToast(R.string.epg_busy);return;}
+                final String address=url.newBuilder().fragment(null).build().toString();
+                String title=name==null?"XMLTV":name.getText().toString().trim();
+                EpgSource feed=old==null?new EpgSource(UUID.randomUUID().toString(),title.isEmpty()?"XMLTV":title,address,true,100,0,0):null;
+                int past=epgSettings.pastDays(),future=epgSettings.futureDays();dialog.dismiss();
+                guideJob(()->{
+                    if(old==null){guide.add(feed);guide.refreshOne(feed.id,System.currentTimeMillis(),past,future);}
+                    else guide.editEndpoint(old,address,System.currentTimeMillis(),past,future);
+                    return false;
+                },true);
+            });
+        });
+        dialog.setOnDismissListener(d->endpoint.setText(""));dialog.show();
+    }
+    private void openManualMapping(){
+        StoredChannel row=selectedRow;
+        if(row==null){guideToast(R.string.epg_select_channel);return;}
+        Object page=settingsPanel.pageToken();
+        guideReadIo.execute(()->{
+            EpgMatch binding=null;boolean success=false;
+            try{binding=guide.manualBinding(row.sourceId,row.key);success=true;}catch(RuntimeException ignored){}
+            final EpgMatch old=binding;final boolean ready=success;
+            runOnUiThread(()->{
+                if(isDestroyed()||!started||!settingsPanel.isCurrent(page))return;
+                if(!ready){guideToast(R.string.epg_failed);return;}
+                mappingPage(row,old);
+            });
+        });
+    }
+    private void mappingPage(StoredChannel row,EpgMatch old){
+        settingsPage(R.string.epg_mapping,()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            rows.add(new SettingsPanel.Row(row.displayChannel().name,old==null?getString(R.string.player_auto):old.channelId,()->{}));
+            rows.add(setting(R.string.epg_automatic,null,()->{
+                if(guideBusy){guideToast(R.string.epg_busy);return;}
+                settingsPanel.back();guideJob(()->{guide.unbind(row.sourceId,row.key);return false;},true);
+            }));
+            if(old!=null)rows.add(setting(R.string.epg_shift,getString(R.string.epg_minutes,old.shiftMinutes),
+                ()->mappingShift(row,old.feedId,old.channelId,old.shiftMinutes,false)));
+            for(EpgFeedInfo feed:guideRegistry)if(feed.active())rows.add(new SettingsPanel.Row(guideName(feed),guideOrigin(feed),
+                ()->searchGuideChannels(row,feed.id,"",0,old)));
+            return rows;
+        });
+    }
+    private void searchGuideChannels(StoredChannel row,String feed,String query,int offset,EpgMatch old){
+        Object page=settingsPanel.pageToken();
+        guideReadIo.execute(()->{
+            List<EpgChannel> result=null;
+            try{result=guide.searchChannels(feed,query,51,offset);}catch(RuntimeException ignored){}
+            final List<EpgChannel> found=result;
+            runOnUiThread(()->{
+                if(isDestroyed()||!started||!settingsPanel.isCurrent(page))return;
+                if(found==null){guideToast(R.string.epg_failed);return;}
+                settingsPage(R.string.epg_choose_channel,()->{
+                    List<SettingsPanel.Row> rows=new ArrayList<>();
+                    rows.add(setting(R.string.epg_search,query,()->{
+                        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+                        EditText input=field(form,R.string.epg_search,false,false);input.setText(query);
+                        new AlertDialog.Builder(this).setTitle(R.string.epg_search).setView(form)
+                            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,w)->{
+                                String value=input.getText().toString().trim();settingsPanel.back();searchGuideChannels(row,feed,value,0,old);
+                            }).show();
+                    }));
+                    if(offset>0)rows.add(setting(R.string.player_previous,null,()->{settingsPanel.back();searchGuideChannels(row,feed,query,Math.max(0,offset-50),old);}));
+                    for(int i=0;i<Math.min(50,found.size());i++){
+                        EpgChannel channel=found.get(i);
+                        String name=channel.displayNames.isEmpty()?channel.id:channel.displayNames.get(0);
+                        rows.add(new SettingsPanel.Row(name,channel.id,()->mappingShift(row,feed,channel.id,
+                            old!=null&&old.feedId.equals(feed)&&old.channelId.equals(channel.id)?old.shiftMinutes:0,true)));
+                    }
+                    if(found.size()>50)rows.add(setting(R.string.player_next,null,()->{settingsPanel.back();searchGuideChannels(row,feed,query,offset+50,old);}));
+                    if(found.isEmpty())rows.add(setting(R.string.no_channels,null,()->{}));
+                    return rows;
                 });
             });
-        }));
-        dialog.show();
+        });
+    }
+    private void mappingShift(StoredChannel row,String feed,String channel,int shift,boolean fromSearch){
+        if(guideBusy){guideToast(R.string.epg_busy);return;}
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        form.addView(label(getString(R.string.epg_shift),15,color(R.color.text_secondary)));
+        EditText minutes=integerField(form,R.string.epg_shift,shift);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(R.string.epg_mapping).setView(form)
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            Integer value=numberField(minutes,-1440,1440);if(value==null)return;
+            if(guideBusy){guideToast(R.string.epg_busy);return;}
+            dialog.dismiss();
+            // The mapping page carries a snapshot of the old binding. Return to EPG settings after saving.
+            settingsPanel.back();if(fromSearch)settingsPanel.back();
+            guideJob(()->{guide.bind(row.sourceId,row.key,feed,channel,value);return false;},true);
+        }));dialog.show();
     }
     private void chooseSource(){
         if(!sourceActionReady())return;

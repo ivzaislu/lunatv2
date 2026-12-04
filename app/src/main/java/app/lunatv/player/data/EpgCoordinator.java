@@ -2,6 +2,9 @@ package app.lunatv.player.data;
 
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
+import app.lunatv.player.model.EpgFeedInfo;
+import app.lunatv.player.model.EpgChannel;
+import app.lunatv.player.model.EpgMatch;
 import java.io.File;
 import java.util.Collections;
 import java.util.List;
@@ -15,6 +18,37 @@ public final class EpgCoordinator {
     private final File cache;
     public EpgCoordinator(EpgStore store,File cache){this.store=store;this.cache=cache;}
     public void add(EpgSource source){synchronized(UPDATE_LOCK){store.register(source);}}
+    public List<EpgFeedInfo> feeds(){return store.feedInfo();}
+    public EpgSource source(String id){return store.source(id);}
+    public void configure(String id,String name,boolean enabled,int priority,int shift){
+        synchronized(UPDATE_LOCK){store.configure(id,name,enabled,priority,shift);}
+    }
+    public void deleteIndependent(String id){
+        synchronized(UPDATE_LOCK){
+            if(store.source(id).ownerSource!=null)throw new IllegalArgumentException("Discovered feed");
+            store.delete(id);
+        }
+    }
+    private EpgSync preparedSync(){
+        if(!cache.isDirectory()&&!cache.mkdirs())throw new IllegalStateException("EPG cache unavailable");
+        EpgSync sync=new EpgSync(store,cache);sync.cleanCache();return sync;
+    }
+    public int refreshOne(String id,long now,int past,int future)throws SourceException{
+        synchronized(UPDATE_LOCK){
+            store.reconcileDiscovered();
+            if(!store.active(id))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            return preparedSync().refresh(store.source(id),now,past,future);
+        }
+    }
+    public int editEndpoint(EpgSource old,String endpoint,long now,int past,int future)throws SourceException{
+        synchronized(UPDATE_LOCK){return preparedSync().editEndpoint(old,endpoint,now,past,future);}
+    }
+    public List<EpgChannel> searchChannels(String feed,String query,int limit,int offset){return store.searchChannels(feed,query,limit,offset);}
+    public EpgMatch manualBinding(String source,String key){return store.manualBinding(source,key);}
+    public void bind(String source,String key,String feed,String channel,int shift){
+        synchronized(UPDATE_LOCK){if(!store.active(feed))throw new IllegalArgumentException("Inactive guide");store.bind(source,key,feed,channel,shift);}
+    }
+    public void unbind(String source,String key){synchronized(UPDATE_LOCK){store.unbind(source,key);}}
     public EpgProgramme current(String sourceId,String channelKey,long now){
         return store.current(store.match(sourceId,channelKey),now);
     }
@@ -22,9 +56,7 @@ public final class EpgCoordinator {
         synchronized(UPDATE_LOCK){
             if(Thread.currentThread().isInterrupted())return Collections.emptyList();
             store.reconcileDiscovered();
-            if(!cache.isDirectory()&&!cache.mkdirs())throw new IllegalStateException("EPG cache unavailable");
-            EpgSync sync=new EpgSync(store,cache);
-            sync.cleanCache();
+            EpgSync sync=preparedSync();
             if(!force&&hours==0)return Collections.emptyList();
             return force?sync.refreshAll(now,pastDays,futureDays):sync.refreshDue(now,hours,pastDays,futureDays);
         }

@@ -8,6 +8,7 @@ import app.lunatv.player.model.EpgChannel;
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
 import app.lunatv.player.model.EpgMatch;
+import app.lunatv.player.model.EpgFeedInfo;
 import okhttp3.HttpUrl;
 import java.io.IOException;
 import java.io.InputStream;
@@ -100,6 +101,47 @@ public final class EpgStore {
         }
         return Collections.unmodifiableList(out);
     }
+    /** Metadata only: listing settings never decrypts or exposes endpoints. */
+    public List<EpgFeedInfo> feedInfo(){
+        List<EpgFeedInfo> out=new ArrayList<>();
+        String sql="SELECT e.id,e.name,e.enabled,e.priority,e.shift_minutes,e.updated_at,e.owner_source,o.name,COALESCE(o.enabled,0) FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source ORDER BY e.priority,e.id";
+        try(Cursor c=owner.getReadableDatabase().rawQuery(sql,null)){
+            while(c.moveToNext())out.add(new EpgFeedInfo(c.getString(0),c.getString(1),c.getInt(2)!=0,c.getInt(3),c.getInt(4),c.getLong(5),c.getString(6),c.getString(7),c.getInt(8)!=0));
+        }
+        return Collections.unmodifiableList(out);
+    }
+    public EpgSource source(String id){
+        try(Cursor c=owner.getReadableDatabase().rawQuery("SELECT id,name,endpoint,enabled,priority,shift_minutes,updated_at,owner_source FROM epg_sources WHERE id=?",new String[]{id})){
+            if(!c.moveToFirst())throw new IllegalArgumentException("Unknown EPG source");
+            return new EpgSource(c.getString(0),c.getString(1),cipher.open(scope("endpoint",id,""),c.getBlob(2)),c.getInt(3)!=0,c.getInt(4),c.getInt(5),c.getLong(6),c.getString(7));
+        }
+    }
+    public boolean active(String id){
+        try(Cursor c=owner.getReadableDatabase().rawQuery("SELECT 1 FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source WHERE e.id=? AND e.enabled=1 AND (e.owner_source IS NULL OR o.enabled=1)",new String[]{id})){return c.moveToFirst();}
+    }
+    /** Paged literal substring search; no decryption of image URLs is needed for mapping. */
+    public List<EpgChannel> searchChannels(String feed,String query,int limit,int offset){
+        if(limit<1||limit>100||offset<0)throw new IllegalArgumentException("Invalid EPG page");
+        String q=normalized(query).replace("!","!!").replace("%","!%").replace("_","!_");
+        String pattern="%"+q+"%";
+        List<EpgChannel> out=new ArrayList<>();
+        String sql="SELECT c.channel_id,c.names FROM epg_channels c WHERE c.feed=? AND (LOWER(c.channel_id) LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM epg_names n WHERE n.feed=c.feed AND n.channel_id=c.channel_id AND n.normalized LIKE ? ESCAPE '!')) ORDER BY c.channel_id LIMIT ? OFFSET ?";
+        try(Cursor c=owner.getReadableDatabase().rawQuery(sql,new String[]{feed,pattern,pattern,Integer.toString(limit),Integer.toString(offset)})){
+            while(c.moveToNext()){
+                List<String> names=new ArrayList<>();
+                try{JSONArray array=new JSONArray(c.getString(1));for(int i=0;i<array.length();i++)names.add(array.getString(i));}
+                catch(JSONException ex){throw new IllegalStateException("Invalid guide channel names");}
+                out.add(new EpgChannel(c.getString(0),"",names));
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+    /** Raw manual binding shift, not the combined feed and channel shift. */
+    public EpgMatch manualBinding(String source,String channelKey){
+        try(Cursor c=owner.getReadableDatabase().rawQuery("SELECT feed,epg_id,shift_minutes FROM epg_bindings WHERE source=? AND channel_key=?",new String[]{source,channelKey})){
+            return c.moveToFirst()?new EpgMatch(c.getString(0),c.getString(1),c.getInt(2),true):null;
+        }
+    }
     public void configure(String id,String name,boolean enabled,int priority,int shiftMinutes){
         if(shiftMinutes < -1440||shiftMinutes > 1440||name==null)throw new IllegalArgumentException("Invalid EPG settings");
         ContentValues row=new ContentValues();row.put("name",name);row.put("enabled",enabled?1:0);
@@ -127,12 +169,17 @@ public final class EpgStore {
      * Caller owns input and selects retention window in raw UTC milliseconds.
      */
     public int replace(String feed,InputStream input,long from,long until,long updatedAt)throws IOException{
-        return replaceInternal(feed,null,input,from,until,updatedAt);
+        return replaceInternal(feed,null,null,input,from,until,updatedAt);
     }
     public int replaceIfActive(EpgSource source,InputStream input,long from,long until,long updatedAt)throws IOException{
-        return replaceInternal(source.id,source,input,from,until,updatedAt);
+        return replaceInternal(source.id,source,null,input,from,until,updatedAt);
     }
-    private int replaceInternal(String feed,EpgSource expected,InputStream input,long from,long until,long updatedAt)throws IOException{
+    int replaceEdited(EpgSource expected,String endpoint,InputStream input,long from,long until,long updatedAt)throws IOException{
+        if(expected==null||expected.ownerSource!=null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        validateEndpoint(endpoint);
+        return replaceInternal(expected.id,expected,endpoint,input,from,until,updatedAt);
+    }
+    private int replaceInternal(String feed,EpgSource expected,String editedEndpoint,InputStream input,long from,long until,long updatedAt)throws IOException{
         if(input==null||from>=until||updatedAt<=0)throw new IllegalArgumentException("Invalid guide import");
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
         try{
@@ -140,8 +187,9 @@ public final class EpgStore {
             if(expected==null)exists(db,feed);
             if(expected!=null){
                 try(Cursor c=db.rawQuery("SELECT e.endpoint,e.enabled,e.owner_source,COALESCE(o.enabled,0) FROM epg_sources e LEFT JOIN sources o ON o.id=e.owner_source WHERE e.id=?",new String[]{feed})){
-                    if(!c.moveToFirst()||c.getInt(1)==0||(!c.isNull(2)&&c.getInt(3)==0)||
-                        !expected.endpoint.equals(cipher.open(scope("endpoint",feed,""),c.getBlob(0))))
+                    if(!c.moveToFirst()||!expected.endpoint.equals(cipher.open(scope("endpoint",feed,""),c.getBlob(0)))||
+                        (editedEndpoint==null&&(c.getInt(1)==0||(!c.isNull(2)&&c.getInt(3)==0)))||
+                        (editedEndpoint!=null&&(!c.isNull(2)||expected.enabled!=(c.getInt(1)!=0))))
                         throw new SourceException(SourceException.Kind.CANCELLED);
                     if(!c.isNull(2)){
                         boolean stillWanted=false;
@@ -186,6 +234,7 @@ public final class EpgStore {
             // Some valid feeds omit explicit channel declarations; retain those programme IDs.
             db.execSQL("INSERT OR IGNORE INTO epg_channels(feed,channel_id,names) SELECT DISTINCT feed,channel_id,'[]' FROM epg_programmes WHERE feed=?",new Object[]{feed});
             ContentValues stamp=new ContentValues();stamp.put("updated_at",updatedAt);
+            if(editedEndpoint!=null)stamp.put("endpoint",cipher.seal(scope("endpoint",feed,""),editedEndpoint));
             db.update("epg_sources",stamp,"id=?",new String[]{feed});db.setTransactionSuccessful();
             return counts[2];
         }finally{db.endTransaction();}

@@ -117,4 +117,19 @@
     <string name="source_catalogue_mode">Режим каталога портала</string>
     <string name="source_paged">Постраничный</string>
     <string name="source_all">Все каналы</string>
+    <string name="epg_manage">Источники EPG</string>
+    <string name="epg_mapping">Ручная привязка канала</string>
+    <string name="epg_select_channel">Сначала выберите телеканал</string>
+    <string name="epg_independent">Независимый источник</string>
+    <string name="epg_discovered">Из плейлиста: %1$s</string>
+    <string name="epg_priority">Приоритет (меньше — выше)</string>
+    <string name="epg_shift">Смещение времени (минуты)</string>
+    <string name="epg_minutes">%1$d мин</string>
+    <string name="epg_delete_confirm">Удалить источник EPG, его телепрограмму и ручные привязки?</string>
+    <string name="epg_address_managed">Адрес управляется плейлистом</string>
+    <string name="epg_properties">Настройки источника EPG</string>
+    <string name="epg_range">Введите значение от %1$d до %2$d</string>
+    <string name="epg_automatic">Вернуть автоматическую привязку</string>
+    <string name="epg_choose_channel">Выбрать канал XMLTV</string>
+    <string name="epg_search">Поиск по названию или ID</string>
 </resources>

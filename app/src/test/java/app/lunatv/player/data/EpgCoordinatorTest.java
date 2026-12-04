@@ -147,4 +147,47 @@ public class EpgCoordinatorTest {
         assertThrows(IllegalArgumentException.class,()->second.setFutureDays(0));
         prefs.edit().clear().commit();
     }
+    @Test public void metadataAndLiteralChannelSearchDoNotExposeEndpoints()throws Exception{
+        source("a","https://example.test/guide?password=synthetic");store.reconcileDiscovered();
+        EpgSource feed=owned("a");
+        String xml="<tv><channel id='same-id'><display-name>News 100%</display-name></channel><channel id='other'><display-name>News 100X</display-name></channel><programme channel='same-id' start='20261204080000 +0000' stop='20261204090000 +0000'><title>Title</title></programme></tv>";
+        store.replace(feed.id,new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),NOW-HOUR,NOW+HOUR,NOW);
+        app.lunatv.player.model.EpgFeedInfo info=store.feedInfo().get(0);
+        assertEquals("a",info.ownerSource);assertTrue(info.active());
+        assertEquals("same-id",store.searchChannels(feed.id,"NEWS 100%",10,0).get(0).id);
+        assertEquals(1,store.searchChannels(feed.id,"100%",10,0).size());
+        assertEquals(1,store.searchChannels(feed.id,"SAME-ID",10,0).size());
+        assertEquals(1,store.searchChannels(feed.id,"",1,1).size());
+    }
+    @Test public void independentEndpointEditCommitsOnlyValidGuide()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(new MockResponse().setBody("<tv>"));
+            server.enqueue(new MockResponse().setBody(xml("New")));server.start();
+            EpgSource old=new EpgSource("ind","Independent","https://example.test/old",true,10,5,0);
+            store.register(old);load(old.id,"Old");old=store.source(old.id);
+            final EpgSource expected=old;
+            File cache=new File(context.getCacheDir(),"edit-epg-test");
+            EpgCoordinator coordinator=new EpgCoordinator(store,cache);
+            String endpoint=server.url("/new").toString();
+            assertThrows(SourceException.class,()->coordinator.editEndpoint(expected,endpoint,NOW+1,7,7));
+            assertEquals(expected.endpoint,store.source(old.id).endpoint);
+            assertEquals("Old",store.current(new EpgMatch(old.id,"same-id",0,false),NOW).title);
+            assertEquals(1,coordinator.editEndpoint(expected,endpoint,NOW+2,7,7));
+            assertEquals(endpoint,store.source(old.id).endpoint);assertEquals(5,store.source(old.id).shiftMinutes);
+            assertEquals("New",store.current(new EpgMatch(old.id,"same-id",0,false),NOW).title);
+            cache.delete();
+        }
+    }
+    @Test public void manualBindingReturnsRawShiftAndCanBeReset()throws Exception{
+        source("a","https://example.test/guide");store.reconcileDiscovered();
+        EpgSource feed=owned("a");load(feed.id,"Current");store.configure(feed.id,"Feed",true,100,15);
+        EpgCoordinator coordinator=new EpgCoordinator(store,new File(context.getCacheDir(),"mapping-test"));
+        String key=key("a");coordinator.bind("a",key,feed.id,"same-id",45);
+        assertEquals(45,coordinator.manualBinding("a",key).shiftMinutes);
+        assertEquals(60,store.match("a",key).shiftMinutes);
+        assertThrows(IllegalArgumentException.class,()->coordinator.deleteIndependent(feed.id));
+        coordinator.unbind("a",key);assertNull(coordinator.manualBinding("a",key));
+        assertEquals(15,store.match("a",key).shiftMinutes);
+    }
+
 }
