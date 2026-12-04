@@ -87,4 +87,22 @@
     <string name="epg_busy">EPG обновляется</string>
     <string name="epg_updated">Обновление EPG завершено</string>
     <string name="epg_failed">Не удалось обновить все источники EPG</string>
+    <string name="settings_title">Настройки</string>
+    <string name="settings_general">Общие</string>
+    <string name="settings_playlists">Плейлисты</string>
+    <string name="settings_appearance">Внешний вид</string>
+    <string name="settings_playback">Воспроизведение</string>
+    <string name="settings_remote">Пульт управления</string>
+    <string name="settings_parental">Родительский контроль</string>
+    <string name="settings_other">Прочие</string>
+    <string name="settings_about">О программе</string>
+    <string name="settings_planned">Запланировано</string>
+    <string name="settings_not_ready">Этот раздел ещё не реализован.</string>
+    <string name="settings_manage_sources">Управление плейлистами</string>
+    <string name="settings_theme">Тема</string>
+    <string name="settings_graphite">Графитово-бирюзовая</string>
+    <string name="settings_platform">Платформа</string>
+    <string name="settings_selected">Выбрано</string>
+    <string name="settings_no_stream">Нет активного потока</string>
+    <string name="settings_back_hint">Назад · Предыдущий экран</string>
 </resources>

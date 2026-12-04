@@ -87,4 +87,22 @@
     <string name="epg_busy">EPG wird aktualisiert</string>
     <string name="epg_updated">EPG-Aktualisierung beendet</string>
     <string name="epg_failed">Nicht alle EPG-Quellen konnten aktualisiert werden</string>
+    <string name="settings_title">Einstellungen</string>
+    <string name="settings_general">Allgemein</string>
+    <string name="settings_playlists">Playlists</string>
+    <string name="settings_appearance">Erscheinungsbild</string>
+    <string name="settings_playback">Wiedergabe</string>
+    <string name="settings_remote">Fernbedienung</string>
+    <string name="settings_parental">Kindersicherung</string>
+    <string name="settings_other">Sonstiges</string>
+    <string name="settings_about">Über die App</string>
+    <string name="settings_planned">Geplant</string>
+    <string name="settings_not_ready">Dieser Bereich ist noch nicht implementiert.</string>
+    <string name="settings_manage_sources">Playlists verwalten</string>
+    <string name="settings_theme">Design</string>
+    <string name="settings_graphite">Graphit / Türkis</string>
+    <string name="settings_platform">Plattform</string>
+    <string name="settings_selected">Ausgewählt</string>
+    <string name="settings_no_stream">Kein aktiver Stream</string>
+    <string name="settings_back_hint">Zurück · Vorheriger Bildschirm</string>
 </resources>

@@ -38,6 +38,10 @@ import app.lunatv.player.data.EpgCoordinator;
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
 import app.lunatv.player.data.AppServices;
+import app.lunatv.player.ui.SettingsPanel;
+import java.util.Arrays;
+import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 import app.lunatv.player.model.StoredChannel;
 import app.lunatv.player.model.StoredSource;
 import app.lunatv.player.model.IptvSource;
@@ -67,6 +71,7 @@ public final class MainActivity extends Activity {
     private final List<String> groups = new ArrayList<>();
     private ListView groupList, channelList;
     private LinearLayout groupPanel, channelPanel, root, toolbar, rightPanel;
+    private SettingsPanel settingsPanel;
     private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
     private StoredChannel selectedRow;
     private SourceService sources;
@@ -182,11 +187,9 @@ public final class MainActivity extends Activity {
         refreshSources=new Button(this);refreshSources.setText(R.string.source_refresh);
         refreshSources.setOnClickListener(v->refreshSources());toolbar.addView(refreshSources);
         Button settingsButton=new Button(this);
-        settingsButton.setText(R.string.player_settings);
-        settingsButton.setOnClickListener(v->choosePlaybackSettings());
+        settingsButton.setText(R.string.settings_title);
+        settingsButton.setOnClickListener(v->openSettings());
         toolbar.addView(settingsButton);
-        Button guideButton=new Button(this);guideButton.setText(R.string.epg_title);
-        guideButton.setOnClickListener(v->chooseEpgSettings());toolbar.addView(guideButton);
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(60)));
 
         LinearLayout content = new LinearLayout(this);
@@ -239,7 +242,12 @@ public final class MainActivity extends Activity {
             if (selected == c && playback != null) { setFull(true); return; }
             tune(c);
         });
-        setContentView(root);
+        FrameLayout screen=new FrameLayout(this);
+        screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        settingsPanel=new SettingsPanel(this,screen,root,()->{
+            if(settingsPanel.isOpen())uiHandler.removeCallbacks(hideControls);else scheduleOsdHide();
+        });
+        setContentView(screen);
         load.requestFocus();
     }
     private void makeOsd(){
@@ -306,7 +314,8 @@ public final class MainActivity extends Activity {
     }
     private void scheduleOsdHide(){
         uiHandler.removeCallbacks(hideControls);
-        if(!started||!full||!hasWindowFocus()||osd==null||osd.getVisibility()!=View.VISIBLE)return;
+        if(!started||!full||!hasWindowFocus()||osd==null||osd.getVisibility()!=View.VISIBLE||
+            (settingsPanel!=null&&settingsPanel.isOpen()))return;
         int seconds=playbackSettings.osdTimeout();
         if(seconds>0)uiHandler.postDelayed(hideControls,seconds*1000L);
     }
@@ -394,75 +403,107 @@ public final class MainActivity extends Activity {
                 d.dismiss();
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
+    private SettingsPanel.Row setting(int title,String detail,Runnable action){
+        return new SettingsPanel.Row(getString(title),detail,action);
+    }
+    private void settingsPage(int title,Supplier<List<SettingsPanel.Row>> rows){
+        if(settingsPanel.isOpen())settingsPanel.push(getString(title),rows);else settingsPanel.open(getString(title),rows);
+    }
+    private void openSettings(){
+        settingsPanel.open(getString(R.string.settings_title),()->Arrays.asList(
+            setting(R.string.settings_general,getString(R.string.settings_planned),()->plannedSection(R.string.settings_general)),
+            setting(R.string.settings_playlists,null,this::choosePlaylistSettings),
+            setting(R.string.epg_title,null,this::chooseEpgSettings),
+            setting(R.string.settings_appearance,null,this::chooseAppearanceSettings),
+            setting(R.string.settings_playback,null,this::choosePlaybackSettings),
+            setting(R.string.settings_remote,getString(R.string.settings_planned),()->plannedSection(R.string.settings_remote)),
+            setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
+            setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
+            setting(R.string.settings_about,null,this::chooseAbout)));
+    }
+    private void plannedSection(int title){
+        settingsPage(title,()->Arrays.asList(setting(R.string.settings_planned,getString(R.string.settings_not_ready),settingsPanel::back)));
+    }
+    private void choosePlaylistSettings(){
+        settingsPage(R.string.settings_playlists,()->Arrays.asList(
+            setting(R.string.source_add,null,()->{if(load.isEnabled())chooseSource();else guideToast(R.string.loading);}),
+            setting(R.string.source_refresh,null,()->{if(refreshSources.isEnabled())refreshSources();else guideToast(R.string.loading);}),
+            setting(R.string.settings_manage_sources,getString(R.string.settings_planned),()->plannedSection(R.string.settings_manage_sources))));
+    }
+    private void chooseAppearanceSettings(){
+        settingsPage(R.string.settings_appearance,()->Arrays.asList(
+            setting(R.string.player_osd_settings,null,this::chooseOsdSettings),
+            setting(R.string.settings_theme,getString(R.string.settings_graphite),()->plannedSection(R.string.settings_theme))));
+    }
+    private void chooseAbout(){
+        String version;
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ex){version=getString(R.string.player_unknown);}
+        final String value=version;
+        settingsPage(R.string.settings_about,()->Arrays.asList(
+            setting(R.string.app_name,value,settingsPanel::back),
+            setting(R.string.settings_platform,"Android TV · Java · Media3",settingsPanel::back)));
+    }
+    private String onOff(boolean on){return getString(on?R.string.player_afr_on:R.string.player_afr_off);}
+    private void choices(int title,String[] names,int selected,IntConsumer change){
+        settingsPanel.push(getString(title),()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            for(int i=0;i<names.length;i++){
+                final int choice=i;
+                rows.add(new SettingsPanel.Row(names[i],i==selected?getString(R.string.settings_selected):null,()->{
+                    change.accept(choice);settingsPanel.back();
+                }));
+            }
+            return rows;
+        },selected);
+    }
     private void choosePlaybackSettings(){
-        final String[] items={getString(R.string.player_buffer),getString(R.string.player_picture),
-            getString(R.string.player_afr)+": "+getString(playbackSettings.afrEnabled()?R.string.player_afr_on:R.string.player_afr_off),
-            getString(R.string.player_audio_output)+": "+getString(audioModeLabel(playbackSettings.audioOutput())),
-            getString(R.string.player_preferred_audio)+": "+getString(languageLabel(playbackSettings.audioLanguage())),
-            getString(R.string.player_preferred_subtitles)+": "+getString(languageLabel(playbackSettings.subtitleLanguage())),
-            getString(R.string.player_osd_settings)};
-        new AlertDialog.Builder(this).setTitle(R.string.player_settings)
-            .setItems(items,(d,which)->{
-                switch(which){
-                    case 0:chooseBuffer();break;
-                    case 1:choosePicture();break;
-                    case 2:chooseAfr();break;
-                    case 3:chooseAudioOutput();break;
-                    case 4:choosePreferredLanguage(false);break;
-                    case 5:choosePreferredLanguage(true);break;
-                    case 6:chooseOsdSettings();break;
-                }
-            })
-            .setNegativeButton(android.R.string.cancel,null).show();
+        settingsPage(R.string.settings_playback,()->Arrays.asList(
+            setting(R.string.player_buffer,getString(bufferLabel(playbackSettings.bufferProfile())),this::chooseBuffer),
+            setting(R.string.player_picture,pictureNames()[playbackSettings.pictureMode().ordinal()],this::choosePicture),
+            setting(R.string.player_afr,onOff(playbackSettings.afrEnabled()),this::chooseAfr),
+            setting(R.string.player_audio_output,getString(audioModeLabel(playbackSettings.audioOutput())),this::chooseAudioOutput),
+            setting(R.string.player_preferred_audio,getString(languageLabel(playbackSettings.audioLanguage())),()->choosePreferredLanguage(false)),
+            setting(R.string.player_preferred_subtitles,getString(languageLabel(playbackSettings.subtitleLanguage())),()->choosePreferredLanguage(true)),
+            setting(R.string.player_osd_settings,null,this::chooseOsdSettings),
+            setting(R.string.player_info,playback==null?getString(R.string.settings_no_stream):null,()->{
+                if(playback!=null)showPlaybackInfo();else guideToast(R.string.settings_no_stream);
+            })));
     }
     private String timeoutLabel(int seconds){return seconds==0?getString(R.string.player_osd_manual):getString(R.string.player_osd_seconds,seconds);}
     private void chooseOsdSettings(){
-        final String[] items={
-            getString(R.string.player_osd_timeout)+": "+timeoutLabel(playbackSettings.osdTimeout()),
-            getString(R.string.player_osd_opacity)+": "+playbackSettings.osdOpacity()+"%",
-            getString(R.string.player_osd_buttons),
-            getString(R.string.player_osd_on_tune)+": "+getString(playbackSettings.osdOnTune()?R.string.player_afr_on:R.string.player_afr_off)};
-        new AlertDialog.Builder(this).setTitle(R.string.player_osd_settings).setItems(items,(d,which)->{
-            switch(which){
-                case 0:chooseOsdTimeout();break;
-                case 1:chooseOsdOpacity();break;
-                case 2:chooseOsdButtons();break;
-                case 3:chooseOsdOnTune();break;
-            }
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        settingsPage(R.string.player_osd_settings,()->Arrays.asList(
+            setting(R.string.player_osd_timeout,timeoutLabel(playbackSettings.osdTimeout()),this::chooseOsdTimeout),
+            setting(R.string.player_osd_opacity,playbackSettings.osdOpacity()+"%",this::chooseOsdOpacity),
+            setting(R.string.player_osd_buttons,null,this::chooseOsdButtons),
+            setting(R.string.player_osd_on_tune,onOff(playbackSettings.osdOnTune()),this::chooseOsdOnTune)));
     }
     private void chooseOsdTimeout(){
         final int[] values={3,5,10,15,0};final String[] names=new String[values.length];int checked=0;
         for(int i=0;i<values.length;i++){names[i]=timeoutLabel(values[i]);if(values[i]==playbackSettings.osdTimeout())checked=i;}
-        new AlertDialog.Builder(this).setTitle(R.string.player_osd_timeout).setSingleChoiceItems(names,checked,(d,which)->{
-            playbackSettings.setOsdTimeout(values[which]);d.dismiss();scheduleOsdHide();
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_osd_timeout,names,checked,which->{playbackSettings.setOsdTimeout(values[which]);scheduleOsdHide();});
     }
     private void chooseOsdOpacity(){
         final int[] values={60,80,95,100};final String[] names={"60%","80%","95%","100%"};int checked=0;
         for(int i=0;i<values.length;i++)if(values[i]==playbackSettings.osdOpacity())checked=i;
-        new AlertDialog.Builder(this).setTitle(R.string.player_osd_opacity).setSingleChoiceItems(names,checked,(d,which)->{
-            playbackSettings.setOsdOpacity(values[which]);applyOsdPreferences();d.dismiss();
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_osd_opacity,names,checked,which->{playbackSettings.setOsdOpacity(values[which]);applyOsdPreferences();});
     }
     private void chooseOsdButtons(){
         final int[] bits={OsdPreferences.PREVIOUS,OsdPreferences.NEXT,OsdPreferences.AUDIO,OsdPreferences.SUBTITLES,OsdPreferences.INFO};
-        final String[] names={getString(R.string.player_previous),getString(R.string.player_next),getString(R.string.player_audio),
-            getString(R.string.player_subtitles),getString(R.string.player_info)};
-        final int[] mask={playbackSettings.osdActions()};boolean[] checked=new boolean[bits.length];
-        for(int i=0;i<bits.length;i++)checked[i]=OsdPreferences.visible(mask[0],bits[i]);
-        new AlertDialog.Builder(this).setTitle(R.string.player_osd_buttons).setMultiChoiceItems(names,checked,(d,which,on)->{
-            if(on)mask[0]|=bits[which];else mask[0]&=~bits[which];
-        }).setPositiveButton(android.R.string.ok,(d,w)->{
-            playbackSettings.setOsdActions(mask[0]);applyOsdPreferences();
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        final int[] labels={R.string.player_previous,R.string.player_next,R.string.player_audio,R.string.player_subtitles,R.string.player_info};
+        settingsPage(R.string.player_osd_buttons,()->{
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            for(int i=0;i<bits.length;i++){
+                final int bit=bits[i];rows.add(setting(labels[i],onOff(OsdPreferences.visible(playbackSettings.osdActions(),bit)),()->{
+                    playbackSettings.setOsdActions(playbackSettings.osdActions()^bit);applyOsdPreferences();settingsPanel.refresh();
+                }));
+            }
+            return rows;
+        });
     }
     private void chooseOsdOnTune(){
-        String[] names={getString(R.string.player_afr_off),getString(R.string.player_afr_on)};
-        new AlertDialog.Builder(this).setTitle(R.string.player_osd_on_tune)
-            .setSingleChoiceItems(names,playbackSettings.osdOnTune()?1:0,(d,which)->{
-                playbackSettings.setOsdOnTune(which==1);d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        String[] names={onOff(false),onOff(true)};
+        choices(R.string.player_osd_on_tune,names,playbackSettings.osdOnTune()?1:0,which->playbackSettings.setOsdOnTune(which==1));
     }
     private int audioModeLabel(AudioOutputMode mode){
         return mode==AudioOutputMode.PCM?R.string.player_audio_pcm:R.string.player_audio_passthrough;
@@ -480,38 +521,27 @@ public final class MainActivity extends Activity {
         final AudioOutputMode[] modes=AudioOutputMode.values();
         final String[] items=new String[modes.length];
         for(int i=0;i<modes.length;i++)items[i]=getString(audioModeLabel(modes[i]));
-        new AlertDialog.Builder(this).setTitle(R.string.player_audio_output)
-            .setSingleChoiceItems(items,playbackSettings.audioOutput().ordinal(),(d,which)->{
-                AudioOutputMode next=modes[which];
-                playbackSettings.setAudioOutput(next);
-                if(playback!=null)playback.setAudioOutput(next);
-                d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_audio_output,items,playbackSettings.audioOutput().ordinal(),which->{
+            AudioOutputMode next=modes[which];playbackSettings.setAudioOutput(next);
+            if(playback!=null)playback.setAudioOutput(next);
+        });
     }
     private void choosePreferredLanguage(boolean subtitle){
         final TrackLanguage[] modes=subtitle?TrackLanguage.values():new TrackLanguage[]{
             TrackLanguage.AUTO,TrackLanguage.RUSSIAN,TrackLanguage.GERMAN,TrackLanguage.ENGLISH};
-        final String[] items=new String[modes.length];
+        final String[] items=new String[modes.length];int checked=0;
         TrackLanguage selected=subtitle?playbackSettings.subtitleLanguage():playbackSettings.audioLanguage();
-        int checked=0;
-        for(int i=0;i<modes.length;i++){
-            items[i]=getString(languageLabel(modes[i]));
-            if(modes[i]==selected)checked=i;
-        }
-        new AlertDialog.Builder(this).setTitle(subtitle?R.string.player_preferred_subtitles:R.string.player_preferred_audio)
-            .setSingleChoiceItems(items,checked,(d,which)->{
-                TrackLanguage next=modes[which];
-                if(subtitle){playbackSettings.setSubtitleLanguage(next);if(playback!=null)playback.setSubtitleLanguage(next);}
-                else{playbackSettings.setAudioLanguage(next);if(playback!=null)playback.setAudioLanguage(next);}
-                d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        for(int i=0;i<modes.length;i++){items[i]=getString(languageLabel(modes[i]));if(modes[i]==selected)checked=i;}
+        choices(subtitle?R.string.player_preferred_subtitles:R.string.player_preferred_audio,items,checked,which->{
+            TrackLanguage next=modes[which];
+            if(subtitle){playbackSettings.setSubtitleLanguage(next);if(playback!=null)playback.setSubtitleLanguage(next);}
+            else{playbackSettings.setAudioLanguage(next);if(playback!=null)playback.setAudioLanguage(next);}
+        });
     }
     private void chooseAfr(){
-        final String[] items={getString(R.string.player_afr_off),getString(R.string.player_afr_on)};
-        new AlertDialog.Builder(this).setTitle(R.string.player_afr)
-            .setSingleChoiceItems(items,playbackSettings.afrEnabled()?1:0,(d,which)->{
-                playbackSettings.setAfrEnabled(which==1);updateAfrSession();d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_afr,new String[]{onOff(false),onOff(true)},playbackSettings.afrEnabled()?1:0,which->{
+            playbackSettings.setAfrEnabled(which==1);updateAfrSession();
+        });
     }
     private void updateAfrSession(){
         uiHandler.removeCallbacks(refreshTick);
@@ -532,14 +562,13 @@ public final class MainActivity extends Activity {
             default:playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         }
     }
+    private String[] pictureNames(){return new String[]{getString(R.string.player_fit),getString(R.string.player_fit_width),
+        getString(R.string.player_fit_height),getString(R.string.player_zoom),getString(R.string.player_stretch)};}
     private void choosePicture(){
         final PictureMode[] modes=PictureMode.values();
-        final String[] names={getString(R.string.player_fit),getString(R.string.player_fit_width),
-            getString(R.string.player_fit_height),getString(R.string.player_zoom),getString(R.string.player_stretch)};
-        new AlertDialog.Builder(this).setTitle(R.string.player_picture)
-            .setSingleChoiceItems(names,pictureMode.ordinal(),(d,which)->{
-                pictureMode=modes[which];playbackSettings.setPictureMode(pictureMode);applyPictureMode();d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_picture,pictureNames(),pictureMode.ordinal(),which->{
+            pictureMode=modes[which];playbackSettings.setPictureMode(pictureMode);applyPictureMode();
+        });
     }
     private int bufferLabel(BufferProfile profile){
         switch(profile){
@@ -550,16 +579,12 @@ public final class MainActivity extends Activity {
         }
     }
     private void chooseBuffer(){
-        final BufferProfile[] profiles=BufferProfile.values();
-        final String[] names=new String[profiles.length];
+        final BufferProfile[] profiles=BufferProfile.values();final String[] names=new String[profiles.length];
         for(int i=0;i<profiles.length;i++)names[i]=getString(bufferLabel(profiles[i]));
-        new AlertDialog.Builder(this).setTitle(R.string.player_buffer)
-            .setSingleChoiceItems(names,bufferProfile.ordinal(),(d,which)->{
-                bufferProfile=profiles[which];
-                playbackSettings.setBufferProfile(bufferProfile);
-                if(playback!=null)playback.setProfile(bufferProfile);
-                d.dismiss();
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(R.string.player_buffer,names,bufferProfile.ordinal(),which->{
+            bufferProfile=profiles[which];playbackSettings.setBufferProfile(bufferProfile);
+            if(playback!=null)playback.setProfile(bufferProfile);
+        });
     }
     private String playbackInfoText(){
         PlaybackController.Snapshot s=playback.snapshot();
@@ -617,6 +642,19 @@ public final class MainActivity extends Activity {
             handledKeys.remove(key);blockedRepeats.remove(key);
         }
         if(event.getAction()==KeyEvent.ACTION_DOWN&&blockedRepeats.contains(key))return true;
+        if(settingsPanel!=null&&settingsPanel.isOpen()){
+            if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
+                if(event.getAction()==KeyEvent.ACTION_DOWN)settingsPanel.move(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+                return true;
+            }
+            if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||
+                key==KeyEvent.KEYCODE_CHANNEL_UP||key==KeyEvent.KEYCODE_CHANNEL_DOWN||
+                key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY||key==KeyEvent.KEYCODE_MEDIA_PAUSE)return true;
+            return super.dispatchKeyEvent(event);
+        }
+        if(key==KeyEvent.KEYCODE_MENU&&event.getAction()==KeyEvent.ACTION_DOWN){
+            if(event.getRepeatCount()==0)openSettings();return consume(key);
+        }
         if(full&&event.getAction()==KeyEvent.ACTION_DOWN){
             if(handledKeys.contains(key)&&key!=KeyEvent.KEYCODE_CHANNEL_UP&&key!=KeyEvent.KEYCODE_CHANNEL_DOWN&&
                 key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN&&key!=KeyEvent.KEYCODE_DPAD_LEFT&&key!=KeyEvent.KEYCODE_DPAD_RIGHT)return true;
@@ -713,20 +751,15 @@ public final class MainActivity extends Activity {
         });
     }
     private void chooseEpgSettings(){
-        String[] options={getString(R.string.epg_refresh),getString(R.string.epg_add),
-            getString(R.string.epg_interval)+": "+(epgSettings.intervalHours()==0?getString(R.string.player_off):getString(R.string.epg_hours,epgSettings.intervalHours())),
-            getString(R.string.epg_past)+": "+getString(R.string.epg_days,epgSettings.pastDays()),
-            getString(R.string.epg_future)+": "+getString(R.string.epg_days,epgSettings.futureDays())};
-        new AlertDialog.Builder(this).setTitle(R.string.epg_title).setItems(options,(dialog,which)->{
-            switch(which){
-                case 0:requestGuideUpdate(true,true);break;
-                case 1:addGuideSource();break;
-                case 2:chooseGuideValue(R.string.epg_interval,new int[]{0,1,3,6,12,24,48,72,168},epgSettings.intervalHours(),true,epgSettings::setIntervalHours);break;
-                case 3:chooseGuideValue(R.string.epg_past,new int[]{0,1,3,7,14,30},epgSettings.pastDays(),false,epgSettings::setPastDays);break;
-                case 4:chooseGuideValue(R.string.epg_future,new int[]{1,3,7,14,30},epgSettings.futureDays(),false,epgSettings::setFutureDays);break;
-                default:break;
-            }
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        settingsPage(R.string.epg_title,()->Arrays.asList(
+            setting(R.string.epg_refresh,null,()->requestGuideUpdate(true,true)),
+            setting(R.string.epg_add,null,this::addGuideSource),
+            setting(R.string.epg_interval,epgSettings.intervalHours()==0?getString(R.string.player_off):getString(R.string.epg_hours,epgSettings.intervalHours()),
+                ()->chooseGuideValue(R.string.epg_interval,new int[]{0,1,3,6,12,24,48,72,168},epgSettings.intervalHours(),true,epgSettings::setIntervalHours)),
+            setting(R.string.epg_past,getString(R.string.epg_days,epgSettings.pastDays()),
+                ()->chooseGuideValue(R.string.epg_past,new int[]{0,1,3,7,14,30},epgSettings.pastDays(),false,epgSettings::setPastDays)),
+            setting(R.string.epg_future,getString(R.string.epg_days,epgSettings.futureDays()),
+                ()->chooseGuideValue(R.string.epg_future,new int[]{1,3,7,14,30},epgSettings.futureDays(),false,epgSettings::setFutureDays))));
     }
     private interface IntSetting{void set(int value);}
     private void chooseGuideValue(int title,int[] values,int current,boolean hours,IntSetting setting){
@@ -735,9 +768,7 @@ public final class MainActivity extends Activity {
             labels[i]=hours&&values[i]==0?getString(R.string.player_off):getString(hours?R.string.epg_hours:R.string.epg_days,values[i]);
             if(values[i]==current)selected=i;
         }
-        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,selected,(d,which)->{
-            setting.set(values[which]);d.dismiss();requestGuideUpdate(false,false);
-        }).setNegativeButton(android.R.string.cancel,null).show();
+        choices(title,labels,Math.max(0,selected),which->{setting.set(values[which]);requestGuideUpdate(false,false);});
     }
     private void addGuideSource(){
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
@@ -813,7 +844,7 @@ public final class MainActivity extends Activity {
                     load.setEnabled(true);refreshSources.setEnabled(true);
                     showChannels(list);if(failed)status.setText(R.string.load_failed);
                     if(started)requestGuideUpdate(false,false);
-                    groupList.requestFocus();
+                    if(!settingsPanel.isOpen())groupList.requestFocus();
                 });
             }catch(Exception e){
                 runOnUiThread(()->{
@@ -892,6 +923,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
+        if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
         else if(full)setFull(false);else super.onBackPressed();
     }
@@ -908,6 +940,7 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
+        if(settingsPanel!=null)settingsPanel.close();
         hideOsd();
         handledKeys.clear();blockedRepeats.clear();
         if (playback != null) {
