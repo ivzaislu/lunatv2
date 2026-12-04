@@ -451,4 +451,5 @@
     <string name="bk_parental_preview">Regeln in der Datei: %1$d. Die aktuelle PIN ist erforderlich. Vorhandene Beschränkungen bleiben erhalten; die strengere Regelung gilt. Alle referenzierten Verbindungen müssen übereinstimmen. Fortfahren?</string>
     <string name="bk_parental_pin">Aktuelle PIN eingeben, um Beschränkungen zusammenzuführen. Bei fehlenden oder geänderten Quellen wird der Import abgelehnt. Zuerst passende Verbindungen wiederherstellen.</string>
     <string name="bk_parental_done">Jugendschutzregeln zusammengeführt. Die lokale PIN bleibt unverändert.</string>
+    <string name="vod_retry">Erneut versuchen</string>
 </resources>
