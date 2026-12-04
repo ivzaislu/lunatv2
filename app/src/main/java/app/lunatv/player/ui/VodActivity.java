@@ -65,6 +65,7 @@ public final class VodActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         AppServices services=AppServices.get(this);service=services.vod;images=services.appearance.artwork();
         state.kind(getIntent().getBooleanExtra("series",false)?MediaEntry.Kind.SERIES:MediaEntry.Kind.MOVIE);
+        if(saved!=null)VodBrowseSavedState.restore(state,saved.getBundle("vod_browse"));
         makeUi();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -150,9 +151,10 @@ public final class VodActivity extends Activity {
             sources=items;String id=state.query().source;
             if(items.isEmpty()){state.source(null);showRows(Collections.emptyList(),false,null);status.setText(R.string.vod_no_source);return;}
             if(items.stream().noneMatch(s->Objects.equals(s.id,id)))state.source(items.get(0).id);
-            loadPage(false,true,null);
+            loadPage(false,true,state.focusedId());
         });
     }
+    @Override protected void onSaveInstanceState(Bundle out){out.putBundle("vod_browse",VodBrowseSavedState.write(state));super.onSaveInstanceState(out);}
     @Override protected void onStop(){if(parentalUi!=null)parentalUi.close();started=false;cancel();visible.clear();detailArtwork.clear();super.onStop();}
     @Override protected void onDestroy(){cancel();visible.clear();detailArtwork.clear();worker.shutdownNow();super.onDestroy();}
     @Override public void onBackPressed(){if(state.back())loadPage(false,false,state.restoreId());else finish();}
@@ -275,6 +277,7 @@ public final class VodActivity extends Activity {
             categories=result.categories;seasons=result.seasons;portal=result.portal;portalSections=result.sections;streaming=result.streaming;
             if(result.rows.isEmpty()&&q.offset>0&&!result.remoteMore){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
             boolean hasMore=result.remoteMore||result.rows.size()>VodBrowseState.PAGE;
+            if(result.rows.isEmpty())state.focus(null);
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
             status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
             if(portal&&q.kind!=MediaEntry.Kind.EPISODE&&!q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL&&!result.failed)status.setText(result.remoteMore?R.string.vod_search_partial:R.string.vod_search_done);
@@ -314,6 +317,7 @@ public final class VodActivity extends Activity {
     }
     private void select(StoredMedia row){
         selected=row;description.scrollTo(0,0);
+        if(row!=null)state.focus(row);
         title.setText(row==null?"":row.entry.name);
         meta.setText(row==null?"":row.entry.kind==MediaEntry.Kind.EPISODE?getString(R.string.vod_episode,row.entry.season,row.entry.episode):row.completed?getString(R.string.vod_completed):row.durationMs>0?getString(R.string.vod_progress,Math.min(100,(int)(100.0*row.positionMs/row.durationMs))):"");
         plot.setText(row==null?"":details(row.entry));
