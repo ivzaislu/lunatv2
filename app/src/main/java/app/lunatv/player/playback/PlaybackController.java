@@ -121,8 +121,10 @@ public final class PlaybackController {
     };
     public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener) {this(context,view,settings,listener,null);}
     public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener,app.lunatv.player.data.MultiviewSettings.Quality paneLimits) {
-        this.paneLimits=paneLimits;
-        app.lunatv.player.data.AppServices services=app.lunatv.player.data.AppServices.get(context);parental=services.parental;parentalAccess=services.parentalAccess;
+        this(context,view,settings,listener,paneLimits,app.lunatv.player.data.AppServices.get(context).parental,app.lunatv.player.data.AppServices.get(context).parentalAccess);
+    }
+    PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener,app.lunatv.player.data.MultiviewSettings.Quality paneLimits,app.lunatv.player.data.ParentalService parental,app.lunatv.player.ui.ParentalAccess access){
+        this.paneLimits=paneLimits;this.parental=parental;this.parentalAccess=access;
         parentalChanged=()->handler.post(()->{if(!released&&!canPlay()&&state!=State.LOCKED){generation++;lockVideo();}});parental.listen(parentalChanged);
         this.context=context;this.view=view;this.profile=settings.bufferProfile();this.listener=listener;
         audioOutput=settings.audioOutput();audioLanguage=settings.audioLanguage();subtitleLanguage=settings.subtitleLanguage();
