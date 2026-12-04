@@ -81,7 +81,12 @@ public final class ChannelNavigation {
     public int groupIndex(){
         int i=0;for(String id:buckets.keySet()){if(id.equals(browsing))return i;i++;}return 0;
     }
-    public List<StoredChannel> visible(){return Collections.unmodifiableList(buckets.get(browsing).rows);}
+    public boolean hasGroup(String id){return buckets.containsKey(id);}
+    public List<StoredChannel> inGroup(String id){
+        Bucket bucket=buckets.get(id);
+        return bucket==null?Collections.emptyList():Collections.unmodifiableList(bucket.rows);
+    }
+    public List<StoredChannel> visible(){return inGroup(browsing);}
     public void browse(String id){browsing=buckets.containsKey(id)?id:ALL;}
     public void remember(int row){
         List<StoredChannel> rows=visible();
@@ -97,9 +102,13 @@ public final class ChannelNavigation {
     public StoredChannel playing(){return catalogue.get(playing);}
     /** Explicit selection starts a playback session scoped to the current browsing group. */
     public void select(StoredChannel row){
-        String key=identity(row);if(key==null||!catalogue.containsKey(key))return;
-        playbackGroup=indexOf(visible(),key)>=0?browsing:ALL;
-        playing=key;
+        selectInGroup(row,browsing);
+    }
+    /** Drawer selection changes playback scope without changing the guide's browsing group. */
+    public boolean selectInGroup(StoredChannel row,String group){
+        String key=identity(row);if(key==null||!catalogue.containsKey(key))return false;
+        if(!hasGroup(group)||indexOf(inGroup(group),key)<0)return false;
+        playbackGroup=group;playing=key;return true;
     }
     public StoredChannel adjacent(int delta){
         if(delta!=1&&delta!=-1)throw new IllegalArgumentException("Invalid channel direction");

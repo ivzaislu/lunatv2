@@ -136,4 +136,8 @@
     <string name="guide_no_data">Нет данных телепрограммы</string>
     <string name="guide_no_description">Описание отсутствует</string>
     <string name="group_ungrouped">Без группы</string>
+    <string name="drawer_channels">Каналы</string>
+    <string name="drawer_groups">Группы</string>
+    <string name="drawer_select_group">Выберите группу</string>
+    <string name="drawer_hint">Влево: группы · OK: выбор · Назад: закрыть</string>
 </resources>

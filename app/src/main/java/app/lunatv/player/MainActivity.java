@@ -44,6 +44,7 @@ import app.lunatv.player.data.AppServices;
 import app.lunatv.player.ui.SettingsPanel;
 import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
+import app.lunatv.player.ui.ChannelDrawer;
 import java.util.concurrent.Future;
 import java.util.Arrays;
 import java.util.function.IntConsumer;
@@ -83,6 +84,7 @@ public final class MainActivity extends Activity {
     private Future<?> viewportTask;
     private final ExecutorService viewportIo=Executors.newSingleThreadExecutor();
     private SettingsPanel settingsPanel;
+    private ChannelDrawer channelDrawer;
     private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
     private StoredChannel selectedRow;
     private SourceService sources;
@@ -274,6 +276,10 @@ public final class MainActivity extends Activity {
         videoFrame.setOnClickListener(v->{if(selected!=null){if(full)showOsd(true);else setFull(true);}});
         FrameLayout screen=new FrameLayout(this);
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        channelDrawer=new ChannelDrawer(this,screen,root,navigation,new ChannelDrawer.Listener(){
+            public void selected(StoredChannel row){playDrawerChannel(row);}
+            public void closed(){if(full)videoFrame.requestFocus();}
+        });
         settingsPanel=new SettingsPanel(this,screen,root,()->{
             if(settingsPanel.isOpen())uiHandler.removeCallbacks(hideControls);else scheduleOsdHide();
         });
@@ -305,6 +311,7 @@ public final class MainActivity extends Activity {
         action(R.string.player_subtitles,OsdPreferences.SUBTITLES,()->chooseTrack(C.TRACK_TYPE_TEXT));
         action(R.string.player_settings,0,()->choosePlaybackSettings());
         action(R.string.player_info,OsdPreferences.INFO,()->showPlaybackInfo());
+        action(R.string.drawer_channels,0,this::openChannelDrawer);
         action(R.string.player_guide,0,()->setFull(false));
         videoFrame.addView(osd,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         applyOsdPreferences();osd.setVisibility(View.GONE);
@@ -345,7 +352,7 @@ public final class MainActivity extends Activity {
     private void scheduleOsdHide(){
         uiHandler.removeCallbacks(hideControls);
         if(!started||!full||!hasWindowFocus()||osd==null||osd.getVisibility()!=View.VISIBLE||
-            (settingsPanel!=null&&settingsPanel.isOpen()))return;
+            (settingsPanel!=null&&settingsPanel.isOpen())||(channelDrawer!=null&&channelDrawer.isOpen()))return;
         int seconds=playbackSettings.osdTimeout();
         if(seconds>0)uiHandler.postDelayed(hideControls,seconds*1000L);
     }
@@ -396,7 +403,7 @@ public final class MainActivity extends Activity {
         videoMessage.setText(text);videoMessage.setVisibility(busy?View.VISIBLE:View.GONE);
     }
     private void showOsd(boolean focus){
-        if(!full)return;
+        if(!full||(channelDrawer!=null&&channelDrawer.isOpen()))return;
         osd.setVisibility(View.VISIBLE);
         if(focus){osdActions.setVisibility(View.VISIBLE);pauseButton.requestFocus();}
         else if(!osdActions.hasFocus())osdActions.setVisibility(View.GONE);
@@ -407,6 +414,17 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(hideControls);uiHandler.removeCallbacks(osdTick);
         osd.setVisibility(View.GONE);
         if(full)videoFrame.requestFocus();
+    }
+    private void openChannelDrawer(){
+        if(!full||channelDrawer.isOpen()||settingsPanel.isOpen())return;
+        hideOsd();channelDrawer.open();
+    }
+    private void playDrawerChannel(StoredChannel row){
+        Channel display=displays.get(ChannelNavigation.identity(row));
+        if(display==null)return;
+        if(display!=selected||playback==null||playback.state()==PlaybackController.State.ERROR)tune(display);
+        else if(playbackSettings.osdOnTune())showOsd(false);
+        if(navigation.browsingGroup().equals(navigation.playbackGroup()))guideGrid.focusRow(navigation.playingIndex());
     }
     private void zap(int direction){
         StoredChannel next=navigation.adjacent(direction);
@@ -762,6 +780,21 @@ public final class MainActivity extends Activity {
                 key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY||key==KeyEvent.KEYCODE_MEDIA_PAUSE)return true;
             return super.dispatchKeyEvent(event);
         }
+        if(channelDrawer!=null&&channelDrawer.isOpen()){
+            if(key==KeyEvent.KEYCODE_MENU&&event.getAction()==KeyEvent.ACTION_DOWN){
+                if(event.getRepeatCount()==0){channelDrawer.close();openSettings();}
+                blockedRepeats.add(key);return consume(key);
+            }
+            if(channelDrawer.handleKey(key,event)){
+                if(event.getAction()==KeyEvent.ACTION_DOWN){
+                    // Suppress a held OK/Right after the drawer closes.
+                    if(!channelDrawer.isOpen())blockedRepeats.add(key);
+                    return consume(key);
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
         if(key==KeyEvent.KEYCODE_MENU&&event.getAction()==KeyEvent.ACTION_DOWN){
             if(event.getRepeatCount()==0)openSettings();return consume(key);
         }
@@ -791,8 +824,10 @@ public final class MainActivity extends Activity {
                 if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
                     remoteZap(key==KeyEvent.KEYCODE_DPAD_UP?1:-1,event);return consume(key);
                 }
-                if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||
-                    key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
+                if(key==KeyEvent.KEYCODE_DPAD_LEFT){
+                    if(event.getRepeatCount()==0)openChannelDrawer();blockedRepeats.add(key);return consume(key);
+                }
+                if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_DPAD_RIGHT){
                     if(event.getRepeatCount()==0)showOsd(true);blockedRepeats.add(key);return consume(key);
                 }
             }
@@ -1222,6 +1257,7 @@ public final class MainActivity extends Activity {
                 refreshController.idle();title.setText(R.string.empty_guide);videoMessage.setVisibility(View.GONE);
             }
         }
+        if(channelDrawer.isOpen())channelDrawer.refresh();
     }
     private void requestViewport(long ticket,long from,long until,int first,int count){
         if(!started||full||isDestroyed()||first<0||first+count>shown.size())return;
@@ -1292,6 +1328,7 @@ public final class MainActivity extends Activity {
         else if(playback==null)status.setText("");
     }
     private void setFull(boolean value) {
+        if(!value&&channelDrawer.isOpen())channelDrawer.close();
         full = value;
         int visibility = value ? View.GONE : View.VISIBLE;
         groupPanel.setVisibility(visibility);
@@ -1313,6 +1350,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
+        if(channelDrawer!=null&&channelDrawer.isOpen()){channelDrawer.close();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
         else if(full)setFull(false);else if(guideGrid.hasFocus())focusGroups();else super.onBackPressed();
     }
@@ -1332,6 +1370,7 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();
+        if(channelDrawer!=null)channelDrawer.close();
         hideOsd();
         handledKeys.clear();blockedRepeats.clear();
         if (playback != null) {

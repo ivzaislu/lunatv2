@@ -136,4 +136,8 @@
     <string name="guide_no_data">Keine Programminformationen</string>
     <string name="guide_no_description">Keine Beschreibung verfügbar</string>
     <string name="group_ungrouped">Ohne Gruppe</string>
+    <string name="drawer_channels">Sender</string>
+    <string name="drawer_groups">Gruppen</string>
+    <string name="drawer_select_group">Gruppe wählen</string>
+    <string name="drawer_hint">Links: Gruppen · OK: wählen · Zurück: schließen</string>
 </resources>
