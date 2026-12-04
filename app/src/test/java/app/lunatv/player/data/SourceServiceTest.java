@@ -112,4 +112,40 @@ public class SourceServiceTest {
         service.setEnabled("a",false);assertThrows(IllegalArgumentException.class,()->service.setFavorite("a",key,true));
     }
 
+    @Test public void channelEditsSurviveRefreshWithoutOverwritingFavorites(){
+        IptvSource src=new IptvSource("a",IptvSource.Type.M3U,"A","https://example.test",Collections.emptyMap());
+        Playlist p=new Playlist(Collections.singletonList(new Channel("Original","https://example.test/live","News","1","")),Collections.emptyList(),Collections.emptyMap());
+        db.install(SourceConfiguration.defaults(src),p);
+        String key=service.channels().get(0).key;service.setFavorite("a",key,true);
+        service.renameChannel("a",key,"Custom");service.groupChannel("a",key,"My group");service.hideChannel("a",key,true);
+        db.replace(src,p);assertTrue(service.channels().isEmpty());
+        StoredChannel hidden=service.editableChannels("a").get(0);
+        assertEquals("Custom",hidden.displayChannel().name);assertEquals("My group",hidden.displayChannel().group);
+        assertTrue(hidden.preferences.favorite);assertTrue(hidden.preferences.hidden);
+        service.hideChannel("a",key,false);service.renameChannel("a",key,null);service.groupChannel("a",key,null);
+        StoredChannel restored=service.channels().get(0);assertEquals("Original",restored.displayChannel().name);assertEquals("News",restored.displayChannel().group);assertTrue(restored.preferences.favorite);
+    }
+    @Test public void customOrderPersistsAcrossRefreshAndCanReset(){
+        IptvSource src=new IptvSource("a",IptvSource.Type.M3U,"A","https://example.test",Collections.emptyMap());
+        Playlist p=new Playlist(java.util.Arrays.asList(new Channel("A","https://example.test/a","G","1",""),new Channel("B","https://example.test/b","G","2",""),new Channel("C","https://example.test/c","G","3","")),Collections.emptyList(),Collections.emptyMap());
+        db.install(SourceConfiguration.defaults(src),p);String key=service.channels().get(2).key;
+        service.moveChannel("a",key,-1);service.moveChannel("a",key,-1);service.moveChannel("a",key,-1);
+        assertEquals("C",service.channels().get(0).channel.name);db.replace(src,p);
+        assertEquals("C",service.channels().get(0).channel.name);
+        service.resetChannelOrder("a");assertEquals("A",service.channels().get(0).channel.name);
+        assertNull(service.channels().get(0).preferences.sortOrder);
+        assertThrows(IllegalArgumentException.class,()->service.moveChannel("a",key,2));
+    }
+    @Test public void channelEditsAreScopedAndRejectMissingKeys(){
+        IptvSource a=new IptvSource("a",IptvSource.Type.M3U,"A","https://example.test/a",Collections.emptyMap());
+        IptvSource b=new IptvSource("b",IptvSource.Type.M3U,"B","https://example.test/b",Collections.emptyMap());
+        Playlist p=new Playlist(Collections.singletonList(new Channel("Original","https://example.test/live","News","1","")),Collections.emptyList(),Collections.emptyMap());
+        db.install(SourceConfiguration.defaults(a),p);db.install(SourceConfiguration.defaults(b),p);
+        String key=service.editableChannels("a").get(0).key;
+        service.groupChannel("a",key,"");assertEquals("",service.editableChannels("a").get(0).displayChannel().group);
+        assertEquals("News",service.editableChannels("b").get(0).displayChannel().group);
+        assertThrows(IllegalArgumentException.class,()->service.renameChannel("a","missing","X"));
+        assertThrows(IllegalArgumentException.class,()->service.renameChannel("a",key,"  "));
+    }
+
 }

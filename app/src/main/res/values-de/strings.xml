@@ -151,4 +151,14 @@
     <string name="history_clear">Wiedergabeverlauf löschen</string>
     <string name="history_clear_confirm">Den gesamten lokalen TV-Verlauf löschen? Favoriten bleiben unverändert.</string>
     <string name="history_error">Wiedergabeverlauf konnte nicht aktualisiert werden</string>
+    <string name="channel_manage">Sender verwalten</string>
+    <string name="channel_hidden_only">Nur ausgeblendete Sender</string>
+    <string name="channel_reset_order">Senderreihenfolge zurücksetzen</string>
+    <string name="channel_reset_order_confirm">Ursprüngliche Senderreihenfolge dieser Playlist wiederherstellen?</string>
+    <string name="channel_hidden">Ausgeblendet</string>
+    <string name="channel_rename">Sender umbenennen</string>
+    <string name="channel_group">Gruppe (neuen Namen eingeben)</string>
+    <string name="channel_move_up">In Playlist nach oben</string>
+    <string name="channel_move_down">In Playlist nach unten</string>
+    <string name="channel_provider_value">Anbietervorgabe</string>
 </resources>

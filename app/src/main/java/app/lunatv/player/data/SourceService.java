@@ -86,6 +86,12 @@ public final class SourceService {
         db.editVerified(expected,old,next,playlist);
     }
     public void setFavorite(String source,String key,boolean favorite){db.setFavorite(source,key,favorite);}
+    public List<StoredChannel> editableChannels(String source){return db.channels(source,true,false);}
+    public void renameChannel(String source,String key,String name){db.renameChannel(source,key,name);}
+    public void groupChannel(String source,String key,String group){db.groupChannel(source,key,group);}
+    public void hideChannel(String source,String key,boolean hidden){db.hideChannel(source,key,hidden);}
+    public void moveChannel(String source,String key,int direction){db.moveChannel(source,key,direction);}
+    public void resetChannelOrder(String source){db.resetChannelOrder(source);}
     public List<StoredChannel> channels(){return db.channels(null,false,false);}
     public List<StoredSource> sources(){return db.sources();}
     /** Called for every portal playback attempt, including reconnection. */

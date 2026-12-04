@@ -313,6 +313,64 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    private void updateChannelFields(String source,String key,ContentValues fields){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            try(Cursor c=db.rawQuery("SELECT 1 FROM channels WHERE source=? AND channel_key=?",new String[]{source,key})){
+                if(!c.moveToFirst())throw new IllegalArgumentException("Unknown channel");
+            }
+            writePreferenceFields(db,source,key,fields);db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    private static void writePreferenceFields(SQLiteDatabase db,String source,String key,ContentValues fields){
+        ContentValues identity=new ContentValues();identity.put("source",source);identity.put("channel_key",key);
+        db.insertWithOnConflict("channel_preferences",null,identity,SQLiteDatabase.CONFLICT_IGNORE);
+        if(db.update("channel_preferences",fields,"source=? AND channel_key=?",new String[]{source,key})!=1)
+            throw new IllegalStateException("Channel preference update failed");
+    }
+    public void renameChannel(String source,String key,String name){
+        ContentValues fields=new ContentValues();
+        if(name==null)fields.putNull("custom_name");else{
+            name=name.trim();if(name.isEmpty()||name.length()>200)throw new IllegalArgumentException("Invalid channel name");
+            fields.put("custom_name",name);
+        }
+        updateChannelFields(source,key,fields);
+    }
+    public void groupChannel(String source,String key,String group){
+        ContentValues fields=new ContentValues();
+        if(group==null)fields.putNull("custom_group");else{
+            group=group.trim();if(group.length()>200)throw new IllegalArgumentException("Invalid group name");
+            fields.put("custom_group",group);
+        }
+        updateChannelFields(source,key,fields);
+    }
+    public void hideChannel(String source,String key,boolean hidden){
+        ContentValues fields=new ContentValues();fields.put("hidden",hidden?1:0);updateChannelFields(source,key,fields);
+    }
+    public void moveChannel(String source,String key,int direction){
+        if(direction!=-1&&direction!=1)throw new IllegalArgumentException("Invalid move");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            List<String> keys=new ArrayList<>();
+            try(Cursor c=db.rawQuery("SELECT c.channel_key FROM channels c LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE c.source=? ORDER BY COALESCE(p.sort_order,c.provider_order),c.provider_order,c.id",new String[]{source})){
+                while(c.moveToNext())keys.add(c.getString(0));
+            }
+            int index=keys.indexOf(key);if(index<0)throw new IllegalArgumentException("Unknown channel");
+            int next=index+direction;
+            if(next>=0&&next<keys.size()){
+                Collections.swap(keys,index,next);
+                for(int i=0;i<keys.size();i++){
+                    ContentValues order=new ContentValues();order.put("sort_order",i);
+                    writePreferenceFields(db,source,keys.get(i),order);
+                }
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    public void resetChannelOrder(String source){
+        ContentValues fields=new ContentValues();fields.putNull("sort_order");
+        getWritableDatabase().update("channel_preferences",fields,"source=?",new String[]{source});
+    }
     public void setPreferences(String sourceId,String key,ChannelPreferences prefs){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{

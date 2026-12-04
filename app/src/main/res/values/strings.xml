@@ -151,4 +151,14 @@
     <string name="history_clear">Clear viewing history</string>
     <string name="history_clear_confirm">Remove all locally stored live channel history? Favorites will not change.</string>
     <string name="history_error">Could not update viewing history</string>
+    <string name="channel_manage">Manage channels</string>
+    <string name="channel_hidden_only">Hidden channels only</string>
+    <string name="channel_reset_order">Reset channel order</string>
+    <string name="channel_reset_order_confirm">Restore the original channel order for this playlist?</string>
+    <string name="channel_hidden">Hidden</string>
+    <string name="channel_rename">Rename channel</string>
+    <string name="channel_group">Group (enter a new name to create one)</string>
+    <string name="channel_move_up">Move up in playlist</string>
+    <string name="channel_move_down">Move down in playlist</string>
+    <string name="channel_provider_value">Provider default</string>
 </resources>

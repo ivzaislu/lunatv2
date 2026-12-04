@@ -151,4 +151,14 @@
     <string name="history_clear">Очистить историю просмотра</string>
     <string name="history_clear_confirm">Удалить всю локальную историю телеканалов? Избранное не изменится.</string>
     <string name="history_error">Не удалось обновить историю просмотра</string>
+    <string name="channel_manage">Управление каналами</string>
+    <string name="channel_hidden_only">Только скрытые каналы</string>
+    <string name="channel_reset_order">Сбросить порядок каналов</string>
+    <string name="channel_reset_order_confirm">Восстановить исходный порядок каналов этого плейлиста?</string>
+    <string name="channel_hidden">Скрыт</string>
+    <string name="channel_rename">Переименовать канал</string>
+    <string name="channel_group">Группа (новое название создаст группу)</string>
+    <string name="channel_move_up">Выше в плейлисте</string>
+    <string name="channel_move_down">Ниже в плейлисте</string>
+    <string name="channel_provider_value">Как у провайдера</string>
 </resources>

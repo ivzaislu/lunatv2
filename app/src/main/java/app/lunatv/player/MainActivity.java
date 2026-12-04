@@ -95,6 +95,9 @@ public final class MainActivity extends Activity {
     private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
+    private List<StoredChannel> editorRows=Collections.emptyList();
+    private String editorSource,editorQuery="";
+    private boolean editorHiddenOnly;
     private EpgCoordinator guide;
     private EpgSettings epgSettings;
     private TextView guideProgramme,osdProgramme;
@@ -540,11 +543,135 @@ public final class MainActivity extends Activity {
                 new SettingsPanel.Row(sourceName(s),sourceType(s.type),()->renamePlaylist(s)),
                 setting(R.string.source_enabled,onOff(s.enabled),()->sourceJob(()->{sources.setEnabled(id,!s.enabled);return false;},null)),
                 setting(R.string.source_edit,null,()->editPlaylist(s)),
+                setting(R.string.channel_manage,null,()->openChannelEditor(s.id)),
                 setting(R.string.source_refresh_one,last,()->{
                     if(!s.enabled){guideToast(R.string.source_disabled);return;}
                     sourceJob(()->{sources.refresh(id);return false;},null);
                 }),
                 setting(R.string.source_delete,null,()->deletePlaylist(s)));
+        });
+    }
+    private void openChannelEditor(String source){
+        if(!sourceActionReady())return;
+        Object page=settingsPanel.pageToken();sourceEditLoading=true;
+        io.execute(()->{
+            List<StoredChannel> rows=null;
+            try{rows=sources.editableChannels(source);}catch(RuntimeException ignored){}
+            final List<StoredChannel> result=rows;
+            runOnUiThread(()->{
+                sourceEditLoading=false;
+                if(isDestroyed()||!started||!settingsPanel.isCurrent(page))return;
+                if(result==null){guideToast(R.string.load_failed);return;}
+                editorSource=source;editorRows=result;editorQuery="";editorHiddenOnly=false;
+                channelEditorPage(0);
+            });
+        });
+    }
+    private List<StoredChannel> filteredEditorRows(){
+        List<StoredChannel> filtered=new ArrayList<>();String needle=editorQuery.toLowerCase(java.util.Locale.ROOT);
+        for(StoredChannel row:editorRows){
+            if(editorHiddenOnly&&!row.preferences.hidden)continue;
+            Channel c=row.displayChannel();
+            if(c.name.toLowerCase(java.util.Locale.ROOT).contains(needle)||c.number.toLowerCase(java.util.Locale.ROOT).contains(needle))filtered.add(row);
+        }
+        return filtered;
+    }
+    private void channelEditorPage(int offset){
+        settingsPage(R.string.channel_manage,()->{
+            List<StoredChannel> filtered=filteredEditorRows();
+            int start=Math.min(offset,Math.max(0,((filtered.size()-1)/50)*50));
+            List<SettingsPanel.Row> rows=new ArrayList<>();
+            rows.add(setting(R.string.channels_search,editorQuery,()->{
+                LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+                EditText query=field(form,R.string.channels_search_hint,false,false);query.setText(editorQuery);
+                query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
+                new AlertDialog.Builder(this).setTitle(R.string.channels_search).setView(form)
+                    .setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(android.R.string.ok,(d,w)->{
+                        editorQuery=query.getText().toString().trim();settingsPanel.back();channelEditorPage(0);
+                    }).show();
+            }));
+            rows.add(setting(R.string.channel_hidden_only,onOff(editorHiddenOnly),()->{
+                editorHiddenOnly=!editorHiddenOnly;settingsPanel.back();channelEditorPage(0);
+            }));
+            rows.add(setting(R.string.channel_reset_order,null,()->new AlertDialog.Builder(this)
+                .setTitle(R.string.channel_reset_order).setMessage(R.string.channel_reset_order_confirm)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->editorJob(()->sources.resetChannelOrder(editorSource))).show()));
+            if(start>0)rows.add(setting(R.string.player_previous,null,()->{settingsPanel.back();channelEditorPage(start-50);}));
+            for(int i=start;i<Math.min(start+50,filtered.size());i++){
+                StoredChannel row=filtered.get(i);Channel c=row.displayChannel();
+                String detail=(row.preferences.hidden?getString(R.string.channel_hidden)+" · ":"")+
+                    (c.group.isEmpty()?getString(R.string.group_ungrouped):c.group);
+                rows.add(new SettingsPanel.Row(c.name,detail,()->channelEditDetails(row.key)));
+            }
+            if(start+50<filtered.size())rows.add(setting(R.string.player_next,null,()->{settingsPanel.back();channelEditorPage(start+50);}));
+            if(filtered.isEmpty())rows.add(setting(R.string.no_channels,null,()->{}));
+            return rows;
+        });
+    }
+    private StoredChannel editableRow(String key){
+        for(StoredChannel row:editorRows)if(row.key.equals(key))return row;return null;
+    }
+    private void channelEditDetails(String key){
+        settingsPage(R.string.channel_manage,()->{
+            StoredChannel row=editableRow(key);
+            if(row==null)return Arrays.asList(setting(R.string.source_missing,null,settingsPanel::back));
+            Channel c=row.displayChannel();
+            return Arrays.asList(
+                new SettingsPanel.Row(c.name,c.number,()->editChannelText(row,false)),
+                setting(R.string.channel_rename,c.name,()->editChannelText(row,false)),
+                setting(R.string.channel_group,c.group.isEmpty()?getString(R.string.group_ungrouped):c.group,()->editChannelText(row,true)),
+                setting(R.string.channel_hidden,onOff(row.preferences.hidden),()->editorJob(()->sources.hideChannel(row.sourceId,row.key,!row.preferences.hidden))),
+                setting(R.string.channel_move_up,null,()->editorJob(()->sources.moveChannel(row.sourceId,row.key,-1))),
+                setting(R.string.channel_move_down,null,()->editorJob(()->sources.moveChannel(row.sourceId,row.key,1))));
+        });
+    }
+    private void editChannelText(StoredChannel row,boolean group){
+        if(!sourceActionReady())return;
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        int heading=group?R.string.channel_group:R.string.channel_rename;
+        EditText input=field(form,heading,false,false);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
+        input.setText(group?row.displayChannel().group:row.displayChannel().name);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(heading).setView(form)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setNeutralButton(R.string.channel_provider_value,(d,w)->saveChannelText(row,group,null))
+            .setPositiveButton(android.R.string.ok,null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
+            String value=input.getText().toString().trim();
+            if(!group&&value.isEmpty()){input.setError(getString(R.string.channel_rename));return;}
+            if(!sourceActionReady())return;
+            dialog.dismiss();saveChannelText(row,group,value);
+        }));dialog.show();
+    }
+    private void saveChannelText(StoredChannel row,boolean group,String value){
+        editorJob(()->{
+            if(group)sources.groupChannel(row.sourceId,row.key,value);
+            else sources.renameChannel(row.sourceId,row.key,value);
+        });
+    }
+    private void editorJob(Runnable operation){
+        if(!sourceActionReady())return;
+        final String source=editorSource;
+        load.setEnabled(false);refreshSources.setEnabled(false);
+        io.execute(()->{
+            try{
+                operation.run();List<StoredChannel> edited=sources.editableChannels(source);
+                List<StoredChannel> active=sources.channels();List<StoredSource> registry=sources.sources();
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    load.setEnabled(true);refreshSources.setEnabled(true);
+                    if(source.equals(editorSource))editorRows=edited;
+                    sourceRegistry=registry;registryLoaded=true;showChannels(active);
+                    settingsPanel.refresh();
+                });
+            }catch(RuntimeException e){
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    load.setEnabled(true);refreshSources.setEnabled(true);guideToast(R.string.load_failed);
+                });
+            }
         });
     }
     private void renamePlaylist(StoredSource s){
