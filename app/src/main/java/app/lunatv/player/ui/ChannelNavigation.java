@@ -143,6 +143,20 @@ public final class ChannelNavigation {
     }
     public List<StoredChannel> visible(){return inGroup(browsing);}
     public void browse(String id){browsing=buckets.containsKey(id)?id:ALL;}
+    /** Cold startup restores browsing only, never establishes a playback session. */
+    public void restoreBrowsing(String group,String focused,String lastLive){
+        if(SEARCH.equals(group)||HISTORY.equals(group))group=ALL;
+        browse(group);
+        List<StoredChannel> rows=visible();
+        int index=indexOf(rows,focused);
+        if(index<0)index=indexOf(rows,lastLive);
+        focus.remove(browsing);
+        if(index>=0)remember(index);
+    }
+    public String focusedIdentity(){
+        int index=focusedIndex();
+        return index<0?null:identity(visible().get(index));
+    }
     public void remember(int row){
         List<StoredChannel> rows=visible();
         if(row>=0&&row<rows.size())focus.put(browsing,identity(rows.get(row)));

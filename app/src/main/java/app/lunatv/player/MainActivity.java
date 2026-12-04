@@ -109,6 +109,9 @@ public final class MainActivity extends Activity {
     private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
+    private android.content.SharedPreferences liveNavigationPrefs;
+    private boolean startupNavigationPending=true;
+    private String lastLiveIdentity;
     private List<StoredChannel> editorRows=Collections.emptyList();
     private String editorSource,editorQuery="";
     private boolean editorHiddenOnly;
@@ -219,6 +222,8 @@ public final class MainActivity extends Activity {
         AppServices services=AppServices.get(this);
         timeshift=services.timeshift;timeshiftSettings=services.timeshiftSettings;
         sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;appearance=services.appearance;remote=services.remote;
+        liveNavigationPrefs=getSharedPreferences("live_navigation",MODE_PRIVATE);
+        lastLiveIdentity=liveNavigationPrefs.getString("last_live",null);
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -608,6 +613,13 @@ public final class MainActivity extends Activity {
         }
         String text=getString(res);
         if(state!=PlaybackController.State.LOCKED&&timeshiftPlayback!=null&&timeshiftNavigation.waiting())text=getString(timeshiftNavigation.expired()?R.string.timeshift_expired:timeshiftNavigation.wantsPlayback()?R.string.timeshift_wait:R.string.player_paused);
+        // Keep only the last successful Live identity, not a second viewing history.
+        if(started&&selectedRow!=null&&timeshiftPlayback==null&&state==PlaybackController.State.PLAYING){
+            String identity=ChannelNavigation.identity(selectedRow);
+            if(!java.util.Objects.equals(lastLiveIdentity,identity)){
+                lastLiveIdentity=identity;liveNavigationPrefs.edit().putString("last_live",identity).apply();
+            }
+        }
         if(started&&selectedRow!=null&&historyGate.claim(state==PlaybackController.State.PLAYING,history.enabled())){
             history.record(selectedRow.sourceId,selectedRow.key,System.currentTimeMillis(),this::applyHistory);
         }
@@ -1788,6 +1800,11 @@ public final class MainActivity extends Activity {
         StoredChannel previous=selectedRow;Channel replacement=null;
         String oldGroup=navigation.browsingGroup();
         navigation.replace(channels,sourceRegistry);
+        if(startupNavigationPending){
+            startupNavigationPending=false;
+            navigation.restoreBrowsing(liveNavigationPrefs.getString("group",ChannelNavigation.ALL),
+                liveNavigationPrefs.getString("focus",null),lastLiveIdentity);
+        }
         displays.clear();channelRows.clear();
         for(StoredChannel row:channels){
             Channel display=row.displayChannel();displays.put(ChannelNavigation.identity(row),display);channelRows.put(display,row);
@@ -1982,6 +1999,11 @@ public final class MainActivity extends Activity {
         updateAfrSession();
     }
     @Override protected void onStop() {
+        // Do not overwrite the saved selection if the initial catalogue read failed or is unfinished.
+        if(registryLoaded&&!startupNavigationPending){
+            liveNavigationPrefs.edit().putString("group",navigation.browsingGroup())
+                .putString("focus",navigation.focusedIdentity()).apply();
+        }
         started=false;focusedProgramme.setArtworkActive(false);guideGrid.setLogosActive(false);guideSelection++;guidePending=false;updateAfrSession();
         guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);

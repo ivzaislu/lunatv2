@@ -135,4 +135,49 @@ public class ChannelNavigationTest {
         n.replace(Arrays.asList(a,b),sources());assertSame(b,n.selectExternal("b","1"));
         n.replace(Collections.singletonList(a),sources());assertNull(n.selectExternal("b","1"));assertNull(n.playing());
     }
+
+    @Test public void startupRestoresExactGroupAndFocusWithoutStartingPlayback(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News"),c=row("b","2","News");
+        n.replace(Arrays.asList(c,b,a),sources());
+        String group=ChannelNavigation.sourceGroup("b");
+        n.restoreBrowsing(group,ChannelNavigation.identity(b),ChannelNavigation.identity(c));
+        assertEquals(group,n.browsingGroup());assertEquals(1,n.focusedIndex());
+        assertEquals(ChannelNavigation.identity(b),n.focusedIdentity());assertNull(n.playing());
+        assertEquals(ChannelNavigation.ALL,n.playbackGroup());
+    }
+    @Test public void startupFallsBackToLastLiveWhenSavedFocusIsHidden(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel b=row("b","1","News"),c=row("b","2","News");
+        StoredChannel hidden=new StoredChannel(2,"b","hidden",b.channel,new ChannelPreferences(false,true,null,null,null),b.sourceType);
+        n.replace(Arrays.asList(b,c,hidden),sources());
+        n.restoreBrowsing(ChannelNavigation.sourceGroup("b"),ChannelNavigation.identity(hidden),ChannelNavigation.identity(c));
+        assertEquals(ChannelNavigation.identity(c),n.focusedIdentity());assertNull(n.playing());
+    }
+    @Test public void startupRemovedGroupFallsBackToAllAndLastLive(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","1","News"),c=row("b","2","News");
+        n.replace(Arrays.asList(a,c),sources());
+        n.restoreBrowsing(ChannelNavigation.sourceGroup("gone"),"missing",ChannelNavigation.identity(c));
+        assertEquals(ChannelNavigation.ALL,n.browsingGroup());assertEquals(ChannelNavigation.identity(c),n.focusedIdentity());
+    }
+    @Test public void startupTransientGroupsRestoreToAllWithoutPlayback(){
+        StoredChannel a=row("a","1","News"),b=row("b","1","News");
+        for(String group:Arrays.asList(ChannelNavigation.SEARCH,ChannelNavigation.HISTORY)){
+            ChannelNavigation n=new ChannelNavigation();n.replace(Arrays.asList(a,b),sources());
+            n.restoreBrowsing(group,ChannelNavigation.identity(b),null);
+            assertEquals(ChannelNavigation.ALL,n.browsingGroup());assertEquals(ChannelNavigation.identity(b),n.focusedIdentity());assertNull(n.playing());
+        }
+    }
+    @Test public void startupEmptyCatalogueHasNoFocusAndNoPlayback(){
+        ChannelNavigation n=new ChannelNavigation();n.replace(Collections.emptyList(),sources());
+        n.restoreBrowsing(ChannelNavigation.sourceGroup("gone"),"missing","missing");
+        assertEquals(-1,n.focusedIndex());assertNull(n.focusedIdentity());assertNull(n.playing());
+    }
+    @Test public void startupDoesNotChangeExistingGroupToReachLastLive(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","1","News"),b=row("b","1","News");
+        n.replace(Arrays.asList(a,b),sources());
+        String group=ChannelNavigation.sourceGroup("b");
+        n.restoreBrowsing(group,ChannelNavigation.identity(a),ChannelNavigation.identity(a));
+        assertEquals(group,n.browsingGroup());assertEquals(ChannelNavigation.identity(b),n.focusedIdentity());assertNull(n.playing());
+    }
 }
