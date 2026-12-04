@@ -21,15 +21,49 @@ public class ReminderServiceTest {
     private EpgProgramme programme(){return new EpgProgramme("",START,END,"Secret title","","","");}
     private ProgrammeReminder add(String key){return jobs.add("source",key,programme(),NOW);}
     private static final class Platform implements ReminderDispatch.Platform {
-        boolean ready=true,posted=true,failArm;ProgrammeReminder armed;List<String> posts=new ArrayList<>(),withdrawn=new ArrayList<>();java.util.function.Consumer<ProgrammeReminder> afterPost=row->{};
-        public boolean ready(){return ready;}public void cancelTimer(){armed=null;}public void arm(ProgrammeReminder row,long when){if(failArm)throw new SecurityException();armed=row;}public boolean post(ProgrammeReminder row){posts.add(row.id);afterPost.accept(row);return posted;}public void withdraw(String id){withdrawn.add(id);}
+        boolean ready=true,posted=true,failArm,failReady,failWithdraw;ProgrammeReminder armed;List<String> posts=new ArrayList<>(),withdrawn=new ArrayList<>();java.util.function.Consumer<ProgrammeReminder> afterPost=row->{};
+        public boolean ready(){if(failReady)throw new SecurityException();return ready;}public void cancelTimer(){armed=null;}public void arm(ProgrammeReminder row,long when){if(failArm)throw new SecurityException();armed=row;}public boolean post(ProgrammeReminder row){posts.add(row.id);afterPost.accept(row);return posted;}public void withdraw(String id){withdrawn.add(id);if(failWithdraw)throw new SecurityException();}
+    }
+    @Test public void slowPostRechecksTimeBeforeCommitAndBeforeNextNotification(){
+        ProgrammeReminder one=add(a),two=add(b);Platform p=new Platform();java.util.concurrent.atomic.AtomicLong clock=new java.util.concurrent.atomic.AtomicLong(one.due);p.afterPost=row->clock.set(row.due+ReminderService.GRACE+1);
+        ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);ProgrammeReminder first=jobs.next(one.due);dispatch.fire(first.id,first.revision,clock::get);
+        assertEquals(1,p.posts.size());assertEquals(1,p.withdrawn.size());assertEquals(ProgrammeReminder.Reason.TOO_LATE,jobs.get(one.id).reason);assertEquals(ProgrammeReminder.Reason.TOO_LATE,jobs.get(two.id).reason);
+    }
+    @Test public void clockRollbackAndPermissionRevocationWithdrawLateResult(){
+        ProgrammeReminder row=add(a);Platform p=new Platform();java.util.concurrent.atomic.AtomicLong clock=new java.util.concurrent.atomic.AtomicLong(row.due);p.afterPost=claim->clock.set(claim.due-1000);
+        ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);dispatch.fire(row.id,row.revision,clock::get);assertEquals(ProgrammeReminder.Reason.CLOCK_CHANGED,jobs.get(row.id).reason);assertEquals(Collections.singletonList(row.id),p.withdrawn);
+        ProgrammeReminder second=add(b);p.afterPost=claim->p.ready=false;dispatch.fire(second.id,second.revision,second.due);assertEquals(ProgrammeReminder.Reason.SYSTEM_RESTRICTED,jobs.get(second.id).reason);assertTrue(p.withdrawn.contains(second.id));
+    }
+    @Test public void failedSentCommitIsWithdrawnAndDoesNotRemainPosting(){
+        ProgrammeReminder row=add(a);db.getWritableDatabase().execSQL("CREATE TRIGGER reject_sent BEFORE UPDATE OF state ON programme_reminders WHEN NEW.state='SENT' BEGIN SELECT RAISE(FAIL,'synthetic commit failure'); END");
+        Platform p=new Platform();ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);dispatch.fire(row.id,row.revision,row.due);
+        assertEquals(ProgrammeReminder.State.MISSED,jobs.get(row.id).state);assertEquals(ProgrammeReminder.Reason.SYSTEM_RESTRICTED,jobs.get(row.id).reason);assertEquals(Collections.singletonList(row.id),p.withdrawn);
+    }
+    @Test public void permissionAndWithdrawalExceptionsDoNotLeaveFalsePendingOrSentState(){
+        ProgrammeReminder first=add(a);Platform p=new Platform();p.failReady=true;ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);assertEquals(ProgrammeReminder.Reason.SYSTEM_RESTRICTED,jobs.get(first.id).reason);
+        p.failReady=false;p.failWithdraw=true;p.posted=false;ProgrammeReminder second=add(b);dispatch.fire(second.id,second.revision,second.due);assertEquals(ProgrammeReminder.State.MISSED,jobs.get(second.id).state);assertEquals(Collections.singletonList(second.id),p.withdrawn);assertNull(p.armed);
+    }
+    @Test public void persistentCommitFailureRecoversInSameProcessWithoutResending(){
+        ProgrammeReminder row=add(a);db.getWritableDatabase().execSQL("CREATE TRIGGER reject_finish BEFORE UPDATE OF state ON programme_reminders WHEN OLD.state='POSTING' BEGIN SELECT RAISE(FAIL,'synthetic storage unavailable'); END");
+        Platform p=new Platform();ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);assertThrows(RuntimeException.class,()->dispatch.fire(row.id,row.revision,row.due));assertEquals(ProgrammeReminder.State.POSTING,jobs.get(row.id).state);assertEquals(1,p.posts.size());assertEquals(Collections.singletonList(row.id),p.withdrawn);
+        db.getWritableDatabase().execSQL("DROP TRIGGER reject_finish");dispatch.refresh(row.due,false);assertEquals(ProgrammeReminder.Reason.DELIVERY_UNCONFIRMED,jobs.get(row.id).reason);assertEquals(1,p.posts.size());assertNull(p.armed);
+    }
+    @Test public void notificationTargetCanBeLocatedBeyondFirstPageAndAfterDeletion(){
+        ProgrammeReminder first=null;for(int i=0;i<105;i++){ProgrammeReminder row=jobs.add("source",a,new EpgProgramme("",START+i*1000,END+i*1000,"Page "+i,"","",""),NOW);if(i==0)first=row;}
+        assertNotNull(first);assertEquals(104,jobs.offsetOf(first.id));assertEquals(first.id,jobs.list(100).get(4).id);
+        jobs.cancel(first.id);jobs.delete(first.id);assertEquals(-1,jobs.offsetOf(first.id));
+    }
+    @Test public void disablingFullHistoryDoesNotSkipRowsWhileCursorWindowChanges(){
+        char[] chars=new char[512];Arrays.fill(chars,'\u6f22');String title=new String(chars);db.renameChannel("source",a,title);
+        for(int i=0;i<1000;i++)jobs.add("source",a,new EpgProgramme("",START+i*1000,END+i*1000,title,"","",""),NOW);
+        settings.setEnabled(false);jobs.disable(settings.revision());int cancelled=0;for(int page=0;page<=900;page+=100)for(ProgrammeReminder row:jobs.list(page)){assertEquals(ProgrammeReminder.State.CANCELLED,row.state);cancelled++;}assertEquals(1000,cancelled);
     }
     @Test public void validatesFutureWindowAndKeepsOriginalLeadTimeForDuplicates(){
         ProgrammeReminder first=add(a);assertEquals(START-300000,first.due);settings.setMinutes(10);ProgrammeReminder same=jobs.add("source",a,programme(),NOW+1);assertEquals(first.id,same.id);assertEquals(first.due,same.due);
         assertThrows(IllegalArgumentException.class,()->jobs.add("source",b,new EpgProgramme("",NOW,END,"Past","","",""),NOW));settings.setEnabled(false);assertThrows(IllegalStateException.class,()->add(b));
     }
     @Test public void claimAndCancelRejectDuplicateOrLateCompletions(){
-        ProgrammeReminder row=add(a);assertNull(jobs.claim(row.id,row.revision,row.due-1));ProgrammeReminder claim=jobs.claim(row.id,row.revision,row.due);assertNotNull(claim);assertNull(jobs.claim(row.id,row.revision,row.due));jobs.cancel(row.id);assertFalse(jobs.finish(claim,true));assertEquals(ProgrammeReminder.State.CANCELLED,jobs.get(row.id).state);
+        ProgrammeReminder row=add(a);assertNull(jobs.claim(row.id,row.revision,row.due-1));ProgrammeReminder claim=jobs.claim(row.id,row.revision,row.due);assertNotNull(claim);assertNull(jobs.claim(row.id,row.revision,row.due));jobs.cancel(row.id);assertFalse(jobs.finish(claim,true,claim.due));assertEquals(ProgrammeReminder.State.CANCELLED,jobs.get(row.id).state);
     }
     @Test public void dispatchesSimultaneousPlansOnceWithoutPlayback(){
         ProgrammeReminder aRow=add(a),bRow=add(b);Platform p=new Platform();ReminderDispatch dispatch=new ReminderDispatch(jobs,p);dispatch.refresh(NOW,false);assertNotNull(p.armed);assertTrue(p.posts.isEmpty());ProgrammeReminder first=jobs.next(aRow.due);dispatch.fire(first.id,first.revision,first.due);assertEquals(2,p.posts.size());assertEquals(ProgrammeReminder.State.SENT,jobs.get(aRow.id).state);assertEquals(ProgrammeReminder.State.SENT,jobs.get(bRow.id).state);dispatch.fire(first.id,first.revision,first.due);assertEquals(2,p.posts.size());

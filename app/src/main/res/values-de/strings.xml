@@ -371,4 +371,7 @@
     <string name="rm_notifications_needed">Sichtbare Erinnerungsbenachrichtigungen in Android erlauben.</string>
     <string name="rm_exact_needed">Alarme und Erinnerungen in Android erlauben, danach die Erinnerung erneut bestätigen.</string>
     <string name="rm_help_text">Nur Benachrichtigungen: keine automatische Wiedergabe, Senderwechsel oder Aufnahme. Vorlauf gilt für neue Pläne. Genaue Alarme und sichtbare Benachrichtigungen sind nötig. Android, Doze, erzwungenes Beenden oder Ausschalten können die Zustellung verhindern. Neustart stellt zukünftige Pläne wieder her; verpasste Starts werden nicht nachgeholt. Übergeben bedeutet nicht gelesen. Die Benachrichtigung öffnet die Liste; Sender live öffnet ausdrücklich das aktuelle Liveprogramm, nicht das Sendungsarchiv.</string>
+    <string name="rm_clock_changed">Systemzeit während der Zustellung geändert</string>
+    <string name="rm_unconfirmed">Übergabe der Benachrichtigung nicht bestätigt</string>
+    <string name="rm_missing">Diese Erinnerung ist nicht mehr in der Liste.</string>
 </resources>

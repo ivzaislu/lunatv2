@@ -371,4 +371,7 @@
     <string name="rm_notifications_needed">Allow visible reminder notifications in Android settings.</string>
     <string name="rm_exact_needed">Allow alarms and reminders in Android settings, then confirm the reminder again.</string>
     <string name="rm_help_text">Notifications only: no automatic playback, channel switching or recording. Advance time applies to new plans. Exact alarm access and visible notifications are required. Android, Doze, force-stop or device shutdown may prevent delivery. Boot restores future plans; missed starts are not replayed. Sent means handed to Android, not read. Tapping the notification opens the list; Channel live explicitly opens the current live channel, not the programme archive.</string>
+    <string name="rm_clock_changed">System time changed during delivery</string>
+    <string name="rm_unconfirmed">Notification delivery could not be confirmed</string>
+    <string name="rm_missing">This reminder is no longer in the list.</string>
 </resources>

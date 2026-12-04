@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        readReminderIntent(getIntent());if(state!=null){reminderSource=state.getString("reminder_source",reminderSource);reminderKey=state.getString("reminder_key",reminderKey);}
+        readReminderIntent(getIntent());if(state!=null&&!reminderLaunch.pending())reminderLaunch.request(state.getString("reminder_source"),state.getString("reminder_key"));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -233,7 +233,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { if (!isDestroyed()) status.setText(R.string.load_failed); });
             }
         });
-        if(reminderSource!=null)requestReminderCatalogue();
+        if(reminderLaunch.pending())requestReminderCatalogue();
     }
     private LinearLayout column() {
         LinearLayout l = new LinearLayout(this);
@@ -576,6 +576,7 @@ public final class MainActivity extends Activity {
     }
     private void tune(Channel c){tune(c,true);}
     private void tune(Channel c,boolean autoplay){
+        reminderLaunch.cancel();
         stopTimeshift();
         StoredChannel row=channelRows.get(c);
         if(row!=null)selectedRow=row;
@@ -718,13 +719,13 @@ public final class MainActivity extends Activity {
     private app.lunatv.player.ui.MultiviewSettingsPanel multiviewSettingsUi;
     private AlertDialog multiviewDialog;
     private app.lunatv.player.ui.ReminderSettingsPanel reminderSettingsUi;
-    private String reminderSource,reminderKey;private boolean reminderLoading;private long reminderRequest;
+    private final app.lunatv.player.playback.ReminderLaunch reminderLaunch=new app.lunatv.player.playback.ReminderLaunch();
     private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
-    private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderSource=intent.getStringExtra("source");reminderKey=intent.getStringExtra("channel_key");intent.removeExtra("reminder_live");}}
-    private void applyReminderLive(boolean loaded){if(!started||reminderLoading||reminderSource==null||reminderKey==null)return;for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(reminderSource.equals(entry.getValue().sourceId)&&reminderKey.equals(entry.getValue().key)){reminderSource=null;reminderKey=null;tune(entry.getKey());setFull(true);return;}if(loaded){reminderSource=null;reminderKey=null;guideToast(R.string.load_failed);}}
-    private void requestReminderCatalogue(){reminderLoading=true;long ticket=++reminderRequest;io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()&&reminderRequest==ticket){reminderLoading=false;sourceRegistry=registry;registryLoaded=true;showChannels(channels);}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed()&&reminderRequest==ticket){reminderLoading=false;reminderSource=null;reminderKey=null;guideToast(R.string.load_failed);}});}});}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);readReminderIntent(intent);if(reminderSource!=null)requestReminderCatalogue();}
-    @Override protected void onSaveInstanceState(Bundle state){state.putString("reminder_source",reminderSource);state.putString("reminder_key",reminderKey);super.onSaveInstanceState(state);}
+    private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderLaunch.request(intent.getStringExtra("source"),intent.getStringExtra("channel_key"));intent.removeExtra("reminder_live");}}
+    private void applyReminderLive(boolean loaded){if(!started)return;app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.ready();if(target==null)return;for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(target.source.equals(entry.getValue().sourceId)&&target.key.equals(entry.getValue().key)){reminderLaunch.cancel();tune(entry.getKey());setFull(true);return;}if(loaded){reminderLaunch.cancel();guideToast(R.string.load_failed);}}
+    private void requestReminderCatalogue(){long ticket=reminderLaunch.beginRead();io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.loaded(ticket)){sourceRegistry=registry;registryLoaded=true;showChannels(channels);}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.failed(ticket))guideToast(R.string.load_failed);});}});}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);readReminderIntent(intent);if(reminderLaunch.pending())requestReminderCatalogue();}
+    @Override protected void onSaveInstanceState(Bundle state){app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.saved();if(target!=null){state.putString("reminder_source",target.source);state.putString("reminder_key",target.key);}super.onSaveInstanceState(state);}
     private void chooseMultiviewSettings(){if(multiviewSettingsUi!=null)multiviewSettingsUi.close();multiviewSettingsUi=new app.lunatv.player.ui.MultiviewSettingsPanel(this,settingsPanel,AppServices.get(this).multiviewSettings,()->{},this::openMultiview);multiviewSettingsUi.open();}
     private void openMultiview(){
         if(!AppServices.get(this).multiviewSettings.enabled()){guideToast(R.string.mv_enable_needed);return;}
@@ -805,7 +806,6 @@ public final class MainActivity extends Activity {
         navigation.setHistory(entries);rebuildGroupList();
         if(ChannelNavigation.HISTORY.equals(navigation.browsingGroup()))renderGroup(true);
         if(channelDrawer.isOpen())channelDrawer.refresh();
-        applyReminderLive(true);
     }
     private void plannedSection(int title){
         settingsPage(title,()->Arrays.asList(setting(R.string.settings_planned,getString(R.string.settings_not_ready),settingsPanel::back)));
@@ -1786,7 +1786,7 @@ public final class MainActivity extends Activity {
                 boolean unchanged=previous.samePlayback(next)&&!previous.sourceId.equals(retuneId);
                 selected=replacement;selectedRow=next;
                 guideGrid.setPlaying(shown.indexOf(replacement));
-                if(started&&reminderSource==null&&(!unchanged||playback==null))tune(replacement,autoplay);
+                if(started&&!reminderLaunch.pending()&&(!unchanged||playback==null))tune(replacement,autoplay);
                 else{
                     title.setText(replacement.name);osdTitle.setText(replacement.number.isEmpty()?replacement.name:replacement.number+"  "+replacement.name);
                     guideSelection++;setProgramme(null);lookupProgramme();
@@ -1799,6 +1799,7 @@ public final class MainActivity extends Activity {
             }
         }
         if(channelDrawer.isOpen())channelDrawer.refresh();
+        applyReminderLive(true);
     }
     private void requestViewport(long ticket,long from,long until,int first,int count){
         if(!started||full||isDestroyed()||first<0||first+count>shown.size())return;
@@ -1956,7 +1957,7 @@ public final class MainActivity extends Activity {
         focusedProgramme.setArtworkActive(!full);guideGrid.setLogosActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
-        boolean reminderRequested=reminderSource!=null;applyReminderLive(registryLoaded);
+        boolean reminderRequested=reminderLaunch.pending();applyReminderLive(registryLoaded);
         if(!reminderRequested&&selected!=null&&playback==null)tune(selected,resumeAutoplay);
         uiHandler.removeCallbacks(timeshiftTick);uiHandler.post(timeshiftTick);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.post(guideAutoTick);

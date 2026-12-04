@@ -20,5 +20,5 @@ public final class ReminderScheduler {
     }
     public void refresh(){receive(null,0,false,null);}
     public void enabledChanged(boolean enabled,long revision){worker.execute(()->{try{if(!enabled)jobs.disable(revision);dispatch.refresh(System.currentTimeMillis(),false);}catch(RuntimeException unavailable){}});}
-    public void receive(String id,long revision,boolean boot,Runnable finished){worker.execute(()->{try{if(id==null)dispatch.refresh(System.currentTimeMillis(),boot);else dispatch.fire(id,revision,System.currentTimeMillis());}catch(RuntimeException unavailable){}finally{if(finished!=null)finished.run();}});}
+    public void receive(String id,long revision,boolean boot,Runnable finished){worker.execute(()->{try{if(id==null)dispatch.refresh(System.currentTimeMillis(),boot);else dispatch.fire(id,revision,System::currentTimeMillis);}catch(RuntimeException unavailable){}finally{if(finished!=null)finished.run();}});}
 }
