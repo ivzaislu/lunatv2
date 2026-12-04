@@ -111,11 +111,12 @@ public final class VodPlayerActivity extends Activity {
                 SourceConfiguration connection=service.connection(source);
                 StoredMedia ready=service.playable(source,kind,parent,id);
                 StoredMedia following=service.nextEpisode(ready);
+                ParentalPolicy.Target parentalTarget=service.parentalTarget(ready);
                 handler.post(()->{
                     if(!active||request!=ticket)return;
                     boolean first=item==null;item=ready;playbackConnection=connection;next=following;nextButton.setText(R.string.vod_next_episode);nextButton.setEnabled(next!=null||(ready.entry.kind==MediaEntry.Kind.EPISODE&&connection.source.type==IptvSource.Type.VPORTAL));title.setText(item.entry.name);
                     if(first&&savedDuration==0&&savedPosition==0&&!completed){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;}
-                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()),ParentalPolicy.Target.media(source,kind,parent,id));
+                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()),parentalTarget);
                     controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
                 });
             }catch(Exception ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.load_failed);});}

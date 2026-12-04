@@ -230,6 +230,11 @@ public final class VodService {
     public StoredMedia item(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         configuration(source);return store.item(source,kind,parent,id);
     }
+    public ParentalPolicy.Target parentalTarget(StoredMedia row)throws SourceException{
+        StoredMedia series=row.entry.kind==MediaEntry.Kind.EPISODE?item(row.sourceId,MediaEntry.Kind.SERIES,"",row.entry.seriesId):null;
+        ParentalPolicy.Target target=ParentalPolicy.Target.media(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id);
+        return target==null?null:target.age(VodAge.minimum(row.entry,series==null?null:series.entry));
+    }
     public StoredMedia playable(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.EPISODE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         StoredMedia row=item(source,kind,parent,id);
@@ -247,7 +252,8 @@ public final class VodService {
         StoredMedia latest=playable(source,kind,parent,id);
         if(!SourceService.sameConnection(config,configuration(source))||!row.entry.command.equals(latest.entry.command)||!row.entry.url.equals(latest.entry.url))
             throw new SourceException(SourceException.Kind.CANCELLED);
-        return new Channel(row.entry.name,url,"","",row.entry.poster,"","","","",0,row.entry.headers,Collections.emptyMap());
+        ParentalPolicy.Target target=parentalTarget(latest);
+        return new Channel(row.entry.name,url,"","",row.entry.poster,"","","","",0,row.entry.headers,Collections.singletonMap("lunatv_vod_age",Integer.toString(target==null?-1:target.minimumAge)));
     }
     public static final class NextEpisodeResult {
         public final StoredMedia next;public final boolean complete;

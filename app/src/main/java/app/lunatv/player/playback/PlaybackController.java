@@ -306,6 +306,7 @@ public final class PlaybackController {
         });
     }
     private void startResolved(Channel stream,boolean resetTrackOverrides){
+        if(parentalTarget!=null&&(parentalTarget.kind==ParentalPolicy.Kind.MOVIE||parentalTarget.kind==ParentalPolicy.Kind.SERIES)&&stream.attributes.containsKey("lunatv_vod_age")){int age=-1;try{age=Integer.parseInt(stream.attributes.get("lunatv_vod_age"));}catch(RuntimeException invalid){}parentalTarget=parentalTarget.age(age);}
         if(!canPlay()){start(resetTrackOverrides);return;}
         if(stream.url==null||stream.url.isEmpty()){failSource();return;}
         ExoPlayer current;

@@ -143,6 +143,7 @@ public final class VPortalClient {
             Object value=row.opt(key);if(value==null||value==JSONObject.NULL)continue;
             if(value instanceof String||value instanceof Number||value instanceof Boolean){String text=value.toString().trim();if(!text.isEmpty())out.put(key,text.substring(0,Math.min(text.length(),1000)));}
         }
+        out.putAll(VodAge.inherit(parent,VodAge.fields(row)));
         String fid=row.optString("fid",row.optString("id",""));if(!fid.isEmpty())out.put("provider_id",fid);
         return out;
     }

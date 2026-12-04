@@ -73,7 +73,7 @@ public final class XtreamParser {
             String ext=first(str(o,"container_extension"),"mp4");
             String url=M3uParser.resolve(null,str(o,"direct_source"));
             if(url.isEmpty())url=streamUrl(server,"movie",username,password,id,ext);
-            out.add(new MediaEntry(MediaEntry.Kind.MOVIE,id,name,str(o,"category_id"),str(o,"stream_icon"),str(o,"plot"),ext,url,"",0,0));
+            out.add(new MediaEntry(MediaEntry.Kind.MOVIE,id,name,str(o,"category_id"),str(o,"stream_icon"),str(o,"plot"),ext,url,"",0,0,"",java.util.Collections.emptyMap(),VodAge.metadata(o)));
         }
         return out;
     }
@@ -82,7 +82,7 @@ public final class XtreamParser {
         for(int i=0;i<array.length();i++){
             JSONObject o=array.optJSONObject(i);String id=str(o,"series_id"),name=str(o,"name");
             if(!id.isEmpty()&&!name.isEmpty())out.add(new MediaEntry(MediaEntry.Kind.SERIES,id,name,str(o,"category_id"),
-                first(str(o,"cover"),str(o,"stream_icon")),str(o,"plot"),"","","",0,0));
+                first(str(o,"cover"),str(o,"stream_icon")),str(o,"plot"),"","","",0,0,"",java.util.Collections.emptyMap(),VodAge.metadata(o)));
         }
         return out;
     }
@@ -113,7 +113,7 @@ public final class XtreamParser {
         String url=M3uParser.resolve(null,str(o,"direct_source"));
         if(url.isEmpty())url=streamUrl(server,"series",user,pass,id,ext);
         out.add(new MediaEntry(MediaEntry.Kind.EPISODE,id,first(str(o,"title"),str(o,"name")),"",
-            str(info,"movie_image"),str(info,"plot"),ext,url,seriesId,integer(o,"season",season),integer(o,"episode_num",0)));
+            str(info,"movie_image"),str(info,"plot"),ext,url,seriesId,integer(o,"season",season),integer(o,"episode_num",0),"",java.util.Collections.emptyMap(),VodAge.inherit(VodAge.fields(o),VodAge.fields(info))));
     }
     static String streamUrl(String server,String type,String user,String pass,String id,String ext){
         HttpUrl base=HttpUrl.get(server);

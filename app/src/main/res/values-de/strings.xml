@@ -380,7 +380,7 @@
     <string name="pc_lock">Wiedergabe jetzt sperren</string>
     <string name="pc_locked">Wiedergabe gesperrt — Play drücken und PIN eingeben</string>
     <string name="pc_help">Umfang des Schutzes</string>
-    <string name="pc_help_text">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; Altersfilter sind noch nicht enthalten. PIN-Änderung und Entfernung benötigen immer die aktuelle PIN. Bildschirmzugriff endet beim Stoppen des Bildschirms. Keine Standard- oder Wiederherstellungs-PIN. Lokaler App-Schutz: Android-Einstellungen, gelöschte App-Daten und veränderte Apps können ihn umgehen. Verlorene PIN oder Keystore-Schlüssel können den Zugriff sperren.</string>
+    <string name="pc_help_text">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; VOD-Altersfilter werden separat eingestellt. PIN-Änderung und Entfernung benötigen immer die aktuelle PIN. Bildschirmzugriff endet beim Stoppen des Bildschirms. Keine Standard- oder Wiederherstellungs-PIN. Lokaler App-Schutz: Android-Einstellungen, gelöschte App-Daten und veränderte Apps können ihn umgehen. Verlorene PIN oder Keystore-Schlüssel können den Zugriff sperren.</string>
     <string name="pc_pin">PIN</string>
     <string name="pc_old">Aktuelle PIN</string>
     <string name="pc_new">Neue PIN</string>
@@ -402,6 +402,13 @@
     <string name="pc_first_pin">Zuerst eine PIN in den Jugendschutzeinstellungen erstellen.</string>
     <string name="pc_no_rules">Keine ausgewählten Inhalte</string>
     <string name="pc_series_rule">Ganze Serie</string>
-    <string name="pc_policy_help">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; Altersfilter sind noch nicht enthalten.</string>
+    <string name="pc_policy_help">Im Modus Ausgewählte Inhalte Quellen und Sender in ihren Einstellungen sowie Filme und Serien in VOD markieren. Quellregeln gelten für alle zugehörigen Videos; Senderregeln auch für Archiv, TimeShift und DVR-Wiedergabe. Folgenaktionen betreffen die ganze Serie. Neue Regeln ändern den Modus nicht automatisch. Das Entfernen einer Sender- oder Filmregel hebt eine Quellregel nicht auf. Bei unbekannter Zuordnung ist eine PIN erforderlich. Kataloge, Titel, Mitteilungen und Hintergrundaufnahmen bleiben zugänglich; VOD-Altersfilter werden separat eingestellt.</string>
     <string name="pc_source_edit_guard">Quellenänderungen benötigen die aktuelle PIN. So lassen sich ausgewählte Sperren nicht durch neue oder bearbeitete Quellen umgehen.</string>
+    <string name="pc_age_limit">VOD-Altersgrenze</string>
+    <string name="pc_age_off">Ausgeschaltet</string>
+    <string name="pc_age_value">Bis %1$d Jahre</string>
+    <string name="pc_age_unknown">Unbekanntes VOD-Alter</string>
+    <string name="pc_age_pin">PIN verlangen</string>
+    <string name="pc_age_allow">Ohne Alters-PIN erlauben</string>
+    <string name="pc_age_help">Nur im Modus Ausgewählte Inhalte: Eine PIN ist nötig, wenn die Anbieterfreigabe über der Grenze liegt. Unbekannte oder nicht unterstützte Freigaben verlangen standardmäßig eine PIN; ihre Freigabe kann Erwachseneninhalt zugänglich machen. Explizite Inhalts- und Quellregeln gelten weiterhin. Die strengere Freigabe von Folge, Staffel und Serie zählt. Bewertungen wie IMDb werden ignoriert. Live-TV, Archiv, TimeShift und DVR haben hier keinen Altersfilter; dafür Quellen- oder Senderregeln verwenden. Kataloge bleiben sichtbar.</string>
 </resources>

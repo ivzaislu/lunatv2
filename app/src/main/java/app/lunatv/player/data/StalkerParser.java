@@ -61,7 +61,7 @@ public final class StalkerParser {
             if(id.isEmpty()||name.isEmpty())continue;
             out.add(new MediaEntry(kind,id,name,first(str(o,"category_id"),str(o,"category")),
                 first(str(o,"screenshot_uri"),str(o,"logo")),first(str(o,"description"),str(o,"plot")),
-                "", "",str(o,"series_id"),integer(o,"season",0),integer(o,"episode",0),str(o,"cmd"),Collections.emptyMap()));
+                "", "",str(o,"series_id"),integer(o,"season",0),integer(o,"episode",0),str(o,"cmd"),Collections.emptyMap(),VodAge.metadata(o)));
         }
         return page(body,array,out);
     }
@@ -76,7 +76,7 @@ public final class StalkerParser {
             if(id.isEmpty()||cmd.trim().isEmpty()||season<0||episodes.length()==0)throw new JSONException("Invalid season");
             for(int n=0;n<episodes.length();n++){
                 int number=episodes.getInt(n);if(number<=0)throw new JSONException("Invalid episode");
-                out.add(new MediaEntry(MediaEntry.Kind.EPISODE,id.length()+":"+id+":"+number,name+" · "+number,"",str(row,"screenshot_uri"),str(row,"description"),"","",parent,season,number,cmd,Collections.emptyMap()));
+                out.add(new MediaEntry(MediaEntry.Kind.EPISODE,id.length()+":"+id+":"+number,name+" · "+number,"",str(row,"screenshot_uri"),str(row,"description"),"","",parent,season,number,cmd,Collections.emptyMap(),VodAge.metadata(row)));
                 if(out.size()>100000)throw new JSONException("Too many episodes");
             }
         }

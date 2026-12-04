@@ -132,4 +132,5 @@ public class VPortalClientTest {
             assertEquals("show-id",e.seriesId);assertEquals(2,e.season);assertEquals(1,e.episode);
         }
     }
+    @Test public void containerAgeIsNotLoweredByChildOrConfusedWithScore()throws Exception{try(MockWebServer server=new MockWebServer()){server.start();JSONObject stream=new JSONObject().put("type","stream").put("fid",1).put("title","Child").put("agelimit",6).put("rating",1).put("request",new JSONObject().put("cmd","play").put("fid",1));server.enqueue(reply(new JSONObject().put("type","category").put("agelimit",18).put("items",new org.json.JSONArray().put(stream)).toString()));MediaEntry movie=new VPortalClient(config(server)).searchCursor("test").next().movies.get(0);assertEquals(18,VodAge.minimum(movie,null));}}
 }

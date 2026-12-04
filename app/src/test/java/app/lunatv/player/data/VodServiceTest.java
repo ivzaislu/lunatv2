@@ -212,4 +212,5 @@ public class VodServiceTest {
             assertNull(db.vod().item("a",MediaEntry.Kind.MOVIE,"","1"));
         }
     }
+    @Test public void resolvedAgeUsesFreshEpisodeAndParentMetadata()throws Exception{try(MockWebServer server=new MockWebServer()){server.start();register(server,"a",IptvSource.Type.XTREAM);MediaEntry show=new MediaEntry(MediaEntry.Kind.SERIES,"s","Show","","","","","","",0,0,"",Collections.emptyMap(),Collections.singletonMap("agelimit","18"));db.vod().replaceCatalogue("a",MediaEntry.Kind.SERIES,Collections.emptyList(),Collections.singletonList(show));MediaEntry ep=new MediaEntry(MediaEntry.Kind.EPISODE,"e","Episode","","","","mp4","https://example.test/e.mp4","s",1,1,"",Collections.emptyMap(),Collections.singletonMap("agelimit","6"));db.vod().replaceEpisodes("a","s",Collections.singletonList(ep));StoredMedia stored=vod.playable("a",MediaEntry.Kind.EPISODE,"s","e");assertEquals(18,vod.parentalTarget(stored).minimumAge);assertEquals("18",vod.resolve("a",MediaEntry.Kind.EPISODE,"s","e").attributes.get("lunatv_vod_age"));}}
 }

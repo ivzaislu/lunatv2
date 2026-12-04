@@ -380,7 +380,7 @@
     <string name="pc_lock">Lock playback now</string>
     <string name="pc_locked">Playback locked — press Play and enter PIN</string>
     <string name="pc_help">Protection scope</string>
-    <string name="pc_help_text">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; age filtering is not included. PIN changes and removal always require the current PIN. Screen access expires when the screen stops. No default or recovery PIN. This is local app protection: Android settings, clearing data and modified apps can bypass it. Lost PIN or Keystore key may prevent access.</string>
+    <string name="pc_help_text">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; VOD age filtering is configured separately. PIN changes and removal always require the current PIN. Screen access expires when the screen stops. No default or recovery PIN. This is local app protection: Android settings, clearing data and modified apps can bypass it. Lost PIN or Keystore key may prevent access.</string>
     <string name="pc_pin">PIN</string>
     <string name="pc_old">Current PIN</string>
     <string name="pc_new">New PIN</string>
@@ -402,6 +402,13 @@
     <string name="pc_first_pin">Create a PIN in the parental settings first.</string>
     <string name="pc_no_rules">No selected items</string>
     <string name="pc_series_rule">Whole series</string>
-    <string name="pc_policy_help">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; age filtering is not included.</string>
+    <string name="pc_policy_help">In Selected items mode, mark sources or channels in their settings and movies or series in VOD. Source rules cover all its video; channel rules include archive, TimeShift and DVR playback. Episode actions apply to the whole series. Adding a rule does not switch the scope automatically. Removing a child rule does not override a source rule. Missing identity requires a PIN. Catalogs, titles, notifications and background capture remain visible or available; VOD age filtering is configured separately.</string>
     <string name="pc_source_edit_guard">Source changes require the current parental PIN. This prevents adding or editing a source to bypass selected restrictions.</string>
+    <string name="pc_age_limit">VOD age limit</string>
+    <string name="pc_age_off">Disabled</string>
+    <string name="pc_age_value">Up to %1$d years</string>
+    <string name="pc_age_unknown">Unknown VOD age</string>
+    <string name="pc_age_pin">Require PIN</string>
+    <string name="pc_age_allow">Allow without age PIN</string>
+    <string name="pc_age_help">Only in Selected items mode: a PIN is required when the provider age is above this limit. Unknown or unsupported ages require a PIN by default; allowing them can leave adult content accessible. Explicit item and source rules still apply. The stricter episode, season and series age is used. Scores such as IMDb are ignored. Live TV, archive, TimeShift and DVR have no age filter here; use source or channel rules. Catalogs remain visible.</string>
 </resources>
