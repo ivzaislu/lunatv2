@@ -239,4 +239,8 @@
     <string name="vod_director">Режиссёр</string>
     <string name="vod_cast">В ролях</string>
     <string name="vod_formats">Форматы</string>
+    <string name="archive_title">Архив телеканалов</string>
+    <string name="archive_enabled">Включить просмотр архива</string>
+    <string name="archive_play">Смотреть архив</string>
+    <string name="archive_unavailable">Архив недоступен или срок хранения истёк</string>
 </resources>

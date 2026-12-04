@@ -28,7 +28,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private final SecretCipher cipher;
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
-        super(context,name,null,8);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        super(context,name,null,9);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
@@ -37,7 +37,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("SQLite secure deletion unavailable");
         }
     }
-    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);}
+    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);}
     public EpgStore epg(){return new EpgStore(this,cipher);}
     public VodStore vod(){return new VodStore(this,cipher);}
     public HistoryStore history(){return new HistoryStore(this);}
@@ -104,6 +104,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         if(oldVersion==5){EpgStore.create(db);oldVersion=6;}
         if(oldVersion==6){EpgStore.addOwnership(db);oldVersion=7;}
         if(oldVersion==7){HistoryStore.create(db);oldVersion=8;}
+        if(oldVersion==8){ArchiveProgress.create(db);oldVersion=9;}
         if(oldVersion!=newVersion)throw new IllegalStateException("Missing database migration");
     }
     private static String legacyId(SQLiteDatabase db,String endpoint){
@@ -210,6 +211,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 // Do not play cached VOD URLs belonging to the former connection.
                 db.delete("vod_items","source=?",new String[]{expected.id});
                 db.delete("vod_categories","source=?",new String[]{expected.id});
+                db.delete("archive_progress","source=?",new String[]{expected.id});
             }
             db.update("sources",row,"id=?",new String[]{expected.id});
             if(next.source.type!=IptvSource.Type.VPORTAL)replaceRows(db,expected.id,playlist.channels,true);saveEpg(db,expected.id,playlist.epgUrls);

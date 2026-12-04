@@ -35,7 +35,7 @@ import java.util.List;
 
 /** Native left overlay. Virtualized ListView; only visible rows have View instances. */
 public final class ChannelDrawer {
-    public interface Listener {void selected(StoredChannel row);void closed();}
+    public interface Listener {void selected(StoredChannel row);void closed();default boolean programme(StoredChannel row,EpgProgramme programme,String text){return false;}}
     private final Context context;
     private final ViewGroup content;
     private final FrameLayout host,overlay;
@@ -254,7 +254,7 @@ public final class ChannelDrawer {
     }
     private void showFullDetails(){
         EpgProgramme p=details.programme();if(p==null)return;
-        new AlertDialog.Builder(context).setTitle(p.title).setMessage(details.fullText()).setPositiveButton(android.R.string.ok,null).show();
+        if(!listener.programme(guideState.channel(),p,details.fullText()))new AlertDialog.Builder(context).setTitle(p.title).setMessage(details.fullText()).setPositiveButton(android.R.string.ok,null).show();
     }
     private void renderGuide(){
         guideRendering=true;

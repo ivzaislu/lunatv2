@@ -36,13 +36,20 @@ public final class VodPlayerActivity extends Activity {
     private MediaEntry.Kind kind;
     private boolean active,autoplay=true,dragging;
     private long ticket,savedPosition,savedDuration;
-    private boolean completed;
+    private boolean completed,archive,archiveLoaded;
+    private long archiveStart,archiveEnd;
+    private String archiveKey;
+    private CatchupService catchup;
     private TextView title,status,time;
     private SeekBar timeline;
     private Button pause,nextButton;
     public static Intent intent(Context context,StoredMedia row){
         return new Intent(context,VodPlayerActivity.class).putExtra("source",row.sourceId)
             .putExtra("kind",row.entry.kind.name()).putExtra("parent",row.entry.seriesId).putExtra("id",row.entry.id);
+    }
+    public static Intent archiveIntent(Context context,String source,String key,EpgProgramme programme){
+        return new Intent(context,VodPlayerActivity.class).putExtra("archive",true).putExtra("source",source).putExtra("kind","MOVIE")
+            .putExtra("channel_key",key).putExtra("start",programme.startMillis).putExtra("end",programme.endMillis).putExtra("title",programme.title);
     }
     @Override protected void attachBaseContext(Context base){
         Locale locale=new AppearanceSettings(base.getSharedPreferences("appearance",MODE_PRIVATE)).language().locale();
@@ -52,10 +59,11 @@ public final class VodPlayerActivity extends Activity {
     }
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        archive=getIntent().getBooleanExtra("archive",false);archiveStart=getIntent().getLongExtra("start",0);archiveEnd=getIntent().getLongExtra("end",0);archiveKey=getIntent().getStringExtra("channel_key");
         source=getIntent().getStringExtra("source");parent=getIntent().getStringExtra("parent");id=getIntent().getStringExtra("id");
         try{kind=MediaEntry.Kind.valueOf(getIntent().getStringExtra("kind"));}catch(RuntimeException ex){finish();return;}
         if(state!=null){savedPosition=state.getLong("position");savedDuration=state.getLong("duration");completed=state.getBoolean("completed");autoplay=state.getBoolean("autoplay",true);}
-        service=AppServices.get(this).vod;
+        service=AppServices.get(this).vod;catchup=AppServices.get(this).catchup;
         settings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),null);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -78,7 +86,8 @@ public final class VodPlayerActivity extends Activity {
         LinearLayout actions=new LinearLayout(this);root.addView(actions);
         pause=button(actions,R.string.vod_pause,()->{if(controller!=null)controller.togglePause();});
         button(actions,R.string.vod_restart,()->{if(controller!=null){completed=false;controller.seekTo(0);controller.setPaused(false);}});
-        nextButton=button(actions,R.string.vod_next_episode,this::nextEpisode);nextButton.setEnabled(false);
+        nextButton=button(actions,R.string.vod_next_episode,this::nextEpisode);nextButton.setEnabled(false);if(archive)nextButton.setVisibility(View.GONE);
+        if(archive)button(actions,R.string.live_tv,()->{setResult(RESULT_OK,new Intent().putExtra("archive_live",true).putExtra("source",source).putExtra("channel_key",archiveKey));finish();});
         button(actions,R.string.player_guide,this::finish);
         setContentView(root);pause.requestFocus();
         refresh=new DisplayRefreshController(this);
@@ -96,6 +105,7 @@ public final class VodPlayerActivity extends Activity {
     private void seek(int fraction){if(controller!=null){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
     @Override protected void onStart(){
         super.onStart();if(controller==null)return;active=true;long request=++ticket;
+        if(archive){loadArchive(request);return;}
         loading=io.submit(()->{
             try{
                 SourceConfiguration connection=service.connection(source);
@@ -109,6 +119,26 @@ public final class VodPlayerActivity extends Activity {
                     controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
                 });
             }catch(Exception ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.load_failed);});}
+        });
+    }
+    private void loadArchive(long request){
+        loading=io.submit(()->{
+            try{
+                SourceConfiguration connection=service.connection(source);
+                CatchupPolicy.Result plan=catchup.resolve(connection,archiveKey,archiveStart,archiveEnd,System.currentTimeMillis());
+                if(plan.availability!=CatchupPolicy.Availability.AVAILABLE)throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
+                long position=catchup.position(source,archiveKey,archiveStart,archiveEnd);
+                handler.post(()->{
+                    if(!active||request!=ticket)return;
+                    if(!archiveLoaded&&savedPosition==0)savedPosition=position;archiveLoaded=true;playbackConnection=connection;savedDuration=plan.durationMs;
+                    title.setText(getIntent().getStringExtra("title"));
+                    controller.playArchive(plan.stream,savedPosition,plan.durationMs,()->{
+                        CatchupPolicy.Result ready=catchup.resolve(connection,archiveKey,archiveStart,archiveEnd,System.currentTimeMillis());
+                        if(ready.availability!=CatchupPolicy.Availability.AVAILABLE)throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);return ready.stream;
+                    });
+                    controller.setPaused(!autoplay);refresh.setActive(settings.afrEnabled());handler.post(tick);
+                });
+            }catch(SourceException|RuntimeException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.archive_unavailable);});}
         });
     }
     private void nextEpisode(){
@@ -142,6 +172,11 @@ public final class VodPlayerActivity extends Activity {
     private static String clock(long ms){long s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,s/60%60,s%60);}
     private void capture(){if(controller!=null){savedPosition=controller.positionMs();long duration=controller.durationMs();if(duration>0)savedDuration=duration;}}
     private void save(){
+        if(archive){
+            if(!archiveLoaded||playbackConnection==null)return;capture();
+            long position=Math.min(savedPosition,archiveEnd-archiveStart),request=ticket;SourceConfiguration connection=playbackConnection;
+            io.submit(()->{try{catchup.saveProgress(connection,archiveKey,archiveStart,archiveEnd,position,System.currentTimeMillis());}catch(SourceException|RuntimeException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});return;
+        }
         if(item==null||playbackConnection==null||controller.durationMs()<=0)return;capture();if(savedDuration<=0)return;
         StoredMedia row=item;long p=Math.min(savedPosition,savedDuration),d=savedDuration,at=System.currentTimeMillis();boolean done=completed;SourceConfiguration connection=playbackConnection;long request=ticket;
         io.submit(()->{try{service.saveProgressVerified(connection,row,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});

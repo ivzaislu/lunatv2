@@ -72,7 +72,7 @@ public final class PlaybackController {
     private boolean released, wantPlay, changing;
     private boolean finite;
     private long resumePosition;
-    private long finiteDuration;
+    private long finiteDuration,clipDuration;
     public long positionMs(){return player!=null&&isCurrentSource(player)?Math.max(0,player.getCurrentPosition()):resumePosition;}
     public long durationMs(){long d=player!=null&&isCurrentSource(player)?player.getDuration():finiteDuration;return d>0?d:finiteDuration;}
     public boolean seekable(){return finite&&player!=null&&isCurrentSource(player)&&player.isCurrentMediaItemSeekable();}
@@ -118,9 +118,14 @@ public final class PlaybackController {
     public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver) {
         begin(channel,autoplay,stableKey,resolver,false,0);
     }
-    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){
+    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver){
+        if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");
+        begin(stream,true,null,resolver,true,position,duration);
+    }
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
         if(released)return;
-        this.finite=finite;resumePosition=Math.max(0,position);finiteDuration=0;
+        this.finite=finite;this.clipDuration=clipDuration;resumePosition=Math.max(0,position);finiteDuration=clipDuration;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
@@ -275,7 +280,9 @@ public final class PlaybackController {
                 }
             });
         expectedMediaId=(finite?"vod-":"live-")+(++sourceSequence);
-        MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(stream.url).build();
+        MediaItem.Builder media=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(stream.url);
+        if(clipDuration>0)media.setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setEndPositionMs(clipDuration).build());
+        MediaItem item=media.build();
             if(resetTrackOverrides)applyTrackPreferences(current);
             current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);

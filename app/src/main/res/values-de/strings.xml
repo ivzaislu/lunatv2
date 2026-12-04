@@ -239,4 +239,8 @@
     <string name="vod_director">Regie</string>
     <string name="vod_cast">Besetzung</string>
     <string name="vod_formats">Formate</string>
+    <string name="archive_title">Senderarchiv</string>
+    <string name="archive_enabled">Archivwiedergabe aktivieren</string>
+    <string name="archive_play">Archiv ansehen</string>
+    <string name="archive_unavailable">Archiv nicht verfügbar oder Aufbewahrung abgelaufen</string>
 </resources>

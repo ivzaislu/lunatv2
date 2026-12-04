@@ -1,6 +1,7 @@
 package app.lunatv.player;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -314,6 +315,7 @@ public final class MainActivity extends Activity {
         channelDrawer=new ChannelDrawer(this,screen,root,navigation,guide,epgSettings,new ChannelDrawer.Listener(){
             public void selected(StoredChannel row){playDrawerChannel(row);}
             public void closed(){if(full)videoFrame.requestFocus();}
+            public boolean programme(StoredChannel row,EpgProgramme programme,String text){showArchiveProgramme(row,programme,text);return true;}
         });
         settingsPanel=new SettingsPanel(this,screen,root,()->{
             if(settingsPanel.isOpen())uiHandler.removeCallbacks(hideControls);else scheduleOsdHide();
@@ -506,9 +508,14 @@ public final class MainActivity extends Activity {
             setting(R.string.settings_appearance,null,this::chooseAppearanceSettings),
             setting(R.string.settings_playback,null,this::choosePlaybackSettings),
             setting(R.string.settings_remote,null,this::chooseRemoteSettings),
+            setting(R.string.archive_title,null,this::chooseArchiveSettings),
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
+    }
+    private void chooseArchiveSettings(){
+        app.lunatv.player.data.CatchupSettings settings=AppServices.get(this).catchupSettings;
+        settingsPage(R.string.archive_title,()->Arrays.asList(setting(R.string.archive_enabled,onOff(settings.enabled()),()->choices(R.string.archive_enabled,new String[]{getString(R.string.player_afr_off),getString(R.string.player_afr_on)},settings.enabled()?1:0,which->settings.setEnabled(which==1)))));
     }
     private int remoteKeyLabel(RemoteBinding.Key key){
         switch(key){
@@ -1575,17 +1582,29 @@ public final class MainActivity extends Activity {
         focusedProgramme.show(shown.get(row).name,p,loaded);
     }
     private void showGuideDetails(){
-        EpgProgramme p=focusedProgramme.programme();if(p==null)return;
-        new AlertDialog.Builder(this).setTitle(p.title).setMessage(focusedProgramme.fullText())
-            .setPositiveButton(android.R.string.ok,null).show();
+        EpgProgramme programme=focusedProgramme.programme();int index=navigation.focusedIndex();
+        if(programme==null||index<0||index>=shown.size())return;
+        showArchiveProgramme(channelRows.get(shown.get(index)),programme,focusedProgramme.fullText());
+    }
+    private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(programme.title).setMessage(text).setPositiveButton(android.R.string.ok,null);
+        if(row!=null&&row.sourceType==IptvSource.Type.M3U&&AppServices.get(this).catchupSettings.enabled()&&
+            app.lunatv.player.data.CatchupPolicy.build(row.channel,programme.startMillis,programme.endMillis,System.currentTimeMillis()).availability==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE){
+            dialog.setNeutralButton(R.string.archive_play,(d,w)->startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,row.sourceId,row.key,programme),204));
+        }
+        dialog.show();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==204&&result==RESULT_OK&&data!=null&&data.getBooleanExtra("archive_live",false)){
+            for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(entry.getValue().sourceId.equals(data.getStringExtra("source"))&&entry.getValue().key.equals(data.getStringExtra("channel_key"))){tune(entry.getKey());setFull(true);break;}
+        }
     }
     private void activateGuideRow(int row,EpgProgramme programme,boolean live){
         if(row<0||row>=shown.size())return;
         if(!live){
             if(programme!=null){
-                new AlertDialog.Builder(this).setTitle(programme.title)
-                    .setMessage(programme.description.isEmpty()?getString(R.string.guide_no_description):programme.description)
-                    .setPositiveButton(android.R.string.ok,null).show();
+                showArchiveProgramme(channelRows.get(shown.get(row)),programme,programme.description.isEmpty()?getString(R.string.guide_no_description):programme.description);
             }else guideToast(R.string.guide_no_data);
             return;
         }

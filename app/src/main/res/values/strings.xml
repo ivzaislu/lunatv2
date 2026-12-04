@@ -239,4 +239,8 @@
     <string name="vod_director">Director</string>
     <string name="vod_cast">Cast</string>
     <string name="vod_formats">Formats</string>
+    <string name="archive_title">Channel archive</string>
+    <string name="archive_enabled">Enable archive playback</string>
+    <string name="archive_play">Watch archive</string>
+    <string name="archive_unavailable">Archive unavailable or retention expired</string>
 </resources>
