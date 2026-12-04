@@ -235,6 +235,7 @@ public final class MainActivity extends Activity {
         Button settingsButton=new Button(this);
         settingsButton.setText(R.string.settings_title);
         settingsButton.setOnClickListener(v->openSettings());
+        Button vodButton=new Button(this);vodButton.setText(R.string.vod_title);vodButton.setOnClickListener(v->startActivity(new android.content.Intent(this,app.lunatv.player.ui.VodActivity.class)));toolbar.addView(vodButton);
         toolbar.addView(settingsButton);
         Button nowButton=new Button(this);nowButton.setText(R.string.guide_now);
         nowButton.setOnClickListener(v->{guideGrid.showNow();guideGrid.requestFocus();});toolbar.addView(nowButton);

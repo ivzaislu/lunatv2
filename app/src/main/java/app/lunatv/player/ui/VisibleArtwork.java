@@ -17,7 +17,9 @@ final class VisibleArtwork {
     }
     private final Map<String,Entry> entries=new LinkedHashMap<>();
     private final Runnable changed;
-    VisibleArtwork(Runnable changed){this.changed=changed;}
+    private final int maxEdge;
+    VisibleArtwork(Runnable changed){this(changed,ArtworkPolicy.LOGO_EDGE);}
+    VisibleArtwork(Runnable changed,int maxEdge){this.changed=changed;this.maxEdge=maxEdge;}
     static Set<String> wanted(List<String> urls,int first,int count){
         Set<String> result=new LinkedHashSet<>();
         if(first<0||count<=0||first>=urls.size())return result;
@@ -38,7 +40,7 @@ final class VisibleArtwork {
             entry.loader=new ProgrammeArtwork(bitmap->{
                 entry.bitmap=bitmap;
                 if(bitmap!=null&&entries.get(key)==entry)changed.run();
-            },ArtworkPolicy.LOGO_EDGE);
+            },maxEdge);
             entries.put(key,entry);entry.loader.show(key);
         }
     }

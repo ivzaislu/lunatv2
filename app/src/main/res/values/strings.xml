@@ -191,4 +191,22 @@
     <string name="remote_none">No action</string>
     <string name="remote_reset">Reset remote buttons</string>
     <string name="remote_reset_confirm">Restore the default fullscreen remote actions?</string>
+    <string name="vod_title">VOD</string>
+    <string name="vod_movies">Movies</string>
+    <string name="vod_series">Series</string>
+    <string name="vod_episodes">Episodes</string>
+    <string name="vod_all_categories">All categories</string>
+    <string name="vod_all_seasons">All seasons</string>
+    <string name="vod_all">All</string>
+    <string name="vod_filter">Filter</string>
+    <string name="vod_season">Season %1$d</string>
+    <string name="vod_episode">Season %1$d · Episode %2$d</string>
+    <string name="vod_completed">Watched</string>
+    <string name="vod_progress">Watched: %1$d%%</string>
+    <string name="vod_page">Page %1$d</string>
+    <string name="vod_empty">No titles found</string>
+    <string name="vod_no_source">Add and enable an Xtream Codes playlist to browse VOD</string>
+    <string name="vod_cached_error">Update failed — showing available cached titles</string>
+    <string name="vod_ready">Select a title for details</string>
+    <string name="vod_play_pending">Playback not connected</string>
 </resources>

@@ -90,4 +90,16 @@ public class VodStoreTest {
         assertEquals("Live",db.readAll().get(0).name);assertEquals(src.endpoint,db.configuration("a").source.endpoint);
         movies("a",movie("1","New","https://example.test/new"));assertEquals(1,movies("a",false,false).size());
     }
+    @Test public void episodePagesFilterSeasonWithoutMixingSeriesOrSources(){
+        vod.replaceCatalogue("a",MediaEntry.Kind.SERIES,cats(),Arrays.asList(series("s1"),series("s2")));
+        vod.replaceCatalogue("b",MediaEntry.Kind.SERIES,cats(),Collections.singletonList(series("s1")));
+        vod.replaceEpisodes("a","s1",Arrays.asList(episode("e1","s1",1,1),episode("e2","s1",2,1),episode("e3","s1",2,2)));
+        vod.replaceEpisodes("a","s2",Collections.singletonList(episode("other","s2",3,1)));
+        vod.replaceEpisodes("b","s1",Collections.singletonList(episode("foreign","s1",4,1)));
+        assertEquals(Arrays.asList(1,2),vod.seasons("a","s1"));
+        assertEquals("e3",vod.episodes("a","s1",2,null,false,false,1,1).get(0).entry.id);
+        assertEquals(3,vod.episodes("a","s1",null,null,false,false,20,0).size());
+        db.setSourceEnabled("a",false);assertTrue(vod.seasons("a","s1").isEmpty());
+    }
+
 }

@@ -191,4 +191,22 @@
     <string name="remote_none">Без действия</string>
     <string name="remote_reset">Сбросить кнопки пульта</string>
     <string name="remote_reset_confirm">Восстановить стандартные действия кнопок полноэкранного плеера?</string>
+    <string name="vod_title">VOD</string>
+    <string name="vod_movies">Фильмы</string>
+    <string name="vod_series">Сериалы</string>
+    <string name="vod_episodes">Серии</string>
+    <string name="vod_all_categories">Все категории</string>
+    <string name="vod_all_seasons">Все сезоны</string>
+    <string name="vod_all">Все</string>
+    <string name="vod_filter">Фильтр</string>
+    <string name="vod_season">Сезон %1$d</string>
+    <string name="vod_episode">Сезон %1$d · Серия %2$d</string>
+    <string name="vod_completed">Просмотрено</string>
+    <string name="vod_progress">Просмотрено: %1$d%%</string>
+    <string name="vod_page">Страница %1$d</string>
+    <string name="vod_empty">Ничего не найдено</string>
+    <string name="vod_no_source">Добавьте и включите плейлист Xtream Codes для просмотра каталога VOD</string>
+    <string name="vod_cached_error">Ошибка обновления — показан доступный сохранённый каталог</string>
+    <string name="vod_ready">Выберите фильм или сериал для подробностей</string>
+    <string name="vod_play_pending">Воспроизведение ещё не подключено</string>
 </resources>

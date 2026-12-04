@@ -135,20 +135,33 @@ public final class VodStore {
         if(limit<1||limit>500||offset<0)throw new IllegalArgumentException("Invalid page");
         if(kind==MediaEntry.Kind.EPISODE&&blank(parent))throw new IllegalArgumentException("Missing series");
         if(kind!=MediaEntry.Kind.EPISODE&&!blank(parent))throw new IllegalArgumentException("Unexpected series");
-        return query(source,kind,parent,category,search,favorites,history,limit,offset,null);
+        return query(source,kind,parent,category,search,favorites,history,limit,offset,null,null);
     }
     public StoredMedia item(String source,MediaEntry.Kind kind,String parent,String id){
         if(blank(source)||blank(id)||kind==null||(kind==MediaEntry.Kind.EPISODE&&blank(parent))||(kind!=MediaEntry.Kind.EPISODE&&!blank(parent)))
             throw new IllegalArgumentException("Invalid media identity");
-        List<StoredMedia> result=query(source,kind,parent,null,null,false,false,1,0,id);
+        List<StoredMedia> result=query(source,kind,parent,null,null,false,false,1,0,id,null);
         return result.isEmpty()?null:result.get(0);
     }
-    private List<StoredMedia> query(String source,MediaEntry.Kind kind,String parent,String category,String search,boolean favorites,boolean history,int limit,int offset,String idFilter){
+    public List<Integer> seasons(String source,String parent){
+        if(blank(source)||blank(parent))throw new IllegalArgumentException("Missing series");
+        List<Integer> result=new ArrayList<>();
+        try(Cursor c=owner.getReadableDatabase().rawQuery("SELECT DISTINCT v.season FROM vod_items v JOIN sources s ON s.id=v.source WHERE s.enabled=1 AND v.source=? AND v.kind='EPISODE' AND v.parent_id=? ORDER BY v.season",new String[]{source,parent})){
+            while(c.moveToNext())result.add(c.getInt(0));
+        }
+        return Collections.unmodifiableList(result);
+    }
+    public List<StoredMedia> episodes(String source,String parent,Integer season,String search,boolean favorites,boolean history,int limit,int offset){
+        if(blank(source)||blank(parent)||limit<1||limit>500||offset<0||(season!=null&&season<0))throw new IllegalArgumentException("Invalid episode page");
+        return query(source,MediaEntry.Kind.EPISODE,parent,null,search,favorites,history,limit,offset,null,season);
+    }
+    private List<StoredMedia> query(String source,MediaEntry.Kind kind,String parent,String category,String search,boolean favorites,boolean history,int limit,int offset,String idFilter,Integer season){
         String sql="SELECT v.source,v.kind,v.parent_id,v.media_id,v.name,v.category_id,v.plot,v.extension,v.season,v.episode,v.payload,p.favorite,p.completed,p.position_ms,p.duration_ms,p.last_viewed FROM vod_items v JOIN sources s ON s.id=v.source LEFT JOIN vod_preferences p ON p.source=v.source AND p.kind=v.kind AND p.parent_id=v.parent_id AND p.media_id=v.media_id WHERE s.enabled=1 AND v.kind=? AND v.parent_id=?";
         List<String> args=new ArrayList<>();args.add(kind.name());args.add(value(parent));
         if(source!=null){sql+=" AND v.source=?";args.add(source);}
         if(category!=null){sql+=" AND v.category_id=?";args.add(category);}
         if(idFilter!=null){sql+=" AND v.media_id=?";args.add(idFilter);}
+        if(season!=null){sql+=" AND v.season=?";args.add(Integer.toString(season));}
         if(!blank(search)){sql+=" AND v.search_name LIKE ? ESCAPE '!'";args.add(search.toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%");}
         if(favorites)sql+=" AND p.favorite=1";
         if(history)sql+=" AND p.last_viewed>0";

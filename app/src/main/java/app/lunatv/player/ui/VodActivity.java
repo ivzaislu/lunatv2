@@ -1,0 +1,299 @@
+package app.lunatv.player.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.*;
+import app.lunatv.player.R;
+import app.lunatv.player.data.*;
+import app.lunatv.player.model.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/** Native TV catalog. Network/SQLite work is off the UI thread, pages are bounded. */
+public final class VodActivity extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private Future<?> task;
+    private long ticket;
+    private boolean started,busy,rendering,more;
+    private VodService service;
+    private final VodBrowseState state=new VodBrowseState();
+    private List<StoredSource> sources=Collections.emptyList();
+    private List<ProviderCategory> categories=Collections.emptyList();
+    private List<Integer> seasons=Collections.emptyList();
+    private List<StoredMedia> rows=Collections.emptyList();
+    private List<String> urls=Collections.emptyList();
+    private StoredMedia selected;
+    private GridView grid;
+    private Button movies,series,source,category,filter,search,refresh,previous,next,open,favorite,info;
+    private TextView heading,status,page,title,meta,plot;
+    private ScrollView description;
+    private ImageView poster;
+    private ProgrammeArtwork detailArtwork;
+    private boolean images;
+    private VisibleArtwork visible;
+    private interface Job<T>{T run()throws Exception;}
+    private interface Result<T>{void accept(T result);}
+    @Override protected void attachBaseContext(Context base){
+        Locale locale=new AppearanceSettings(base.getSharedPreferences("appearance",MODE_PRIVATE)).language().locale();
+        if(locale==null){super.attachBaseContext(base);return;}
+        Configuration c=new Configuration(base.getResources().getConfiguration());c.setLocale(locale);c.setLayoutDirection(locale);
+        super.attachBaseContext(base.createConfigurationContext(c));
+    }
+    @Override protected void onCreate(Bundle saved){
+        super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        AppServices services=AppServices.get(this);service=services.vod;images=services.appearance.artwork();
+        state.kind(getIntent().getBooleanExtra("series",false)?MediaEntry.Kind.SERIES:MediaEntry.Kind.MOVIE);
+        makeUi();
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private int color(int res){return getColor(res);}
+    private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+    private TextView text(int size,int tint){
+        TextView v=new TextView(this);v.setTextColor(color(tint));v.setTextSize(size);v.setPadding(dp(8),dp(4),dp(8),dp(4));return v;
+    }
+    private Button button(LinearLayout bar,int label,Runnable action){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setOnClickListener(v->action.run());
+        bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
+    }
+    private GradientDrawable shape(int fill,int outline){
+        GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(5));d.setStroke(dp(2),outline);return d;
+    }
+    private void makeUi(){
+        LinearLayout root=column();root.setBackgroundColor(color(R.color.background));root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        LinearLayout tabs=new LinearLayout(this);root.addView(tabs);
+        button(tabs,R.string.live_tv,this::finish);
+        movies=button(tabs,R.string.vod_movies,()->changeKind(MediaEntry.Kind.MOVIE));
+        series=button(tabs,R.string.vod_series,()->changeKind(MediaEntry.Kind.SERIES));
+        source=button(tabs,R.string.settings_playlists,this::chooseSource);
+        refresh=button(tabs,R.string.source_refresh,this::refresh);
+        heading=text(23,R.color.accent);heading.setTypeface(Typeface.DEFAULT_BOLD);root.addView(heading);
+        LinearLayout controls=new LinearLayout(this);root.addView(controls);
+        category=button(controls,R.string.vod_all_categories,this::chooseCategory);
+        filter=button(controls,R.string.vod_all,this::chooseFilter);
+        search=button(controls,R.string.channels_search,this::chooseSearch);
+        status=text(14,R.color.text_secondary);root.addView(status);
+        LinearLayout content=new LinearLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+        grid=new GridView(this);grid.setNumColumns(GridView.AUTO_FIT);grid.setColumnWidth(dp(130));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setHorizontalSpacing(dp(5));grid.setVerticalSpacing(dp(5));grid.setPadding(dp(4),dp(4),dp(4),dp(4));
+        grid.setSelector(shape(0x1600B8A9,color(R.color.accent)));grid.setDrawSelectorOnTop(true);grid.setFocusable(true);
+        content.addView(grid,new LinearLayout.LayoutParams(0,-1,64));
+        LinearLayout right=column();right.setBackgroundColor(color(R.color.panel));right.setPadding(dp(8),dp(6),dp(8),dp(6));
+        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-1,36);rp.leftMargin=dp(8);content.addView(right,rp);
+        description=new ScrollView(this);description.setFillViewport(false);description.setFocusable(false);
+        LinearLayout details=column();description.addView(details,new ScrollView.LayoutParams(-1,-2));right.addView(description,new LinearLayout.LayoutParams(-1,0,1));
+        title=text(20,R.color.text_primary);title.setTypeface(Typeface.DEFAULT_BOLD);details.addView(title);
+        poster=new ImageView(this);poster.setScaleType(ImageView.ScaleType.FIT_CENTER);poster.setVisibility(View.GONE);
+        details.addView(poster,new LinearLayout.LayoutParams(-1,dp(135)));detailArtwork=new ProgrammeArtwork(poster);
+        meta=text(14,R.color.accent);details.addView(meta);plot=text(16,R.color.text_primary);details.addView(plot);
+        LinearLayout actions=new LinearLayout(this);right.addView(actions);
+        open=button(actions,R.string.vod_episodes,this::openSelected);
+        favorite=button(actions,R.string.channels_add_favorite,this::toggleFavorite);
+        info=button(actions,R.string.guide_details,this::showInfo);
+        LinearLayout paging=new LinearLayout(this);root.addView(paging);
+        previous=button(paging,R.string.player_previous,()->changePage(-1));
+        page=text(16,R.color.text_secondary);page.setGravity(Gravity.CENTER);paging.addView(page,new LinearLayout.LayoutParams(0,-1,1));
+        next=button(paging,R.string.player_next,()->changePage(1));
+        visible=new VisibleArtwork(this::updatePosters,ArtworkPolicy.POSTER_EDGE);
+        grid.setOnScrollListener(new AbsListView.OnScrollListener(){
+            public void onScrollStateChanged(AbsListView v,int s){}
+            public void onScroll(AbsListView v,int first,int count,int total){updateVisible(first,count);}
+        });
+        grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> v,View child,int pos,long id){
+                if(!rendering&&pos==grid.getSelectedItemPosition()&&pos>=0&&pos<rows.size())select(rows.get(pos));
+            }
+            public void onNothingSelected(AdapterView<?> v){}
+        });
+        grid.setOnItemClickListener((v,child,pos,id)->{if(!busy&&pos>=0&&pos<rows.size()){select(rows.get(pos));if(selected.entry.kind==MediaEntry.Kind.SERIES)openSelected();else showInfo();}});
+        setContentView(root);movies.requestFocus();select(null);updateControls();
+    }
+    private <T> void submit(Job<T> job,Result<T> result){
+        cancel();long id=++ticket;busy=true;updateControls();status.setText(R.string.loading);
+        task=worker.submit(()->{
+            T value=null;try{value=job.run();}catch(Exception ignored){}
+            if(Thread.currentThread().isInterrupted())return;
+            final T ready=value;runOnUiThread(()->{
+                if(!started||isDestroyed()||id!=ticket)return;
+                busy=false;task=null;
+                if(ready==null){status.setText(R.string.load_failed);updateControls();}
+                else result.accept(ready);
+            });
+        });
+    }
+    private void cancel(){ticket++;if(task!=null){task.cancel(true);task=null;}busy=false;}
+    @Override protected void onStart(){
+        super.onStart();started=true;
+        submit(service::sources,items->{
+            sources=items;String id=state.query().source;
+            if(items.isEmpty()){state.source(null);showRows(Collections.emptyList(),false,null);status.setText(R.string.vod_no_source);return;}
+            if(items.stream().noneMatch(s->Objects.equals(s.id,id)))state.source(items.get(0).id);
+            loadPage(false,true,null);
+        });
+    }
+    @Override protected void onStop(){started=false;cancel();visible.clear();detailArtwork.clear();super.onStop();}
+    @Override protected void onDestroy(){cancel();visible.clear();detailArtwork.clear();worker.shutdownNow();super.onDestroy();}
+    @Override public void onBackPressed(){if(state.back())loadPage(false,false,state.restoreId());else finish();}
+    private void changeKind(MediaEntry.Kind kind){
+        if(state.query().kind==kind)return;
+        state.kind(kind);loadPage(false,true,null);
+    }
+    private void changePage(int delta){if(busy)return;state.page(state.query().offset+delta*VodBrowseState.PAGE);loadPage(false,false,null);}
+    private void refresh(){loadPage(true,false,selected==null?null:selected.entry.id);}
+    private void chooseSource(){
+        if(busy||sources.isEmpty())return;
+        String[] names=new String[sources.size()];int active=0;
+        for(int i=0;i<names.length;i++){names[i]=sources.get(i).name;if(sources.get(i).id.equals(state.query().source))active=i;}
+        new AlertDialog.Builder(this).setTitle(R.string.settings_playlists).setSingleChoiceItems(names,active,(d,w)->{
+            d.dismiss();state.source(sources.get(w).id);loadPage(false,true,null);
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseCategory(){
+        if(busy)return;
+        boolean episode=state.query().kind==MediaEntry.Kind.EPISODE;
+        String[] names=new String[1+(episode?seasons.size():categories.size())];names[0]=getString(episode?R.string.vod_all_seasons:R.string.vod_all_categories);
+        int active=0;
+        for(int i=1;i<names.length;i++){
+            names[i]=episode?getString(R.string.vod_season,seasons.get(i-1)):categories.get(i-1).name;
+            if(episode?Objects.equals(state.query().season,seasons.get(i-1)):Objects.equals(state.query().category,categories.get(i-1).id))active=i;
+        }
+        new AlertDialog.Builder(this).setTitle(names[0]).setSingleChoiceItems(names,active,(d,w)->{
+            d.dismiss();state.category(w==0||episode?null:categories.get(w-1).id,w==0||!episode?null:seasons.get(w-1));loadPage(false,false,null);
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private String[] filterNames(){return new String[]{getString(R.string.vod_all),getString(R.string.channels_favorites),getString(R.string.channels_history)};}
+    private void chooseFilter(){
+        if(busy)return;
+        new AlertDialog.Builder(this).setTitle(R.string.vod_filter).setSingleChoiceItems(filterNames(),state.query().filter.ordinal(),(d,w)->{
+            d.dismiss();state.filter(VodBrowseState.Filter.values()[w]);loadPage(false,false,null);
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void chooseSearch(){
+        if(busy)return;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
+        input.setText(state.query().search);input.setHint(R.string.channels_search);
+        new AlertDialog.Builder(this).setTitle(R.string.channels_search).setView(input)
+            .setNegativeButton(android.R.string.cancel,null).setNeutralButton(R.string.channels_clear_search,(d,w)->{state.search("");loadPage(false,false,null);})
+            .setPositiveButton(android.R.string.ok,(d,w)->{state.search(input.getText().toString());loadPage(false,false,null);}).show();
+    }
+    private static final class Page {
+        final List<StoredMedia> rows;final List<ProviderCategory> categories;final List<Integer> seasons;final boolean failed;
+        Page(List<StoredMedia> rows,List<ProviderCategory> categories,List<Integer> seasons,boolean failed){this.rows=rows;this.categories=categories;this.seasons=seasons;this.failed=failed;}
+    }
+    private List<StoredMedia> read(VodBrowseState.Query q)throws SourceException{
+        boolean fav=q.filter==VodBrowseState.Filter.FAVORITES,hist=q.filter==VodBrowseState.Filter.HISTORY;
+        return q.kind==MediaEntry.Kind.EPISODE?service.episodes(q.source,q.parent,q.season,q.search,fav,hist,VodBrowseState.PAGE+1,q.offset):
+            service.list(q.source,q.kind,"",q.category,q.search,fav,hist,VodBrowseState.PAGE+1,q.offset);
+    }
+    private void loadPage(boolean force,boolean fetchEmpty,String restore){
+        VodBrowseState.Query q=state.query();
+        showRows(Collections.emptyList(),false,null);
+        if(q.source==null){status.setText(R.string.vod_no_source);return;}
+        submit(()->{
+            boolean failed=false;List<StoredMedia> items=read(q);
+            if(force||(fetchEmpty&&items.isEmpty()&&q.offset==0&&q.category==null&&q.season==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL)){
+                try{if(q.kind==MediaEntry.Kind.EPISODE)service.refreshEpisodes(q.source,q.parent);else service.refresh(q.source,q.kind);}
+                catch(SourceException|RuntimeException ex){failed=true;}
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                items=read(q);
+            }
+            return new Page(items,q.kind==MediaEntry.Kind.EPISODE?Collections.emptyList():service.categories(q.source,q.kind),
+                q.kind==MediaEntry.Kind.EPISODE?service.seasons(q.source,q.parent):Collections.emptyList(),failed);
+        },result->{
+            categories=result.categories;seasons=result.seasons;
+            if(result.rows.isEmpty()&&q.offset>0){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
+            boolean hasMore=result.rows.size()>VodBrowseState.PAGE;
+            showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
+            status.setText(result.failed?R.string.vod_cached_error:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
+            if(!rows.isEmpty())grid.requestFocus();
+        });
+    }
+    private void showRows(List<StoredMedia> entries,boolean hasMore,String restore){
+        rendering=true;visible.clear();rows=new ArrayList<>(entries);more=hasMore;urls=new ArrayList<>();
+        for(StoredMedia row:rows)urls.add(row.entry.poster);
+        grid.setAdapter(new BaseAdapter(){
+            public int getCount(){return rows.size();}
+            public Object getItem(int i){return rows.get(i);}
+            public long getItemId(int i){return i;}
+            public View getView(int i,View recycled,ViewGroup parent){
+                Tile tile=recycled instanceof Tile?(Tile)recycled:new Tile();tile.bind(rows.get(i));return tile;
+            }
+        });
+        int index=0;
+        if(restore!=null)for(int i=0;i<rows.size();i++)if(restore.equals(rows.get(i).entry.id)){index=i;break;}
+        if(!rows.isEmpty())grid.setSelection(index);
+        select(rows.isEmpty()?null:rows.get(index));rendering=false;updateControls();
+        grid.post(()->{if(started)updateVisible(grid.getFirstVisiblePosition(),grid.getChildCount());});
+    }
+    private final class Tile extends LinearLayout {
+        final ImageView image;final TextView name;String url;
+        Tile(){
+            super(VodActivity.this);setOrientation(VERTICAL);setBackgroundColor(color(R.color.card));setPadding(dp(4),dp(4),dp(4),dp(4));
+            image=new ImageView(VodActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);addView(image,new LayoutParams(-1,dp(100)));
+            name=text(14,R.color.text_primary);name.setGravity(Gravity.CENTER);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            addView(name,new LayoutParams(-1,dp(48)));
+        }
+        void bind(StoredMedia row){url=row.entry.poster;name.setText((row.favorite?"★ ":"")+row.entry.name);image.setImageBitmap(images?visible.get(url):null);}
+    }
+    private void updateVisible(int first,int count){if(started&&images)visible.update(urls,first,count);else visible.clear();updatePosters();}
+    private void updatePosters(){
+        for(int i=0;i<grid.getChildCount();i++){View v=grid.getChildAt(i);if(v instanceof Tile){Tile t=(Tile)v;t.image.setImageBitmap(images?visible.get(t.url):null);}}
+    }
+    private void select(StoredMedia row){
+        selected=row;description.scrollTo(0,0);
+        title.setText(row==null?"":row.entry.name);
+        meta.setText(row==null?"":row.entry.kind==MediaEntry.Kind.EPISODE?getString(R.string.vod_episode,row.entry.season,row.entry.episode):row.completed?getString(R.string.vod_completed):row.durationMs>0?getString(R.string.vod_progress,Math.min(100,(int)(100.0*row.positionMs/row.durationMs))):"");
+        plot.setText(row==null?"":row.entry.plot.isEmpty()?getString(R.string.guide_no_description):row.entry.plot);
+        if(row!=null&&started&&images)detailArtwork.show(row.entry.poster);else detailArtwork.clear();
+        updateControls();
+    }
+    private void openSelected(){
+        if(busy||selected==null||selected.entry.kind!=MediaEntry.Kind.SERIES)return;
+        state.enter(selected);loadPage(false,true,null);
+    }
+    private void showInfo(){
+        if(selected==null)return;
+        new AlertDialog.Builder(this).setTitle(selected.entry.name).setMessage(plot.getText())
+            .setPositiveButton(android.R.string.ok,null).show();
+    }
+    private void toggleFavorite(){
+        if(busy||selected==null)return;
+        StoredMedia row=selected;submit(()->{service.setFavorite(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id,!row.favorite);return Boolean.TRUE;},
+            ignored->loadPage(false,false,row.entry.id));
+    }
+    private void updateControls(){
+        if(heading==null||open==null)return;
+        VodBrowseState.Query q=state.query();boolean active=q.source!=null&&!busy;
+        heading.setText(q.kind==MediaEntry.Kind.EPISODE?state.seriesTitle():getString(q.kind==MediaEntry.Kind.SERIES?R.string.vod_series:R.string.vod_movies));
+        movies.setTextColor(color(q.kind==MediaEntry.Kind.MOVIE?R.color.accent:R.color.text_primary));
+        series.setTextColor(color(q.kind!=MediaEntry.Kind.MOVIE?R.color.accent:R.color.text_primary));
+        for(StoredSource s:sources)if(s.id.equals(q.source)){source.setText(s.name.isEmpty()?getString(R.string.settings_playlists):s.name);break;}
+        String label=getString(q.kind==MediaEntry.Kind.EPISODE?R.string.vod_all_seasons:R.string.vod_all_categories);
+        if(q.season!=null)label=getString(R.string.vod_season,q.season);
+        else if(q.category!=null)for(ProviderCategory c:categories)if(c.id.equals(q.category)){label=c.name;break;}
+        category.setText(label);filter.setText(filterNames()[q.filter.ordinal()]);search.setText(q.search.isEmpty()?getString(R.string.channels_search):q.search);
+        category.setEnabled(active);filter.setEnabled(active);search.setEnabled(active);refresh.setEnabled(active);source.setEnabled(!busy&&!sources.isEmpty());
+        movies.setEnabled(!busy);series.setEnabled(!busy);
+        previous.setEnabled(active&&q.offset>0);next.setEnabled(active&&more);page.setText(getString(R.string.vod_page,q.offset/VodBrowseState.PAGE+1));
+        open.setText(selected!=null&&selected.entry.kind==MediaEntry.Kind.SERIES?R.string.vod_episodes:R.string.vod_play_pending);
+        open.setEnabled(active&&selected!=null&&selected.entry.kind==MediaEntry.Kind.SERIES);
+        favorite.setText(selected!=null&&selected.favorite?R.string.channels_remove_favorite:R.string.channels_add_favorite);
+        favorite.setEnabled(active&&selected!=null);info.setEnabled(selected!=null);
+    }
+}

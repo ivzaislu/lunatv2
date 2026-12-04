@@ -191,4 +191,22 @@
     <string name="remote_none">Keine Aktion</string>
     <string name="remote_reset">Fernbedienung zurücksetzen</string>
     <string name="remote_reset_confirm">Standardaktionen der Vollbild-Fernbedienung wiederherstellen?</string>
+    <string name="vod_title">VOD</string>
+    <string name="vod_movies">Filme</string>
+    <string name="vod_series">Serien</string>
+    <string name="vod_episodes">Folgen</string>
+    <string name="vod_all_categories">Alle Kategorien</string>
+    <string name="vod_all_seasons">Alle Staffeln</string>
+    <string name="vod_all">Alle</string>
+    <string name="vod_filter">Filter</string>
+    <string name="vod_season">Staffel %1$d</string>
+    <string name="vod_episode">Staffel %1$d · Folge %2$d</string>
+    <string name="vod_completed">Angesehen</string>
+    <string name="vod_progress">Angesehen: %1$d%%</string>
+    <string name="vod_page">Seite %1$d</string>
+    <string name="vod_empty">Keine Titel gefunden</string>
+    <string name="vod_no_source">Aktivierte Xtream-Codes-Playlist für VOD erforderlich</string>
+    <string name="vod_cached_error">Aktualisierung fehlgeschlagen — gespeicherte Titel werden angezeigt</string>
+    <string name="vod_ready">Titel für Details auswählen</string>
+    <string name="vod_play_pending">Wiedergabe noch nicht verbunden</string>
 </resources>

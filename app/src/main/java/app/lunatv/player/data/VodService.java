@@ -74,6 +74,12 @@ public final class VodService {
     public List<StoredMedia> list(String source,MediaEntry.Kind kind,String parent,String category,String search,boolean favorites,boolean history,int limit,int offset)throws SourceException{
         configuration(source);return store.list(source,kind,parent,category,search,favorites,history,limit,offset);
     }
+    public List<Integer> seasons(String source,String series)throws SourceException{
+        configuration(source);return store.seasons(source,series);
+    }
+    public List<StoredMedia> episodes(String source,String series,Integer season,String search,boolean favorites,boolean history,int limit,int offset)throws SourceException{
+        configuration(source);return store.episodes(source,series,season,search,favorites,history,limit,offset);
+    }
     public StoredMedia item(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         configuration(source);return store.item(source,kind,parent,id);
     }
