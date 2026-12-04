@@ -2,6 +2,7 @@ package app.lunatv.player.ui;
 
 import app.lunatv.player.model.StoredChannel;
 import app.lunatv.player.model.StoredSource;
+import app.lunatv.player.model.HistoryEntry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -13,7 +14,7 @@ import java.util.Objects;
  * Browsing and playback scope are independent; identity never depends on display text or row index.
  */
 public final class ChannelNavigation {
-    public static final String ALL="all",FAVORITES="favorites",SEARCH="search";
+    public static final String ALL="all",FAVORITES="favorites",SEARCH="search",HISTORY="history";
     public static final class Group {
         public final String id,sourceId,name,sourceName;
         public final boolean entireSource;
@@ -33,7 +34,9 @@ public final class ChannelNavigation {
     private final Map<String,String> focus=new LinkedHashMap<>();
     private final Map<String,StoredChannel> catalogue=new LinkedHashMap<>();
     private String browsing=ALL,playbackGroup=ALL,playing,query="";
-    public ChannelNavigation(){buckets.put(ALL,new Bucket(ALL,null,"","",false));buckets.put(FAVORITES,new Bucket(FAVORITES,null,"","",false));}
+    private List<HistoryEntry> history=Collections.emptyList();
+    private List<String> historyZapOrder=Collections.emptyList();
+    public ChannelNavigation(){buckets.put(ALL,new Bucket(ALL,null,"","",false));buckets.put(FAVORITES,new Bucket(FAVORITES,null,"","",false));buckets.put(HISTORY,new Bucket(HISTORY,null,"","",false));}
     public static String identity(StoredChannel row){return row==null?null:row.sourceId.length()+":"+row.sourceId+row.key;}
     public static String sourceGroup(String source){return "source:"+source.length()+":"+source;}
     public static String categoryGroup(String source,String name){return "category:"+source.length()+":"+source+name;}
@@ -44,6 +47,7 @@ public final class ChannelNavigation {
         buckets.clear();catalogue.clear();
         Bucket all=new Bucket(ALL,null,"","",false);buckets.put(ALL,all);
         Bucket favorites=new Bucket(FAVORITES,null,"","",false);buckets.put(FAVORITES,favorites);
+        buckets.put(HISTORY,new Bucket(HISTORY,null,"","",false));
         Map<String,Bucket> sourceBuckets=new LinkedHashMap<>();
         Map<String,Map<String,Bucket>> categories=new LinkedHashMap<>();
         for(StoredChannel row:channels){
@@ -61,7 +65,7 @@ public final class ChannelNavigation {
                 .computeIfAbsent(name,n->new Bucket(categoryGroup(row.sourceId,n),row.sourceId,n,sourceLabel,false));
             group.rows.add(row);
         }
-        rebuildSearch();
+        rebuildHistory();rebuildSearch();
         // Keep the provider/database order, not alphabetical order or localized names.
         for(Bucket source:sourceBuckets.values()){
             buckets.put(source.id,source);
@@ -72,6 +76,31 @@ public final class ChannelNavigation {
         if(!buckets.containsKey(playbackGroup))playbackGroup=ALL;
         if(playing!=null&&!catalogue.containsKey(playing)){playing=null;playbackGroup=ALL;}
         if(playing!=null&&indexOf(buckets.get(playbackGroup).rows,playing)<0)playbackGroup=ALL;
+    }
+    public void setHistory(List<HistoryEntry> entries){
+        history=new ArrayList<>(entries);rebuildHistory();
+        if(HISTORY.equals(playbackGroup)&&(playing==null||indexOf(inGroup(HISTORY),playing)<0)){
+            playbackGroup=ALL;historyZapOrder=Collections.emptyList();
+        }
+    }
+    private void rebuildHistory(){
+        Bucket bucket=buckets.get(HISTORY);bucket.rows.clear();
+        java.util.Set<String> used=new java.util.HashSet<>();
+        for(HistoryEntry entry:history){
+            String key=entry.sourceId.length()+":"+entry.sourceId+entry.channelKey;
+            StoredChannel row=catalogue.get(key);
+            if(row!=null&&used.add(key))bucket.rows.add(row);
+        }
+    }
+    private List<StoredChannel> zapRows(){
+        if(!HISTORY.equals(playbackGroup))return inGroup(playbackGroup);
+        // Keep the order captured on explicit selection: MRU updates must not cause two-channel oscillation.
+        List<StoredChannel> result=new ArrayList<>();
+        for(String key:historyZapOrder){
+            StoredChannel row=catalogue.get(key);
+            if(row!=null&&indexOf(inGroup(HISTORY),key)>=0)result.add(row);
+        }
+        return result;
     }
     public String searchQuery(){return query;}
     private static String normalize(String value){
@@ -134,11 +163,17 @@ public final class ChannelNavigation {
     public boolean selectInGroup(StoredChannel row,String group){
         String key=identity(row);if(key==null||!catalogue.containsKey(key))return false;
         if(!hasGroup(group)||indexOf(inGroup(group),key)<0)return false;
-        playbackGroup=group;playing=key;return true;
+        playbackGroup=group;playing=key;
+        if(HISTORY.equals(group)){
+            List<String> order=new ArrayList<>();
+            for(StoredChannel item:inGroup(group))order.add(identity(item));
+            historyZapOrder=order;
+        }else historyZapOrder=Collections.emptyList();
+        return true;
     }
     public StoredChannel adjacent(int delta){
         if(delta!=1&&delta!=-1)throw new IllegalArgumentException("Invalid channel direction");
-        List<StoredChannel> rows=buckets.get(playbackGroup).rows;
+        List<StoredChannel> rows=zapRows();
         if(rows.isEmpty())return null;
         int i=indexOf(rows,playing);
         int next=i<0?(delta>0?0:rows.size()-1):Math.floorMod(i+delta,rows.size());

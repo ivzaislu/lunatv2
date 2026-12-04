@@ -28,7 +28,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private final SecretCipher cipher;
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
-        super(context,name,null,7);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        super(context,name,null,8);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
@@ -37,9 +37,10 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("SQLite secure deletion unavailable");
         }
     }
-    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);}
+    @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);}
     public EpgStore epg(){return new EpgStore(this,cipher);}
     public VodStore vod(){return new VodStore(this,cipher);}
+    public HistoryStore history(){return new HistoryStore(this);}
     private static void addV4(SQLiteDatabase db){
         db.execSQL("ALTER TABLE sources ADD COLUMN protected_config BLOB");
         db.execSQL("ALTER TABLE sources ADD COLUMN protected_epg BLOB");
@@ -102,6 +103,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         if(oldVersion==4){VodStore.create(db);oldVersion=5;}
         if(oldVersion==5){EpgStore.create(db);oldVersion=6;}
         if(oldVersion==6){EpgStore.addOwnership(db);oldVersion=7;}
+        if(oldVersion==7){HistoryStore.create(db);oldVersion=8;}
         if(oldVersion!=newVersion)throw new IllegalStateException("Missing database migration");
     }
     private static String legacyId(SQLiteDatabase db,String endpoint){

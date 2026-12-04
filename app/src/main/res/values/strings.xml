@@ -146,4 +146,9 @@
     <string name="channels_clear_search">Clear search</string>
     <string name="channels_add_favorite">Add focused channel to favorites</string>
     <string name="channels_remove_favorite">Remove focused channel from favorites</string>
+    <string name="channels_history">History</string>
+    <string name="history_record">Record live viewing history</string>
+    <string name="history_clear">Clear viewing history</string>
+    <string name="history_clear_confirm">Remove all locally stored live channel history? Favorites will not change.</string>
+    <string name="history_error">Could not update viewing history</string>
 </resources>

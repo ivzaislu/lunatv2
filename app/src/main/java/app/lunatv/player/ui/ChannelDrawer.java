@@ -130,6 +130,7 @@ public final class ChannelDrawer {
     private String groupLabel(ChannelNavigation.Group g){
         if(ChannelNavigation.ALL.equals(g.id))return context.getString(R.string.all_channels);
         if(ChannelNavigation.FAVORITES.equals(g.id))return context.getString(R.string.channels_favorites);
+        if(ChannelNavigation.HISTORY.equals(g.id))return context.getString(R.string.channels_history);
         if(ChannelNavigation.SEARCH.equals(g.id))return context.getString(R.string.channels_search);
         if(g.entireSource)return g.sourceName;
         return "  "+(g.name.isEmpty()?context.getString(R.string.group_ungrouped):g.name);

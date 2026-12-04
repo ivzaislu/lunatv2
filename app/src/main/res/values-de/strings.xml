@@ -146,4 +146,9 @@
     <string name="channels_clear_search">Suche löschen</string>
     <string name="channels_add_favorite">Markierten Sender zu Favoriten hinzufügen</string>
     <string name="channels_remove_favorite">Markierten Sender aus Favoriten entfernen</string>
+    <string name="channels_history">Verlauf</string>
+    <string name="history_record">TV-Wiedergabeverlauf speichern</string>
+    <string name="history_clear">Wiedergabeverlauf löschen</string>
+    <string name="history_clear_confirm">Den gesamten lokalen TV-Verlauf löschen? Favoriten bleiben unverändert.</string>
+    <string name="history_error">Wiedergabeverlauf konnte nicht aktualisiert werden</string>
 </resources>

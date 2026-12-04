@@ -41,6 +41,9 @@ import app.lunatv.player.model.EpgFeedInfo;
 import app.lunatv.player.model.EpgChannel;
 import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
+import app.lunatv.player.data.HistoryService;
+import app.lunatv.player.model.HistoryEntry;
+import app.lunatv.player.playback.HistoryGate;
 import app.lunatv.player.ui.SettingsPanel;
 import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
@@ -88,6 +91,8 @@ public final class MainActivity extends Activity {
     private final Map<Channel,StoredChannel> channelRows=new IdentityHashMap<>();
     private StoredChannel selectedRow;
     private SourceService sources;
+    private HistoryService history;
+    private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
     private EpgCoordinator guide;
@@ -159,7 +164,7 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         AppServices services=AppServices.get(this);
-        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;
+        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
@@ -375,6 +380,7 @@ public final class MainActivity extends Activity {
         StoredChannel row=channelRows.get(c);
         if(row!=null)selectedRow=row;
         selected=c;title.setText(c.name);
+        historyGate.newTune();
         guideGrid.setPlaying(shown.indexOf(c));
         guideSelection++;setProgramme(null);lookupProgramme();
         osdTitle.setText(c.number.isEmpty()?c.name:c.number+"  "+c.name);
@@ -397,6 +403,9 @@ public final class MainActivity extends Activity {
             default:res=R.string.player_idle;
         }
         String text=getString(res);
+        if(started&&selectedRow!=null&&historyGate.claim(state==PlaybackController.State.PLAYING,history.enabled())){
+            history.record(selectedRow.sourceId,selectedRow.key,System.currentTimeMillis(),this::applyHistory);
+        }
         if(state==PlaybackController.State.ERROR)refreshController.idle();
         if(state==PlaybackController.State.RETRYING)text+=" ("+attempt+"/5)";
         osdState.setText(text);status.setText(text);
@@ -465,7 +474,7 @@ public final class MainActivity extends Activity {
     }
     private void openSettings(){
         settingsPanel.open(getString(R.string.settings_title),()->Arrays.asList(
-            setting(R.string.settings_general,getString(R.string.settings_planned),()->plannedSection(R.string.settings_general)),
+            setting(R.string.settings_general,null,this::chooseGeneralSettings),
             setting(R.string.settings_playlists,null,this::choosePlaylistSettings),
             setting(R.string.epg_title,null,this::chooseEpgSettings),
             setting(R.string.settings_appearance,null,this::chooseAppearanceSettings),
@@ -474,6 +483,24 @@ public final class MainActivity extends Activity {
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
+    }
+    private void chooseGeneralSettings(){
+        settingsPage(R.string.settings_general,()->Arrays.asList(
+            setting(R.string.history_record,onOff(history.enabled()),()->choices(R.string.history_record,
+                new String[]{onOff(false),onOff(true)},history.enabled()?1:0,which->history.setEnabled(which==1))),
+            setting(R.string.history_clear,null,()->new AlertDialog.Builder(this)
+                .setTitle(R.string.history_clear).setMessage(R.string.history_clear_confirm)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->history.clear(entries->{
+                    if(isDestroyed())return;
+                    if(entries==null)guideToast(R.string.history_error);else applyHistory(entries);
+                })).show())));
+    }
+    private void applyHistory(List<HistoryEntry> entries){
+        if(entries==null||isDestroyed()||!started)return;
+        navigation.setHistory(entries);rebuildGroupList();
+        if(ChannelNavigation.HISTORY.equals(navigation.browsingGroup()))renderGroup(true);
+        if(channelDrawer.isOpen())channelDrawer.refresh();
     }
     private void plannedSection(int title){
         settingsPage(title,()->Arrays.asList(setting(R.string.settings_planned,getString(R.string.settings_not_ready),settingsPanel::back)));
@@ -1304,6 +1331,7 @@ public final class MainActivity extends Activity {
         String name;
         if(ChannelNavigation.ALL.equals(group.id))name=getString(R.string.all_channels);
         else if(ChannelNavigation.FAVORITES.equals(group.id))name=getString(R.string.channels_favorites);
+        else if(ChannelNavigation.HISTORY.equals(group.id))name=getString(R.string.channels_history);
         else if(ChannelNavigation.SEARCH.equals(group.id))name=getString(R.string.channels_search);
         else if(group.entireSource)name=group.sourceName;
         else name="  "+(group.name.isEmpty()?getString(R.string.group_ungrouped):group.name);
@@ -1393,6 +1421,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         started=true;
+        history.load(this::applyHistory);
         if(!full)guideGrid.reload();
         if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.post(guideAutoTick);

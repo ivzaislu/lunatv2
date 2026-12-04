@@ -12,11 +12,13 @@ public final class AppServices {
     public final SourceService sources;
     public final EpgCoordinator guide;
     public final EpgSettings epgSettings;
+    public final HistoryService history;
     private AppServices(Context app){
         database=new ChannelDb(app);
         sources=new SourceService(database);
         guide=new EpgCoordinator(database.epg(),new File(app.getCacheDir(),"epg-sync"));
         epgSettings=new EpgSettings(app.getSharedPreferences("epg",Context.MODE_PRIVATE));
+        history=new HistoryService(database.history(),app.getSharedPreferences("history",Context.MODE_PRIVATE));
     }
     public static synchronized AppServices get(Context context){
         if(instance==null)instance=new AppServices(context.getApplicationContext());

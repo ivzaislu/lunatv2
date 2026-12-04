@@ -146,4 +146,9 @@
     <string name="channels_clear_search">Очистить поиск</string>
     <string name="channels_add_favorite">Добавить выделенный канал в избранное</string>
     <string name="channels_remove_favorite">Убрать выделенный канал из избранного</string>
+    <string name="channels_history">История</string>
+    <string name="history_record">Сохранять историю просмотра ТВ</string>
+    <string name="history_clear">Очистить историю просмотра</string>
+    <string name="history_clear_confirm">Удалить всю локальную историю телеканалов? Избранное не изменится.</string>
+    <string name="history_error">Не удалось обновить историю просмотра</string>
 </resources>

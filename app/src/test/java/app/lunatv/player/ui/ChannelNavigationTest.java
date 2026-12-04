@@ -15,7 +15,7 @@ public class ChannelNavigationTest {
     @Test public void sameNamedGroupsAreScopedToPlaylist(){
         ChannelNavigation n=new ChannelNavigation();
         n.replace(Arrays.asList(row("a","1","News"),row("b","1","News")),sources());
-        assertEquals(6,n.groups().size());
+        assertEquals(7,n.groups().size());
         n.browse(ChannelNavigation.categoryGroup("a","News"));assertEquals("a",n.visible().get(0).sourceId);
         n.browse(ChannelNavigation.categoryGroup("b","News"));assertEquals("b",n.visible().get(0).sourceId);
     }
@@ -81,6 +81,27 @@ public class ChannelNavigationTest {
         n.replace(Arrays.asList(a,hidden),sources());n.search("%");
         assertEquals(1,n.visible().size());assertSame(a,n.visible().get(0));
         n.search("not found");assertTrue(n.visible().isEmpty());assertEquals(-1,n.focusedIndex());
+    }
+
+    @Test public void historyIsRecentUniqueAndOnlyContainsVisibleChannels(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","one","News"),b=row("b","one","News"),c=row("a","two","News");
+        n.setHistory(Arrays.asList(new HistoryEntry("b","one",4),new HistoryEntry("a","one",3),
+            new HistoryEntry("b","one",2),new HistoryEntry("gone","one",1)));
+        n.replace(Arrays.asList(a,b,c),sources());n.browse(ChannelNavigation.HISTORY);
+        assertEquals(Arrays.asList(b,a),n.visible());
+        n.replace(Arrays.asList(a,c),sources());assertEquals(Collections.singletonList(a),n.visible());
+    }
+    @Test public void historyZapOrderStaysStableWhileRecentOrderChanges(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","one","News"),b=row("a","two","News"),c=row("b","three","News");
+        n.replace(Arrays.asList(a,b,c),sources());
+        n.setHistory(Arrays.asList(new HistoryEntry("a","one",3),new HistoryEntry("a","two",2),new HistoryEntry("b","three",1)));
+        n.browse(ChannelNavigation.HISTORY);n.select(a);
+        assertSame(b,n.adjacent(1));n.zapped(b);
+        n.setHistory(Arrays.asList(new HistoryEntry("a","two",4),new HistoryEntry("a","one",3),new HistoryEntry("b","three",1)));
+        assertSame(c,n.adjacent(1));n.zapped(c);assertSame(a,n.adjacent(1));
+        n.setHistory(Collections.emptyList());assertEquals(ChannelNavigation.ALL,n.playbackGroup());assertSame(c,n.playing());
     }
 
 }
