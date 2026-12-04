@@ -39,7 +39,7 @@ public final class ParentalService {
         try{load();if(broken)return result(Status.UNAVAILABLE,0,false,generation);if(record==null)return result(Status.OK,0,false,generation);long now=clock.getAsLong();if(now<blockedUntil)return result(Status.WAIT,blockedUntil-now,false,generation);
             if(record.optBoolean("blocked")){record.put("blocked",false);record.put("failures",0);persist();blockedUntil=0;}
             byte[] calculated=hasher.hash(pin,Base64.decode(record.getString("salt"),Base64.NO_WRAP));boolean same;try{same=MessageDigest.isEqual(calculated,Base64.decode(record.getString("hash"),Base64.NO_WRAP));}finally{Arrays.fill(calculated,(byte)0);}
-            if(same){record.put("failures",0);persist();return new Check(this,Status.OK,0,generation,owner!=null,owner);}int failures=record.optInt("failures")+1;record.put("failures",failures);if(failures>=5){record.put("blocked",true);blockedUntil=now+COOLDOWN;lock();}persist();return result(failures>=5?Status.WAIT:Status.WRONG,failures>=5?COOLDOWN:0,false,generation);
+            if(same){record.put("failures",0);persist();return new Check(this,Status.OK,0,generation,owner!=null,owner);}int failures=record.optInt("failures")+1;record.put("failures",failures);if(failures>=5){record.put("blocked",true);blockedUntil=clock.getAsLong()+COOLDOWN;lock();}persist();return result(failures>=5?Status.WAIT:Status.WRONG,failures>=5?COOLDOWN:0,false,generation);
         }catch(CancellationException cancelled){return result(Status.UNAVAILABLE,0,false,generation);}
         catch(RuntimeException|JSONException unavailable){broken=true;lock();return result(Status.UNAVAILABLE,0,false,generation);}
     }

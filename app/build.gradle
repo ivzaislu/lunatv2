@@ -2,6 +2,8 @@ plugins { id 'com.android.application' }
 android {
     namespace 'app.lunatv.player'
     compileSdk 35
+    // Native PIN dialogs/lifecycle tests need the merged XML resources, without building an APK.
+    testOptions { unitTests.includeAndroidResources = true }
     defaultConfig {
         applicationId 'app.lunatv.player'
         minSdk 24
