@@ -37,6 +37,7 @@ public final class GuideGridView extends View {
     private long from,anchor,ticket,minFrom,maxFrom;
     private int first,row,playing=-1,requestedCount;
     private boolean loading,failed,ready;
+    private GuideDensity density=GuideDensity.NORMAL;
     public GuideGridView(Context context,Listener listener){
         super(context);this.listener=listener;
         clock=android.text.format.DateFormat.getTimeFormat(context);
@@ -48,9 +49,10 @@ public final class GuideGridView extends View {
         long now=System.currentTimeMillis();from=GuideTimeline.aligned(now);anchor=now;setBounds(now,7,7);
     }
     private float dp(float n){return n*getResources().getDisplayMetrics().density;}
-    private float sp(float n){return n*getResources().getDisplayMetrics().scaledDensity;}
-    private float header(){return dp(34);}
-    private float rowHeight(){return dp(50);}
+    private float sp(float n){return n*density.textScale*getResources().getDisplayMetrics().scaledDensity;}
+    private float header(){return dp(density.scaled(34));}
+    private float rowHeight(){return dp(density.rowDp);}
+    public void setDensity(GuideDensity value){if(value!=density){density=value;ensureVisible();reload();}}
     private float channelWidth(){return Math.min(dp(190),getWidth()*.30f);}
     private int visible(){return Math.max(1,Math.min(16,(int)Math.ceil(Math.max(0,getHeight()-header())/rowHeight())));}
     private int fullRows(){return Math.max(1,Math.min(16,(int)Math.floor(Math.max(0,getHeight()-header())/rowHeight())));}

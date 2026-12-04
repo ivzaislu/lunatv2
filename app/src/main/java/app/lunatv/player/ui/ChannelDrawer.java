@@ -52,6 +52,7 @@ public final class ChannelDrawer {
     private Runnable pendingGuide;
     private boolean guideRendering;
     private int zone; // 0 channels/groups, 1 programmes, 2 details
+    private GuideDensity density=GuideDensity.NORMAL;
     private final TextView heading,subtitle;
     private final ListView list;
     private final ChannelNavigation navigation;
@@ -133,16 +134,20 @@ public final class ChannelDrawer {
         if(oldFocus!=null)oldFocus.clearFocus();
         content.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        open=true;overlay.setVisibility(View.VISIBLE);
+        open=true;overlay.setVisibility(View.VISIBLE);details.setArtworkActive(true);
         panel.animate().cancel();panel.setTranslationX(-width);panel.animate().translationX(0).setDuration(180).start();
         render();
     }
     public void close(){
         if(!open)return;
-        open=false;zone=0;cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
+        open=false;zone=0;details.setArtworkActive(false);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
         content.setDescendantFocusability(oldFocusMode);content.setImportantForAccessibility(oldAccessibility);
         if(oldFocus!=null&&oldFocus.isShown()&&oldFocus.isEnabled())oldFocus.requestFocus();else content.requestFocus();
         oldFocus=null;listener.closed();
+    }
+    public void applyAppearance(GuideDensity value,boolean artwork){
+        density=value;details.setDensity(value);details.setArtworkEnabled(artwork);
+        if(open)render();
     }
     public void refresh(){if(open){state.reconcile();render();}}
     public void refreshGuide(){if(open&&!state.showingGroups())focusGuide(true);}
@@ -261,7 +266,7 @@ public final class ChannelDrawer {
             public long getItemId(int i){return i;}
             public View getView(int i,View convert,ViewGroup parent){
                 TextView v=convert instanceof TextView?(TextView)convert:text("",16,color(R.color.text_primary));
-                v.setMinHeight(dp(54));v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                v.setTextSize(density.scaled(16));v.setMinHeight(dp(density.scaled(54)));v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 EpgProgramme p=(EpgProgramme)getItem(i);
                 long now=System.currentTimeMillis();boolean live=p!=null&&p.startMillis<=now&&now<p.endMillis;
                 v.setText(p==null?context.getString(previous&&i==0?R.string.guide_previous_day:R.string.guide_next_day):
@@ -295,6 +300,7 @@ public final class ChannelDrawer {
         rendering=true;
         boolean groupPage=state.showingGroups();groups=navigation.groups();channels=state.rows();
         guideColumn.setVisibility(groupPage?View.GONE:View.VISIBLE);details.setVisibility(groupPage?View.GONE:View.VISIBLE);
+        details.setArtworkActive(open&&!groupPage);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();lp.width=groupPage?channelWidth:width;panel.setLayoutParams(lp);
         channelHint.setText(groupPage?R.string.drawer_hint:R.string.drawer_epg_hint);
         if(groupPage){zone=0;cancelGuide();guideState.clear();}
@@ -308,7 +314,7 @@ public final class ChannelDrawer {
             @Override public long getItemId(int i){return i;}
             @Override public View getView(int i,View convert,ViewGroup parent){
                 TextView v=convert instanceof TextView?(TextView)convert:text("",18,color(R.color.text_primary));
-                v.setMinHeight(dp(48));v.setGravity(Gravity.CENTER_VERTICAL);v.setSingleLine(true);
+                v.setTextSize(density.scaled(18));v.setMinHeight(dp(density.scaled(48)));v.setGravity(Gravity.CENTER_VERTICAL);v.setSingleLine(true);
                 v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 boolean active;String title;
                 if(groupPage){ChannelNavigation.Group g=groups.get(i);active=g.id.equals(state.group());title=groupLabel(g)+" ("+g.count+")";}

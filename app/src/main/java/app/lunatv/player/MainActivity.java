@@ -41,6 +41,8 @@ import app.lunatv.player.model.EpgFeedInfo;
 import app.lunatv.player.model.EpgChannel;
 import app.lunatv.player.model.EpgMatch;
 import app.lunatv.player.data.AppServices;
+import app.lunatv.player.data.AppearanceSettings;
+import app.lunatv.player.ui.GuideDensity;
 import app.lunatv.player.data.HistoryService;
 import app.lunatv.player.model.HistoryEntry;
 import app.lunatv.player.playback.HistoryGate;
@@ -93,6 +95,7 @@ public final class MainActivity extends Activity {
     private StoredChannel selectedRow;
     private SourceService sources;
     private HistoryService history;
+    private AppearanceSettings appearance;
     private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
@@ -168,12 +171,12 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         AppServices services=AppServices.get(this);
-        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;
+        sources=services.sources;guide=services.guide;epgSettings=services.epgSettings;history=services.history;appearance=services.appearance;
         playbackSettings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         bufferProfile=playbackSettings.bufferProfile();
         pictureMode=playbackSettings.pictureMode();
         refreshController=new DisplayRefreshController(this);
-        makeUi();
+        makeUi();applyAppearance();
         io.execute(() -> {
             try {
                 List<StoredChannel> channels = sources.channels();
@@ -723,10 +726,27 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private String[] densityNames(){
+        return new String[]{getString(R.string.guide_density_compact),getString(R.string.guide_density_normal),getString(R.string.guide_density_large)};
+    }
+    private void applyAppearance(){
+        GuideDensity density=appearance.density();
+        guideGrid.setDensity(density);
+        focusedProgramme.setDensity(density);
+        focusedProgramme.setArtworkEnabled(appearance.artwork());
+        focusedProgramme.setArtworkActive(started&&!full);
+        channelDrawer.applyAppearance(density,appearance.artwork());
+    }
     private void chooseAppearanceSettings(){
         settingsPage(R.string.settings_appearance,()->Arrays.asList(
-            setting(R.string.player_osd_settings,null,this::chooseOsdSettings),
-            setting(R.string.settings_theme,getString(R.string.settings_graphite),()->plannedSection(R.string.settings_theme))));
+            setting(R.string.settings_theme,getString(R.string.settings_graphite),()->{}),
+            setting(R.string.guide_density,densityNames()[appearance.density().ordinal()],()->choices(R.string.guide_density,densityNames(),appearance.density().ordinal(),which->{
+                appearance.setDensity(GuideDensity.values()[which]);applyAppearance();
+            })),
+            setting(R.string.guide_artwork,onOff(appearance.artwork()),()->choices(R.string.guide_artwork,new String[]{onOff(false),onOff(true)},appearance.artwork()?1:0,which->{
+                appearance.setArtwork(which==1);applyAppearance();
+            })),
+            setting(R.string.player_osd_settings,null,this::chooseOsdSettings)));
     }
     private void chooseAbout(){
         String version;
@@ -1528,7 +1548,7 @@ public final class MainActivity extends Activity {
     }
     private void setFull(boolean value) {
         if(!value&&channelDrawer.isOpen())channelDrawer.close();
-        full = value;
+        full = value;focusedProgramme.setArtworkActive(started&&!value);
         int visibility = value ? View.GONE : View.VISIBLE;
         groupPanel.setVisibility(visibility);
         LinearLayout.LayoutParams body=(LinearLayout.LayoutParams)rightPanel.getLayoutParams();body.leftMargin=value?0:dp(8);rightPanel.setLayoutParams(body);
@@ -1556,6 +1576,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         started=true;
+        focusedProgramme.setArtworkActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
         if(selected!=null&&playback==null)tune(selected,resumeAutoplay);
@@ -1564,7 +1585,7 @@ public final class MainActivity extends Activity {
         updateAfrSession();
     }
     @Override protected void onStop() {
-        started=false;guideSelection++;guidePending=false;updateAfrSession();
+        started=false;focusedProgramme.setArtworkActive(false);guideSelection++;guidePending=false;updateAfrSession();
         guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
         uiHandler.removeCallbacks(diagnosticsTick);

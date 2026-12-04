@@ -167,4 +167,9 @@
     <string name="guide_next_day">Nächster Tag ›</string>
     <string name="drawer_epg_hint">Links: Gruppen · Rechts: EPG · OK: ansehen</string>
     <string name="drawer_programme_hint">Hoch/runter: Sendungen · Rechts: Details · Links: Sender</string>
+    <string name="guide_density">Größe von EPG und Senderliste</string>
+    <string name="guide_density_compact">Kompakt</string>
+    <string name="guide_density_normal">Normal</string>
+    <string name="guide_density_large">Groß</string>
+    <string name="guide_artwork">Sendungsbilder</string>
 </resources>

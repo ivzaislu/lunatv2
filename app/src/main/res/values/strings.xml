@@ -167,4 +167,9 @@
     <string name="guide_next_day">Next day ›</string>
     <string name="drawer_epg_hint">Left: groups · Right: guide · OK: watch</string>
     <string name="drawer_programme_hint">Up/down: programmes · Right: details · Left: channels</string>
+    <string name="guide_density">Guide and channel list size</string>
+    <string name="guide_density_compact">Compact</string>
+    <string name="guide_density_normal">Normal</string>
+    <string name="guide_density_large">Large</string>
+    <string name="guide_artwork">Programme images</string>
 </resources>

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Typeface;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import app.lunatv.player.R;
@@ -15,6 +16,10 @@ import java.util.Date;
 public final class ProgrammeDetailsView extends ScrollView {
     private final LinearLayout body;
     private final TextView heading,name,channel,time,category,description;
+    private final ImageView image;
+    private final ProgrammeArtwork artwork;
+    private GuideDensity density=GuideDensity.NORMAL;
+    private boolean artworkEnabled=true,artworkActive;
     private EpgProgramme programme;
     private String channelName="";
     private final DateFormat date,clock;
@@ -26,6 +31,9 @@ public final class ProgrammeDetailsView extends ScrollView {
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(12),dp(10),dp(12),dp(12));
         addView(body,new LayoutParams(-1,-2));
         heading=add(18,R.color.text_secondary,true);heading.setText(R.string.guide_details);
+        image=new ImageView(context);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setVisibility(View.GONE);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        body.addView(image,new LinearLayout.LayoutParams(-1,dp(110)));artwork=new ProgrammeArtwork(image);
         name=add(20,R.color.text_primary,true);
         channel=add(15,R.color.accent,false);time=add(15,R.color.text_secondary,false);
         category=add(15,R.color.text_secondary,false);description=add(16,R.color.text_primary,false);
@@ -51,8 +59,18 @@ public final class ProgrammeDetailsView extends ScrollView {
             category.setText(p.category);
             description.setText(p.description.isEmpty()?getContext().getString(R.string.guide_no_description):p.description);
         }
-        if(changed)scrollTo(0,0);
+        if(changed)scrollTo(0,0);updateArtwork();
     }
+    public void setDensity(GuideDensity value){
+        density=value;heading.setTextSize(value.scaled(18));name.setTextSize(value.scaled(20));
+        channel.setTextSize(value.scaled(15));time.setTextSize(value.scaled(15));category.setTextSize(value.scaled(15));description.setTextSize(value.scaled(16));
+        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)image.getLayoutParams();lp.height=dp(value.scaled(110));image.setLayoutParams(lp);
+    }
+    public void setArtworkEnabled(boolean value){artworkEnabled=value;updateArtwork();}
+    public void setArtworkActive(boolean value){artworkActive=value;updateArtwork();}
+    private void updateArtwork(){if(artworkEnabled&&artworkActive&&programme!=null)artwork.show(programme.icon);else artwork.clear();}
+    @Override protected void onDetachedFromWindow(){artwork.clear();super.onDetachedFromWindow();}
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();updateArtwork();}
     public EpgProgramme programme(){return programme;}
     public String fullText(){
         if(programme==null)return name.getText().toString();

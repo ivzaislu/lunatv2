@@ -1,0 +1,107 @@
+package app.lunatv.player.ui;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+import android.view.View;
+import android.widget.ImageView;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import okhttp3.Call;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/** Cancellable, debounced, memory-only artwork loader. No provider headers, cookies or redirects. */
+final class ProgrammeArtwork {
+    private static final OkHttpClient HTTP=new OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false).connectTimeout(5,TimeUnit.SECONDS)
+        .readTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).build();
+    private static final ExecutorService WORKER=Executors.newFixedThreadPool(2);
+    private static final LruCache<String,Bitmap> CACHE=new LruCache<String,Bitmap>(8*1024*1024){
+        @Override protected int sizeOf(String key,Bitmap bitmap){return bitmap.getAllocationByteCount();}
+    };
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final ImageView view;
+    private Runnable pending;
+    private Future<?> task;
+    private Call call;
+    private String current;
+    private long ticket;
+    ProgrammeArtwork(ImageView view){this.view=view;}
+    void clear(){
+        ticket++;current=null;
+        if(pending!=null){main.removeCallbacks(pending);pending=null;}
+        if(call!=null){call.cancel();call=null;}
+        if(task!=null){task.cancel(true);task=null;}
+        view.setImageDrawable(null);view.setVisibility(View.GONE);
+    }
+    void show(String value){
+        HttpUrl url=ArtworkPolicy.url(value);
+        String key=url==null?null:cacheKey(url.toString());
+        if(key==null){clear();return;}
+        if(key.equals(current))return;
+        clear();current=key;long id=ticket;
+        Bitmap cached=CACHE.get(key);
+        if(cached!=null){display(cached);return;}
+        pending=()->{
+            pending=null;
+            Call request=HTTP.newCall(new Request.Builder().url(url).header("Accept","image/*").build());
+            call=request;
+            task=WORKER.submit(()->{
+                Bitmap bitmap=null;
+                try{bitmap=read(request);}catch(IOException|RuntimeException ignored){}
+                if(request.isCanceled()||Thread.currentThread().isInterrupted())return;
+                if(bitmap!=null)CACHE.put(key,bitmap);
+                Bitmap result=bitmap;
+                main.post(()->{
+                    if(id!=ticket||!key.equals(current))return;
+                    call=null;task=null;
+                    if(result!=null)display(result);
+                });
+            });
+        };
+        main.postDelayed(pending,180);
+    }
+    private void display(Bitmap image){view.setImageBitmap(image);view.setVisibility(View.VISIBLE);}
+    private static String cacheKey(String value){
+        try{
+            byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return android.util.Base64.encodeToString(hash,android.util.Base64.NO_WRAP);
+        }catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException("Missing digest");}
+    }
+    private static Bitmap read(Call call)throws IOException{
+        try(Response response=call.execute()){
+            ResponseBody body=response.body();
+            if(response.code()!=200||body==null||body.contentLength()>ArtworkPolicy.MAX_BYTES)return null;
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(InputStream input=body.byteStream()){
+                byte[] chunk=new byte[8192];int count;
+                while((count=input.read(chunk))!=-1){
+                    if(call.isCanceled()||Thread.currentThread().isInterrupted()||count>ArtworkPolicy.MAX_BYTES-bytes.size())return null;
+                    bytes.write(chunk,0,count);
+                }
+            }
+            byte[] encoded=bytes.toByteArray();
+            BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(encoded,0,encoded.length,options);
+            int sample=ArtworkPolicy.sample(options.outWidth,options.outHeight);
+            if(sample==0||call.isCanceled())return null;
+            options.inJustDecodeBounds=false;options.inSampleSize=sample;options.inPreferredConfig=Bitmap.Config.ARGB_8888;
+            Bitmap result=BitmapFactory.decodeByteArray(encoded,0,encoded.length,options);
+            if(result!=null&&(result.getWidth()>ArtworkPolicy.MAX_EDGE||result.getHeight()>ArtworkPolicy.MAX_EDGE)){result.recycle();return null;}
+            return result;
+        }
+    }
+}
