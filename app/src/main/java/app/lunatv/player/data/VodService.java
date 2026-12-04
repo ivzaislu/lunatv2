@@ -72,6 +72,23 @@ public final class VodService {
         List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?client.movies(config.source):client.series(config.source);
         commit(config,kind,"",categories,entries);return entries.size();
     }
+    public List<VPortalClient.Section> portalSections(String source)throws SourceException{
+        SourceConfiguration config=configuration(source);
+        if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        List<VPortalClient.Section> sections=new VPortalClient(config).sections();
+        if(!SourceService.sameConnection(config,configuration(source)))throw new SourceException(SourceException.Kind.CANCELLED);
+        return sections;
+    }
+    public int refreshSection(String source,MediaEntry.Kind kind,String sectionId)throws SourceException{
+        if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        SourceConfiguration config=configuration(source);VPortalClient client=new VPortalClient(config);
+        VPortalClient.Section section=null;for(VPortalClient.Section s:client.sections())if(s.id.equals(sectionId)){section=s;break;}
+        if(section==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        VPortalClient.Catalogue catalogue=client.section(section);
+        List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?catalogue.movies:catalogue.series;
+        if(entries.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        store.replaceSectionVerified(config,kind,sectionId,catalogue.categories,entries);return entries.size();
+    }
     public int refreshLibrary(String source)throws SourceException{
         SourceConfiguration config=configuration(source);
         if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);

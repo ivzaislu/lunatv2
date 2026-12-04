@@ -35,6 +35,8 @@ public final class VodActivity extends Activity {
     private final VodBrowseState state=new VodBrowseState();
     private List<StoredSource> sources=Collections.emptyList();
     private List<ProviderCategory> categories=Collections.emptyList();
+    private List<VPortalClient.Section> portalSections=Collections.emptyList();
+    private boolean portal;
     private List<Integer> seasons=Collections.emptyList();
     private List<StoredMedia> rows=Collections.emptyList();
     private List<String> urls=Collections.emptyList();
@@ -167,6 +169,13 @@ public final class VodActivity extends Activity {
     private void chooseCategory(){
         if(busy)return;
         boolean episode=state.query().kind==MediaEntry.Kind.EPISODE;
+        if(portal&&!episode&&!portalSections.isEmpty()){
+            String[] labels=new String[portalSections.size()+1];labels[0]=getString(R.string.vod_saved_sections);int checked=0;
+            for(int i=0;i<portalSections.size();i++){labels[i+1]=portalSections.get(i).name;if(Objects.equals(state.query().category,portalSections.get(i).id))checked=i+1;}
+            new AlertDialog.Builder(this).setTitle(R.string.vod_portal_section).setSingleChoiceItems(labels,checked,(d,w)->{
+                d.dismiss();state.category(w==0?null:portalSections.get(w-1).id,null);loadPage(false,w>0,null);
+            }).setNegativeButton(android.R.string.cancel,null).show();return;
+        }
         String[] names=new String[1+(episode?seasons.size():categories.size())];names[0]=getString(episode?R.string.vod_all_seasons:R.string.vod_all_categories);
         int active=0;
         for(int i=1;i<names.length;i++){
@@ -193,8 +202,8 @@ public final class VodActivity extends Activity {
             .setPositiveButton(android.R.string.ok,(d,w)->{state.search(input.getText().toString());loadPage(false,false,null);}).show();
     }
     private static final class Page {
-        final List<StoredMedia> rows;final List<ProviderCategory> categories;final List<Integer> seasons;final boolean failed;
-        Page(List<StoredMedia> rows,List<ProviderCategory> categories,List<Integer> seasons,boolean failed){this.rows=rows;this.categories=categories;this.seasons=seasons;this.failed=failed;}
+        final List<StoredMedia> rows;final List<ProviderCategory> categories;final List<Integer> seasons;final boolean failed;final boolean portal;final List<VPortalClient.Section> sections;
+        Page(List<StoredMedia> rows,List<ProviderCategory> categories,List<Integer> seasons,boolean failed,boolean portal,List<VPortalClient.Section> sections){this.rows=rows;this.categories=categories;this.seasons=seasons;this.failed=failed;this.portal=portal;this.sections=sections;}
     }
     private List<StoredMedia> read(VodBrowseState.Query q)throws SourceException{
         boolean fav=q.filter==VodBrowseState.Filter.FAVORITES,hist=q.filter==VodBrowseState.Filter.HISTORY;
@@ -207,20 +216,29 @@ public final class VodActivity extends Activity {
         if(q.source==null){status.setText(R.string.vod_no_source);return;}
         submit(()->{
             boolean failed=false;List<StoredMedia> items=read(q);
-            if(force||(fetchEmpty&&items.isEmpty()&&q.offset==0&&q.category==null&&q.season==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL)){
+            boolean portal=service.connection(q.source).source.type==IptvSource.Type.VPORTAL;
+            List<VPortalClient.Section> sections=Collections.emptyList();
+            if(portal&&q.kind!=MediaEntry.Kind.EPISODE){
+                try{sections=service.portalSections(q.source);}catch(SourceException ex){failed=true;}
+                if(q.category!=null&&(force||(fetchEmpty&&items.isEmpty()&&q.offset==0))){
+                    try{service.refreshSection(q.source,q.kind,q.category);}catch(SourceException|RuntimeException ex){failed=true;}
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedException();items=read(q);
+                }
+            }
+            if((!portal||q.kind==MediaEntry.Kind.EPISODE)&&(force||(fetchEmpty&&items.isEmpty()&&q.offset==0&&q.category==null&&q.season==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL))){
                 try{if(q.kind==MediaEntry.Kind.EPISODE)service.refreshEpisodes(q.source,q.parent);else service.refresh(q.source,q.kind);}
                 catch(SourceException|RuntimeException ex){failed=true;}
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 items=read(q);
             }
             return new Page(items,q.kind==MediaEntry.Kind.EPISODE?Collections.emptyList():service.categories(q.source,q.kind),
-                q.kind==MediaEntry.Kind.EPISODE?service.seasons(q.source,q.parent):Collections.emptyList(),failed);
+                q.kind==MediaEntry.Kind.EPISODE?service.seasons(q.source,q.parent):Collections.emptyList(),failed,portal,sections);
         },result->{
-            categories=result.categories;seasons=result.seasons;
+            categories=result.categories;seasons=result.seasons;portal=result.portal;portalSections=result.sections;
             if(result.rows.isEmpty()&&q.offset>0){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
             boolean hasMore=result.rows.size()>VodBrowseState.PAGE;
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
-            status.setText(result.failed?R.string.vod_cached_error:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
+            status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
             if(!rows.isEmpty())grid.requestFocus();
         });
     }
@@ -288,6 +306,7 @@ public final class VodActivity extends Activity {
         String label=getString(q.kind==MediaEntry.Kind.EPISODE?R.string.vod_all_seasons:R.string.vod_all_categories);
         if(q.season!=null)label=getString(R.string.vod_season,q.season);
         else if(q.category!=null)for(ProviderCategory c:categories)if(c.id.equals(q.category)){label=c.name;break;}
+        if(portal&&q.kind!=MediaEntry.Kind.EPISODE){if(q.category==null)label=getString(R.string.vod_saved_sections);else for(VPortalClient.Section section:portalSections)if(section.id.equals(q.category)){label=section.name;break;}}
         category.setText(label);filter.setText(filterNames()[q.filter.ordinal()]);search.setText(q.search.isEmpty()?getString(R.string.channels_search):q.search);
         category.setEnabled(active);filter.setEnabled(active);search.setEnabled(active);refresh.setEnabled(active);source.setEnabled(!busy&&!sources.isEmpty());
         movies.setEnabled(!busy);series.setEnabled(!busy);

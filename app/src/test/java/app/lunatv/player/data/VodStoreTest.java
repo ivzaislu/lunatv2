@@ -32,6 +32,19 @@ public class VodStoreTest {
     private static List<ProviderCategory> cats(){return Collections.singletonList(new ProviderCategory("c","Category",""));}
     private void movies(String src,MediaEntry... e){vod.replaceCatalogue(src,MediaEntry.Kind.MOVIE,cats(),Arrays.asList(e));}
     private List<StoredMedia> movies(String src,boolean favorites,boolean history){return vod.list(src,MediaEntry.Kind.MOVIE,"",null,null,favorites,history,100,0);}
+    private static MediaEntry sectionFilm(String id,String category){return new MediaEntry(MediaEntry.Kind.MOVIE,id,id,category,"","","mp4","https://example.test/"+id,"",0,0);}
+    @Test public void sectionRefreshPreservesOtherSectionsAndProgress()throws Exception{
+        SourceConfiguration config=db.configuration("a");
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",Collections.singletonList(new ProviderCategory("one","One","")),Collections.singletonList(sectionFilm("film1","one")));
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"two",Collections.singletonList(new ProviderCategory("two","Two","")),Collections.singletonList(sectionFilm("film2","two")));
+        vod.saveProgress("a",MediaEntry.Kind.MOVIE,"","film2",50,100,false,123);
+        vod.setFavorite("a",MediaEntry.Kind.MOVIE,"","film2",true);
+        vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",Collections.singletonList(new ProviderCategory("one","One","")),Collections.singletonList(sectionFilm("film3","one")));
+        assertNull(vod.item("a",MediaEntry.Kind.MOVIE,"","film1"));assertNotNull(vod.item("a",MediaEntry.Kind.MOVIE,"","film3"));
+        StoredMedia other=vod.item("a",MediaEntry.Kind.MOVIE,"","film2");assertTrue(other.favorite);assertEquals(50,other.positionMs);assertEquals(2,vod.categories("a",MediaEntry.Kind.MOVIE).size());
+        db.setSourceEnabled("a",false);
+        assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->vod.replaceSectionVerified(config,MediaEntry.Kind.MOVIE,"one",Collections.singletonList(new ProviderCategory("one","One","")),Collections.singletonList(sectionFilm("stale","one")))).kind);
+    }
     @Test public void nextEpisodeCrossesSeasonsAndNeverCrossesSeries()throws Exception{
         vod.replaceCatalogue("a",MediaEntry.Kind.SERIES,cats(),Arrays.asList(series("s1"),series("s2")));
         vod.replaceEpisodes("a","s1",Arrays.asList(episode("e3","s1",2,1),episode("e2","s1",1,2),episode("e1","s1",1,1)));

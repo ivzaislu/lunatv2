@@ -220,4 +220,7 @@
     <string name="vod_quality_auto">Automatisch</string>
     <string name="vod_quality_low">Niedrigste verfügbar</string>
     <string name="vod_quality_high">Höchste verfügbar</string>
+    <string name="vod_saved_sections">Gespeicherte Bereiche</string>
+    <string name="vod_portal_section">Mediathekbereich</string>
+    <string name="vod_choose_section">Bereich zum Laden wählen. Suche und Verlauf umfassen gespeicherte Bereiche.</string>
 </resources>

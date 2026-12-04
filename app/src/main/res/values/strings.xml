@@ -220,4 +220,7 @@
     <string name="vod_quality_auto">Automatic</string>
     <string name="vod_quality_low">Lowest available</string>
     <string name="vod_quality_high">Highest available</string>
+    <string name="vod_saved_sections">Saved sections</string>
+    <string name="vod_portal_section">Library section</string>
+    <string name="vod_choose_section">Choose a library section to load. Search and history cover saved sections.</string>
 </resources>

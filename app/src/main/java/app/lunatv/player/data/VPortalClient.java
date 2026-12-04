@@ -89,6 +89,31 @@ public final class VPortalClient {
     private static String url(String value)throws SourceException{
         HttpUrl u=HttpUrl.parse(value);if(u==null||!u.username().isEmpty()||!u.password().isEmpty())throw invalid();return u.toString();
     }
+    public static final class Section {
+        public final String id,name;
+        private final String request;
+        Section(String id,String name,String request){this.id=id;this.name=name;this.request=request;}
+        @Override public String toString(){return "VPortalSection";}
+    }
+    public List<Section> sections()throws SourceException{
+        try{
+            JSONObject root=request(new JSONObject());
+            if(!"videoportal".equals(root.optString("type"))||root.optBoolean("truncated"))throw invalid();
+            JSONArray items=root.getJSONArray("items");if(items.length()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+            List<Section> out=new ArrayList<>();Set<String> ids=new HashSet<>();
+            for(int i=0;i<items.length();i++){
+                JSONObject row=items.getJSONObject(i);String type=row.getString("type");
+                if(type.equals("search")||type.equals("filter"))continue;
+                if(!type.equals("category"))throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
+                String id=identity(row,""),name=row.getString("title");if(name.trim().isEmpty()||!ids.add(id))throw invalid();
+                out.add(new Section(id,name,params(row).toString()));
+            }
+            return Collections.unmodifiableList(out);
+        }catch(JSONException ex){throw invalid();}
+    }
+    public Catalogue section(Section section)throws SourceException{
+        try{return scan(new JSONObject(section.request),null,section.id,section.name);}catch(JSONException ex){throw invalid();}
+    }
     public static final class Catalogue {
         public final List<MediaEntry> movies=new ArrayList<>(),series=new ArrayList<>(),episodes=new ArrayList<>();
         public final List<ProviderCategory> categories=new ArrayList<>();
@@ -107,8 +132,10 @@ public final class VPortalClient {
     public Catalogue episodes(String request,String parent)throws SourceException{
         try{return scan(new JSONObject(request),parent);}catch(JSONException ex){throw invalid();}
     }
-    private Catalogue scan(JSONObject initial,String parent)throws SourceException{
-        Catalogue out=new Catalogue();Deque<Task> queue=new ArrayDeque<>();queue.add(new Task(initial,"","",0));
+    private Catalogue scan(JSONObject initial,String parent)throws SourceException{return scan(initial,parent,"","");}
+    private Catalogue scan(JSONObject initial,String parent,String rootCategory,String rootPath)throws SourceException{
+        Catalogue out=new Catalogue();if(!rootCategory.isEmpty())out.categories.add(new ProviderCategory(rootCategory,rootPath,""));
+        Deque<Task> queue=new ArrayDeque<>();queue.add(new Task(initial,rootCategory,rootPath,0));
         Set<String> visited=new HashSet<>(),identities=new HashSet<>();Map<Integer,Integer> sequence=new HashMap<>();
         try{
             while(!queue.isEmpty()){

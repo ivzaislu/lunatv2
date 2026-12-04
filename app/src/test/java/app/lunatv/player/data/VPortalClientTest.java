@@ -7,6 +7,17 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void discoversSectionsWithoutFetchingTheirContent()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}},{\"type\":\"category\",\"title\":\"Shows\",\"request\":{\"cmd\":\"flicks\",\"fid\":2}}]}"));
+            VPortalClient client=new VPortalClient(config(s));java.util.List<VPortalClient.Section> sections=client.sections();
+            assertEquals(2,sections.size());assertEquals(1,s.getRequestCount());
+            s.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"Film\",\"fid\":42,\"request\":{\"cmd\":\"play\",\"fid\":42}}]}"));
+            VPortalClient.Catalogue catalogue=client.section(sections.get(0));assertEquals(1,catalogue.movies.size());
+            assertEquals(sections.get(0).id,catalogue.movies.get(0).categoryId);
+            s.takeRequest();assertEquals(1,new JSONObject(s.takeRequest().getBody().readUtf8()).getInt("fid"));assertEquals(2,s.getRequestCount());
+        }
+    }
     @Test public void providerFidIsStableAndArtworkUsesImg()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"fid\":42,\"title\":\"Old title\",\"img\":\"https://example.test/poster.jpg\",\"request\":{\"cmd\":\"play\",\"fid\":42}}]}"));
