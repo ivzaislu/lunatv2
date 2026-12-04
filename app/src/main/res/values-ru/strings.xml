@@ -140,4 +140,10 @@
     <string name="drawer_groups">Группы</string>
     <string name="drawer_select_group">Выберите группу</string>
     <string name="drawer_hint">Влево: группы · OK: выбор · Назад: закрыть</string>
+    <string name="channels_favorites">Избранное</string>
+    <string name="channels_search">Поиск</string>
+    <string name="channels_search_hint">Название или номер канала</string>
+    <string name="channels_clear_search">Очистить поиск</string>
+    <string name="channels_add_favorite">Добавить выделенный канал в избранное</string>
+    <string name="channels_remove_favorite">Убрать выделенный канал из избранного</string>
 </resources>

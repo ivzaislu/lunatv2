@@ -129,6 +129,8 @@ public final class ChannelDrawer {
     }
     private String groupLabel(ChannelNavigation.Group g){
         if(ChannelNavigation.ALL.equals(g.id))return context.getString(R.string.all_channels);
+        if(ChannelNavigation.FAVORITES.equals(g.id))return context.getString(R.string.channels_favorites);
+        if(ChannelNavigation.SEARCH.equals(g.id))return context.getString(R.string.channels_search);
         if(g.entireSource)return g.sourceName;
         return "  "+(g.name.isEmpty()?context.getString(R.string.group_ungrouped):g.name);
     }
@@ -150,7 +152,7 @@ public final class ChannelDrawer {
                 boolean active;String title;
                 if(groupPage){ChannelNavigation.Group g=groups.get(i);active=g.id.equals(state.group());title=groupLabel(g)+" ("+g.count+")";}
                 else{StoredChannel row=channels.get(i);Channel c=row.displayChannel();active=ChannelNavigation.identity(row).equals(ChannelNavigation.identity(navigation.playing()));
-                    title=(active?"▶  ":"")+(c.number.isEmpty()?"":c.number+"  ")+c.name;}
+                    title=(active?"▶  ":"")+(row.preferences.favorite?"★  ":"")+(c.number.isEmpty()?"":c.number+"  ")+c.name;}
                 v.setText(title);v.setTextColor(color(active?R.color.accent:R.color.text_primary));v.setTypeface(active?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
                 v.setBackgroundColor(color(R.color.card));return v;
             }

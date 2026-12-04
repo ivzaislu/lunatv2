@@ -13,7 +13,7 @@ import java.util.Objects;
  * Browsing and playback scope are independent; identity never depends on display text or row index.
  */
 public final class ChannelNavigation {
-    public static final String ALL="all";
+    public static final String ALL="all",FAVORITES="favorites",SEARCH="search";
     public static final class Group {
         public final String id,sourceId,name,sourceName;
         public final boolean entireSource;
@@ -32,8 +32,8 @@ public final class ChannelNavigation {
     private final Map<String,Bucket> buckets=new LinkedHashMap<>();
     private final Map<String,String> focus=new LinkedHashMap<>();
     private final Map<String,StoredChannel> catalogue=new LinkedHashMap<>();
-    private String browsing=ALL,playbackGroup=ALL,playing;
-    public ChannelNavigation(){buckets.put(ALL,new Bucket(ALL,null,"","",false));}
+    private String browsing=ALL,playbackGroup=ALL,playing,query="";
+    public ChannelNavigation(){buckets.put(ALL,new Bucket(ALL,null,"","",false));buckets.put(FAVORITES,new Bucket(FAVORITES,null,"","",false));}
     public static String identity(StoredChannel row){return row==null?null:row.sourceId.length()+":"+row.sourceId+row.key;}
     public static String sourceGroup(String source){return "source:"+source.length()+":"+source;}
     public static String categoryGroup(String source,String name){return "category:"+source.length()+":"+source+name;}
@@ -43,13 +43,14 @@ public final class ChannelNavigation {
         for(StoredSource s:sources)labels.put(s.id,s.name.trim().isEmpty()?s.type.name():s.name);
         buckets.clear();catalogue.clear();
         Bucket all=new Bucket(ALL,null,"","",false);buckets.put(ALL,all);
+        Bucket favorites=new Bucket(FAVORITES,null,"","",false);buckets.put(FAVORITES,favorites);
         Map<String,Bucket> sourceBuckets=new LinkedHashMap<>();
         Map<String,Map<String,Bucket>> categories=new LinkedHashMap<>();
         for(StoredChannel row:channels){
             if(row.preferences.hidden)continue;
             String key=identity(row);
             if(catalogue.putIfAbsent(key,row)!=null)continue;
-            all.rows.add(row);
+            all.rows.add(row);if(row.preferences.favorite)favorites.rows.add(row);
             String label=labels.get(row.sourceId);if(label==null)label=row.sourceType.name();
             final String sourceLabel=label;
             Bucket source=sourceBuckets.computeIfAbsent(row.sourceId,id->new Bucket(sourceGroup(id),id,sourceLabel,sourceLabel,true));
@@ -60,6 +61,7 @@ public final class ChannelNavigation {
                 .computeIfAbsent(name,n->new Bucket(categoryGroup(row.sourceId,n),row.sourceId,n,sourceLabel,false));
             group.rows.add(row);
         }
+        rebuildSearch();
         // Keep the provider/database order, not alphabetical order or localized names.
         for(Bucket source:sourceBuckets.values()){
             buckets.put(source.id,source);
@@ -70,6 +72,30 @@ public final class ChannelNavigation {
         if(!buckets.containsKey(playbackGroup))playbackGroup=ALL;
         if(playing!=null&&!catalogue.containsKey(playing)){playing=null;playbackGroup=ALL;}
         if(playing!=null&&indexOf(buckets.get(playbackGroup).rows,playing)<0)playbackGroup=ALL;
+    }
+    public String searchQuery(){return query;}
+    private static String normalize(String value){
+        return value==null?"":value.trim().replaceAll("\\s+"," ").toLowerCase(java.util.Locale.ROOT);
+    }
+    private void rebuildSearch(){
+        buckets.remove(SEARCH);
+        if(query.isEmpty())return;
+        Bucket result=new Bucket(SEARCH,null,"","",false);
+        String needle=normalize(query);
+        for(StoredChannel row:buckets.get(ALL).rows){
+            String name=row.preferences.customName==null?row.channel.name:row.preferences.customName;
+            if(normalize(name).contains(needle)||normalize(row.channel.number).contains(needle))result.rows.add(row);
+        }
+        buckets.put(SEARCH,result);
+    }
+    /** Search is a temporary group. Clearing or replacing it cannot stop the active stream. */
+    public void search(String text){
+        String next=text==null?"":text.trim();
+        if(next.length()>200)throw new IllegalArgumentException("Search query too long");
+        if(!next.equals(query))focus.remove(SEARCH);
+        query=next;rebuildSearch();
+        if(!hasGroup(playbackGroup)||(playing!=null&&indexOf(inGroup(playbackGroup),playing)<0))playbackGroup=ALL;
+        browsing=query.isEmpty()?ALL:SEARCH;
     }
     public List<Group> groups(){
         List<Group> result=new ArrayList<>();

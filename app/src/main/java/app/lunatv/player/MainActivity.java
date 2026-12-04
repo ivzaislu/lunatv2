@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
     private final Runnable guideLookupTick=new Runnable(){
         @Override public void run(){if(!started)return;lookupProgramme();if(!full)guideGrid.invalidate();uiHandler.postDelayed(this,30000L);}
     };
-    private Button refreshSources;
+    private Button refreshSources,favoriteButton;
     private TextView status, title;
     private PlayerView playerView;
     private PlaybackController playback;
@@ -203,7 +203,11 @@ public final class MainActivity extends Activity {
         load.setOnClickListener(v -> chooseSource());
         toolbar.addView(load);
         refreshSources=new Button(this);refreshSources.setText(R.string.source_refresh);
-        refreshSources.setOnClickListener(v->refreshSources());toolbar.addView(refreshSources);
+        refreshSources.setOnClickListener(v->refreshSources());
+        Button searchButton=new Button(this);searchButton.setText(R.string.channels_search);searchButton.setOnClickListener(v->openChannelSearch());toolbar.addView(searchButton);
+        favoriteButton=new Button(this);favoriteButton.setAllCaps(false);favoriteButton.setText("☆");
+        favoriteButton.setContentDescription(getString(R.string.channels_add_favorite));favoriteButton.setOnClickListener(v->toggleFocusedFavorite());toolbar.addView(favoriteButton);
+        favoriteButton.setEnabled(false);
         Button settingsButton=new Button(this);
         settingsButton.setText(R.string.settings_title);
         settingsButton.setOnClickListener(v->openSettings());
@@ -1193,7 +1197,8 @@ public final class MainActivity extends Activity {
     }
     private interface CatalogueJob{boolean run()throws Exception;}
     private void catalogueJob(CatalogueJob job){catalogueJob(job,null);}
-    private void catalogueJob(CatalogueJob job,String retuneId){
+    private void catalogueJob(CatalogueJob job,String retuneId){catalogueJob(job,retuneId,true);}
+    private void catalogueJob(CatalogueJob job,String retuneId,boolean refreshGuide){
         if(!sourceActionReady())return;
         load.setEnabled(false);refreshSources.setEnabled(false);status.setText(R.string.loading);
         io.execute(()->{
@@ -1204,8 +1209,8 @@ public final class MainActivity extends Activity {
                     load.setEnabled(true);refreshSources.setEnabled(true);
                     sourceRegistry=registry;registryLoaded=true;showChannels(list,retuneId);settingsPanel.refresh();
                     if(failed){status.setText(R.string.load_failed);if(settingsPanel.isOpen())guideToast(R.string.load_failed);}
-                    if(started)requestGuideUpdate(false,false);
-                    if(!settingsPanel.isOpen())groupList.requestFocus();
+                    if(refreshGuide&&started)requestGuideUpdate(false,false);
+                    if(refreshGuide&&!settingsPanel.isOpen()&&!channelDrawer.isOpen()&&!full)groupList.requestFocus();
                 });
             }catch(Exception e){
                 runOnUiThread(()->{
@@ -1235,10 +1240,7 @@ public final class MainActivity extends Activity {
             Channel display=row.displayChannel();displays.put(ChannelNavigation.identity(row),display);channelRows.put(display,row);
             if(previous!=null&&previous.sourceId.equals(row.sourceId)&&previous.key.equals(row.key))replacement=display;
         }
-        groups=navigation.groups();List<String> labels=new ArrayList<>();
-        for(ChannelNavigation.Group g:groups)labels.add(groupLabel(g));
-        groupAdapter=rows(labels);groupList.setAdapter(groupAdapter);
-        groupList.setSelection(navigation.groupIndex());renderGroup(oldGroup.equals(navigation.browsingGroup()));
+        rebuildGroupList();renderGroup(oldGroup.equals(navigation.browsingGroup()));
         if(previous!=null){
             if(replacement!=null){
                 boolean autoplay=playback!=null?playback.wantsPlayback():resumeAutoplay;
@@ -1276,8 +1278,8 @@ public final class MainActivity extends Activity {
     }
     private void showFocusedProgramme(int row,EpgProgramme p,boolean loaded){
         if(focusedProgramme==null)return;
-        if(row<0||row>=shown.size()){focusedProgramme.setText("");return;}
-        navigation.remember(row);
+        if(row<0||row>=shown.size()){focusedProgramme.setText("");updateFavoriteButton(null);return;}
+        navigation.remember(row);updateFavoriteButton(channelRows.get(shown.get(row)));
         String channel=shown.get(row).name;
         if(p==null){focusedProgramme.setText(channel+" · "+getString(loaded?R.string.guide_no_data:R.string.loading));return;}
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
@@ -1301,9 +1303,43 @@ public final class MainActivity extends Activity {
     private String groupLabel(ChannelNavigation.Group group){
         String name;
         if(ChannelNavigation.ALL.equals(group.id))name=getString(R.string.all_channels);
+        else if(ChannelNavigation.FAVORITES.equals(group.id))name=getString(R.string.channels_favorites);
+        else if(ChannelNavigation.SEARCH.equals(group.id))name=getString(R.string.channels_search);
         else if(group.entireSource)name=group.sourceName;
         else name="  "+(group.name.isEmpty()?getString(R.string.group_ungrouped):group.name);
         return name+" ("+group.count+")";
+    }
+    private void rebuildGroupList(){
+        groups=navigation.groups();List<String> labels=new ArrayList<>();
+        for(ChannelNavigation.Group g:groups)labels.add(groupLabel(g));
+        groupAdapter=rows(labels);groupList.setAdapter(groupAdapter);groupList.setSelection(navigation.groupIndex());
+    }
+    private void updateFavoriteButton(StoredChannel row){
+        if(favoriteButton==null)return;
+        boolean favorite=row!=null&&row.preferences.favorite;
+        favoriteButton.setText(favorite?"★":"☆");
+        favoriteButton.setContentDescription(getString(favorite?R.string.channels_remove_favorite:R.string.channels_add_favorite));
+        favoriteButton.setEnabled(row!=null);
+    }
+    private void toggleFocusedFavorite(){
+        int index=navigation.focusedIndex();
+        if(index<0||index>=shown.size())return;
+        StoredChannel row=channelRows.get(shown.get(index));if(row==null)return;
+        catalogueJob(()->{sources.setFavorite(row.sourceId,row.key,!row.preferences.favorite);return false;},null,false);
+    }
+    private void openChannelSearch(){
+        LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
+        EditText query=field(form,R.string.channels_search_hint,false,false);
+        query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
+        query.setText(navigation.searchQuery());
+        new AlertDialog.Builder(this).setTitle(R.string.channels_search).setView(form)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setNeutralButton(R.string.channels_clear_search,(d,w)->applyChannelSearch(""))
+            .setPositiveButton(android.R.string.ok,(d,w)->applyChannelSearch(query.getText().toString())).show();
+    }
+    private void applyChannelSearch(String query){
+        navigation.search(query);rebuildGroupList();renderGroup(false);guideGrid.requestFocus();
+        if(channelDrawer.isOpen())channelDrawer.refresh();
     }
     private void focusGroups(){
         groupList.setSelection(navigation.groupIndex());groupList.requestFocus();
@@ -1319,7 +1355,7 @@ public final class MainActivity extends Activity {
         for(StoredChannel row:navigation.visible()){
             Channel display=displays.get(ChannelNavigation.identity(row));
             if(display==null)throw new IllegalStateException("Catalogue navigation mismatch");
-            shown.add(display);names.add(display.number.isEmpty()?display.name:display.number+"  "+display.name);
+            shown.add(display);names.add((row.preferences.favorite?"★  ":"")+(display.number.isEmpty()?display.name:display.number+"  "+display.name));
         }
         guideGrid.setBounds(System.currentTimeMillis(),epgSettings.pastDays(),epgSettings.futureDays());
         guideGrid.setChannels(names,Math.max(0,navigation.focusedIndex()),preserveScroll);

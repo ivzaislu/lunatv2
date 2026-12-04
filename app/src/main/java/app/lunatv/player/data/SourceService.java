@@ -85,6 +85,7 @@ public final class SourceService {
         interrupted();Playlist playlist=client(next).fetch(next.source);interrupted();
         db.editVerified(expected,old,next,playlist);
     }
+    public void setFavorite(String source,String key,boolean favorite){db.setFavorite(source,key,favorite);}
     public List<StoredChannel> channels(){return db.channels(null,false,false);}
     public List<StoredSource> sources(){return db.sources();}
     /** Called for every portal playback attempt, including reconnection. */

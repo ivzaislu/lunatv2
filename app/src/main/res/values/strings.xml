@@ -140,4 +140,10 @@
     <string name="drawer_groups">Groups</string>
     <string name="drawer_select_group">Choose a group</string>
     <string name="drawer_hint">Left: groups · OK: select · Back: close</string>
+    <string name="channels_favorites">Favorites</string>
+    <string name="channels_search">Search</string>
+    <string name="channels_search_hint">Channel name or number</string>
+    <string name="channels_clear_search">Clear search</string>
+    <string name="channels_add_favorite">Add focused channel to favorites</string>
+    <string name="channels_remove_favorite">Remove focused channel from favorites</string>
 </resources>

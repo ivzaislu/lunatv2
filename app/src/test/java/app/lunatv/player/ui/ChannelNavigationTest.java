@@ -15,7 +15,7 @@ public class ChannelNavigationTest {
     @Test public void sameNamedGroupsAreScopedToPlaylist(){
         ChannelNavigation n=new ChannelNavigation();
         n.replace(Arrays.asList(row("a","1","News"),row("b","1","News")),sources());
-        assertEquals(5,n.groups().size());
+        assertEquals(6,n.groups().size());
         n.browse(ChannelNavigation.categoryGroup("a","News"));assertEquals("a",n.visible().get(0).sourceId);
         n.browse(ChannelNavigation.categoryGroup("b","News"));assertEquals("b",n.visible().get(0).sourceId);
     }
@@ -55,4 +55,32 @@ public class ChannelNavigationTest {
         StoredChannel changed=row("a","1","Movies");n.replace(Collections.singletonList(changed),sources());
         assertSame(changed,n.playing());assertEquals(ChannelNavigation.ALL,n.playbackGroup());
     }
+    @Test public void favoritesAreSharedAcrossSourcesAndRefresh(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","one","News"),b=row("b","two","News");
+        StoredChannel favorite=new StoredChannel(a.rowId,a.sourceId,a.key,a.channel,new ChannelPreferences(true,false,null,null,null),a.sourceType);
+        n.replace(Arrays.asList(favorite,b),sources());n.browse(ChannelNavigation.FAVORITES);
+        assertEquals(1,n.visible().size());assertSame(favorite,n.visible().get(0));n.select(favorite);
+        n.replace(Arrays.asList(a,b),sources());assertTrue(n.visible().isEmpty());
+        assertEquals(ChannelNavigation.ALL,n.playbackGroup());assertSame(a,n.playing());
+    }
+    @Test public void searchUsesDisplayedNameAndNumberAndPreservesScope(){
+        ChannelNavigation n=new ChannelNavigation();
+        StoredChannel a=row("a","one","News"),b=row("b","two","News");
+        StoredChannel renamed=new StoredChannel(a.rowId,a.sourceId,a.key,a.channel,new ChannelPreferences(false,false,"НОВОСТИ HD",null,null),a.sourceType);
+        StoredChannel numbered=new StoredChannel(b.rowId,b.sourceId,b.key,new Channel("Sports","https://example.test/live","News","two","","","102","","",0,Collections.emptyMap(),Collections.emptyMap()),b.preferences,b.sourceType);
+        n.replace(Arrays.asList(renamed,numbered),sources());n.search(" новости  hd ");
+        assertEquals(ChannelNavigation.SEARCH,n.browsingGroup());assertSame(renamed,n.visible().get(0));n.select(renamed);
+        n.search("102");assertSame(numbered,n.visible().get(0));assertSame(renamed,n.playing());assertEquals(ChannelNavigation.ALL,n.playbackGroup());
+        n.replace(Arrays.asList(numbered,renamed),sources());assertSame(numbered,n.visible().get(0));
+        n.search("");assertEquals(ChannelNavigation.ALL,n.browsingGroup());assertFalse(n.hasGroup(ChannelNavigation.SEARCH));
+    }
+    @Test public void searchIsLiteralAndHiddenChannelsAreExcluded(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","100%","News"),b=row("b","100X","News");
+        StoredChannel hidden=new StoredChannel(b.rowId,b.sourceId,b.key,b.channel,new ChannelPreferences(false,true,"100%",null,null),b.sourceType);
+        n.replace(Arrays.asList(a,hidden),sources());n.search("%");
+        assertEquals(1,n.visible().size());assertSame(a,n.visible().get(0));
+        n.search("not found");assertTrue(n.visible().isEmpty());assertEquals(-1,n.focusedIndex());
+    }
+
 }

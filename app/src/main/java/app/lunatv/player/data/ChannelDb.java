@@ -296,6 +296,21 @@ public final class ChannelDb extends SQLiteOpenHelper {
         ContentValues stamp=new ContentValues();stamp.put("updated_at",System.currentTimeMillis());
         db.update("sources",stamp,"id=?",new String[]{id});
     }
+    /** Update only the favorite flag; do not overwrite concurrent name/group/sort changes. */
+    public void setFavorite(String sourceId,String key,boolean favorite){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            try(Cursor c=db.rawQuery("SELECT 1 FROM channels c JOIN sources s ON s.id=c.source WHERE c.source=? AND c.channel_key=? AND s.enabled=1",new String[]{sourceId,key})){
+                if(!c.moveToFirst())throw new IllegalArgumentException("Unknown active channel");
+            }
+            ContentValues identity=new ContentValues();identity.put("source",sourceId);identity.put("channel_key",key);
+            db.insertWithOnConflict("channel_preferences",null,identity,SQLiteDatabase.CONFLICT_IGNORE);
+            ContentValues flag=new ContentValues();flag.put("favorite",favorite?1:0);
+            if(db.update("channel_preferences",flag,"source=? AND channel_key=?",new String[]{sourceId,key})!=1)
+                throw new IllegalStateException("Favorite update failed");
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     public void setPreferences(String sourceId,String key,ChannelPreferences prefs){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{

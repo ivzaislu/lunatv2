@@ -98,4 +98,18 @@ public class SourceServiceTest {
         service.delete("a");assertTrue(service.sources().isEmpty());assertTrue(service.channels().isEmpty());
     }
 
+    @Test public void favoriteFlagPreservesOtherPreferencesAndCatalogueRefresh(){
+        IptvSource src=new IptvSource("a",IptvSource.Type.M3U,"A","https://example.test",Collections.emptyMap());
+        Playlist p=new Playlist(Collections.singletonList(new Channel("A","https://example.test/live","G","1","")),Collections.emptyList(),Collections.emptyMap());
+        db.install(SourceConfiguration.defaults(src),p);
+        String key=service.channels().get(0).key;
+        db.setPreferences("a",key,new ChannelPreferences(false,false,"Custom","My group",7));
+        service.setFavorite("a",key,true);
+        db.replace(src,p);
+        StoredChannel row=service.channels().get(0);assertTrue(row.preferences.favorite);
+        assertEquals("Custom",row.preferences.customName);assertEquals("My group",row.preferences.customGroup);assertEquals(Integer.valueOf(7),row.preferences.sortOrder);
+        service.setFavorite("a",key,false);assertFalse(service.channels().get(0).preferences.favorite);
+        service.setEnabled("a",false);assertThrows(IllegalArgumentException.class,()->service.setFavorite("a",key,true));
+    }
+
 }

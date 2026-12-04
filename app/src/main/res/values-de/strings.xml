@@ -140,4 +140,10 @@
     <string name="drawer_groups">Gruppen</string>
     <string name="drawer_select_group">Gruppe wählen</string>
     <string name="drawer_hint">Links: Gruppen · OK: wählen · Zurück: schließen</string>
+    <string name="channels_favorites">Favoriten</string>
+    <string name="channels_search">Suche</string>
+    <string name="channels_search_hint">Sendername oder Nummer</string>
+    <string name="channels_clear_search">Suche löschen</string>
+    <string name="channels_add_favorite">Markierten Sender zu Favoriten hinzufügen</string>
+    <string name="channels_remove_favorite">Markierten Sender aus Favoriten entfernen</string>
 </resources>
