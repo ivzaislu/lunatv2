@@ -94,7 +94,8 @@ public final class PlaybackController {
     }
 
     public void playVod(Channel stream,long position,StreamResolver resolver){playVod(stream,position,resolver,null);}
-    public void playVod(Channel stream,long position,StreamResolver resolver,ParentalPolicy.Target target){begin(stream,true,null,resolver,true,position,0,null,false,target);}
+    public void playVod(Channel stream,long position,StreamResolver resolver,ParentalPolicy.Target target){playVod(stream,position,resolver,target,true);}
+    public void playVod(Channel stream,long position,StreamResolver resolver,ParentalPolicy.Target target,boolean autoplay){begin(stream,autoplay,null,resolver,true,position,0,null,false,target);}
 
     private int attempts;
     private long generation, sourceSequence;
@@ -136,7 +137,8 @@ public final class PlaybackController {
     public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver){play(channel,autoplay,stableKey,resolver,null);}
     public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,ParentalPolicy.Target target){begin(channel,autoplay,stableKey,resolver,false,0,0,null,false,target);}
     public void playArchive(Channel stream,long position,long duration,StreamResolver resolver){playArchive(stream,position,duration,resolver,null);}
-    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver,ParentalPolicy.Target target){if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");begin(stream,true,null,resolver,true,position,duration,null,false,target);}
+    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver,ParentalPolicy.Target target){playArchive(stream,position,duration,resolver,target,true);}
+    public void playArchive(Channel stream,long position,long duration,StreamResolver resolver,ParentalPolicy.Target target,boolean autoplay){if(duration<=0)throw new IllegalArgumentException("Invalid archive duration");begin(stream,autoplay,null,resolver,true,position,duration,null,false,target);}
     /** Caller owns the retained range and releases it after switching away. */
     public void playTimeshift(TimeshiftPlayback playback,long position){playTimeshift(playback,position,true);}
     public void playTimeshift(TimeshiftPlayback playback,long position,boolean autoplay){playTimeshift(playback,position,autoplay,null);}
