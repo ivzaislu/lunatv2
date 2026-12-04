@@ -324,4 +324,25 @@
     <string name="dvr_exact">Доступ к записи по расписанию</string>
     <string name="dvr_exact_needed">Разрешите будильники и напоминания в настройках Android, затем подтвердите запись ещё раз.</string>
     <string name="dvr_plan_saved">Запись запланирована. Проверяйте её состояние в библиотеке DVR.</string>
+    <string name="mv_title">Мультиэкран</string>
+    <string name="mv_open">Открыть два окна</string>
+    <string name="mv_enabled">Включить мультиэкран</string>
+    <string name="mv_quality">Предел видео на окно</string>
+    <string name="mv_help">Ограничения и управление</string>
+    <string name="mv_controls">Влево/вправо: окно и звук · OK: выбор канала · Вверх/вниз: действия</string>
+    <string name="mv_window">Окно %d</string>
+    <string name="mv_choose">Выбрать канал</string>
+    <string name="mv_remove">Убрать</string>
+    <string name="mv_retry">Повторить</string>
+    <string name="mv_full">На весь экран</string>
+    <string name="mv_empty">Выберите канал</string>
+    <string name="mv_audio">Звук</string>
+    <string name="mv_loading">Подключение / буферизация</string>
+    <string name="mv_error">Не удалось: источник, предел видео или декодер. Повторите или выберите другой канал.</string>
+    <string name="mv_enable_needed">Сначала включите мультиэкран в настройках.</string>
+    <string name="mv_duplicate">Этот канал уже открыт в другом окне.</string>
+    <string name="mv_empty_catalogue">На этой странице нет каналов.</string>
+    <string name="mv_launch_confirm">Открыть два прямых эфира? Нужны дополнительные подключения провайдера и ресурсы приставки. Запись DVR тоже может занимать подключение. Локальный TimeShift при входе останавливается.</string>
+    <string name="mv_change_confirm">Применить изменение? Активные окна перезапустятся или остановятся.</string>
+    <string name="mv_help_text">Два окна прямого эфира, звук декодируется и воспроизводится только в выбранном. Используются общие настройки плеера с пределом видео и целевым буфером до 15 секунд / 16 MiB на окно. AFR здесь не переключается. Потоки без подходящей видеодорожки отвергаются, перекодирования нет. Лимит подключений провайдера или ресурсы декодера могут помешать просмотру. При выходе оба плеера освобождаются. Производительность на приставке ещё не проверена.</string>
 </resources>

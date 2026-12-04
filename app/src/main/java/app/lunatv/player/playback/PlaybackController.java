@@ -49,6 +49,8 @@ public final class PlaybackController {
             this.group=group;this.index=index;this.label=label;this.sourceId=sourceId;selected=group.isTrackSelected(index);
         }
     }
+    private final app.lunatv.player.data.MultiviewSettings.Quality paneLimits;
+    private boolean audioActive=true;
     private final Context context;
     private final PlayerView view;
     private final Listener listener;
@@ -111,7 +113,9 @@ public final class PlaybackController {
             handler.postDelayed(this,1000);
         }
     };
-    public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener) {
+    public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener) {this(context,view,settings,listener,null);}
+    public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener,app.lunatv.player.data.MultiviewSettings.Quality paneLimits) {
+        this.paneLimits=paneLimits;
         this.context=context;this.view=view;this.profile=settings.bufferProfile();this.listener=listener;
         audioOutput=settings.audioOutput();audioLanguage=settings.audioLanguage();subtitleLanguage=settings.subtitleLanguage();
         view.setUseController(false);view.setKeepContentOnPlayerReset(false);
@@ -172,11 +176,18 @@ public final class PlaybackController {
         capturePosition();audioOutput=next;cancelRetry();generation++;attempts=0;
         if(channel!=null&&!heldSource)start(true);
     }
+    /** Pane-local audio ownership; never edits shared language/output preferences. */
+    public void setAudioActive(boolean active){
+        audioActive=active;if(player==null)return;
+        player.setVolume(active?1f:0f);
+        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),active);
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,!active).build());
+    }
     public AudioOutputMode audioOutput(){return audioOutput;}
     public void setAudioLanguage(TrackLanguage next){
         audioLanguage=next==TrackLanguage.OFF?TrackLanguage.AUTO:next;
         if(player!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,!audioActive)
             .setPreferredAudioLanguages(audioLanguage.tags()).build());
     }
     public void setSubtitleLanguage(TrackLanguage next){
@@ -188,7 +199,7 @@ public final class PlaybackController {
     private void applyTrackPreferences(ExoPlayer target){
         target.setTrackSelectionParameters(target.getTrackSelectionParameters().buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,subtitleLanguage==TrackLanguage.OFF)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,!audioActive).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,subtitleLanguage==TrackLanguage.OFF)
             .setPreferredAudioLanguages(audioLanguage.tags()).setPreferredTextLanguages(subtitleLanguage.tags()).build());
     }
     public BufferProfile profile(){return profile;}
@@ -203,15 +214,16 @@ public final class PlaybackController {
         if(player!=null&&installedProfile==target&&installedAudioOutput==audioOutput)return player;
         disposePlayer();
         installedProfile=target;installedAudioOutput=audioOutput;
-        DefaultLoadControl load=new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(target.minMs,target.maxMs,target.startMs,target.rebufferMs)
-            .setPrioritizeTimeOverSizeThresholds(true).build();
-        ExoPlayer current=new ExoPlayer.Builder(context,new IptvRenderersFactory(context,audioOutput).setEnableDecoderFallback(true))
-            .setLoadControl(load)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF).build();
+        DefaultLoadControl.Builder loadBuilder=new DefaultLoadControl.Builder();
+        if(paneLimits==null)loadBuilder.setBufferDurationsMs(target.minMs,target.maxMs,target.startMs,target.rebufferMs).setPrioritizeTimeOverSizeThresholds(true);
+        else{int min=Math.min(4000,target.minMs);loadBuilder.setBufferDurationsMs(min,Math.min(15000,target.maxMs),Math.min(min,target.startMs),Math.min(min,target.rebufferMs)).setTargetBufferBytes(16*1024*1024).setPrioritizeTimeOverSizeThresholds(false);}
+        ExoPlayer.Builder playerBuilder=new ExoPlayer.Builder(context,new IptvRenderersFactory(context,audioOutput).setEnableDecoderFallback(true)).setLoadControl(loadBuilder.build()).setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF);
+        if(paneLimits!=null){androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector=new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context);selector.setParameters(selector.buildUponParameters().setMaxVideoSize(paneLimits.width,paneLimits.height).setMaxVideoBitrate(paneLimits.bitrate).setExceedVideoConstraintsIfNecessary(false).setExceedRendererCapabilitiesIfNecessary(false));playerBuilder.setTrackSelector(selector);}
+        ExoPlayer current=playerBuilder.build();
         player=current;
         current.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),audioActive);
+        current.setVolume(audioActive?1f:0f);
         applyTrackPreferences(current);
         current.addListener(new Player.Listener(){
             @Override public void onEvents(Player callbackPlayer,Player.Events events){
@@ -222,6 +234,7 @@ public final class PlaybackController {
                     handleError(error);
                     return;
                 }
+                if(paneLimits!=null&&current.getPlaybackState()==Player.STATE_READY&&!current.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)){failSource();return;}
                 syncState(current);
             }
         });
@@ -342,7 +355,7 @@ public final class PlaybackController {
         if(wantPlay&&retryable(error))scheduleRetry();else failSource();
     }
     private void failSource(){
-        cancelRetry();cancelResolution();wantPlay=false;stopSource();emit(State.ERROR);
+        cancelRetry();cancelResolution();wantPlay=false;stopSource();if(paneLimits!=null)disposePlayer();emit(State.ERROR);
     }
     private boolean retryable(PlaybackException e){
         for(Throwable cause=e;cause!=null;cause=cause.getCause()){
@@ -488,7 +501,7 @@ public final class PlaybackController {
     }
     public void autoAudio(){
         if(player!=null&&isCurrentSource(player))player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,!audioActive)
             .setPreferredAudioLanguages(audioLanguage.tags()).build());
     }
     public String sourceId(){return expectedMediaId;}

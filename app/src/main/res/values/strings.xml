@@ -324,4 +324,25 @@
     <string name="dvr_exact">Scheduled recording access</string>
     <string name="dvr_exact_needed">Allow alarms and reminders in Android settings, then confirm recording again.</string>
     <string name="dvr_plan_saved">Recording scheduled. Check its status in the DVR library.</string>
+    <string name="mv_title">Multiview</string>
+    <string name="mv_open">Open two windows</string>
+    <string name="mv_enabled">Enable multiview</string>
+    <string name="mv_quality">Video limit per window</string>
+    <string name="mv_help">Limits and controls</string>
+    <string name="mv_controls">Left/Right: select window and audio · OK: choose channel · Up/Down: actions</string>
+    <string name="mv_window">Window %d</string>
+    <string name="mv_choose">Choose channel</string>
+    <string name="mv_remove">Remove</string>
+    <string name="mv_retry">Retry</string>
+    <string name="mv_full">Full screen</string>
+    <string name="mv_empty">Choose a channel</string>
+    <string name="mv_audio">Audio</string>
+    <string name="mv_loading">Connecting / buffering</string>
+    <string name="mv_error">Cannot play: source, video limit or decoder. Retry or choose another channel.</string>
+    <string name="mv_enable_needed">Enable multiview in settings first.</string>
+    <string name="mv_duplicate">This channel is already in the other window.</string>
+    <string name="mv_empty_catalogue">No channels on this page.</string>
+    <string name="mv_launch_confirm">Open two live streams? This needs additional provider connections and device resources. DVR recording may also be using a connection. Local TimeShift stops on entry.</string>
+    <string name="mv_change_confirm">Apply this change? Active windows will restart or stop.</string>
+    <string name="mv_help_text">Two live windows; only the selected window decodes and plays audio. Common playback settings apply, with a video limit and a 15-second / 16-MiB buffer target per window. No AFR switching in multiview. Streams without a suitable video track are rejected; there is no transcoding. Provider connection limits and decoder resources may prevent playback. Leaving releases both players. Device performance is not yet verified.</string>
 </resources>

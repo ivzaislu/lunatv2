@@ -324,4 +324,25 @@
     <string name="dvr_exact">Zugriff für geplante Aufnahmen</string>
     <string name="dvr_exact_needed">Alarme und Erinnerungen in Android erlauben, danach die Aufnahme erneut bestätigen.</string>
     <string name="dvr_plan_saved">Aufnahme geplant. Status in der DVR-Bibliothek prüfen.</string>
+    <string name="mv_title">Mehrfachansicht</string>
+    <string name="mv_open">Zwei Fenster öffnen</string>
+    <string name="mv_enabled">Mehrfachansicht aktivieren</string>
+    <string name="mv_quality">Videolimit pro Fenster</string>
+    <string name="mv_help">Grenzen und Bedienung</string>
+    <string name="mv_controls">Links/Rechts: Fenster und Ton · OK: Sender wählen · Oben/Unten: Aktionen</string>
+    <string name="mv_window">Fenster %d</string>
+    <string name="mv_choose">Sender wählen</string>
+    <string name="mv_remove">Entfernen</string>
+    <string name="mv_retry">Erneut versuchen</string>
+    <string name="mv_full">Vollbild</string>
+    <string name="mv_empty">Sender wählen</string>
+    <string name="mv_audio">Ton</string>
+    <string name="mv_loading">Verbinden / Puffern</string>
+    <string name="mv_error">Nicht möglich: Quelle, Videolimit oder Decoder. Erneut versuchen oder anderen Sender wählen.</string>
+    <string name="mv_enable_needed">Mehrfachansicht zuerst in den Einstellungen aktivieren.</string>
+    <string name="mv_duplicate">Dieser Sender läuft bereits im anderen Fenster.</string>
+    <string name="mv_empty_catalogue">Keine Sender auf dieser Seite.</string>
+    <string name="mv_launch_confirm">Zwei Live-Streams öffnen? Weitere Anbieter-Verbindungen und Geräteressourcen sind nötig. Eine DVR-Aufnahme kann ebenfalls eine Verbindung nutzen. Lokales TimeShift wird beim Öffnen gestoppt.</string>
+    <string name="mv_change_confirm">Änderung anwenden? Aktive Fenster werden neu gestartet oder gestoppt.</string>
+    <string name="mv_help_text">Zwei Live-Fenster; nur das gewählte Fenster decodiert und spielt Ton. Gemeinsame Wiedergabeeinstellungen gelten mit Videolimit und Pufferziel von höchstens 15 Sekunden / 16 MiB pro Fenster. Kein AFR-Wechsel. Streams ohne passende Videospur werden abgewiesen, keine Transcodierung. Anbieterlimits oder Decoderressourcen können die Wiedergabe verhindern. Beim Verlassen werden beide Player freigegeben. Die Geräteleistung wurde noch nicht geprüft.</string>
 </resources>

@@ -409,6 +409,10 @@ public final class ChannelDb extends SQLiteOpenHelper {
         List<StoredChannel> result=channels(sourceId,key,false,false,true);return result.isEmpty()?null:result.get(0);
     }
     private List<StoredChannel> channels(String sourceId,String key,boolean includeHidden,boolean favoritesOnly,boolean enabledOnly){
+        return channels(sourceId,key,includeHidden,favoritesOnly,enabledOnly,null);
+    }
+    public List<StoredChannel> channelPage(int limit,int offset){if(limit<1||limit>100||offset<0)throw new IllegalArgumentException();return channels(null,null,false,false,true," LIMIT "+limit+" OFFSET "+offset);}
+    private List<StoredChannel> channels(String sourceId,String key,boolean includeHidden,boolean favoritesOnly,boolean enabledOnly,String page){
         String sql="SELECT c.id,c.source,c.channel_key,c.name,c.url,c.group_name,c.tvg_id,c.logo,c.provider_id,c.channel_number,c.catchup,c.catchup_source,c.catchup_days,c.headers,c.attributes,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,c.protected_payload,s.type FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE 1=1";
         List<String> args=new ArrayList<>();
         if(sourceId!=null){sql+=" AND c.source=?";args.add(sourceId);}
@@ -417,6 +421,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         if(!includeHidden)sql+=" AND COALESCE(p.hidden,0)=0";
         if(favoritesOnly)sql+=" AND p.favorite=1";
         sql+=" ORDER BY s.rowid,COALESCE(p.sort_order,c.provider_order),c.provider_order,c.id";
+        if(page!=null)sql+=page;
         List<StoredChannel> out=new ArrayList<>();
         try(Cursor c=getReadableDatabase().rawQuery(sql,args.toArray(new String[0]))){
             while(c.moveToNext()){

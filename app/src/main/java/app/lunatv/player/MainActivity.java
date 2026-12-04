@@ -686,6 +686,7 @@ public final class MainActivity extends Activity {
             setting(R.string.archive_title,null,this::chooseArchiveSettings),
             setting(R.string.timeshift_title,null,this::chooseTimeshiftSettings),
             setting(R.string.dvr_title,null,this::chooseDvrSettings),
+            setting(R.string.mv_title,null,this::chooseMultiviewSettings),
             setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
@@ -711,6 +712,16 @@ public final class MainActivity extends Activity {
             setting(R.string.timeshift_support,getString(R.string.timeshift_help),()->new AlertDialog.Builder(this).setTitle(R.string.timeshift_support).setMessage(R.string.timeshift_help).setPositiveButton(android.R.string.ok,null).show())));
     }
     private void openDvr(){startActivity(app.lunatv.player.ui.DvrActivity.intent(this,selectedRow));}
+    private app.lunatv.player.ui.MultiviewSettingsPanel multiviewSettingsUi;
+    private AlertDialog multiviewDialog;
+    private void chooseMultiviewSettings(){if(multiviewSettingsUi!=null)multiviewSettingsUi.close();multiviewSettingsUi=new app.lunatv.player.ui.MultiviewSettingsPanel(this,settingsPanel,AppServices.get(this).multiviewSettings,()->{},this::openMultiview);multiviewSettingsUi.open();}
+    private void openMultiview(){
+        if(!AppServices.get(this).multiviewSettings.enabled()){guideToast(R.string.mv_enable_needed);return;}
+        multiviewDialog=new AlertDialog.Builder(this).setTitle(R.string.mv_title).setMessage(R.string.mv_launch_confirm).setPositiveButton(android.R.string.ok,(d,w)->{if(!started)return;
+            resumeAutoplay=viewingWantsPlayback();stopTimeshift();if(playback!=null){playback.release();playback=null;}updateAfrSession();
+            startActivityForResult(app.lunatv.player.ui.MultiviewActivity.intent(this,selectedRow),205);
+        }).setNegativeButton(android.R.string.cancel,null).create();multiviewDialog.show();
+    }
     private void chooseDvrSettings(){if(dvrSettingsUi!=null)dvrSettingsUi.close();dvrSettingsUi=new app.lunatv.player.ui.DvrSettingsPanel(this,settingsPanel,AppServices.get(this).dvrSettings,()->{},this::openDvr);dvrSettingsUi.open();}
     private boolean viewingWantsPlayback(){return playback==null?resumeAutoplay:timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback();}
     private void applyTimeshiftSettings(){if(selected!=null)tune(selected,viewingWantsPlayback());else stopTimeshift();updateTimeshiftUi();}
@@ -1816,7 +1827,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==204&&result==RESULT_OK&&data!=null&&data.getBooleanExtra("archive_live",false)){
+        if(result==RESULT_OK&&data!=null&&(request==204&&data.getBooleanExtra("archive_live",false)||request==205&&data.getBooleanExtra("multiview_live",false))){
             for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(entry.getValue().sourceId.equals(data.getStringExtra("source"))&&entry.getValue().key.equals(data.getStringExtra("channel_key"))){tune(entry.getKey());setFull(true);break;}
         }
     }
@@ -1943,6 +1954,8 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(diagnosticsTick);
         if(streamInfoDialog!=null)streamInfoDialog.dismiss();
         if(dvrSettingsUi!=null)dvrSettingsUi.close();
+        if(multiviewSettingsUi!=null)multiviewSettingsUi.close();
+        if(multiviewDialog!=null)multiviewDialog.dismiss();
         if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();
         if(channelDrawer!=null)channelDrawer.close();
