@@ -244,4 +244,20 @@
     <string name="archive_play">Archiv ansehen</string>
     <string name="archive_unavailable">Archiv nicht verfügbar oder Aufbewahrung abgelaufen</string>
     <string name="archive_resume">Archivwiedergabe fortsetzen</string>
+    <string name="timeshift_title">Lokales TimeShift</string>
+    <string name="timeshift_enabled">Aktuellen Sender aufzeichnen</string>
+    <string name="timeshift_window">Pufferdauer</string>
+    <string name="timeshift_quota">Speicherlimit</string>
+    <string name="timeshift_minutes">%d Min.</string>
+    <string name="timeshift_support">Unterstützte Streams</string>
+    <string name="timeshift_help">Nur unverschlüsseltes HLS/TS. Benötigt eine zusätzliche Streamverbindung. Der Puffer wird beim Senderwechsel oder Verlassen des Bildschirms gelöscht.</string>
+    <string name="timeshift_back">−30 s</string>
+    <string name="timeshift_forward">+30 s</string>
+    <string name="timeshift_refresh">Bereich aktualisieren</string>
+    <string name="timeshift_playing">TimeShift</string>
+    <string name="timeshift_recording">Lokale Pufferaufnahme</string>
+    <string name="timeshift_wait">Warten auf Pufferdaten</string>
+    <string name="timeshift_error">Aufnahme nicht verfügbar · Netzwerk und HLS/TS-Format prüfen</string>
+    <string name="timeshift_full">Puffer voll · zu Live wechseln oder Bereich aktualisieren</string>
+    <string name="timeshift_range">%1$s / %2$s</string>
 </resources>

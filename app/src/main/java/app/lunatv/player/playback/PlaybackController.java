@@ -66,6 +66,8 @@ public final class PlaybackController {
     private String adaptiveKey="";
     private StreamResolver resolver;
     private DataSource.Factory localSource;
+    private java.util.function.Consumer<Channel> liveStreamListener;
+    public void setLiveStreamListener(java.util.function.Consumer<Channel> listener){liveStreamListener=listener;}
     private final ExecutorService resolverWorker=Executors.newSingleThreadExecutor();
     private final ResolutionGate resolutionGate=new ResolutionGate();
     private Future<?> resolving;
@@ -125,8 +127,11 @@ public final class PlaybackController {
     }
     /** Caller owns the retained range and closes it after switching away or releasing this controller. */
     public void playTimeshift(TimeshiftPlayback playback,long position){
+        playTimeshift(playback,position,true);
+    }
+    public void playTimeshift(TimeshiftPlayback playback,long position,boolean autoplay){
         Channel local=new Channel("TimeShift",playback.uri().toString(),"","","");
-        begin(local,true,null,null,true,position,playback.durationMs,playback.factory());
+        begin(local,autoplay,null,null,true,position,playback.durationMs,playback.factory());
     }
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){begin(channel,autoplay,stableKey,resolver,finite,position,0);}
     private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position,long clipDuration){
@@ -301,6 +306,7 @@ public final class PlaybackController {
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
             current.prepare();
+            if(!finite&&localSource==null&&liveStreamListener!=null)liveStreamListener.accept(stream);
         }catch(RuntimeException invalidSource){
             failSource();return;
         }finally{changing=false;}

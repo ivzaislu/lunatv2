@@ -20,7 +20,10 @@ public final class TimeshiftPlayback implements Closeable {
     private boolean closed;
     public final long startMs,durationMs;
     public TimeshiftPlayback(TimeshiftRing ring,long generation)throws IOException{
-        snapshot=ring.retain(generation);segments=snapshot.segments();
+        this(ring,generation,0);
+    }
+    public TimeshiftPlayback(TimeshiftRing ring,long generation,long fromMs)throws IOException{
+        snapshot=ring.retain(generation,fromMs);segments=snapshot.segments();
         startMs=segments.get(0).startMs;long end=startMs,target=1;
         StringBuilder rows=new StringBuilder();
         try{

@@ -1,0 +1,74 @@
+package app.lunatv.player.playback;
+
+import app.lunatv.player.model.Channel;
+import java.io.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import okhttp3.mockwebserver.*;
+import okio.Buffer;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28,manifest=Config.NONE)
+public class TimeshiftServiceTest {
+    @Rule public TemporaryFolder temp=new TemporaryFolder();
+    private static TimeshiftLimits limits(){return new TimeshiftLimits(752,60000,376,0,2);}
+    private static String list(String... names){String text="#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n";for(String name:names)text+="#EXTINF:2,\n"+name+"\n";return text;}
+    private static MockResponse segment(){byte[] b=new byte[376];b[0]=b[188]=0x47;return new MockResponse().setBody(new Buffer().write(b));}
+    private static Channel channel(MockWebServer server,String path){return new Channel("Demo",server.url(path).toString(),"","","");}
+    private static void await(BooleanSupplier done)throws Exception{long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);while(!done.getAsBoolean()&&System.nanoTime()<until)Thread.sleep(10);assertTrue("Timed out waiting for time-shift state",done.getAsBoolean());}
+    private static TimeshiftPlayback snapshot(TimeshiftService service,long token,long from)throws Exception{
+        AtomicReference<TimeshiftPlayback> result=new AtomicReference<>();CountDownLatch ready=new CountDownLatch(1);
+        service.snapshot(token,from,range->{result.set(range);ready.countDown();});assertTrue(ready.await(5,TimeUnit.SECONDS));assertNotNull(result.get());return result.get();
+    }
+    @Test public void changingChannelCancelsOldRequestAndRejectsOldSnapshot()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+            long old=service.start(channel(server,"/old"),limits());assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));
+            server.enqueue(new MockResponse().setBody(list("new.ts")));server.enqueue(segment());
+            long current=service.start(channel(server,"/new"),limits());
+            await(()->service.status().phase==TimeshiftService.Phase.RECORDING);assertEquals(current,service.status().token);assertEquals(2000,service.status().endMs);
+            CountDownLatch done=new CountDownLatch(1);AtomicReference<TimeshiftPlayback> stale=new AtomicReference<>();
+            service.snapshot(old,0,range->{stale.set(range);done.countDown();});assertTrue(done.await(5,TimeUnit.SECONDS));assertNull(stale.get());
+        }
+    }
+    @Test public void controlsDoNotWaitForBlockedNetworkRefresh()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setBody(list("a.ts")));server.enqueue(segment());server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+            long token=service.start(channel(server,"/live"),limits());assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));
+            await(()->service.status().available());assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));
+            TimeshiftPlayback range=snapshot(service,token,0);assertEquals(2000,range.durationMs);service.release(range);service.stop();
+            assertEquals(TimeshiftService.Phase.STOPPED,service.status().phase);
+        }
+    }
+    @Test public void snapshotQueuedForUiCannotEscapeStopAndLeavesNoSegments()throws Exception{
+        File root=temp.newFolder();BlockingQueue<Runnable> callbacks=new LinkedBlockingQueue<>();
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(root,callbacks::add)){
+            server.start();server.enqueue(new MockResponse().setBody(list("a.ts")));server.enqueue(segment());
+            long token=service.start(channel(server,"/live"),limits());await(()->service.status().available());
+            AtomicReference<TimeshiftPlayback> delivered=new AtomicReference<>();service.snapshot(token,0,delivered::set);
+            Runnable callback=callbacks.poll(5,TimeUnit.SECONDS);assertNotNull(callback);service.stop();callback.run();assertNull(delivered.get());
+            await(()->segmentFiles(root)==0);
+        }
+    }
+    private static int segmentFiles(File root){int count=0;File[] folders=root.listFiles();if(folders!=null)for(File folder:folders){File[] files=folder.listFiles();if(files!=null)for(File file:files)if(file.getName().endsWith(".seg"))count++;}return count;}
+    @Test public void fullBufferResumesAfterPlaybackReleasesOldRange()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setBody(list("a.ts","b.ts")));server.enqueue(segment());server.enqueue(segment());
+            long token=service.start(channel(server,"/live"),limits());await(()->service.status().endMs==4000);
+            TimeshiftPlayback held=snapshot(service,token,0);
+            server.enqueue(new MockResponse().setBody(list("a.ts","b.ts","c.ts")));server.enqueue(segment());
+            await(()->service.status().phase==TimeshiftService.Phase.FULL);assertEquals(4000,service.status().endMs);
+            TimeshiftPlayback tail=snapshot(service,token,3999);assertEquals(2000,tail.startMs);service.release(held);
+            server.enqueue(new MockResponse().setBody(list("a.ts","b.ts","c.ts")));server.enqueue(segment());
+            await(()->service.status().endMs==6000);assertEquals(TimeshiftService.Phase.RECORDING,service.status().phase);assertEquals(2000,service.status().startMs);
+            service.release(tail);
+        }
+    }
+}

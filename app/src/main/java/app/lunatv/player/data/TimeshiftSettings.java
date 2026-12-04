@@ -1,7 +1,7 @@
 package app.lunatv.player.data;
 import android.content.SharedPreferences;
 import app.lunatv.player.playback.TimeshiftLimits;
-/** Shared settings for a future player/TV settings integration; off by default. */
+/** Shared TimeShift settings, off by default. */
 public final class TimeshiftSettings {
     private final SharedPreferences preferences;
     public TimeshiftSettings(SharedPreferences preferences){this.preferences=preferences;}

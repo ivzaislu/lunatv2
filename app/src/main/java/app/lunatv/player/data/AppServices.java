@@ -19,9 +19,12 @@ public final class AppServices {
     public final CatchupService catchup;
     public final CatchupSettings catchupSettings;
     public final TimeshiftSettings timeshiftSettings;
+    public final app.lunatv.player.playback.TimeshiftService timeshift;
     private AppServices(Context app){
         database=new ChannelDb(app);
         timeshiftSettings=new TimeshiftSettings(app.getSharedPreferences("timeshift",Context.MODE_PRIVATE));
+        android.os.Handler callbacks=new android.os.Handler(android.os.Looper.getMainLooper());
+        timeshift=new app.lunatv.player.playback.TimeshiftService(new File(app.getCacheDir(),"timeshift"),task->callbacks.post(task));
         sources=new SourceService(database);
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));

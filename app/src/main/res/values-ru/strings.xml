@@ -244,4 +244,20 @@
     <string name="archive_play">Смотреть архив</string>
     <string name="archive_unavailable">Архив недоступен или срок хранения истёк</string>
     <string name="archive_resume">Продолжать просмотр архива</string>
+    <string name="timeshift_title">Локальный TimeShift</string>
+    <string name="timeshift_enabled">Записывать текущий канал</string>
+    <string name="timeshift_window">Длительность буфера</string>
+    <string name="timeshift_quota">Лимит диска</string>
+    <string name="timeshift_minutes">%d мин</string>
+    <string name="timeshift_support">Поддерживаемые потоки</string>
+    <string name="timeshift_help">Только HLS/TS без шифрования. Используется дополнительное подключение к потоку. Буфер очищается при смене канала или уходе с экрана.</string>
+    <string name="timeshift_back">−30 с</string>
+    <string name="timeshift_forward">+30 с</string>
+    <string name="timeshift_refresh">Обновить диапазон</string>
+    <string name="timeshift_playing">TimeShift</string>
+    <string name="timeshift_recording">Запись в буфер</string>
+    <string name="timeshift_wait">Ожидание данных буфера</string>
+    <string name="timeshift_error">Запись недоступна · проверьте сеть и формат HLS/TS</string>
+    <string name="timeshift_full">Буфер заполнен · вернитесь в эфир или обновите диапазон</string>
+    <string name="timeshift_range">%1$s / %2$s</string>
 </resources>

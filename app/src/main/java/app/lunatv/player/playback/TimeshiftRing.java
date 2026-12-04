@@ -6,6 +6,9 @@ import java.util.function.BooleanSupplier;
 
 /** Ephemeral segment storage. IO belongs on a worker; no URLs, credentials or provider commands are stored. */
 public final class TimeshiftRing implements Closeable {
+    public static final class CapacityException extends IOException {
+        CapacityException(String message){super(message);}
+    }
     public static final class Segment {
         public final long startMs,endMs,bytes;
         Segment(long start,long end,long bytes){startMs=start;endMs=end;this.bytes=bytes;}
@@ -44,11 +47,11 @@ public final class TimeshiftRing implements Closeable {
         long usable=directory.getUsableSpace();if(usable<limits.freeReserveBytes||size>usable-limits.freeReserveBytes)throw new IOException("Insufficient time-shift disk space");
         long earliest=Math.max(0,end-limits.windowMs);
         while(!entries.isEmpty()&&(used>limits.bytes-size||entries.size()+retired.size()>=limits.segments||entries.getFirst().segment.startMs<earliest)){
-            Entry oldest=entries.getFirst();if(oldest.readers>0)throw new IOException("Time-shift reader pins retention boundary");
+            Entry oldest=entries.getFirst();if(oldest.readers>0)throw new CapacityException("Time-shift reader pins retention boundary");
             delete(oldest);entries.removeFirst();
         }
-        if(used>limits.bytes-size)throw new IOException("Retired time-shift reader consumes budget");
-        if(entries.size()+retired.size()>=limits.segments)throw new IOException("Retired readers consume segment budget");
+        if(used>limits.bytes-size)throw new CapacityException("Retired time-shift reader consumes budget");
+        if(entries.size()+retired.size()>=limits.segments)throw new CapacityException("Retired readers consume segment budget");
         writing=true;reserved=size;
     }
     /** Copies exactly size bytes; does not close or read beyond the caller-owned input. */
@@ -115,8 +118,13 @@ public final class TimeshiftRing implements Closeable {
     }
     /** Pins a coherent finite range without opening a file descriptor for every segment. */
     public synchronized Snapshot retain(long expected)throws IOException{
+        return retain(expected,0);
+    }
+    public synchronized Snapshot retain(long expected,long fromMs)throws IOException{
         current(expected);if(entries.isEmpty())throw new IOException("Empty time-shift buffer");
-        List<Entry> copy=new ArrayList<>(entries);for(Entry entry:copy)entry.readers++;
+        List<Entry> copy=new ArrayList<>();for(Entry entry:entries)if(entry.segment.endMs>fromMs)copy.add(entry);
+        if(copy.isEmpty())throw new IOException("Time-shift range no longer available");
+        for(Entry entry:copy)entry.readers++;
         return new Snapshot(copy);
     }
     public final class Snapshot implements Closeable {

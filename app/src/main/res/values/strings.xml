@@ -244,4 +244,20 @@
     <string name="archive_play">Watch archive</string>
     <string name="archive_unavailable">Archive unavailable or retention expired</string>
     <string name="archive_resume">Resume archive playback</string>
+    <string name="timeshift_title">Local TimeShift</string>
+    <string name="timeshift_enabled">Record the current channel</string>
+    <string name="timeshift_window">Buffer duration</string>
+    <string name="timeshift_quota">Disk limit</string>
+    <string name="timeshift_minutes">%d min</string>
+    <string name="timeshift_support">Supported streams</string>
+    <string name="timeshift_help">Clear HLS/TS only. Uses an additional stream connection. The buffer is cleared when changing channels or leaving this screen.</string>
+    <string name="timeshift_back">−30 s</string>
+    <string name="timeshift_forward">+30 s</string>
+    <string name="timeshift_refresh">Update range</string>
+    <string name="timeshift_playing">TimeShift</string>
+    <string name="timeshift_recording">Buffering locally</string>
+    <string name="timeshift_wait">Waiting for buffered video</string>
+    <string name="timeshift_error">Recording unavailable · check network and HLS/TS format</string>
+    <string name="timeshift_full">Buffer full · return to live or update the range</string>
+    <string name="timeshift_range">%1$s / %2$s</string>
 </resources>
