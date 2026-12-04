@@ -54,6 +54,7 @@ import app.lunatv.player.playback.HistoryGate;
 import app.lunatv.player.ui.SettingsPanel;
 import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
+import app.lunatv.player.ui.ChannelContextTarget;
 import app.lunatv.player.ui.ChannelDrawer;
 import app.lunatv.player.ui.ProgrammeDetailsView;
 import java.util.concurrent.Future;
@@ -130,7 +131,7 @@ public final class MainActivity extends Activity {
     private final Runnable guideLookupTick=new Runnable(){
         @Override public void run(){if(!started)return;lookupProgramme();if(!full)guideGrid.invalidate();uiHandler.postDelayed(this,30000L);}
     };
-    private Button refreshSources,favoriteButton;
+    private Button refreshSources,favoriteButton,channelContextButton;
     private TextView status, title;
     private PlayerView playerView;
     private PlaybackController playback;
@@ -319,7 +320,12 @@ public final class MainActivity extends Activity {
         focusedProgramme=new ProgrammeDetailsView(this);focusedProgramme.setId(View.generateViewId());
         Button programmeInfo=new Button(this);programmeInfo.setId(View.generateViewId());programmeInfo.setText(R.string.guide_details);
         programmeInfo.setOnClickListener(v->showGuideDetails());
-        previewDetails.addView(programmeInfo);
+        LinearLayout previewActions=new LinearLayout(this);
+        previewActions.addView(programmeInfo,new LinearLayout.LayoutParams(0,-2,1));
+        channelContextButton=new Button(this);channelContextButton.setText(R.string.channel_manage);
+        channelContextButton.setEnabled(false);channelContextButton.setOnClickListener(v->openFocusedChannelContext());
+        previewActions.addView(channelContextButton,new LinearLayout.LayoutParams(0,-2,1));
+        previewDetails.addView(previewActions);
         status=label("",14,color(R.color.text_secondary));previewDetails.addView(status);
         LinearLayout.LayoutParams detailParams=new LinearLayout.LayoutParams(0,-1,6);detailParams.leftMargin=dp(8);
         preview.addView(previewDetails,detailParams);
@@ -971,6 +977,9 @@ public final class MainActivity extends Activity {
         });
     }
     private void editChannelText(StoredChannel row,boolean group){
+        editChannelText(row,group,value->saveChannelText(row,group,value));
+    }
+    private void editChannelText(StoredChannel row,boolean group,java.util.function.Consumer<String> save){
         if(!sourceActionReady())return;
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
         int heading=group?R.string.channel_group:R.string.channel_rename;
@@ -979,13 +988,13 @@ public final class MainActivity extends Activity {
         input.setText(group?row.displayChannel().group:row.displayChannel().name);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(heading).setView(form)
             .setNegativeButton(android.R.string.cancel,null)
-            .setNeutralButton(R.string.channel_provider_value,(d,w)->saveChannelText(row,group,null))
+            .setNeutralButton(R.string.channel_provider_value,(d,w)->save.accept(null))
             .setPositiveButton(android.R.string.ok,null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
             String value=input.getText().toString().trim();
             if(!group&&value.isEmpty()){input.setError(getString(R.string.channel_rename));return;}
             if(!sourceActionReady())return;
-            dialog.dismiss();saveChannelText(row,group,value);
+            dialog.dismiss();save.accept(value);
         }));dialog.show();
     }
     private void saveChannelText(StoredChannel row,boolean group,String value){
@@ -1990,6 +1999,54 @@ public final class MainActivity extends Activity {
         favoriteButton.setText(favorite?"★":"☆");
         favoriteButton.setContentDescription(getString(favorite?R.string.channels_remove_favorite:R.string.channels_add_favorite));
         favoriteButton.setEnabled(row!=null);
+        if(channelContextButton!=null)channelContextButton.setEnabled(row!=null);
+    }
+    private void openFocusedChannelContext(){
+        if(!started||!sourceActionReady())return;
+        int index=navigation.focusedIndex();
+        if(index<0||index>=shown.size())return;
+        StoredChannel row=channelRows.get(shown.get(index));
+        if(row==null||row.preferences.hidden)return;
+        ChannelContextTarget target=new ChannelContextTarget(row);
+        settingsPage(R.string.channel_manage,()->channelContextRows(target));
+    }
+    private List<SettingsPanel.Row> channelContextRows(ChannelContextTarget target){
+        StoredChannel row=target.find(navigation.inGroup(ChannelNavigation.ALL));
+        if(row==null)return Arrays.asList(setting(R.string.source_missing,null,settingsPanel::back));
+        Channel c=row.displayChannel();
+        return Arrays.asList(
+            setting(row.preferences.favorite?R.string.channels_remove_favorite:R.string.channels_add_favorite,c.name,
+                ()->channelContextJob(target,false,current->sources.setFavorite(current.sourceId,current.key,!row.preferences.favorite))),
+            setting(R.string.channel_rename,c.name,()->editChannelText(row,false,
+                value->channelContextJob(target,true,current->sources.renameChannel(current.sourceId,current.key,value)))),
+            setting(R.string.channel_group,c.group,()->editChannelText(row,true,
+                value->channelContextJob(target,true,current->sources.groupChannel(current.sourceId,current.key,value)))),
+            setting(R.string.channel_move_up,null,()->channelContextJob(target,true,current->sources.moveChannel(current.sourceId,current.key,-1))),
+            setting(R.string.channel_move_down,null,()->channelContextJob(target,true,current->sources.moveChannel(current.sourceId,current.key,1))),
+            setting(R.string.channel_hidden,onOff(false),()->channelContextJob(target,true,current->sources.hideChannel(current.sourceId,current.key,true))),
+            setting(R.string.settings_parental,null,()->{
+                StoredChannel current=target.find(navigation.inGroup(ChannelNavigation.ALL));
+                if(current==null){guideToast(R.string.source_missing);return;}
+                editParentalRule(app.lunatv.player.data.ParentalPolicy.Target.channel(current.sourceId,current.key),current.displayChannel().name);
+            }));
+    }
+    private void channelContextJob(ChannelContextTarget target,boolean guarded,java.util.function.Consumer<StoredChannel> operation){
+        if(!started||!sourceActionReady())return;
+        Object page=settingsPanel.pageToken();
+        Runnable execute=()->{
+            if(!started||!settingsPanel.isCurrent(page)||!sourceActionReady())return;
+            if(target.find(navigation.inGroup(ChannelNavigation.ALL))==null){guideToast(R.string.source_missing);return;}
+            catalogueJob(()->{
+                StoredChannel current=AppServices.get(this).database.enabledChannel(target.source,target.key);
+                if(!target.matches(current))throw new IllegalArgumentException("Channel unavailable");
+                operation.accept(current);return false;
+            },null,false);
+        };
+        if(!guarded){execute.run();return;}
+        if(parentalRulesUi!=null)parentalRulesUi.close();
+        AppServices services=AppServices.get(this);
+        parentalRulesUi=new app.lunatv.player.ui.ParentalPolicyUi(this,services.parental,services.parentalAccess,()->{});
+        parentalRulesUi.authorize(execute);
     }
     private void toggleFocusedFavorite(){
         int index=navigation.focusedIndex();
