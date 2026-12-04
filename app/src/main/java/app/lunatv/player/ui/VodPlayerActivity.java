@@ -88,8 +88,8 @@ public final class VodPlayerActivity extends Activity {
             public void onProgressChanged(SeekBar s,int progress,boolean user){if(user&&!dragging)seek(progress);}
         });
         LinearLayout actions=new LinearLayout(this);root.addView(actions);
-        pause=button(actions,R.string.vod_pause,()->{if(controller!=null)controller.togglePause();});
-        button(actions,R.string.vod_restart,()->{if(controller!=null){completed=false;controller.restart();}});
+        pause=button(actions,R.string.vod_pause,()->{if(active&&controller!=null)controller.togglePause();});
+        button(actions,R.string.vod_restart,()->{if(active&&controller!=null){completed=false;controller.restart();}});
         nextButton=button(actions,R.string.vod_next_episode,this::nextEpisode);nextButton.setEnabled(false);if(archive)nextButton.setVisibility(View.GONE);
         if(archive)button(actions,R.string.live_tv,()->{setResult(RESULT_OK,new Intent().putExtra("archive_live",true).putExtra("source",source).putExtra("channel_key",archiveKey));finish();});
         button(actions,R.string.player_guide,this::finish);
@@ -106,7 +106,7 @@ public final class VodPlayerActivity extends Activity {
     }
     private TextView label(LinearLayout root){TextView v=new TextView(this);v.setTextColor(getColor(R.color.text_primary));v.setTextSize(18);root.addView(v);return v;}
     private Button button(LinearLayout bar,int text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
-    private void seek(int fraction){if(controller!=null){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
+    private void seek(int fraction){if(active&&controller!=null){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
     @Override protected void onStart(){
         super.onStart();if(controller==null)return;active=true;long request=++ticket;
         if(archive){loadArchive(request);return;}

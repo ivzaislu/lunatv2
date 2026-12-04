@@ -3,6 +3,10 @@ import android.app.Activity;
 import android.content.*;
 import android.os.*;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import app.lunatv.player.R;
 import app.lunatv.player.data.AppServices;
 import app.lunatv.player.playback.FinitePlayerRemote;
 import java.lang.reflect.*;
@@ -26,4 +30,6 @@ public class FinitePlayerActivityRemoteTest {
     private static KeyEvent key(int action,int repeat,long stamp){return new KeyEvent(stamp,stamp+1,action,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,repeat);}
     @Test public void vodArchiveAndDvrDispatchOneTogglePerPhysicalPress()throws Exception{for(int mode=0;mode<3;mode++){open(mode);int before=toggles;assertTrue(activity.dispatchKeyEvent(key(0,0,10)));assertTrue(activity.dispatchKeyEvent(key(0,0,10)));assertTrue(activity.dispatchKeyEvent(key(0,3,10)));assertTrue(activity.dispatchKeyEvent(key(1,0,10)));assertEquals(before+1,toggles);close();}}
     @Test public void windowFocusLossAndStopDoNotTurnHeldContinuationIntoNewCommand()throws Exception{for(int mode=0;mode<3;mode++){open(mode);int before=toggles;activity.dispatchKeyEvent(key(0,0,10));activity.onWindowFocusChanged(false);activity.onWindowFocusChanged(true);activity.dispatchKeyEvent(key(0,2,10));activity.dispatchKeyEvent(key(1,0,10));assertEquals(before+1,toggles);screen.pause().stop();screen.start().resume().visible();activity.dispatchKeyEvent(key(0,4,10));activity.dispatchKeyEvent(key(1,0,10));assertEquals(before+1,toggles);activity.dispatchKeyEvent(key(0,0,20));assertEquals(before+2,toggles);close();}}
+    private static View button(View view,String label){if(view instanceof Button&&label.contentEquals(((Button)view).getText()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){View result=button(group.getChildAt(i),label);if(result!=null)return result;}}return null;}
+    @Test public void delayedRestartButtonCannotChangeStoppedPlayerCompletion()throws Exception{for(int mode=0;mode<3;mode++){open(mode);Field completed=activity.getClass().getDeclaredField("completed");completed.setAccessible(true);completed.setBoolean(activity,true);View restart=button(activity.getWindow().getDecorView(),activity.getString(R.string.vod_restart));assertNotNull(restart);screen.pause().stop();restart.performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();assertTrue(completed.getBoolean(activity));screen.start().resume().visible();close();}}
 }
