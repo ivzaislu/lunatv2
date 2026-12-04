@@ -1307,7 +1307,7 @@ public final class MainActivity extends Activity {
         if(guideBusy){guideToast(R.string.epg_busy);return;}
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
         EditText name=old==null?field(form,R.string.source_name,false,false):null;
-        EditText endpoint=field(form,R.string.source_endpoint,type==IptvSource.Type.VPORTAL,true);
+        EditText endpoint=field(form,R.string.source_endpoint,false,true);
         if(old!=null)endpoint.setText(old.endpoint);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(old==null?R.string.epg_add:R.string.source_edit).setView(form)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
