@@ -209,4 +209,11 @@
     <string name="vod_cached_error">Aktualisierung fehlgeschlagen — gespeicherte Titel werden angezeigt</string>
     <string name="vod_ready">Titel für Details auswählen</string>
     <string name="vod_play_pending">Wiedergabe noch nicht verbunden</string>
+    <string name="vod_play">Abspielen</string>
+    <string name="vod_pause">Pause</string>
+    <string name="vod_restart">Von vorne</string>
+    <string name="vod_next_episode">Nächste Folge</string>
+    <string name="vod_retry">Erneut versuchen</string>
+    <string name="vod_playing">Wiedergabe</string>
+    <string name="vod_save_failed">Position konnte nicht gespeichert werden</string>
 </resources>

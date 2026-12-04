@@ -264,7 +264,8 @@ public final class VodActivity extends Activity {
         updateControls();
     }
     private void openSelected(){
-        if(busy||selected==null||selected.entry.kind!=MediaEntry.Kind.SERIES)return;
+        if(busy||selected==null)return;
+        if(selected.entry.kind!=MediaEntry.Kind.SERIES){startActivity(VodPlayerActivity.intent(this,selected));return;}
         state.enter(selected);loadPage(false,true,null);
     }
     private void showInfo(){
@@ -291,8 +292,8 @@ public final class VodActivity extends Activity {
         category.setEnabled(active);filter.setEnabled(active);search.setEnabled(active);refresh.setEnabled(active);source.setEnabled(!busy&&!sources.isEmpty());
         movies.setEnabled(!busy);series.setEnabled(!busy);
         previous.setEnabled(active&&q.offset>0);next.setEnabled(active&&more);page.setText(getString(R.string.vod_page,q.offset/VodBrowseState.PAGE+1));
-        open.setText(selected!=null&&selected.entry.kind==MediaEntry.Kind.SERIES?R.string.vod_episodes:R.string.vod_play_pending);
-        open.setEnabled(active&&selected!=null&&selected.entry.kind==MediaEntry.Kind.SERIES);
+        open.setText(selected!=null&&selected.entry.kind==MediaEntry.Kind.SERIES?R.string.vod_episodes:R.string.vod_play);
+        open.setEnabled(active&&selected!=null);
         favorite.setText(selected!=null&&selected.favorite?R.string.channels_remove_favorite:R.string.channels_add_favorite);
         favorite.setEnabled(active&&selected!=null);info.setEnabled(selected!=null);
     }

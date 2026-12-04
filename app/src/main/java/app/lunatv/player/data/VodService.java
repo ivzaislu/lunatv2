@@ -89,6 +89,17 @@ public final class VodService {
         if(row==null||!validUrl(row.entry.url))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         return row;
     }
+    public StoredMedia nextEpisode(StoredMedia current)throws SourceException{
+        if(current.entry.kind!=MediaEntry.Kind.EPISODE)return null;
+        // Read in bounded pages, using the store's season/episode order across seasons.
+        for(int offset=0;offset<MAX_ITEMS;offset+=500){
+            List<StoredMedia> rows=episodes(current.sourceId,current.entry.seriesId,null,"",false,false,500,offset);
+            for(StoredMedia row:rows)if(row.entry.season>current.entry.season||
+                (row.entry.season==current.entry.season&&row.entry.episode>current.entry.episode))return row;
+            if(rows.size()<500)break;
+        }
+        return null;
+    }
     public void setFavorite(String source,MediaEntry.Kind kind,String parent,String id,boolean favorite)throws SourceException{
         if(item(source,kind,parent,id)==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         store.setFavorite(source,kind,parent,id,favorite);

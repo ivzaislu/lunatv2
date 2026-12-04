@@ -209,4 +209,11 @@
     <string name="vod_cached_error">Update failed — showing available cached titles</string>
     <string name="vod_ready">Select a title for details</string>
     <string name="vod_play_pending">Playback not connected</string>
+    <string name="vod_play">Play</string>
+    <string name="vod_pause">Pause</string>
+    <string name="vod_restart">Start over</string>
+    <string name="vod_next_episode">Next episode</string>
+    <string name="vod_retry">Retry</string>
+    <string name="vod_playing">Playback</string>
+    <string name="vod_save_failed">Could not save progress</string>
 </resources>

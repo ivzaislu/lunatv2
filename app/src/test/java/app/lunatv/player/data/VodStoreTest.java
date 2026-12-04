@@ -32,6 +32,20 @@ public class VodStoreTest {
     private static List<ProviderCategory> cats(){return Collections.singletonList(new ProviderCategory("c","Category",""));}
     private void movies(String src,MediaEntry... e){vod.replaceCatalogue(src,MediaEntry.Kind.MOVIE,cats(),Arrays.asList(e));}
     private List<StoredMedia> movies(String src,boolean favorites,boolean history){return vod.list(src,MediaEntry.Kind.MOVIE,"",null,null,favorites,history,100,0);}
+    @Test public void nextEpisodeCrossesSeasonsAndNeverCrossesSeries()throws Exception{
+        vod.replaceCatalogue("a",MediaEntry.Kind.SERIES,cats(),Arrays.asList(series("s1"),series("s2")));
+        vod.replaceEpisodes("a","s1",Arrays.asList(episode("e3","s1",2,1),episode("e2","s1",1,2),episode("e1","s1",1,1)));
+        vod.replaceEpisodes("a","s2",Collections.singletonList(episode("other","s2",3,1)));
+        VodService service=new VodService(db);
+        StoredMedia first=service.playable("a",MediaEntry.Kind.EPISODE,"s1","e1");
+        StoredMedia second=service.nextEpisode(first);
+        assertEquals("e2",second.entry.id);
+        StoredMedia third=service.nextEpisode(second);
+        assertEquals("e3",third.entry.id);
+        assertNull(service.nextEpisode(third));
+        db.setSourceEnabled("a",false);
+        assertThrows(SourceException.class,()->service.nextEpisode(first));
+    }
     @Test public void refreshKeepsFavoriteAndProgress(){
         movies("a",movie("1","Old","https://example.test/old"));
         vod.setFavorite("a",MediaEntry.Kind.MOVIE,"","1",true);

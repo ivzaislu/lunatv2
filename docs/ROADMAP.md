@@ -79,3 +79,8 @@ CI #34 завершился со статусом success. История усп
 Начата отдельная ветка dev/vod от ревизии UI. VodService подключает Xtream Codes к существующему SQLite VOD-каталогу: независимое обновление фильмов/сериалов, серии по запросу, фильтры, избранное и прогресс, проверка источника и актуальности конфигурации в транзакции. Пустой/ошибочный ответ не уничтожает кэш. Пока нет пользовательского VOD-экрана и воспроизведения; это следующие подэтапы. Stalker VOD и классификация M3U VOD требуют отдельной реализации. CI продолжается без блокировки разработки; APK не собирается.
 
 VOD: CI интеграции Xtream подтверждён (170 тестов), main обновлён. Добавлен отдельный нативный экран каталога, вкладки фильмы/сериалы, постеры, подробности справа, категории, поиск, избранное, история, сезоны и постраничное чтение. Воспроизведение пока явно отключено; следующим подэтапом подключить VOD-режим видеодвижка, перемотку, продолжение просмотра и прогресс. CI не блокирует написание функций.
+
+
+### VOD playback implementation (pending CI)
+
+Native finite playback screen connected to VodActivity: seek timeline, saved position, resume, explicit restart and next episode across seasons. PlaybackController uses a finite mode with ENDED instead of live reconnect, retains position on recovery and buffer/audio rebuild, and keeps existing media identity guards. Shared PlaybackSettings supply buffer, audio/language, picture mode and AFR. SQLite writes use the screen IO queue every five seconds and on stop/end; errors are visible. Next episode is an explicit action, not automatic playback. Hardware checks remain stage 6. No APK built.

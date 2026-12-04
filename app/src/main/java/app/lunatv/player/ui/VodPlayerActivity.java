@@ -1,0 +1,126 @@
+package app.lunatv.player.ui;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.*;
+import android.widget.*;
+import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import app.lunatv.player.R;
+import app.lunatv.player.data.*;
+import app.lunatv.player.model.*;
+import app.lunatv.player.playback.*;
+import java.util.Locale;
+import java.util.concurrent.*;
+
+/** Finite playback. Intents contain catalog identities, never provider credentials or URLs. */
+public final class VodPlayerActivity extends Activity {
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private PlaybackController controller;
+    private DisplayRefreshController refresh;
+    private VodService service;
+    private PlaybackSettings settings;
+    private StoredMedia item,next;
+    private String source,parent,id;
+    private MediaEntry.Kind kind;
+    private boolean active,autoplay=true,dragging;
+    private long ticket,savedPosition,savedDuration;
+    private boolean completed;
+    private TextView title,status,time;
+    private SeekBar timeline;
+    private Button pause,nextButton;
+    public static Intent intent(Context context,StoredMedia row){
+        return new Intent(context,VodPlayerActivity.class).putExtra("source",row.sourceId)
+            .putExtra("kind",row.entry.kind.name()).putExtra("parent",row.entry.seriesId).putExtra("id",row.entry.id);
+    }
+    @Override protected void attachBaseContext(Context base){
+        Locale locale=new AppearanceSettings(base.getSharedPreferences("appearance",MODE_PRIVATE)).language().locale();
+        if(locale==null){super.attachBaseContext(base);return;}
+        Configuration c=new Configuration(base.getResources().getConfiguration());c.setLocale(locale);c.setLayoutDirection(locale);
+        super.attachBaseContext(base.createConfigurationContext(c));
+    }
+    @Override protected void onCreate(Bundle state){
+        super.onCreate(state);
+        source=getIntent().getStringExtra("source");parent=getIntent().getStringExtra("parent");id=getIntent().getStringExtra("id");
+        try{kind=MediaEntry.Kind.valueOf(getIntent().getStringExtra("kind"));}catch(RuntimeException ex){finish();return;}
+        if(state!=null){savedPosition=state.getLong("position");savedDuration=state.getLong("duration");completed=state.getBoolean("completed");autoplay=state.getBoolean("autoplay",true);}
+        service=AppServices.get(this).vod;
+        settings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),null);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(5894);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(getColor(R.color.background));
+        PlayerView video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,1));
+        switch(settings.pictureMode()){
+            case FIT_WIDTH:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH);break;
+            case FIT_HEIGHT:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT);break;
+            case ZOOM:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);break;
+            case STRETCH:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);break;
+            default:video.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        }
+        title=label(root);status=label(root);time=label(root);
+        timeline=new SeekBar(this);timeline.setMax(10000);root.addView(timeline);
+        timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar s){dragging=true;}
+            public void onStopTrackingTouch(SeekBar s){dragging=false;seek(s.getProgress());}
+            public void onProgressChanged(SeekBar s,int progress,boolean user){if(user&&!dragging)seek(progress);}
+        });
+        LinearLayout actions=new LinearLayout(this);root.addView(actions);
+        pause=button(actions,R.string.vod_pause,()->{if(controller!=null)controller.togglePause();});
+        button(actions,R.string.vod_restart,()->{if(controller!=null){completed=false;controller.seekTo(0);controller.setPaused(false);}});
+        nextButton=button(actions,R.string.vod_next_episode,()->{if(next!=null){startActivity(intent(this,next));finish();}});nextButton.setEnabled(false);
+        button(actions,R.string.player_guide,this::finish);
+        setContentView(root);pause.requestFocus();
+        refresh=new DisplayRefreshController(this);
+        controller=new PlaybackController(this,video,settings,(s,a)->{
+            if(!active)return;
+            status.setText(s==PlaybackController.State.ERROR?R.string.load_failed:s==PlaybackController.State.ENDED?R.string.vod_completed:R.string.vod_playing);
+            pause.setText(s==PlaybackController.State.ERROR?R.string.vod_retry:controller!=null&&controller.wantsPlayback()?R.string.vod_pause:R.string.vod_play);
+            if(s==PlaybackController.State.ENDED){completed=true;save();refresh.idle();}
+            if(s==PlaybackController.State.ERROR)refresh.idle();
+        });
+    }
+    private TextView label(LinearLayout root){TextView v=new TextView(this);v.setTextColor(getColor(R.color.text_primary));v.setTextSize(18);root.addView(v);return v;}
+    private Button button(LinearLayout bar,int text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
+    private void seek(int fraction){if(controller!=null){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
+    @Override protected void onStart(){
+        super.onStart();if(controller==null)return;active=true;long request=++ticket;
+        io.submit(()->{
+            try{
+                StoredMedia ready=service.playable(source,kind,parent,id);
+                StoredMedia following=service.nextEpisode(ready);
+                handler.post(()->{
+                    if(!active||request!=ticket)return;
+                    boolean first=item==null;item=ready;next=following;nextButton.setEnabled(next!=null);title.setText(item.entry.name);
+                    if(first&&savedDuration==0&&savedPosition==0&&!completed){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;}
+                    controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition);
+                    controller.setPaused(!autoplay||completed);refresh.setActive(settings.afrEnabled());handler.post(tick);
+                });
+            }catch(Exception ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.load_failed);});}
+        });
+    }
+    private final Runnable tick=new Runnable(){public void run(){
+        if(!active)return;
+        long d=controller.durationMs(),p=controller.positionMs();
+        timeline.setEnabled(controller.seekable());if(!dragging)timeline.setProgress(d>0?(int)(10000.0*p/d):0);
+        time.setText(clock(p)+" / "+clock(d));refresh.sample(controller.snapshot().frameRate);save();handler.postDelayed(this,5000);
+    }};
+    private static String clock(long ms){long s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,s/60%60,s%60);}
+    private void capture(){if(controller!=null){savedPosition=controller.positionMs();savedDuration=controller.durationMs();}}
+    private void save(){
+        if(item==null)return;capture();if(savedDuration<=0)return;
+        StoredMedia row=item;long p=savedPosition,d=savedDuration,at=System.currentTimeMillis();boolean done=completed;
+        io.submit(()->{try{service.saveProgress(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active)status.setText(R.string.vod_save_failed);});}});
+    }
+    @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",controller!=null&&controller.wantsPlayback());super.onSaveInstanceState(out);}
+    @Override protected void onStop(){
+        if(controller!=null){autoplay=controller.wantsPlayback();save();controller.setPaused(true);refresh.setActive(false);}
+        active=false;ticket++;handler.removeCallbacks(tick);super.onStop();
+    }
+    @Override protected void onDestroy(){if(controller!=null)controller.release();io.shutdown();super.onDestroy();}
+}

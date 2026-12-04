@@ -36,7 +36,7 @@ import app.lunatv.player.data.EpgUpdatePolicy;
 
 @UnstableApi
 public final class PlaybackController {
-    public enum State { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, RETRYING, ERROR }
+    public enum State { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, RETRYING, ERROR, ENDED }
     public interface Listener { void changed(State state,int attempt); }
     public interface StreamResolver { Channel resolve() throws SourceException; }
     public static final class Track {
@@ -70,6 +70,18 @@ public final class PlaybackController {
     private Future<?> resolving;
     private State state=State.IDLE;
     private boolean released, wantPlay, changing;
+    private boolean finite;
+    private long resumePosition;
+    private long finiteDuration;
+    public long positionMs(){return player!=null&&isCurrentSource(player)?Math.max(0,player.getCurrentPosition()):resumePosition;}
+    public long durationMs(){long d=player!=null&&isCurrentSource(player)?player.getDuration():finiteDuration;return d>0?d:finiteDuration;}
+    public boolean seekable(){return finite&&player!=null&&isCurrentSource(player)&&player.isCurrentMediaItemSeekable();}
+    public void seekTo(long position){if(seekable()){resumePosition=Math.max(0,Math.min(position,Math.max(0,durationMs()-1)));monitor.reset();player.seekTo(resumePosition);}}
+    private void capturePosition(){if(finite&&player!=null&&isCurrentSource(player)){resumePosition=Math.max(0,player.getCurrentPosition());long d=player.getDuration();if(d>0)finiteDuration=d;}}
+    public void playVod(Channel stream,long position){
+        begin(stream,true,null,null,true,position);
+    }
+
     private int attempts;
     private long generation, sourceSequence;
     private String expectedMediaId="";
@@ -102,7 +114,11 @@ public final class PlaybackController {
     public void play(Channel channel){play(channel,true);}
     public void play(Channel channel,boolean autoplay){play(channel,autoplay,null,null);}
     public void play(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver) {
+        begin(channel,autoplay,stableKey,resolver,false,0);
+    }
+    private void begin(Channel channel,boolean autoplay,String stableKey,StreamResolver resolver,boolean finite,long position){
         if(released)return;
+        this.finite=finite;resumePosition=Math.max(0,position);finiteDuration=0;
         cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
@@ -110,7 +126,7 @@ public final class PlaybackController {
     }
     public void setProfile(BufferProfile next) {
         if(released||profile==next)return;
-        profile=next;
+        capturePosition();profile=next;
         // Selecting AUTO with the same effective buffer must not interrupt a working stream.
         if(player!=null&&isCurrentSource(player)&&installedProfile==effectiveProfile()&&
             player.getPlayerError()==null&&pendingRetry==null&&state!=State.ERROR)return;
@@ -119,7 +135,7 @@ public final class PlaybackController {
     }
     public void setAudioOutput(AudioOutputMode next){
         if(released||audioOutput==next)return;
-        audioOutput=next;cancelRetry();generation++;attempts=0;
+        capturePosition();audioOutput=next;cancelRetry();generation++;attempts=0;
         if(channel!=null)start(true);
     }
     public AudioOutputMode audioOutput(){return audioOutput;}
@@ -256,10 +272,10 @@ public final class PlaybackController {
                     if(network)stats.add(SystemClock.elapsedRealtime(),bytes);
                 }
             });
-        expectedMediaId="live-"+(++sourceSequence);
+        expectedMediaId=(finite?"vod-":"live-")+(++sourceSequence);
         MediaItem item=new MediaItem.Builder().setMediaId(expectedMediaId).setUri(stream.url).build();
             if(resetTrackOverrides)applyTrackPreferences(current);
-            current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),true);
+            current.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
             current.prepare();
@@ -272,12 +288,13 @@ public final class PlaybackController {
         }
     }
     private void syncState(ExoPlayer current){
+        if(finite&&current.getPlaybackState()==Player.STATE_ENDED){capturePosition();wantPlay=false;emit(State.ENDED);return;}
         if(!wantPlay){emit(State.PAUSED);return;}
         switch(current.getPlaybackState()){
             case Player.STATE_BUFFERING:emit(State.BUFFERING);break;
             case Player.STATE_READY:
                 emit(current.isPlaying()?State.PLAYING:State.PAUSED);break;
-            case Player.STATE_ENDED:scheduleRetry();break;
+            case Player.STATE_ENDED:if(finite){capturePosition();wantPlay=false;emit(State.ENDED);}else scheduleRetry();break;
             default:break;
         }
     }
@@ -319,6 +336,7 @@ public final class PlaybackController {
         if(pendingRetry==retry)handler.postDelayed(retry,delay);
     }
     private void stopSource(){
+        capturePosition();
         expectedMediaId="";monitor.reset();
         if(player!=null){
             changing=true;
@@ -350,6 +368,7 @@ public final class PlaybackController {
             if(state==State.ERROR){retry();return;}
             if(wantPlay)return;
             wantPlay=true;
+            if(finite&&state==State.ENDED){resumePosition=0;start(false);return;}
             if(resolving!=null){emit(State.CONNECTING);return;}
             if(player!=null&&isCurrentSource(player)&&player.getPlaybackState()!=Player.STATE_IDLE){
                 player.play();syncState(player);
