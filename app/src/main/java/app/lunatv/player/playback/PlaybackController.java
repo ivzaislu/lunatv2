@@ -86,8 +86,8 @@ public final class PlaybackController {
     private long finiteDuration,clipDuration;
     public long positionMs(){long p=player!=null&&isCurrentSource(player)?Math.max(0,player.getCurrentPosition()):resumePosition;return clipDuration>0?Math.min(p,clipDuration):p;}
     public long durationMs(){long d=player!=null&&isCurrentSource(player)?player.getDuration():finiteDuration;long known=d>0?d:finiteDuration;return clipDuration>0?(known>0?Math.min(known,clipDuration):clipDuration):known;}
-    public boolean seekable(){return finite&&player!=null&&isCurrentSource(player)&&player.isCurrentMediaItemSeekable();}
-    public void seekTo(long position){if(seekable()){resumePosition=Math.max(0,Math.min(position,Math.max(0,durationMs()-1)));monitor.reset();player.seekTo(resumePosition);}}
+    public boolean seekable(){return !released&&!heldSource&&finite&&state!=State.ERROR&&state!=State.LOCKED&&player!=null&&isCurrentSource(player)&&durationMs()>0&&player.isCurrentMediaItemSeekable();}
+    public void seekTo(long position){if(seekable()){resumePosition=Math.max(0,Math.min(position,Math.max(0,durationMs()-1)));monitor.reset();player.seekTo(resumePosition);syncState(player);}}
     private void capturePosition(){if(finite&&player!=null&&isCurrentSource(player)){resumePosition=positionMs();long d=durationMs();if(d>0)finiteDuration=d;}}
     public void playVod(Channel stream,long position){
         playVod(stream,position,null);
@@ -351,13 +351,13 @@ public final class PlaybackController {
         }
     }
     private void syncState(ExoPlayer current){
-        if(finite&&current.getPlaybackState()==Player.STATE_ENDED){capturePosition();wantPlay=false;emit(State.ENDED);return;}
+        if(finite&&current.getPlaybackState()==Player.STATE_ENDED){wantPlay=false;if(current.getPlayWhenReady())current.pause();capturePosition();emit(State.ENDED);return;}
         if(!wantPlay){emit(State.PAUSED);return;}
         switch(current.getPlaybackState()){
             case Player.STATE_BUFFERING:emit(State.BUFFERING);break;
             case Player.STATE_READY:
                 emit(current.isPlaying()?State.PLAYING:State.PAUSED);break;
-            case Player.STATE_ENDED:if(finite){capturePosition();wantPlay=false;emit(State.ENDED);}else scheduleRetry();break;
+            case Player.STATE_ENDED:scheduleRetry();break;
             default:break;
         }
     }

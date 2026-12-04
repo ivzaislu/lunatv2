@@ -7,6 +7,7 @@ import android.widget.*;
 import app.lunatv.player.R;
 import app.lunatv.player.data.*;
 import app.lunatv.player.playback.PlaybackController;
+import app.lunatv.player.playback.FinitePlaybackFixtures;
 import app.lunatv.player.recording.DvrFiles;
 import app.lunatv.player.model.MediaEntry;
 import java.lang.reflect.*;
@@ -51,4 +52,21 @@ public class FinitePlayerLoadTest {
     @Test public void restartBeforeLoadKeepsZeroInsteadOfStoredResume()throws Exception{fixture.db.vod().saveProgress("a",MediaEntry.Kind.MOVIE,"","m0",6000,10000,false,System.currentTimeMillis());create(0,null);block();start();restart();assertTrue((Boolean)get(activity,"positionChosen"));release();assertEquals(0,controller().positionMs());assertTrue(controller().wantsPlayback());}
     @Test public void loadingSnapshotKeepsChosenPositionAndPlayIntent()throws Exception{Bundle saved=new Bundle();saved.putLong("position",6000);saved.putLong("duration",10000);saved.putBoolean("position_chosen",true);saved.putBoolean("autoplay",true);create(0,saved);block();start();Bundle during=snapshot();assertEquals(6000,during.getLong("position"));assertTrue(during.getBoolean("autoplay"));screen.pause().stop();assertTrue((Boolean)get(activity,"autoplay"));unblock.countDown();screen.start().resume().visible();drain();assertEquals(6000,controller().positionMs());assertTrue(controller().wantsPlayback());}
     @Test public void staleRecordingReadyAfterStopClosesItsReadLease()throws Exception{fixture.completeRecording();create(2,null);block();start();unblock.countDown();io().submit(()->{}).get(5,TimeUnit.SECONDS);assertThrows(DvrFiles.Busy.class,()->fixture.library.delete(fixture.recording));screen.pause().stop();Shadows.shadowOf(Looper.getMainLooper()).idle();assertFalse((Boolean)get(activity,"prepared"));assertTrue(fixture.library.delete(fixture.recording));screen.start().resume().visible();drain();}
+    private void endSeekAndResume(int mode)throws Exception{
+        if(mode==2)fixture.completeRecording();create(mode,null);start();drain();assertTrue((Boolean)get(activity,"prepared"));
+        FinitePlaybackFixtures fake=new FinitePlaybackFixtures(controller(),60000,60000,true);fake.playbackState=androidx.media3.common.Player.STATE_ENDED;FinitePlaybackFixtures.sync(controller());drain();
+        assertTrue((Boolean)get(activity,"completed"));assertFalse(fake.playWhenReady);assertEquals(activity.getString(R.string.vod_play),pause().getText().toString());
+        if(mode==0)assertTrue(fixture.db.vod().item("a",MediaEntry.Kind.MOVIE,"","m0").completed);
+        if(mode==2)assertTrue(fixture.jobs.playback(fixture.recording).completed);
+        command(KeyEvent.KEYCODE_MEDIA_REWIND,100);assertFalse((Boolean)get(activity,"completed"));assertEquals(30000,controller().positionMs());assertFalse(fake.playWhenReady);assertEquals(PlaybackController.State.PAUSED,controller().state());
+        Method save=activity.getClass().getDeclaredMethod("save");save.setAccessible(true);save.invoke(activity);drain();
+        if(mode==0){assertFalse(fixture.db.vod().item("a",MediaEntry.Kind.MOVIE,"","m0").completed);assertEquals(30000,fixture.db.vod().item("a",MediaEntry.Kind.MOVIE,"","m0").positionMs);}
+        if(mode==1)assertEquals(30000,fixture.catchup.position("finite",fixture.key,(Long)get(activity,"archiveStart"),(Long)get(activity,"archiveEnd")));
+        if(mode==2){assertFalse(fixture.jobs.playback(fixture.recording).completed);assertEquals(30000,fixture.jobs.playback(fixture.recording).positionMs);}
+        command(KeyEvent.KEYCODE_MEDIA_PLAY,200);assertTrue(fake.playWhenReady);assertEquals(30000,controller().positionMs());assertEquals(1,fake.seeks);assertEquals(1,fake.plays);
+    }
+    @Test public void vodEndRewindPauseAndResumeSaveChosenPosition()throws Exception{endSeekAndResume(0);}
+    @Test public void archiveEndRewindPauseAndResumeSaveChosenPosition()throws Exception{endSeekAndResume(1);}
+    @Test public void dvrEndRewindPauseAndResumeSaveChosenPosition()throws Exception{endSeekAndResume(2);}
+    @Test public void nextEpisodeOpensOnlyOnceBeforeActivityStops()throws Exception{create(0,null);set(activity,"kind",MediaEntry.Kind.EPISODE);set(activity,"parent","show");set(activity,"id","e0");start();drain();Button next=(Button)get(activity,"nextButton");assertTrue(next.isEnabled());next.performClick();next.performClick();Intent opened=Shadows.shadowOf(activity).getNextStartedActivity();assertNotNull(opened);assertEquals("a",opened.getStringExtra("source"));assertEquals("EPISODE",opened.getStringExtra("kind"));assertEquals("show",opened.getStringExtra("parent"));assertEquals("e1",opened.getStringExtra("id"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());assertTrue(activity.isFinishing());assertFalse(next.isEnabled());}
 }

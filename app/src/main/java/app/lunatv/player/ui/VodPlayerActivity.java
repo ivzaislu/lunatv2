@@ -31,7 +31,7 @@ public final class VodPlayerActivity extends Activity {
     private Future<?> loading,nextLoading;
     private final ExecutorService nextIo=Executors.newSingleThreadExecutor();
     private VodService.NextEpisodeLookup nextLookup;
-    private boolean nextBusy;
+    private boolean nextBusy,nextOpening;
     private String source,parent,id;
     private final FinitePlayerRemote mediaKeys=new FinitePlayerRemote(new FinitePlayerRemote.Actions(){
         public void toggle(){togglePlayback();}public void play(){setPaused(false);}public void pause(){setPaused(true);}
@@ -106,9 +106,9 @@ public final class VodPlayerActivity extends Activity {
     }
     private TextView label(LinearLayout root){TextView v=new TextView(this);v.setTextColor(getColor(R.color.text_primary));v.setTextSize(18);root.addView(v);return v;}
     private Button button(LinearLayout bar,int text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
-    private void seek(int fraction){if(active&&prepared&&controller!=null&&controller.seekable()){controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));completed=false;}}
+    private void seek(int fraction){if(active&&prepared&&controller!=null&&controller.seekable()){completed=false;controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));}}
     @Override protected void onStart(){
-        super.onStart();if(controller==null)return;active=true;loadPlayback();
+        super.onStart();if(controller==null)return;active=true;nextOpening=false;loadPlayback();
     }
     private void pendingLabel(){if(!prepared)pause.setText(loadFailed?R.string.vod_retry:autoplay?R.string.vod_pause:R.string.vod_play);}
     private void togglePlayback(){if(!active||controller==null)return;if(prepared){if(completed){restartPlayback();return;}controller.togglePause();autoplay=controller.wantsPlayback();}else if(loadFailed){autoplay=true;loadPlayback();}else{autoplay=!autoplay;pendingLabel();}}
@@ -155,8 +155,8 @@ public final class VodPlayerActivity extends Activity {
         });
     }
     private void nextEpisode(){
-        if(!active||!prepared||nextBusy)return;
-        if(next!=null){startActivity(intent(this,next));finish();return;}
+        if(!active||!prepared||nextBusy||nextOpening)return;
+        if(next!=null){nextOpening=true;nextButton.setEnabled(false);startActivity(intent(this,next));finish();return;}
         if(item==null||playbackConnection==null||playbackConnection.source.type!=IptvSource.Type.VPORTAL)return;
         StoredMedia row=item;SourceConfiguration connection=playbackConnection;long request=ticket;
         VodService.NextEpisodeLookup existing=nextLookup;nextBusy=true;nextButton.setEnabled(false);nextButton.setText(R.string.loading);
