@@ -1307,7 +1307,7 @@ public final class MainActivity extends Activity {
         if(guideBusy){guideToast(R.string.epg_busy);return;}
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
         EditText name=old==null?field(form,R.string.source_name,false,false):null;
-        EditText endpoint=field(form,R.string.source_endpoint,false,true);
+        EditText endpoint=field(form,R.string.source_endpoint,type==IptvSource.Type.VPORTAL,true);
         if(old!=null)endpoint.setText(old.endpoint);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(old==null?R.string.epg_add:R.string.source_edit).setView(form)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
@@ -1411,7 +1411,7 @@ public final class MainActivity extends Activity {
     }
     private void chooseSource(){
         if(!sourceActionReady())return;
-        String[] names={"M3U / M3U8","Xtream Codes","Stalker Portal"};
+        String[] names={"M3U / M3U8","Xtream Codes","Stalker Portal","VPortal"};
         new AlertDialog.Builder(this).setTitle(R.string.source_add).setItems(names,(d,which)->sourceDialog(IptvSource.Type.values()[which]))
             .setNegativeButton(android.R.string.cancel,null).show();
     }
@@ -1432,7 +1432,7 @@ public final class MainActivity extends Activity {
     }
     private void sourceDialog(IptvSource.Type type,StoredSource existing,SourceConfiguration old){
         LinearLayout form=column();form.setPadding(dp(18),0,dp(18),0);
-        EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,false,true);
+        EditText name=field(form,R.string.source_name,false,false),endpoint=field(form,R.string.source_endpoint,type==IptvSource.Type.VPORTAL,true);
         EditText user=type==IptvSource.Type.XTREAM?field(form,R.string.source_username,false,false):null;
         EditText password=type==IptvSource.Type.XTREAM?field(form,R.string.source_password,true,false):null;
         EditText mac=type==IptvSource.Type.STALKER?field(form,R.string.source_mac,false,false):null;
@@ -1442,7 +1442,7 @@ public final class MainActivity extends Activity {
             new String[]{getString(R.string.source_paged),getString(R.string.source_all)},old==null?0:Arrays.asList(modes).indexOf(old.catalogueMode)):null;
         if(existing!=null)name.setText(existing.name);
         if(old!=null){
-            endpoint.setText(old.source.endpoint);
+            endpoint.setText(type==IptvSource.Type.VPORTAL?"portal::[key:"+old.password+"]"+old.source.endpoint:old.source.endpoint);
             if(user!=null){user.setText(old.username);password.setText(old.password);}
             if(mac!=null)mac.setText(old.registeredMac);
         }
@@ -1454,7 +1454,7 @@ public final class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{
             if(!sourceActionReady())return;
             String url=endpoint.getText().toString().trim();
-            if(okhttp3.HttpUrl.parse(url)==null){endpoint.setError(getString(R.string.invalid_url));return;}
+            if(type!=IptvSource.Type.VPORTAL&&okhttp3.HttpUrl.parse(url)==null){endpoint.setError(getString(R.string.invalid_url));return;}
             if(user!=null&&(user.getText().length()==0||password.getText().length()==0)){
                 user.setError(getString(R.string.source_credentials_required));return;
             }
@@ -1463,6 +1463,15 @@ public final class MainActivity extends Activity {
             }
             String label=name.getText().toString().trim();
             if(label.isEmpty())label=sourceType(type);
+            if(type==IptvSource.Type.VPORTAL){
+                final SourceConfiguration library;
+                try{library=app.lunatv.player.data.VPortalLink.parse(url).configuration(existing==null?UUID.randomUUID().toString():existing.id,label);}
+                catch(app.lunatv.player.data.SourceException ex){endpoint.setError(getString(R.string.invalid_url));return;}
+                dialog.dismiss();
+                if(existing==null)sourceJob(()->{sources.add(library);return false;},null);
+                else sourceJob(()->{sources.edit(existing,old,library);return false;},existing.id);
+                return;
+            }
             IptvSource config=new IptvSource(existing==null?UUID.randomUUID().toString():existing.id,type,label,url,
                 old==null?Collections.emptyMap():old.source.requestHeaders);
             SourceConfiguration credentials=new SourceConfiguration(config,user==null?"":user.getText().toString(),

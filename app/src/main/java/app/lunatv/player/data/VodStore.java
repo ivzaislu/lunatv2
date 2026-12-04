@@ -159,7 +159,9 @@ public final class VodStore {
         String sql="SELECT v.source,v.kind,v.parent_id,v.media_id,v.name,v.category_id,v.plot,v.extension,v.season,v.episode,v.payload,p.favorite,p.completed,p.position_ms,p.duration_ms,p.last_viewed FROM vod_items v JOIN sources s ON s.id=v.source LEFT JOIN vod_preferences p ON p.source=v.source AND p.kind=v.kind AND p.parent_id=v.parent_id AND p.media_id=v.media_id WHERE s.enabled=1 AND v.kind=? AND v.parent_id=?";
         List<String> args=new ArrayList<>();args.add(kind.name());args.add(value(parent));
         if(source!=null){sql+=" AND v.source=?";args.add(source);}
-        if(category!=null){sql+=" AND v.category_id=?";args.add(category);}
+        if(category!=null){
+            sql+=" AND v.category_id IN (WITH RECURSIVE descendants(id) AS (SELECT ? UNION SELECT c.category_id FROM vod_categories c JOIN descendants d ON c.parent_id=d.id WHERE c.source=v.source AND c.kind=v.kind) SELECT id FROM descendants)";args.add(category);
+        }
         if(idFilter!=null){sql+=" AND v.media_id=?";args.add(idFilter);}
         if(season!=null){sql+=" AND v.season=?";args.add(Integer.toString(season));}
         if(!blank(search)){sql+=" AND v.search_name LIKE ? ESCAPE '!'";args.add(search.toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%");}

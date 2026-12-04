@@ -26,6 +26,23 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void portalCacheAndDescendantCategoriesSurviveFailedRefresh()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);
+            server.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Parent\",\"request\":{\"cmd\":\"parent\"}}]}"));
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"category\",\"title\":\"Child\",\"request\":{\"cmd\":\"child\"}}]}"));
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"Film\",\"request\":{\"cmd\":\"play\",\"id\":1}}]}"));
+            assertEquals(1,vod.refreshLibrary("v"));
+            String parent=vod.categories("v",MediaEntry.Kind.MOVIE).get(0).id;
+            StoredMedia movie=vod.list("v",MediaEntry.Kind.MOVIE,"",parent,"",false,false,10,0).get(0);
+            vod.saveProgress("v",MediaEntry.Kind.MOVIE,"",movie.entry.id,10,100,false,123);
+            server.enqueue(new MockResponse().setResponseCode(503));
+            assertThrows(SourceException.class,()->vod.refreshLibrary("v"));
+            assertEquals(10,vod.item("v",MediaEntry.Kind.MOVIE,"",movie.entry.id).positionMs);
+            assertEquals(2,vod.categories("v",MediaEntry.Kind.MOVIE).size());
+        }
+    }
     @Test public void m3uMovieHeadersSurviveStorageAndResolve()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();register(server,"m",IptvSource.Type.M3U);

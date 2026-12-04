@@ -42,7 +42,11 @@ public final class VodService {
     public int refresh(String source,MediaEntry.Kind kind)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         SourceConfiguration config=configuration(source);
-        if(config.source.type==IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        if(config.source.type==IptvSource.Type.VPORTAL){
+            VPortalClient.Catalogue catalogue=new VPortalClient(config).catalogue();
+            List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?catalogue.movies:catalogue.series;
+            commit(config,kind,"",catalogue.categories,entries);return entries.size();
+        }
         if(config.source.type!=IptvSource.Type.XTREAM){
             List<MediaEntry> entries;List<ProviderCategory> categories;
             if(config.source.type==IptvSource.Type.M3U){Playlist playlist=new PlaylistClient().fetch(config.source);entries=kind==MediaEntry.Kind.MOVIE?M3uVod.movies(playlist):M3uVod.series(playlist);categories=M3uVod.categories(entries);}
@@ -55,6 +59,19 @@ public final class VodService {
         List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?client.movies(config.source):client.series(config.source);
         commit(config,kind,"",categories,entries);return entries.size();
     }
+    public int refreshLibrary(String source)throws SourceException{
+        SourceConfiguration config=configuration(source);
+        if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        VPortalClient.Catalogue catalogue=new VPortalClient(config).catalogue();
+        if(catalogue.movies.isEmpty()&&catalogue.series.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+        try{
+            if(!catalogue.movies.isEmpty())commit(config,MediaEntry.Kind.MOVIE,"",catalogue.categories,catalogue.movies);
+            if(!catalogue.series.isEmpty())commit(config,MediaEntry.Kind.SERIES,"",catalogue.categories,catalogue.series);
+            database.setTransactionSuccessful();
+        }finally{database.endTransaction();}
+        return catalogue.movies.size()+catalogue.series.size();
+    }
     public int refreshEpisodes(String source,String series)throws SourceException{
         SourceConfiguration config=configuration(source);
         if(series==null||series.trim().isEmpty()||store.item(source,MediaEntry.Kind.SERIES,"",series)==null)
@@ -63,7 +80,7 @@ public final class VodService {
         switch(config.source.type){
             case M3U:entries=M3uVod.episodes(new PlaylistClient().fetch(config.source),series);break;
             case STALKER:entries=sources.portal(config).episodes(config.source,series);break;
-            case VPORTAL:throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            case VPORTAL:entries=new VPortalClient(config).episodes(store.item(source,MediaEntry.Kind.SERIES,"",series).entry.command,series).episodes;break;
             default:entries=client(config).episodes(config.source,series);
         }
         commit(config,MediaEntry.Kind.EPISODE,series,null,entries);return entries.size();
@@ -74,7 +91,7 @@ public final class VodService {
         if(entries.size()>MAX_ITEMS||(categories!=null&&categories.size()>MAX_CATEGORIES))
             throw new SourceException(SourceException.Kind.TOO_LARGE);
         for(MediaEntry e:entries){
-            if(e.kind!=MediaEntry.Kind.SERIES&&!(config.source.type==IptvSource.Type.STALKER&&!e.command.trim().isEmpty())&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            if(e.kind!=MediaEntry.Kind.SERIES&&!((config.source.type==IptvSource.Type.STALKER||config.source.type==IptvSource.Type.VPORTAL)&&!e.command.trim().isEmpty())&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
         }
         try{store.replaceVerified(config,kind,parent,categories,entries);}
         catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
@@ -102,15 +119,15 @@ public final class VodService {
     public StoredMedia playable(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.EPISODE)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         StoredMedia row=item(source,kind,parent,id);
-        if(row==null||(!validUrl(row.entry.url)&&!(configuration(source).source.type==IptvSource.Type.STALKER&&!row.entry.command.isEmpty())))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        if(row==null||(!validUrl(row.entry.url)&&!((configuration(source).source.type==IptvSource.Type.STALKER||configuration(source).source.type==IptvSource.Type.VPORTAL)&&!row.entry.command.isEmpty())))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         return row;
     }
     public Channel resolve(String source,MediaEntry.Kind kind,String parent,String id)throws SourceException{
         SourceConfiguration config=configuration(source);
-        if(config.source.type==IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         StoredMedia row=playable(source,kind,parent,id);
         String url=row.entry.url;
         if(config.source.type==IptvSource.Type.STALKER)url=sources.portal(config).resolveMedia(config.source,row.entry.command,kind==MediaEntry.Kind.EPISODE?row.entry.episode:0);
+        if(config.source.type==IptvSource.Type.VPORTAL)url=new VPortalClient(config).resolve(row.entry.command);
         interrupted();
         StoredMedia latest=playable(source,kind,parent,id);
         if(!SourceService.sameConnection(config,configuration(source))||!row.entry.command.equals(latest.entry.command)||!row.entry.url.equals(latest.entry.url))

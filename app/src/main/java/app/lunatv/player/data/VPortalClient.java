@@ -1,0 +1,129 @@
+package app.lunatv.player.data;
+
+import app.lunatv.player.model.*;
+import okhttp3.*;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Blocking, bounded JSON transport and catalogue traversal. No portal keys in errors or stream headers. */
+public final class VPortalClient {
+    private static final ScheduledExecutorService CANCEL=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"vportal-cancel");t.setDaemon(true);return t;});
+    private final SourceConfiguration config;
+    private final OkHttpClient http;
+    private int pages,rows;private long characters;
+    public VPortalClient(SourceConfiguration config)throws SourceException{this(config,new OkHttpClient());}
+    VPortalClient(SourceConfiguration config,OkHttpClient http)throws SourceException{
+        VPortalLink.validate(config);this.config=config;
+        this.http=http.newBuilder().followRedirects(false).followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES)
+            .connectTimeout(15,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).callTimeout(30,TimeUnit.SECONDS).build();
+    }
+    private static SourceException invalid(){return new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+    private static void interrupted()throws SourceException{if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);}
+    private JSONObject request(JSONObject params)throws SourceException{
+        interrupted();if(++pages>1000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        try{
+            JSONObject body=new JSONObject(params.toString());body.put("app","LunaTV");body.put("key",config.password);
+            Request req=new Request.Builder().url(config.source.endpoint).post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),body.toString()))
+                .header("User-Agent","LunaTV").header("Accept","application/json").build();
+            Call call=http.newCall(req);Thread owner=Thread.currentThread();
+            ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
+            try(Response response=call.execute()){
+                int code=response.code();
+                if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
+                if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
+                if(!response.isSuccessful()||response.body()==null)throw new SourceException(SourceException.Kind.HTTP,code);
+                Reader reader=new BoundedReader(response.body().charStream(),8L*1024*1024);StringBuilder text=new StringBuilder();char[] buffer=new char[8192];int n;
+                while((n=reader.read(buffer))!=-1){interrupted();characters+=n;if(characters>32L*1024*1024)throw new SourceException(SourceException.Kind.TOO_LARGE);text.append(buffer,0,n);}
+                JSONObject result=new JSONObject(text.toString());if("error".equals(result.optString("type")))throw invalid();return result;
+            }finally{watcher.cancel(false);}
+        }catch(SourceException ex){throw ex;}
+        catch(IOException ex){interrupted();throw new SourceException(SourceException.Kind.NETWORK);}
+        catch(JSONException|IllegalArgumentException ex){throw invalid();}
+    }
+    private static String canonical(JSONObject object)throws JSONException{
+        TreeSet<String> keys=new TreeSet<>();Iterator<String> it=object.keys();while(it.hasNext())keys.add(it.next());
+        JSONObject out=new JSONObject();for(String key:keys){Object v=object.get(key);out.put(key,v instanceof JSONObject?new JSONObject(canonical((JSONObject)v)):v);}return out.toString();
+    }
+    private static JSONObject params(JSONObject row)throws JSONException{
+        JSONObject value=row.optJSONObject("request");if(value==null||value.length()==0)throw new JSONException("Missing request");return value;
+    }
+    private static String identity(JSONObject row,String container)throws JSONException{
+        String id=row.optString("id","");if(!id.isEmpty())return ChannelIdentity.digest(container+"/id:"+id);
+        JSONObject req=row.optJSONObject("request");return ChannelIdentity.digest(container+"/"+(req==null?row.getString("title"):canonical(req)));
+    }
+    private static String url(String value)throws SourceException{
+        HttpUrl u=HttpUrl.parse(value);if(u==null||!u.username().isEmpty()||!u.password().isEmpty())throw invalid();return u.toString();
+    }
+    public static final class Catalogue {
+        public final List<MediaEntry> movies=new ArrayList<>(),series=new ArrayList<>(),episodes=new ArrayList<>();
+        public final List<ProviderCategory> categories=new ArrayList<>();
+    }
+    private static final class Task {
+        final JSONObject request;final String category,path;final int depth;
+        Task(JSONObject request,String category,String path,int depth){this.request=request;this.category=category;this.path=path;this.depth=depth;}
+    }
+    public Catalogue catalogue()throws SourceException{return scan(new JSONObject(),null);}
+    public Catalogue episodes(String request,String parent)throws SourceException{
+        try{return scan(new JSONObject(request),parent);}catch(JSONException ex){throw invalid();}
+    }
+    private Catalogue scan(JSONObject initial,String parent)throws SourceException{
+        Catalogue out=new Catalogue();Deque<Task> queue=new ArrayDeque<>();queue.add(new Task(initial,"","",0));
+        Set<String> visited=new HashSet<>(),identities=new HashSet<>();int sequence=0;
+        try{
+            while(!queue.isEmpty()){
+                interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                if(!visited.add(canonical(task.request)))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                JSONObject data=request(task.request);String type=data.optString("type");
+                if(!(type.equals("videoportal")||type.equals("category")||type.equals("multistream"))||data.optBoolean("truncated"))throw invalid();
+                JSONArray items=data.getJSONArray("items");rows+=items.length();if(rows>100000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                boolean next=false;
+                for(int i=0;i<items.length();i++){
+                    JSONObject item=items.getJSONObject(i);String kind=item.getString("type");
+                    if(kind.equals("next")){
+                        if(next)throw invalid();next=true;
+                        JSONObject page=new JSONObject(task.request.toString()),provided=params(item);Iterator<String> keys=provided.keys();while(keys.hasNext()){String k=keys.next();page.put(k,provided.get(k));}
+                        if(!provided.has("offset"))page.put("offset",task.request.optInt("offset",0)+items.length()-1);
+                        queue.addFirst(new Task(page,task.category,task.path,task.depth));continue;
+                    }
+                    if(kind.equals("search")||kind.equals("filter"))continue;
+                    String title=item.getString("title");if(title.trim().isEmpty())throw invalid();
+                    String id=identity(item,task.category),poster=item.optString("image",item.optString("poster",item.optString("icon",""))),plot=item.optString("description","");
+                    if(kind.equals("category")){
+                        String path=task.path.isEmpty()?title:task.path+" / "+title;
+                        if(parent==null){out.categories.add(new ProviderCategory(id,path,task.category));if(out.categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);}
+                        queue.addLast(new Task(params(item),id,path,task.depth+1));
+                    }else if(kind.equals("multistream")&&parent==null){
+                        if(!identities.add("series:"+id))throw invalid();
+                        out.series.add(new MediaEntry(MediaEntry.Kind.SERIES,id,title,task.category,poster,plot,"","","",0,0,params(item).toString(),Collections.emptyMap()));
+                    }else if(kind.equals("multistream"))queue.addLast(new Task(params(item),task.category,task.path,task.depth+1));
+                    else if(kind.equals("stream")){
+                        if(!identities.add("stream:"+id))throw invalid();
+                        JSONObject locator=new JSONObject();
+                        if(item.optJSONObject("request")!=null)locator.put("request",params(item));
+                        else {url(item.getString("url"));locator.put("container",task.request);locator.put("identity",id);locator.put("category",task.category);}
+                        MediaEntry e=new MediaEntry(parent==null?MediaEntry.Kind.MOVIE:MediaEntry.Kind.EPISODE,id,title,task.category,poster,plot,"","",parent==null?"":parent,
+                            parent==null?0:Math.max(0,item.optInt("season",0)),parent==null?0:++sequence,locator.toString(),Collections.emptyMap());
+                        if(parent==null)out.movies.add(e);else out.episodes.add(e);
+                    }else throw invalid();
+                }
+            }
+            return out;
+        }catch(JSONException ex){throw invalid();}
+    }
+    public String resolve(String locator)throws SourceException{
+        try{
+            JSONObject ref=new JSONObject(locator),result;
+            if(ref.has("request"))result=request(ref.getJSONObject("request"));
+            else {
+                JSONObject page=request(ref.getJSONObject("container"));JSONArray items=page.getJSONArray("items");result=null;
+                for(int i=0;i<items.length();i++){JSONObject item=items.getJSONObject(i);if("stream".equals(item.optString("type"))&&identity(item,ref.getString("category")).equals(ref.getString("identity"))){if(result!=null)throw invalid();result=item;}}
+                if(result==null)throw invalid();
+            }
+            String link=result.optString("url","");if(!link.isEmpty())return url(link);
+            JSONObject variants=result.optJSONObject("variants");if(variants!=null){Iterator<String> keys=variants.keys();while(keys.hasNext()){String v=variants.optString(keys.next());try{return url(v);}catch(SourceException ignored){}}}
+            throw invalid();
+        }catch(JSONException ex){throw invalid();}
+    }
+}
