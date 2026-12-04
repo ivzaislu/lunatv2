@@ -44,4 +44,5 @@ public class ParentalServiceTest {
             ParentalService restored=new ParentalService(store,cipher,ParentalServiceTest::hash,clock::get);assertTrue(restored.required());assertEquals(ParentalService.Status.OK,restored.verify(pin("1234")).status);
         }
     }
+    @Test public void interruptedResultDoesNotCountAsWrongAttemptOrPoisonStorage(){configure();AtomicBoolean interrupt=new AtomicBoolean(true);ParentalService cancelled=new ParentalService(store,cipher,(value,salt)->{byte[] hash=hash(value,salt);if(interrupt.get())Thread.currentThread().interrupt();return hash;},clock::get);try{assertEquals(ParentalService.Status.UNAVAILABLE,cancelled.verify(pin("0000")).status);}finally{Thread.interrupted();}interrupt.set(false);for(int i=0;i<4;i++)assertEquals(ParentalService.Status.WRONG,cancelled.verify(pin("0000")).status);assertEquals(ParentalService.Status.WAIT,cancelled.verify(pin("0000")).status);clock.addAndGet(60000);assertEquals(ParentalService.Status.OK,cancelled.verify(pin("1234")).status);}
 }

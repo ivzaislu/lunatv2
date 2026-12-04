@@ -58,6 +58,13 @@ public class ParentalAccessLifecycleTest {
         access.request(activity,yes::incrementAndGet,no::incrementAndGet);assertEquals(1,no.get());assertSame(dialog,ShadowAlertDialog.getLatestAlertDialog());screen.start().resume().visible();slow.set(false);
         access.request(activity,yes::incrementAndGet,no::incrementAndGet);AlertDialog next=ShadowAlertDialog.getLatestAlertDialog();assertNotSame(dialog,next);submit(next);deliver();assertEquals(1,yes.get());assertTrue(access.allowed(activity));
     }
+    @Test public void changedPinRejectsQueuedOldProofWithoutCompletingPendingAction()throws Exception{
+        AtomicInteger yes=new AtomicInteger();access.request(activity,yes::incrementAndGet,()->{});AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();submit(dialog);drainWorker();
+        assertEquals(ParentalService.Status.OK,service.setPin("1234".toCharArray(),"5678".toCharArray(),"5678".toCharArray()).status);Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,yes.get());assertFalse(access.allowed(activity));assertTrue(dialog.isShowing());assertTrue(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());field(dialog).setText("5678");dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();deliver();assertEquals(1,yes.get());assertTrue(access.allowed(activity));
+    }
+    @Test public void finishingScreenRejectsQueuedProof()throws Exception{
+        AtomicInteger yes=new AtomicInteger();access.request(activity,yes::incrementAndGet,()->{});submit(ShadowAlertDialog.getLatestAlertDialog());drainWorker();activity.finish();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,yes.get());assertFalse(access.allowed(activity));
+    }
     @Test public void stopAfterGrantRequiresNewPromptOnReturn()throws Exception{
         AtomicInteger yes=new AtomicInteger();access.request(activity,yes::incrementAndGet,()->{});submit(ShadowAlertDialog.getLatestAlertDialog());deliver();Object old=access.token(activity);assertTrue(service.allowed(old));screen.pause().stop();assertFalse(service.allowed(old));screen.start().resume().visible();assertFalse(access.allowed(activity));access.request(activity,yes::incrementAndGet,()->{});assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());assertNotSame(old,access.token(activity));assertEquals(1,yes.get());
     }
