@@ -18,7 +18,7 @@ import org.json.*;
  * Called from the single backup screen worker after explicit management authorization.
  */
 public final class SettingsBackupService {
-    private static final String SCOPE="settings-v1";
+    private static final String SCOPE_V1="settings-v1",SCOPE_V2="settings-v2";
     private final java.util.function.Function<String,SharedPreferences> stores;
     private final BackupFile files;
     private static final class Field {
@@ -33,7 +33,14 @@ public final class SettingsBackupService {
     private static <T extends Enum<T>> Field option(String g,String k,T fallback,Class<T> type){
         return new Field(g,k,fallback.name(),v->{if(!(v instanceof String))return false;try{Enum.valueOf(type,(String)v);return true;}catch(IllegalArgumentException ex){return false;}});
     }
-    private static final List<Field> SCHEMA=schema();
+    private static final List<Field> V1=schema(),V2=expanded();
+    private static List<Field> expanded(){
+        List<Field> fields=new ArrayList<>(V1);
+        Collections.addAll(fields,choice("timeshift","minutes",30,5,15,30,60),choice("timeshift","megabytes",512,128,256,512,1024),
+            bool("dvr","resume",true),range("dvr","before",0,0,30),range("dvr","after",0,0,30),
+            option("multiview","quality",MultiviewSettings.Quality.SMALL,MultiviewSettings.Quality.class),choice("reminders","minutes",5,0,1,5,10));
+        return Collections.unmodifiableList(fields);
+    }
     private static List<Field> schema(){
         List<Field> s=new ArrayList<>(Arrays.asList(
             option("appearance","guide_density",GuideDensity.NORMAL,GuideDensity.class),
@@ -71,7 +78,7 @@ public final class SettingsBackupService {
     public byte[] export(char[] password){
         Map<Field,Object> values=new LinkedHashMap<>();
         Map<String,Map<String,?>> snapshots=new HashMap<>();
-        for(Field field:SCHEMA){interrupted();Map<String,?> snapshot=snapshots.get(field.group);if(snapshot==null){snapshot=prefs(field.group).getAll();snapshots.put(field.group,snapshot);}
+        for(Field field:V2){interrupted();Map<String,?> snapshot=snapshots.get(field.group);if(snapshot==null){snapshot=prefs(field.group).getAll();snapshots.put(field.group,snapshot);}
             Object value=snapshot.containsKey(field.key)?snapshot.get(field.key):field.fallback;
             if(!field.valid.test(value))throw new IllegalArgumentException("Invalid stored setting");
             values.put(field,value);
@@ -91,7 +98,7 @@ public final class SettingsBackupService {
                 if(group==null){group=new JSONObject();groups.put(f.group,group);}
                 group.put(f.key,row.getValue());
             }
-            return new JSONObject().put("version",1).put("scope",SCOPE).put("settings",groups).toString().getBytes(StandardCharsets.UTF_8);
+            return new JSONObject().put("version",2).put("scope",SCOPE_V2).put("settings",groups).toString().getBytes(StandardCharsets.UTF_8);
         }catch(JSONException ex){throw new IllegalArgumentException();}
     }
     private static Map<Field,Object> decode(byte[] payload){
@@ -101,10 +108,14 @@ public final class SettingsBackupService {
             Object parsed=reader.nextValue();
             if(!(parsed instanceof JSONObject)||reader.nextClean()!=0)throw new IllegalArgumentException();
             JSONObject root=(JSONObject)parsed;
-            if(root.length()!=3||!Integer.valueOf(1).equals(root.get("version"))||!SCOPE.equals(root.get("scope")))throw new IllegalArgumentException();
+            if(root.length()!=3)throw new IllegalArgumentException();
+            Object version=root.get("version"),scope=root.get("scope");List<Field> schema;
+            if(Integer.valueOf(1).equals(version)&&SCOPE_V1.equals(scope))schema=V1;
+            else if(Integer.valueOf(2).equals(version)&&SCOPE_V2.equals(scope))schema=V2;
+            else throw new IllegalArgumentException();
             JSONObject groups=root.getJSONObject("settings");
             Map<Field,Object> result=new LinkedHashMap<>();Map<String,Integer> expected=new LinkedHashMap<>();
-            for(Field f:SCHEMA){interrupted();Object v=groups.getJSONObject(f.group).get(f.key);if(!f.valid.test(v))throw new IllegalArgumentException();result.put(f,v);expected.put(f.group,expected.getOrDefault(f.group,0)+1);}
+            for(Field f:schema){interrupted();Object v=groups.getJSONObject(f.group).get(f.key);if(!f.valid.test(v))throw new IllegalArgumentException();result.put(f,v);expected.put(f.group,expected.getOrDefault(f.group,0)+1);}
             if(groups.length()!=expected.size())throw new IllegalArgumentException();
             for(Map.Entry<String,Integer> e:expected.entrySet())if(groups.getJSONObject(e.getKey()).length()!=e.getValue())throw new IllegalArgumentException();
             return result;

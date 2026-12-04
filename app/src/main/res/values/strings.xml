@@ -429,7 +429,7 @@
     <string name="bk_preview_text">Sources: %1$d. Existing IDs: %2$d. Existing IDs are skipped, new sources are added disabled. Counts are checked again at commit. No catalog, settings, PIN or scheduled work is restored. Continue?</string>
     <string name="bk_restore_done">Added: %1$d. Skipped: %2$d. Enable and refresh new sources separately.</string>
     <string name="bk_stopped">The screen was left during the operation. Check the source list; an unfinished export file may remain.</string>
-    <string name="bk_settings_scope">Settings files contain playback, appearance, remote, EPG, viewing history switch and archive preferences. They do not include sources, PIN, history entries, recordings, timers or device permissions.</string>
+    <string name="bk_settings_scope">Settings files contain playback, appearance, remote, EPG, history switch, archive, TimeShift window and budget, recording padding and resume, Multiview quality and reminder lead time. They do not include sources, PIN or rules, history entries, recordings, timers, feature activation, recording disk quota or device permissions.</string>
     <string name="bk_settings_export">Export settings</string>
     <string name="bk_settings_restore">Restore settings</string>
     <string name="bk_settings_preview">Replace %1$d supported settings? Existing values in these sections will be overwritten. Returning to the main screen reloads the interface and may interrupt playback.</string>

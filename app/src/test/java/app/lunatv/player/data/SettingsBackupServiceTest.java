@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 public class SettingsBackupServiceTest {
     private Context context;private SettingsBackupService service;private BackupFile files;
     private final char[] password="test-pass-12345".toCharArray();
-    private final String[] groups={"appearance","playback","epg","history","catchup","remote","parental","dvr","timeshift","reminders"};
+    private final String[] groups={"appearance","playback","epg","history","catchup","remote","parental","dvr","timeshift","reminders","multiview"};
     @Before public void setup(){context=RuntimeEnvironment.getApplication();clear();files=new BackupFile((p,s)->new byte[32]);service=new SettingsBackupService(context,files);}
     @After public void cleanup(){clear();}
     private void clear(){for(String group:groups)context.getSharedPreferences(group,0).edit().clear().commit();}
@@ -33,7 +33,7 @@ public class SettingsBackupServiceTest {
         context.getSharedPreferences("parental",0).edit().putString("protected","keep").commit();
         context.getSharedPreferences("dvr",0).edit().putBoolean("enabled",true).commit();
         SettingsBackupService.Preview preview=service.inspect(file,password);
-        assertEquals(29,preview.count);assertEquals(GuideDensity.COMPACT,appearance.density());assertEquals(29,service.restore(preview));
+        assertEquals(36,preview.count);assertEquals(GuideDensity.COMPACT,appearance.density());assertEquals(36,service.restore(preview));
         assertEquals(GuideDensity.LARGE,appearance.density());assertEquals(AppLanguage.GERMAN,appearance.language());assertEquals(BufferProfile.STABLE,playback.bufferProfile());
         assertEquals(RemoteBinding.Action.GUIDE,remote.action(RemoteBinding.Key.OK));assertEquals(20,epg.pastDays());
         assertEquals("keep",context.getSharedPreferences("appearance",0).getString("future_setting",""));
@@ -93,6 +93,35 @@ public class SettingsBackupServiceTest {
                 return value==real?editor:value;
             });
         });
+    }
+
+    @Test public void expandedSettingsDoNotRestoreActivationRevisionsOrDvrQuota(){
+        android.content.SharedPreferences time=context.getSharedPreferences("timeshift",0),dvr=context.getSharedPreferences("dvr",0),multi=context.getSharedPreferences("multiview",0),rem=context.getSharedPreferences("reminders",0);
+        time.edit().putInt("minutes",15).putInt("megabytes",256).putBoolean("enabled",true).commit();
+        dvr.edit().putBoolean("resume",false).putInt("before",3).putInt("after",7).putInt("gigabytes",32).putBoolean("enabled",true).putLong("enabled_revision",12).commit();
+        multi.edit().putString("quality","HD").putBoolean("enabled",true).commit();
+        rem.edit().putInt("minutes",10).putBoolean("enabled",true).putLong("revision",7).commit();
+        byte[] file=service.export(password);
+        time.edit().clear().commit();dvr.edit().clear().putInt("gigabytes",4).putLong("enabled_revision",99).commit();
+        multi.edit().clear().commit();rem.edit().clear().putLong("revision",99).commit();
+        assertEquals(36,service.restore(service.inspect(file,password)));
+        assertEquals(15,time.getInt("minutes",0));assertEquals(256,time.getInt("megabytes",0));
+        assertEquals(3,dvr.getInt("before",0));assertEquals(7,dvr.getInt("after",0));assertFalse(dvr.getBoolean("resume",true));
+        assertEquals(4,dvr.getInt("gigabytes",0));assertEquals(99,dvr.getLong("enabled_revision",0));
+        assertEquals("HD",multi.getString("quality",""));assertEquals(10,rem.getInt("minutes",0));assertEquals(99,rem.getLong("revision",0));
+        for(android.content.SharedPreferences prefs:Arrays.asList(time,dvr,multi,rem))assertFalse(prefs.getBoolean("enabled",false));
+    }
+    @Test public void v1ImportsOnlyOriginalFieldsAndUnknownVersionsFail()throws Exception{
+        JSONObject root=new JSONObject(new String(files.open(service.export(password),password),StandardCharsets.UTF_8));
+        JSONObject settings=root.getJSONObject("settings");for(String name:Arrays.asList("timeshift","dvr","multiview","reminders"))settings.remove(name);
+        root.put("version",1).put("scope","settings-v1");
+        context.getSharedPreferences("timeshift",0).edit().putInt("minutes",60).commit();
+        context.getSharedPreferences("dvr",0).edit().putInt("before",12).commit();
+        SettingsBackupService.Preview old=service.inspect(seal(root),password);
+        assertEquals(29,old.count);assertEquals(29,service.restore(old));
+        assertEquals(60,context.getSharedPreferences("timeshift",0).getInt("minutes",0));
+        assertEquals(12,context.getSharedPreferences("dvr",0).getInt("before",0));
+        root.put("version",2);assertThrows(IllegalArgumentException.class,()->service.inspect(seal(root),password));
     }
 
 }
