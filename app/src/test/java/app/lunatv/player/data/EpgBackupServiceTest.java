@@ -55,4 +55,31 @@ public class EpgBackupServiceTest {
         try{assertThrows(java.util.concurrent.CancellationException.class,()->restore.restore(p));}finally{Thread.interrupted();}
         assertTrue(target.epg().sources().isEmpty());
     }
+    private static void advertise(ChannelDb db,String endpoint){
+        SourceConfiguration config=db.configuration("a");
+        db.replace(config.source,new Playlist(Collections.singletonList(new Channel("TV","https://example.test/live","Group","id","")),
+            Collections.singletonList(endpoint),Collections.emptyMap()));
+    }
+    @Test public void discoveredFeedRequiresMatchingAdvertisedEndpoint(){
+        String endpoint="https://example.test/discovered?token=synthetic";
+        advertise(original,endpoint);original.epg().reconcileDiscovered();
+        String id=EpgStore.discoveredId("a",endpoint);
+        original.epg().configure(id,"Saved discovered",true,12,120);
+        original.getWritableDatabase().execSQL("INSERT INTO epg_bindings(source,channel_key,feed,epg_id,shift_minutes) VALUES(?,?,?,?,?)",new Object[]{"a","ch2",id,"xml2",15});
+        target.register(source("https://example.test/a"));
+        EpgBackupService.Preview p=preview();
+        assertArrayEquals(new int[]{1,1,1,1},restore.restore(p));assertNull(target.epg().manualBinding("a","ch2"));
+        advertise(target,endpoint);
+        assertArrayEquals(new int[]{1,1,1,1},restore.restore(p));
+        EpgSource restored=target.epg().source(id);assertFalse(restored.enabled);assertEquals("a",restored.ownerSource);assertEquals(120,restored.shiftMinutes);
+        target.epg().reconcileDiscovered();assertEquals(12,target.epg().source(id).priority);assertNotNull(target.epg().manualBinding("a","ch2"));
+    }
+    @Test public void discoveredFeedFromDifferentOwnerConnectionIsNotImported(){
+        String endpoint="https://example.test/discovered";
+        advertise(original,endpoint);original.epg().reconcileDiscovered();
+        target.register(source("https://example.test/other"));advertise(target,endpoint);
+        assertArrayEquals(new int[]{1,1,0,1},restore.restore(preview()));
+        assertEquals(1,target.epg().sources().size());
+    }
+
 }
