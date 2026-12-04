@@ -164,6 +164,7 @@ public final class VodActivity extends Activity {
     @Override protected void onDestroy(){cancel();visible.clear();detailArtwork.clear();worker.shutdownNow();super.onDestroy();}
     @Override public void onBackPressed(){if(state.back())loadPage(false,false,state.restoreId());else finish();}
     private void showDialog(AlertDialog.Builder builder){if(!started)return;if(catalogueDialog!=null)catalogueDialog.dismiss();catalogueDialog=builder.create();catalogueDialog.show();}
+    private boolean dialogCurrent(android.content.DialogInterface dialog){return started&&!busy&&catalogueDialog==dialog&&catalogueDialog.isShowing();}
     private void recoverFocus(){if(!started||busy||!rows.isEmpty())return;View target=failedPage?retry:state.query().source==null?live:!state.query().search.isEmpty()?search:state.query().filter!=VodBrowseState.Filter.ALL?filter:portal||state.query().category!=null||state.query().season!=null?category:refresh;if(target.isEnabled()&&target.getVisibility()==View.VISIBLE)target.requestFocus();}
     private void changeKind(MediaEntry.Kind kind){
         if(state.query().kind==kind)return;
@@ -183,7 +184,7 @@ public final class VodActivity extends Activity {
         String[] names=new String[sources.size()];int active=0;
         for(int i=0;i<names.length;i++){names[i]=sources.get(i).name;if(sources.get(i).id.equals(state.query().source))active=i;}
         showDialog(new AlertDialog.Builder(this).setTitle(R.string.settings_playlists).setSingleChoiceItems(names,active,(d,w)->{
-            d.dismiss();if(!started||busy)return;state.source(sources.get(w).id);loadPage(false,true,null);
+            if(!dialogCurrent(d))return;d.dismiss();state.source(sources.get(w).id);loadPage(false,true,null);
         }).setNegativeButton(android.R.string.cancel,null));
     }
     private void chooseCategory(){
@@ -193,7 +194,7 @@ public final class VodActivity extends Activity {
             String[] labels=new String[portalSections.size()+1];labels[0]=getString(R.string.vod_saved_sections);int checked=0;
             for(int i=0;i<portalSections.size();i++){labels[i+1]=portalSections.get(i).name;if(Objects.equals(state.query().category,portalSections.get(i).id))checked=i+1;}
             showDialog(new AlertDialog.Builder(this).setTitle(R.string.vod_portal_section).setSingleChoiceItems(labels,checked,(d,w)->{
-                d.dismiss();if(!started||busy)return;state.category(w==0?null:portalSections.get(w-1).id,null);loadPage(false,w>0,null);
+                if(!dialogCurrent(d))return;d.dismiss();state.category(w==0?null:portalSections.get(w-1).id,null);loadPage(false,w>0,null);
             }).setNegativeButton(android.R.string.cancel,null));return;
         }
         String[] names=new String[1+(episode?seasons.size():categories.size())];names[0]=getString(episode?R.string.vod_all_seasons:R.string.vod_all_categories);
@@ -203,14 +204,14 @@ public final class VodActivity extends Activity {
             if(episode?Objects.equals(state.query().season,seasons.get(i-1)):Objects.equals(state.query().category,categories.get(i-1).id))active=i;
         }
         showDialog(new AlertDialog.Builder(this).setTitle(names[0]).setSingleChoiceItems(names,active,(d,w)->{
-            d.dismiss();if(!started||busy)return;state.category(w==0||episode?null:categories.get(w-1).id,w==0||!episode?null:seasons.get(w-1));loadPage(false,false,null);
+            if(!dialogCurrent(d))return;d.dismiss();state.category(w==0||episode?null:categories.get(w-1).id,w==0||!episode?null:seasons.get(w-1));loadPage(false,false,null);
         }).setNegativeButton(android.R.string.cancel,null));
     }
     private String[] filterNames(){return new String[]{getString(R.string.vod_all),getString(R.string.channels_favorites),getString(R.string.channels_history)};}
     private void chooseFilter(){
         if(busy)return;
         showDialog(new AlertDialog.Builder(this).setTitle(R.string.vod_filter).setSingleChoiceItems(filterNames(),state.query().filter.ordinal(),(d,w)->{
-            d.dismiss();if(!started||busy)return;state.filter(VodBrowseState.Filter.values()[w]);loadPage(false,false,null);
+            if(!dialogCurrent(d))return;d.dismiss();state.filter(VodBrowseState.Filter.values()[w]);loadPage(false,false,null);
         }).setNegativeButton(android.R.string.cancel,null));
     }
     private void chooseSearch(){
@@ -218,8 +219,8 @@ public final class VodActivity extends Activity {
         EditText input=new EditText(this);input.setSingleLine(true);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
         input.setText(state.query().search);input.setHint(R.string.channels_search);
         showDialog(new AlertDialog.Builder(this).setTitle(R.string.channels_search).setView(input)
-            .setNegativeButton(android.R.string.cancel,null).setNeutralButton(R.string.channels_clear_search,(d,w)->{if(!started||busy)return;state.search("");loadPage(false,false,null);})
-            .setPositiveButton(android.R.string.ok,(d,w)->{if(!started||busy)return;state.search(input.getText().toString());loadPage(false,false,null);}));
+            .setNegativeButton(android.R.string.cancel,null).setNeutralButton(R.string.channels_clear_search,(d,w)->{if(!dialogCurrent(d))return;state.search("");loadPage(false,false,null);})
+            .setPositiveButton(android.R.string.ok,(d,w)->{if(!dialogCurrent(d))return;state.search(input.getText().toString());loadPage(false,false,null);}));
     }
     private static final class Page {
         final List<StoredMedia> rows;final List<ProviderCategory> categories;final List<Integer> seasons;final boolean failed;final boolean portal,streaming,remoteMore;final List<VPortalClient.Section> sections;
