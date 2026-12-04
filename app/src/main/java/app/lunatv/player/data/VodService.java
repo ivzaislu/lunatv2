@@ -275,7 +275,8 @@ public final class VodService {
                 if(after(row,current)&&(best==null||after(best,row)))best=row;
             }
             // A cached later episode does not establish that the current episode is still in the provider catalogue.
-            if((found&&best!=null)||!slice.more)complete=true;
+            // Provider pages need not be ordered by season/episode. A later page may contain a closer successor.
+            if(!slice.more)complete=true;
             if(complete&&!found)throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
             return new NextEpisodeResult(complete?best:null,complete);
         }

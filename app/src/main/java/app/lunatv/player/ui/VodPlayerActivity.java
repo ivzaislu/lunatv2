@@ -156,7 +156,7 @@ public final class VodPlayerActivity extends Activity {
     }
     private void nextEpisode(){
         if(!active||!prepared||nextBusy||nextOpening)return;
-        if(next!=null){nextOpening=true;nextButton.setEnabled(false);startActivity(intent(this,next));finish();return;}
+        if(next!=null){nextOpening=true;nextButton.setEnabled(false);stopPlayback();startActivity(intent(this,next));finish();return;}
         if(item==null||playbackConnection==null||playbackConnection.source.type!=IptvSource.Type.VPORTAL)return;
         StoredMedia row=item;SourceConfiguration connection=playbackConnection;long request=ticket;
         VodService.NextEpisodeLookup existing=nextLookup;nextBusy=true;nextButton.setEnabled(false);nextButton.setText(R.string.loading);
@@ -167,7 +167,7 @@ public final class VodPlayerActivity extends Activity {
                 handler.post(()->{
                     if(!active||request!=ticket)return;
                     nextBusy=false;nextLoading=null;nextLookup=lookup;next=result.next;
-                    nextButton.setEnabled(next!=null||!result.complete);
+                    nextButton.setEnabled(next!=null||!result.complete);if(next==null&&result.complete)pause.requestFocus();
                     nextButton.setText(next!=null?R.string.vod_next_episode:result.complete?R.string.vod_no_next:R.string.vod_next_more);
                 });
             }catch(SourceException|RuntimeException ex){handler.post(()->{
@@ -198,10 +198,12 @@ public final class VodPlayerActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event){if(mediaKeys.dispatch(event,active&&controller!=null))return true;return super.dispatchKeyEvent(event);}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)mediaKeys.clear();}
     @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",prepared&&controller!=null?controller.wantsPlayback():autoplay);out.putBoolean("position_chosen",positionChosen);super.onSaveInstanceState(out);}
-    @Override protected void onStop(){
-        active=false;mediaKeys.clear();
+    @Override public void finish(){stopPlayback();super.finish();}
+    @Override protected void onStop(){stopPlayback();super.onStop();}
+    private void stopPlayback(){
+        if(!active)return;active=false;mediaKeys.clear();
         if(controller!=null){if(prepared)autoplay=controller.wantsPlayback();save();controller.suspend();refresh.setActive(false);}
-        prepared=false;preparing=false;loadFailed=false;ticket++;if(nextLoading!=null){nextLoading.cancel(true);nextLoading=null;}nextBusy=false;nextLookup=null;if(loading!=null){loading.cancel(true);loading=null;}handler.removeCallbacks(tick);super.onStop();
+        prepared=false;preparing=false;loadFailed=false;ticket++;if(nextLoading!=null){nextLoading.cancel(true);nextLoading=null;}nextBusy=false;nextLookup=null;if(loading!=null){loading.cancel(true);loading=null;}handler.removeCallbacks(tick);
     }
     @Override protected void onDestroy(){if(controller!=null)controller.release();io.shutdown();nextIo.shutdownNow();super.onDestroy();}
 }
