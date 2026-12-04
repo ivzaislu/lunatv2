@@ -12,6 +12,7 @@ public final class AppServices {
     public final ParentalService parental;
     public final app.lunatv.player.ui.ParentalAccess parentalAccess;
     public final SourceService sources;
+    public final SourceBackupService backups;
     public final EpgCoordinator guide;
     public final EpgSettings epgSettings;
     public final HistoryService history;
@@ -45,6 +46,7 @@ public final class AppServices {
         android.os.Handler callbacks=new android.os.Handler(android.os.Looper.getMainLooper());
         timeshift=new app.lunatv.player.playback.TimeshiftService(new File(app.getCacheDir(),"timeshift"),task->callbacks.post(task));
         sources=new SourceService(database);
+        backups=new SourceBackupService(database);
         multiviewSettings=new MultiviewSettings(app.getSharedPreferences("multiview",Context.MODE_PRIVATE));
         multiview=new MultiviewService(database,sources,multiviewSettings);
         dvrFiles=new app.lunatv.player.recording.DvrFiles(new File(app.getFilesDir(),"recordings"),dvrSettings::bytesLimit,dvrSettings::freeReserveBytes);

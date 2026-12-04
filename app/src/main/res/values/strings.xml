@@ -411,4 +411,22 @@
     <string name="pc_age_pin">Require PIN</string>
     <string name="pc_age_allow">Allow without age PIN</string>
     <string name="pc_age_help">Only in Selected items mode: a PIN is required when the provider age is above this limit. Unknown or unsupported ages require a PIN by default; allowing them can leave adult content accessible. Explicit item and source rules still apply. The stricter episode, season and series age is used. Scores such as IMDb are ignored. Live TV, archive, TimeShift and DVR have no age filter here; use source or channel rules. Catalogs remain visible.</string>
+    <string name="bk_title">Backup and restore</string>
+    <string name="bk_scope">This first version transfers source connections and credentials only, in a password-encrypted file. It excludes channels, EPG, favorites, history, settings, recordings and parental PIN/rules. Imported sources keep their IDs, are disabled and need a separate refresh. Existing IDs are skipped; nothing is overwritten. Up to 100 sources and 1 MiB of data. Keep the password: there is no recovery. File selection requires an installed Android document picker.</string>
+    <string name="bk_export">Export source connections</string>
+    <string name="bk_restore">Restore source connections</string>
+    <string name="bk_back">Back</string>
+    <string name="bk_picker_unavailable">No document picker is available.</string>
+    <string name="bk_error">Cannot read or write this backup. Check its password, format and file access. No successful operation is claimed.</string>
+    <string name="bk_auth">Source backups include credentials. Export and restore require the current parental PIN.</string>
+    <string name="bk_password">Backup password</string>
+    <string name="bk_confirm">Repeat backup password</string>
+    <string name="bk_password_help">Use a separate password of 12–128 characters, including letters if desired. Cyrillic is supported. This is not your parental PIN. The file is encrypted; do not share its password with the file.</string>
+    <string name="bk_password_invalid">Enter 12–128 characters and matching confirmation.</string>
+    <string name="bk_export_done">Encrypted source backup written.</string>
+    <string name="bk_working">Working…</string>
+    <string name="bk_preview">Check restore</string>
+    <string name="bk_preview_text">Sources: %1$d. Existing IDs: %2$d. Existing IDs are skipped, new sources are added disabled. Counts are checked again at commit. No catalog, settings, PIN or scheduled work is restored. Continue?</string>
+    <string name="bk_restore_done">Added: %1$d. Skipped: %2$d. Enable and refresh new sources separately.</string>
+    <string name="bk_stopped">The screen was left during the operation. Check the source list; an unfinished export file may remain.</string>
 </resources>

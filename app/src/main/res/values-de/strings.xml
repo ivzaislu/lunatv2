@@ -411,4 +411,22 @@
     <string name="pc_age_pin">PIN verlangen</string>
     <string name="pc_age_allow">Ohne Alters-PIN erlauben</string>
     <string name="pc_age_help">Nur im Modus Ausgewählte Inhalte: Eine PIN ist nötig, wenn die Anbieterfreigabe über der Grenze liegt. Unbekannte oder nicht unterstützte Freigaben verlangen standardmäßig eine PIN; ihre Freigabe kann Erwachseneninhalt zugänglich machen. Explizite Inhalts- und Quellregeln gelten weiterhin. Die strengere Freigabe von Folge, Staffel und Serie zählt. Bewertungen wie IMDb werden ignoriert. Live-TV, Archiv, TimeShift und DVR haben hier keinen Altersfilter; dafür Quellen- oder Senderregeln verwenden. Kataloge bleiben sichtbar.</string>
+    <string name="bk_title">Sicherung und Wiederherstellung</string>
+    <string name="bk_scope">Diese erste Version überträgt nur Quellenverbindungen und Zugangsdaten in einer passwortverschlüsselten Datei. Sender, EPG, Favoriten, Verlauf, Einstellungen, Aufnahmen und Jugendschutz-PIN/Regeln fehlen. Neue Quellen behalten ihre IDs, werden deaktiviert angelegt und müssen separat aktualisiert werden. Bestehende IDs werden übersprungen; nichts wird überschrieben. Bis zu 100 Quellen und 1 MiB Daten. Passwort aufbewahren: keine Wiederherstellung. Die Dateiauswahl benötigt einen Android-Dokumentanbieter.</string>
+    <string name="bk_export">Verbindungen exportieren</string>
+    <string name="bk_restore">Verbindungen wiederherstellen</string>
+    <string name="bk_back">Zurück</string>
+    <string name="bk_picker_unavailable">Keine Dokumentauswahl verfügbar.</string>
+    <string name="bk_error">Sicherung kann nicht gelesen oder geschrieben werden. Passwort, Format und Dateizugriff prüfen. Erfolg wird nicht bestätigt.</string>
+    <string name="bk_auth">Quellensicherungen enthalten Zugangsdaten. Export und Wiederherstellung benötigen die aktuelle Jugendschutz-PIN.</string>
+    <string name="bk_password">Sicherungspasswort</string>
+    <string name="bk_confirm">Sicherungspasswort wiederholen</string>
+    <string name="bk_password_help">Separates Passwort mit 12–128 Zeichen; Kyrillisch wird unterstützt. Dies ist nicht die Jugendschutz-PIN. Die Datei ist verschlüsselt; Passwort getrennt aufbewahren.</string>
+    <string name="bk_password_invalid">12–128 Zeichen und übereinstimmende Bestätigung eingeben.</string>
+    <string name="bk_export_done">Verschlüsselte Verbindungssicherung geschrieben.</string>
+    <string name="bk_working">In Bearbeitung…</string>
+    <string name="bk_preview">Wiederherstellung prüfen</string>
+    <string name="bk_preview_text">Quellen: %1$d. Bestehende IDs: %2$d. Bestehende IDs werden übersprungen, neue Quellen deaktiviert angelegt. Zahlen werden beim Speichern erneut geprüft. Katalog, Einstellungen, PIN und geplante Aufgaben werden nicht wiederhergestellt. Fortfahren?</string>
+    <string name="bk_restore_done">Hinzugefügt: %1$d. Übersprungen: %2$d. Neue Quellen separat aktivieren und aktualisieren.</string>
+    <string name="bk_stopped">Der Bildschirm wurde während des Vorgangs verlassen. Quellenliste prüfen; eine unvollständige Exportdatei kann bestehen bleiben.</string>
 </resources>

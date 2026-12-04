@@ -693,7 +693,7 @@ public final class MainActivity extends Activity {
             setting(R.string.mv_title,null,this::chooseMultiviewSettings),
             setting(R.string.rm_title,null,this::chooseReminderSettings),
             setting(R.string.settings_parental,null,this::chooseParentalSettings),
-            setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
+            setting(R.string.settings_other,null,()->settingsPage(R.string.settings_other,()->Arrays.asList(setting(R.string.bk_title,null,()->startActivityForResult(new Intent(this,app.lunatv.player.ui.BackupActivity.class),206))))),
             setting(R.string.settings_about,null,this::chooseAbout)));
     }
     private void chooseArchiveSettings(){
@@ -1850,6 +1850,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==206){io.execute(()->{try{List<StoredChannel> channels=sources.channels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()){sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed())guideToast(R.string.load_failed);});}});}
         if(result==RESULT_OK&&data!=null&&(request==204&&data.getBooleanExtra("archive_live",false)||request==205&&data.getBooleanExtra("multiview_live",false))){
             for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(entry.getValue().sourceId.equals(data.getStringExtra("source"))&&entry.getValue().key.equals(data.getStringExtra("channel_key"))){tune(entry.getKey());setFull(true);break;}
         }

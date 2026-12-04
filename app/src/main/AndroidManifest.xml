@@ -30,6 +30,7 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
             </intent-filter>
         </receiver>
+        <activity android:name=".ui.BackupActivity" android:exported="false" android:screenOrientation="landscape"/>
         <activity android:name=".ui.RemindersActivity" android:exported="false" android:screenOrientation="landscape"/>
         <activity android:name=".ui.MultiviewActivity" android:exported="false" android:screenOrientation="landscape"/>
         <activity android:name=".ui.VodPlayerActivity" android:exported="false" android:screenOrientation="landscape"/>

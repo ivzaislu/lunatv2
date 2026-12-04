@@ -244,6 +244,12 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    /** Consistent logical snapshot; never copies SQLite pages or device-bound ciphertext. */
+    List<SourceConfiguration> backupConfigurations(){SQLiteDatabase db=getReadableDatabase();db.beginTransaction();try{List<SourceConfiguration> out=new ArrayList<>();try(Cursor rows=db.rawQuery("SELECT id FROM sources ORDER BY rowid LIMIT 101",null)){while(rows.moveToNext()){if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();if(out.size()>=SourceBackupService.MAX_SOURCES)throw new IllegalArgumentException();SourceConfiguration config=configuration(rows.getString(0));if(config==null)throw new SecretStorageException();out.add(config);}}db.setTransactionSuccessful();return out;}finally{db.endTransaction();}}
+    private static boolean sourcePresent(SQLiteDatabase db,String id){try(Cursor row=db.rawQuery("SELECT 1 FROM sources WHERE id=?",new String[]{id})){return row.moveToFirst();}}
+    int backupConflicts(List<SourceConfiguration> sources){SQLiteDatabase db=getReadableDatabase();int conflicts=0;for(SourceConfiguration source:sources)if(sourcePresent(db,source.source.id))conflicts++;return conflicts;}
+    /** Add missing identities atomically, disabled and without catalogue/network/scheduler work. */
+    int[] restoreMissingSources(List<SourceConfiguration> sources){SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{requireExistingKey(db);int added=0,skipped=0;for(SourceConfiguration config:sources){if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();if(sourcePresent(db,config.source.id)){skipped++;continue;}insertSource(db,config);ContentValues disabled=new ContentValues();disabled.put("enabled",0);db.update("sources",disabled,"id=?",new String[]{config.source.id});added++;}if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();db.setTransactionSuccessful();return new int[]{added,skipped};}finally{db.endTransaction();}}
     public SourceConfiguration configuration(String id){
         try(Cursor c=getReadableDatabase().query("sources",new String[]{"type","name","protected_config"},"id=?",new String[]{id},null,null,null)){
             if(!c.moveToFirst())throw new IllegalArgumentException("Unknown source");
