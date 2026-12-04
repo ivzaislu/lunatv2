@@ -16,10 +16,12 @@ public final class AppServices {
     public final AppearanceSettings appearance;
     public final RemoteSettings remote;
     public final VodService vod;
+    public final CatchupService catchup;
     private AppServices(Context app){
         database=new ChannelDb(app);
         sources=new SourceService(database);
         vod=new VodService(database,sources);
+        catchup=new CatchupService(database);
         guide=new EpgCoordinator(database.epg(),new File(app.getCacheDir(),"epg-sync"));
         epgSettings=new EpgSettings(app.getSharedPreferences("epg",Context.MODE_PRIVATE));
         history=new HistoryService(database.history(),app.getSharedPreferences("history",Context.MODE_PRIVATE));

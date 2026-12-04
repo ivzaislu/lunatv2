@@ -63,6 +63,7 @@ public final class M3uParser {
                 String url=resolve(baseUrl,line);
                 if (!url.isEmpty()) {
                     String title=name.isEmpty()?get(attrs,"tvg-name"):name;
+                    if(!attrs.containsKey("catchup-correction")&&global.containsKey("catchup-correction"))attrs.put("catchup-correction",global.get("catchup-correction"));
                     String catchup=first(get(attrs,"catchup"),get(global,"catchup"));
                     String catchupSource=first(get(attrs,"catchup-source"),get(global,"catchup-source"));
                     int days=positive(first(get(attrs,"catchup-days"),get(attrs,"timeshift"),get(global,"catchup-days"),get(global,"timeshift")));
