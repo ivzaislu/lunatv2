@@ -23,7 +23,7 @@ public final class DvrRecorder implements Closeable {
     public DvrRecorder(DvrService jobs,SourceService sources,DvrFiles files,Clock clock){this.jobs=jobs;this.sources=sources;this.files=files;this.clock=clock;}
     public synchronized Future<DvrJob> runNext(){
         if(closed)throw new IllegalStateException("Recording executor closed");
-        if(task==null||task.isDone())task=worker.submit(this::recordNext);return task;
+        if(task==null||task.isDone())task=worker.submit(()->recordNext(null));return task;
     }
     /** A deliberate new job waits for cancellation/cleanup of the previous writer instead of sharing its Future. */
     public synchronized Future<DvrJob> enqueueNext(){
