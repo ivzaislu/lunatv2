@@ -226,6 +226,10 @@ public final class PlaybackController {
         current.setVolume(audioActive?1f:0f);
         applyTrackPreferences(current);
         current.addListener(new Player.Listener(){
+            @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size){
+                if(paneLimits!=null&&player==current&&!released&&!changing&&isCurrentSource(current)&&(size.width>paneLimits.width||size.height>paneLimits.height))failSource();
+            }
+
             @Override public void onEvents(Player callbackPlayer,Player.Events events){
                 // Read a coherent snapshot rather than applying delayed per-event state values.
                 if(player!=current||released||changing||pendingRetry!=null||!isCurrentSource(current))return;
