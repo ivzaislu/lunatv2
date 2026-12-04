@@ -72,7 +72,7 @@ public final class StalkerParser {
             JSONObject row=data.getJSONObject(i);String id=str(row,"id"),cmd=str(row,"cmd"),name=first(str(row,"name"),str(row,"title"));
             JSONArray episodes=row.getJSONArray("series");
             int season=integer(row,"season",integer(row,"season_number",-1));
-            if(season<0){java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)(?:season|s)\\s*(\\d+)").matcher(name);if(m.find())season=Integer.parseInt(m.group(1));}
+            if(season<0){java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)(?:season|s)\\s*(\\d+)").matcher(name);if(m.find()){try{season=Integer.parseInt(m.group(1));}catch(NumberFormatException ex){throw new JSONException("Invalid season number");}}}
             if(id.isEmpty()||cmd.trim().isEmpty()||season<0||episodes.length()==0)throw new JSONException("Invalid season");
             for(int n=0;n<episodes.length();n++){
                 int number=episodes.getInt(n);if(number<=0)throw new JSONException("Invalid episode");
