@@ -76,7 +76,7 @@ public final class EpgBackupService {
     private static Snapshot decode(byte[] payload){
         if(payload==null||payload.length>BackupFile.MAX_PAYLOAD)throw new IllegalArgumentException();
         try{
-            JSONTokener reader=new JSONTokener(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(payload)).toString());Object raw=reader.nextValue();
+            JSONTokener reader=new JSONTokener(BackupJsonText.decode(payload));Object raw=reader.nextValue();
             if(!(raw instanceof JSONObject)||reader.nextClean()!=0)throw new IllegalArgumentException();
             JSONObject root=(JSONObject)raw;if(root.length()!=6||!Integer.valueOf(1).equals(root.get("version"))||!SCOPE.equals(root.get("scope")))throw new IllegalArgumentException();
             String salt=string(root.get("salt"),32,false);if(!salt.matches("[0-9a-f]{32}"))throw new IllegalArgumentException();

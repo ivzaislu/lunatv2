@@ -104,7 +104,7 @@ public final class SettingsBackupService {
     private static Map<Field,Object> decode(byte[] payload){
         if(payload==null||payload.length>BackupFile.MAX_PAYLOAD)throw new IllegalArgumentException();
         try{
-            JSONTokener reader=new JSONTokener(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(payload)).toString());
+            JSONTokener reader=new JSONTokener(BackupJsonText.decode(payload));
             Object parsed=reader.nextValue();
             if(!(parsed instanceof JSONObject)||reader.nextClean()!=0)throw new IllegalArgumentException();
             JSONObject root=(JSONObject)parsed;
