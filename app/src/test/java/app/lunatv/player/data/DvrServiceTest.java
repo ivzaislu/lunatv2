@@ -29,6 +29,53 @@ public class DvrServiceTest {
     }
     @After public void cleanup(){db.close();context.deleteDatabase(NAME);}
     private DvrJob plan(long start,long end)throws Exception{return dvr.schedule(config,key,"Programme synthetic-title",start,end,NOW);}
+    private static final class Alarm implements app.lunatv.player.recording.DvrSchedule.Platform {
+        boolean ready=true,accepted=true,throwsOnArm;DvrJob armed;long when;List<String> starts=new ArrayList<>();
+        public boolean ready(){return ready;}public void cancel(){armed=null;}
+        public void arm(DvrJob job,long when){if(throwsOnArm)throw new SecurityException();armed=job;this.when=when;}
+        public boolean start(String id){starts.add(id);return accepted;}
+    }
+    @Test public void scheduleArmsOnlyNearestFutureAndAdvancesAfterCancellation()throws Exception{
+        Alarm alarm=new Alarm();app.lunatv.player.recording.DvrSchedule runner=new app.lunatv.player.recording.DvrSchedule(dvr,alarm);
+        DvrJob first=plan(NOW+60000,END),next=plan(END,END+600000);runner.refresh(NOW,false);
+        assertEquals(first.id,alarm.armed.id);assertEquals(first.dueMs,alarm.when);assertTrue(alarm.starts.isEmpty());
+        dvr.cancel(first.id,NOW+1);runner.refresh(NOW+1,false);assertEquals(next.id,alarm.armed.id);
+        runner.fire(first.id,first.revision,NOW+60000);assertTrue(alarm.starts.isEmpty());assertEquals(next.id,alarm.armed.id);
+    }
+    @Test public void alarmRejectsEarlyOrStaleRevisionAndStartsOnlyDuePlan()throws Exception{
+        Alarm alarm=new Alarm();app.lunatv.player.recording.DvrSchedule runner=new app.lunatv.player.recording.DvrSchedule(dvr,alarm);DvrJob job=plan(NOW+60000,END);
+        runner.fire(job.id,job.revision,NOW);runner.fire(job.id,job.revision+1,job.dueMs);assertTrue(alarm.starts.isEmpty());
+        runner.fire(job.id,job.revision,job.dueMs);assertEquals(Collections.singletonList(job.id),alarm.starts);assertNull(alarm.armed);
+    }
+    @Test public void deniedExactAccessOrArmFailureDoesNotLeaveFalseScheduledPlan()throws Exception{
+        Alarm alarm=new Alarm();alarm.ready=false;app.lunatv.player.recording.DvrSchedule runner=new app.lunatv.player.recording.DvrSchedule(dvr,alarm);
+        DvrJob first=plan(NOW+60000,END);runner.refresh(NOW,false);assertEquals(DvrJob.Reason.SYSTEM_RESTRICTED,dvr.get(first.id).reason);assertNull(alarm.armed);
+        alarm.ready=true;alarm.throwsOnArm=true;DvrJob second=plan(NOW+60000,END);runner.refresh(NOW,false);
+        assertEquals(DvrJob.State.MISSED,dvr.get(second.id).state);assertTrue(alarm.starts.isEmpty());
+    }
+    @Test public void alarmStartRejectionAndLateDeliveryDoNotClaimOrDownload()throws Exception{
+        Alarm alarm=new Alarm();alarm.accepted=false;app.lunatv.player.recording.DvrSchedule runner=new app.lunatv.player.recording.DvrSchedule(dvr,alarm);
+        DvrJob first=plan(NOW+60000,END);runner.fire(first.id,first.revision,first.dueMs);assertEquals(DvrJob.Reason.SYSTEM_RESTRICTED,dvr.get(first.id).reason);
+        alarm.starts.clear();DvrJob second=plan(NOW+60000,END);runner.fire(second.id,second.revision,second.dueMs+DvrPolicy.LATE_GRACE_MS+1);
+        assertTrue(alarm.starts.isEmpty());assertNull(alarm.armed);assertEquals(DvrJob.Reason.TOO_LATE,dvr.get(second.id).reason);
+    }
+    @Test public void bootOnlyRearmsFutureAndMarksDueOrRunningAsInterrupted()throws Exception{
+        DvrJob current=plan(NOW, NOW+10000);assertNotNull(dvr.claimNext(NOW,current.id));
+        DvrJob due=plan(NOW+20000,NOW+40000),future=plan(NOW+60000,END);Alarm alarm=new Alarm();
+        new app.lunatv.player.recording.DvrSchedule(dvr,alarm).refresh(NOW+20000,true);
+        assertEquals(DvrJob.State.INTERRUPTED,dvr.get(current.id).state);assertEquals(DvrJob.State.MISSED,dvr.get(due.id).state);
+        assertEquals(future.id,alarm.armed.id);assertTrue(alarm.starts.isEmpty());
+    }
+    @Test public void sourceChangeAndDisableInvalidateAlarmBeforeStart()throws Exception{
+        DvrJob first=plan(NOW+60000,END);Alarm alarm=new Alarm();app.lunatv.player.recording.DvrSchedule runner=new app.lunatv.player.recording.DvrSchedule(dvr,alarm);
+        db.setSourceEnabled(config.source.id,false);runner.fire(first.id,first.revision,first.dueMs);assertTrue(alarm.starts.isEmpty());assertNull(alarm.armed);
+        db.setSourceEnabled(config.source.id,true);DvrJob second=plan(NOW+60000,END);settings.setEnabled(false);settings.setEnabled(true);runner.disable(NOW+1);
+        assertEquals(DvrJob.State.CANCELLED,dvr.get(second.id).state);runner.fire(second.id,second.revision,second.dueMs);assertTrue(alarm.starts.isEmpty());
+    }
+    @Test public void manualPendingJobIsNeverLaunchedByScheduleRefresh()throws Exception{
+        DvrJob manual=plan(NOW,END);Alarm alarm=new Alarm();new app.lunatv.player.recording.DvrSchedule(dvr,alarm).refresh(NOW,false);
+        assertNull(alarm.armed);assertTrue(alarm.starts.isEmpty());assertEquals(DvrJob.State.SCHEDULED,dvr.get(manual.id).state);
+    }
     @Test public void targetedClaimNeverTakesAnotherDueJob()throws Exception{
         DvrJob first=plan(NOW,END),future=plan(END,END+600000);
         assertNull(dvr.claimNext(NOW,future.id));assertEquals(DvrJob.State.SCHEDULED,dvr.get(first.id).state);

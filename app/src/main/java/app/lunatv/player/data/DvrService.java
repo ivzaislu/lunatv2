@@ -115,6 +115,27 @@ public final class DvrService {
     public Claim claimNext(long now){
         return claimNext(now,null);
     }
+    /** Future plans only: immediate jobs remain owned by the initiating activity/service. */
+    public DvrJob nextPlanned(long now,String excluded){
+        SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();
+        try{
+            missed(db,now);
+            if(!settings.enabled())db.execSQL("UPDATE dvr_jobs SET state='CANCELLED',reason='DISABLED',updated_ms=?,revision=revision+1 WHERE state='SCHEDULED'",new Object[]{now});
+            for(int i=0;i<1000;i++){
+                DvrJob job;try(Cursor c=db.rawQuery("SELECT * FROM dvr_jobs WHERE state='SCHEDULED' AND due_ms>created_ms AND id<>? ORDER BY due_ms,id LIMIT 1",new String[]{excluded==null?"":excluded})){if(!c.moveToFirst()){db.setTransactionSuccessful();return null;}job=read(c);}
+                if(DvrPolicy.tooLate(job.dueMs,now)){end(db,job.id,DvrJob.State.MISSED,DvrJob.Reason.TOO_LATE,now);continue;}
+                DvrJob.Reason reason=availability(db,job);
+                if(reason!=DvrJob.Reason.NONE){end(db,job.id,DvrJob.State.FAILED,reason,now);continue;}
+                db.setTransactionSuccessful();return job;
+            }
+            db.setTransactionSuccessful();return null;
+        }finally{db.endTransaction();}
+    }
+    public void missPlanned(long now,boolean onlyDue,DvrJob.Reason reason){
+        if(reason!=DvrJob.Reason.PROCESS_RESTART&&reason!=DvrJob.Reason.SYSTEM_RESTRICTED)throw new IllegalArgumentException();
+        helper.getWritableDatabase().execSQL("UPDATE dvr_jobs SET state='MISSED',reason=?,updated_ms=?,revision=revision+1 WHERE state='SCHEDULED' AND due_ms>created_ms"+(onlyDue?" AND due_ms<=?":""),onlyDue?new Object[]{reason.name(),now,now}:new Object[]{reason.name(),now});
+    }
+    public void cancelScheduled(long now){helper.getWritableDatabase().execSQL("UPDATE dvr_jobs SET state='CANCELLED',reason='DISABLED',updated_ms=?,revision=revision+1 WHERE state='SCHEDULED' AND created_ms<=?",new Object[]{now,now});}
     public Claim claimNext(long now,String requestedId){
         if(now<=0)throw new IllegalArgumentException("Invalid DVR clock");
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();

@@ -23,6 +23,9 @@ import org.json.JSONObject;
 import org.json.JSONException;
 
 public final class ChannelDb extends SQLiteOpenHelper {
+    private volatile Runnable dvrChanged=()->{};
+    public void onDvrChanged(Runnable listener){dvrChanged=listener;}
+
     private static final String FIELDS="name,url,group_name,tvg_id,logo,provider_id,channel_number,catchup,catchup_source,catchup_days,headers,attributes";
     private final ProtectedRecords records;
     private final SecretCipher cipher;
@@ -176,7 +179,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             requireExistingKey(db);
             insertSource(db,config);replaceRows(db,source.id,playlist.channels,true);saveEpg(db,source.id,playlist.epgUrls);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     private void insertSource(SQLiteDatabase db,SourceConfiguration config){
         IptvSource source=config.source;ContentValues row=new ContentValues();
@@ -194,7 +197,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             }
             requireExistingKey(db);replaceRows(db,config.source.id,playlist.channels,true);saveEpg(db,config.source.id,playlist.epgUrls);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     /** Commit a verified connection edit without replacing source identity or local preferences. */
     void editVerified(StoredSource expected,SourceConfiguration old,SourceConfiguration next,Playlist playlist)throws SourceException{
@@ -223,7 +226,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             db.update("sources",row,"id=?",new String[]{expected.id});
             if(next.source.type!=IptvSource.Type.VPORTAL)replaceRows(db,expected.id,playlist.channels,true);saveEpg(db,expected.id,playlist.epgUrls);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     public void register(IptvSource source){register(SourceConfiguration.defaults(source));}
     public void register(SourceConfiguration config){
@@ -246,7 +249,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         try{requireExistingKey(db);SourceConfiguration old=configuration(config.source.id);saveConfig(db,config);
             if(!SourceService.sameConnection(old,config))DvrService.invalidateSource(db,config.source.id,app.lunatv.player.model.DvrJob.State.FAILED,app.lunatv.player.model.DvrJob.Reason.SOURCE_CHANGED,true);
             db.setTransactionSuccessful();}
-        finally{db.endTransaction();}
+        finally{db.endTransaction();dvrChanged.run();}
     }
     public List<String> epgUrls(String id){
         try(Cursor c=getReadableDatabase().query("sources",new String[]{"protected_epg"},"id=?",new String[]{id},null,null,null)){
@@ -266,7 +269,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             ContentValues row=new ContentValues();row.put("enabled",enabled?1:0);db.update("sources",row,"id=?",new String[]{id});
             if(!enabled)DvrService.invalidateSource(db,id,app.lunatv.player.model.DvrJob.State.CANCELLED,app.lunatv.player.model.DvrJob.Reason.SOURCE_UNAVAILABLE,false);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     public void renameSource(String id,String name){
         ContentValues row=new ContentValues();row.put("name",name);
@@ -275,7 +278,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     public void deleteSource(String id){SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
         DvrService.invalidateSource(db,id,app.lunatv.player.model.DvrJob.State.CANCELLED,app.lunatv.player.model.DvrJob.Reason.SOURCE_UNAVAILABLE,true);
         db.delete("sources","id=?",new String[]{id});db.setTransactionSuccessful();
-    }finally{db.endTransaction();}}
+    }finally{db.endTransaction();dvrChanged.run();}}
     /** Only call after a successful complete fetch. Source must already exist and match type. */
     public void replace(IptvSource source,Playlist playlist){
         if(source==null||playlist==null||playlist.channels.isEmpty())throw new IllegalArgumentException("Empty import");
@@ -288,7 +291,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             replaceRows(db,source.id,playlist.channels,true);
             saveEpg(db,source.id,playlist.epgUrls);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     private static void clearSensitive(ContentValues row){
         row.put("url","");row.put("logo","");row.put("catchup_source","");row.put("headers","{}");row.put("attributes","{}");
@@ -362,7 +365,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         updateChannelFields(source,key,fields);
     }
     public void hideChannel(String source,String key,boolean hidden){
-        ContentValues fields=new ContentValues();fields.put("hidden",hidden?1:0);updateChannelFields(source,key,fields);
+        ContentValues fields=new ContentValues();fields.put("hidden",hidden?1:0);updateChannelFields(source,key,fields);dvrChanged.run();
     }
     public void moveChannel(String source,String key,int direction){
         if(direction!=-1&&direction!=1)throw new IllegalArgumentException("Invalid move");
@@ -399,7 +402,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
             row.put("custom_name",prefs.customName);row.put("custom_group",prefs.customGroup);row.put("sort_order",prefs.sortOrder);
             db.insertWithOnConflict("channel_preferences",null,row,SQLiteDatabase.CONFLICT_REPLACE);
             db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
+        }finally{db.endTransaction();dvrChanged.run();}
     }
     public List<StoredChannel> channels(String sourceId,boolean includeHidden,boolean favoritesOnly){return channels(sourceId,null,includeHidden,favoritesOnly,false);}
     public StoredChannel enabledChannel(String sourceId,String key){

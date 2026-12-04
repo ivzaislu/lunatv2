@@ -267,7 +267,7 @@
     <string name="dvr_title">Recordings</string>
     <string name="dvr_library">DVR library</string>
     <string name="dvr_empty">No recordings yet</string>
-    <string name="dvr_foreground_only">Recording continues after leaving this screen. Android may interrupt it. Future starts are not scheduled yet.</string>
+    <string name="dvr_foreground_only">Recording continues after leaving this screen. Scheduled starts require exact alarm access and visible notifications. Android may interrupt recording.</string>
     <string name="dvr_record_now">Record now</string>
     <string name="dvr_play">Watch</string>
     <string name="dvr_cancel">Cancel recording</string>
@@ -280,7 +280,7 @@
     <string name="dvr_after">Padding after</string>
     <string name="dvr_resume">Resume watching</string>
     <string name="dvr_help">Recording support</string>
-    <string name="dvr_support">Direct clear TS without redirects; HLS is not recorded yet. Recording uses an additional connection and visible notifications. Android 15 limits background recording time; battery settings and process termination can interrupt recording. Future starts and boot recovery are not scheduled yet. Existing files are never deleted automatically. Padding applies to new jobs; watching uses shared playback settings.</string>
+    <string name="dvr_support">Direct clear TS without redirects; HLS is not recorded yet. An additional connection and visible notifications are required. Future programmes use exact alarms with special Android access. Boot restores future plans; missed starts are not replayed. Android 15 limits background recording time, and power saving or process termination may interrupt it. Existing files are never deleted automatically. Padding applies to new jobs; watching uses shared playback settings.</string>
     <string name="dvr_disable_confirm">Disabling will stop the current recording. Continue?</string>
     <string name="dvr_quota_confirm">Reducing the limit may stop recording. Existing files are not deleted automatically. Continue?</string>
     <string name="dvr_choose_channel">Select a live channel first, then open Recordings.</string>
@@ -293,7 +293,7 @@
     <string name="dvr_file_unavailable">Recording file is missing or damaged.</string>
     <string name="dvr_playing">Watching recording</string>
     <string name="dvr_no_timeline">Seeking is not available for this file yet</string>
-    <string name="dvr_scheduled">Scheduled</string>
+    <string name="dvr_scheduled">Recording scheduled. Check its status in the DVR library.</string>
     <string name="dvr_recording">Recording</string>
     <string name="dvr_completed">Ready</string>
     <string name="dvr_cancelled">Cancelled</string>
@@ -318,7 +318,9 @@
     <string name="dvr_notifications_needed">Allow app and DVR channel notifications in system settings.</string>
     <string name="dvr_start_restricted">Android did not allow background recording. Check notifications and system restrictions.</string>
     <string name="dvr_epg_record">Record programme</string>
-    <string name="dvr_epg_confirm">Record the rest of the current programme? Recording continues after leaving the app. Only direct TS streams are supported.</string>
-    <string name="dvr_future_pending">Starting future programmes on a schedule is not connected yet.</string>
+    <string name="dvr_epg_confirm">Record from the scheduled start, or from now for a current programme, until its end with padding? Recording uses an additional connection.</string>
+    <string name="dvr_future_pending">This programme has already ended.</string>
     <string name="dvr_reason_system">Stopped or restricted by Android</string>
+    <string name="dvr_exact">Scheduled recording access</string>
+    <string name="dvr_exact_needed">Allow alarms and reminders in Android settings, then confirm recording again.</string>
 </resources>

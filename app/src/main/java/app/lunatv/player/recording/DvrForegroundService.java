@@ -33,17 +33,15 @@ public final class DvrForegroundService extends Service {
             Owner target=owner;services.dvrRecorder.stop(id);reports.execute(()->{try{services.dvr.cancel(id,System.currentTimeMillis());}finally{main.post(()->{if(owner==target&&target!=null&&id.equals(target.id)){target.work.cancel(true);finish(target);}else if(owner==null)stopSelf();});}});return START_NOT_STICKY;
         }
         if(!RECORD.equals(intent.getAction()))return START_NOT_STICKY;
-        // A redelivered start must not replace the owner or enqueue the same job twice.
-        if(owner!=null&&!owner.work.isDone()){
-            if(!owner.id.equals(id))reports.execute(()->services.dvr.restrict(id,System.currentTimeMillis()));
-            return START_NOT_STICKY;
-        }
+        // A duplicate must not enqueue the same job; a new adjacent job may wait for writer cleanup.
+        if(owner!=null&&!owner.work.isDone()&&owner.id.equals(id))return START_NOT_STICKY;
+        finished=false;
         try{
             if(!DvrPlatform.notifications(this))throw new SecurityException();
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTICE,notification(id,null),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);else startForeground(NOTICE,notification(id,null));
             if(wake!=null){if(wake.isHeld())wake.release();wake.acquire(60000);}
             Owner next=new Owner(id,services.dvrRecorder.enqueue(id));owner=next;
-            waiter.execute(()->{boolean failed=false;try{failed=next.work.get()==null;}catch(Exception error){failed=true;}if(failed)try{services.dvr.restrict(id,System.currentTimeMillis());}catch(RuntimeException ignored){}main.post(()->finish(next));});
+            waiter.execute(()->{boolean failed=false;try{failed=next.work.get()==null;}catch(Exception error){failed=true;}if(failed)try{services.dvr.restrict(id,System.currentTimeMillis());}catch(RuntimeException ignored){}services.dvrScheduler.refresh();main.post(()->finish(next));});
         }catch(RuntimeException restricted){reports.execute(()->services.dvr.restrict(id,System.currentTimeMillis()));stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
         return START_NOT_STICKY;
     }
@@ -57,6 +55,6 @@ public final class DvrForegroundService extends Service {
     /** Android 15 dataSync timeout: release foreground status immediately, then finish metadata off main. */
     public void onTimeout(int startId,int type){restrictCurrent();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
     private void restrictCurrent(){Owner current=owner;if(current==null)return;services.dvrRecorder.stopForSystem(current.id);current.work.cancel(true);reports.execute(()->services.dvr.restrict(current.id,System.currentTimeMillis()));}
-    public void onDestroy(){destroyed=true;if(!finished)restrictCurrent();reports.shutdown();waiter.shutdownNow();if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
+    public void onDestroy(){destroyed=true;if(!finished)restrictCurrent();reports.shutdown();waiter.shutdownNow();services.dvrScheduler.refresh();if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
     public IBinder onBind(Intent intent){return null;}
 }
