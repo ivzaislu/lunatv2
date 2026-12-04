@@ -37,6 +37,30 @@ public class DvrRecorderTest {
     private static byte[] packets(int n){return DvrFilesTest.packets(n);}
     private static void await(BooleanSupplier done)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!done.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(10);assertTrue(done.getAsBoolean());}
     private MockResponse heldBody(){return new MockResponse().setBody(new Buffer().write(packets(2))).setHeader("Content-Length","1000000");}
+    private static String hls(String... paths){StringBuilder s=new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n");for(String path:paths)s.append("#EXTINF:2,\n").append(path).append('\n');return s.toString();}
+    @Test public void hlsCompletesAtDeadlineAndNeverForwardsCredentialsToCdn()throws Exception{
+        try(MockWebServer cdn=new MockWebServer()){
+            cdn.start();DvrJob job=plan(2000);server.enqueue(new MockResponse().setBody(hls(cdn.url("/a.ts").toString())));cdn.enqueue(new MockResponse().setBody(new Buffer().write(packets(2))));
+            Future<DvrJob> task=recorder().enqueue(job.id);await(()->new File(root,job.id+".part").length()==376);elapsed.set(2000);
+            DvrJob result=task.get(5,TimeUnit.SECONDS);assertEquals(DvrJob.State.COMPLETED,result.state);assertEquals(376,result.bytesWritten);
+            assertEquals("synthetic-test",server.takeRequest().getHeader("Authorization"));assertNull(cdn.takeRequest().getHeader("Authorization"));assertEquals(1,cdn.getRequestCount());
+        }
+    }
+    @Test public void hlsEndListBeforeDeadlineRemainsIncomplete()throws Exception{
+        DvrJob job=plan(10000);server.enqueue(new MockResponse().setBody(hls("a.ts")+"#EXT-X-ENDLIST\n"));server.enqueue(new MockResponse().setBody(new Buffer().write(packets(2))));
+        DvrJob result=recorder().enqueue(job.id).get(5,TimeUnit.SECONDS);assertEquals(DvrJob.Reason.INCOMPLETE,result.reason);assertEquals(376,result.bytesWritten);assertFalse(new File(root,job.id+".ts").exists());
+    }
+    @Test public void hlsDeadlineDuringNextSegmentCannotPublishPreviousTailAsComplete()throws Exception{
+        DvrJob job=plan(4000);server.enqueue(new MockResponse().setBody(hls("a.ts")));server.enqueue(new MockResponse().setBody(new Buffer().write(packets(2))));
+        server.enqueue(new MockResponse().setBody(hls("a.ts","b.ts")));server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        Future<DvrJob> task=recorder().enqueue(job.id);for(int i=0;i<4;i++)assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));elapsed.set(4000);
+        DvrJob result=task.get(5,TimeUnit.SECONDS);assertEquals(DvrJob.Reason.INCOMPLETE,result.reason);assertEquals(376,result.bytesWritten);assertFalse(new File(root,job.id+".ts").exists());
+    }
+    @Test public void hlsCancellationDuringSegmentLeavesNoReadyFile()throws Exception{
+        DvrJob job=plan(10000);server.enqueue(new MockResponse().setBody(hls("a.ts")));server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        Future<DvrJob> task=recorder().enqueue(job.id);assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));assertNotNull(server.takeRequest(5,TimeUnit.SECONDS));recorder.stop(job.id);
+        assertEquals(DvrJob.State.CANCELLED,task.get(5,TimeUnit.SECONDS).state);assertEquals(0,jobs.get(job.id).bytesWritten);assertFalse(new File(root,job.id+".ts").exists());
+    }
     @Test public void systemStopInterruptsBlockedReadWithoutPublishing()throws Exception{
         DvrJob job=plan(2000);server.enqueue(heldBody());Future<DvrJob> task=recorder().enqueue(job.id);await(()->new File(root,job.id+".part").length()==376);
         recorder.stopForSystem(job.id);DvrJob result=task.get(5,TimeUnit.SECONDS);
@@ -60,10 +84,10 @@ public class DvrRecorderTest {
         try(DvrFiles.Session session=files.lock()){assertEquals(376,session.completed(result).length());}
         assertEquals("synthetic-test",server.takeRequest().getHeader("Authorization"));assertEquals(1,server.getRequestCount());
     }
-    @Test public void earlyEofAndPlaylistAreNeverReportedAsCompleted()throws Exception{
+    @Test public void earlyEofAndEncryptedPlaylistAreNeverReportedAsCompleted()throws Exception{
         DvrJob first=plan(2000);server.enqueue(new MockResponse().setBody(new Buffer().write(packets(2))));DvrJob incomplete=recorder().runNext().get(5,TimeUnit.SECONDS);
         assertEquals(DvrJob.Reason.INCOMPLETE,incomplete.reason);assertEquals(376,incomplete.bytesWritten);assertFalse(new File(root,first.id+".ts").exists());
-        DvrJob second=plan(2000);server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n"));
+        DvrJob second=plan(2000);server.enqueue(new MockResponse().setBody("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\nsegment.ts\n"));
         assertEquals(DvrJob.Reason.UNSUPPORTED,recorder.runNext().get(5,TimeUnit.SECONDS).reason);assertFalse(new File(root,second.id+".ts").exists());
     }
     @Test public void userCancellationInterruptsBlockedReadAndRetainsOnlyPartial()throws Exception{

@@ -280,7 +280,7 @@
     <string name="dvr_after">Padding after</string>
     <string name="dvr_resume">Resume watching</string>
     <string name="dvr_help">Recording support</string>
-    <string name="dvr_support">Direct clear TS without redirects; HLS is not recorded yet. An additional connection and visible notifications are required. Future programmes use exact alarms with special Android access. Boot restores future plans; missed starts are not replayed. Android 15 limits background recording time, and power saving or process termination may interrupt it. Existing files are never deleted automatically. Padding applies to new jobs; watching uses shared playback settings.</string>
+    <string name="dvr_support">Recording supports direct clear TS and clear HLS with complete muxed TS segments up to 8 MiB. One quality is pinned. Encryption, fMP4, separate audio, low latency parts and discontinuities are not supported. An additional connection and visible notifications are required. Scheduled starts require exact alarm access. Android may interrupt recording; Android 15 limits background time. Files are never deleted automatically. Padding applies to new jobs; watching uses shared playback settings.</string>
     <string name="dvr_disable_confirm">Disabling will stop the current recording. Continue?</string>
     <string name="dvr_quota_confirm">Reducing the limit may stop recording. Existing files are not deleted automatically. Continue?</string>
     <string name="dvr_choose_channel">Select a live channel first, then open Recordings.</string>

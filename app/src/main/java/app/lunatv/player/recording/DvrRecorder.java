@@ -8,14 +8,14 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.*;
 
-/** Explicit worker executor, not an Android background scheduler. Direct clear MPEG-TS only. */
+/** Explicit worker executor, not an Android background scheduler. Direct clear MPEG-TS and bounded clear/muxed TS HLS. */
 public final class DvrRecorder implements Closeable {
     public interface Clock {long wallMs();long elapsedMs();}
     private enum Stop { NONE, END, INVALID, USER, SYSTEM }
     private final DvrService jobs;private final SourceService sources;private final DvrFiles files;private final Clock clock;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService monitor=Executors.newSingleThreadScheduledExecutor();
-    private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
+    private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
     private volatile Run running;private boolean recovered,closed;private Future<DvrJob> task;
     private final java.util.List<Future<DvrJob>> queued=new java.util.ArrayList<>();
     private final java.util.Set<String> systemBlocked=ConcurrentHashMap.newKeySet();
@@ -38,7 +38,7 @@ public final class DvrRecorder implements Closeable {
     public void stopForSystem(String jobId){if(jobId==null)return;systemBlocked.add(jobId);Run run=running;if(run!=null&&run.claim.job.id.equals(jobId))run.stop(Stop.SYSTEM);}
     private final class Run {
         final DvrService.Claim claim;final long wall,elapsed;final Thread thread=Thread.currentThread();
-        final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;long lastData=-1;
+        final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;long lastData=-1;boolean hlsPending;
         Run(DvrService.Claim claim){this.claim=claim;wall=claim.job.startedMs;elapsed=clock.elapsedMs();}
         long now(){long delta=clock.elapsedMs()-elapsed;if(delta<0||delta>Long.MAX_VALUE-wall)throw new IllegalStateException("Recording clock unavailable");return wall+delta;}
         void stop(Stop reason){if(stopped.compareAndSet(Stop.NONE,reason)){Call request=call;if(request!=null)request.cancel();thread.interrupt();}}
@@ -78,18 +78,17 @@ public final class DvrRecorder implements Closeable {
             Channel stream=jobs.resolve(claim,sources,run::now);
             if(run.stopped.get()!=Stop.NONE){finishStopped(run,null,session);return;}
             HttpUrl url=HttpUrl.parse(stream.url);if(url==null||!url.username().isEmpty()||!url.password().isEmpty())throw new TransportPackets.Unsupported();
-            Request.Builder request=new Request.Builder().url(url).header("User-Agent","LunaTV");
-            for(java.util.Map.Entry<String,String> header:stream.headers.entrySet())if(!header.getKey().equalsIgnoreCase("Range")&&!header.getKey().equalsIgnoreCase("Host")&&!header.getKey().equalsIgnoreCase("Content-Length"))request.header(header.getKey(),header.getValue());
-            request.header("Accept-Encoding","identity");run.call=client.newCall(request.build());
-            if(run.stopped.get()!=Stop.NONE){finishStopped(run,null,session);return;}
-            try(Response response=run.call.execute()){
-                if(response.code()!=200||response.body()==null)throw new IOException("Recording request rejected");
+            try(Response response=request(run,url,url,stream)){
                 try{output=session.begin(claim.job.id);}catch(IOException storage){throw new DvrFiles.StorageFailure();}
-                copy(run,response.body().byteStream(),output);run.sample();
+                BufferedInputStream input=new BufferedInputStream(response.body().byteStream());input.mark(3);int first=input.read();input.reset();
+                if(first=='#'||first==0xEF)captureHls(run,url,stream,input,output);
+                else copy(run,input,output);
+                run.sample();
                 if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.INCOMPLETE,run.now());run.stop(Stop.INVALID);}
                 finishStopped(run,output,session);
             }
         }catch(TransportPackets.Unsupported unsupported){jobs.fail(claim,DvrJob.Reason.UNSUPPORTED,run.now());run.stop(Stop.INVALID);}
+        catch(DvrHlsCapture.Incomplete gap){jobs.fail(claim,DvrJob.Reason.INCOMPLETE,run.now());run.stop(Stop.INVALID);}
         catch(DvrFiles.StorageFailure storage){jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         catch(SourceException source){if(run.stopped.get()==Stop.NONE){jobs.fail(claim,source.kind==SourceException.Kind.UNSUPPORTED_FORMAT?DvrJob.Reason.UNSUPPORTED:DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
         catch(IOException network){run.sample();if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
@@ -100,6 +99,33 @@ public final class DvrRecorder implements Closeable {
                 if(output!=null)output.close();DvrJob finalJob=jobs.get(claim.job.id);
                 if(finalJob!=null&&finalJob.terminal())jobs.reconcileFile(finalJob.id,session.bytes(finalJob.id),session.ready(finalJob),run.now());
             }finally{running=null;Thread.interrupted();}
+        }
+    }
+    private Response request(Run run,HttpUrl origin,HttpUrl url,Channel stream)throws IOException{
+        run.sample();if(run.stopped.get()!=Stop.NONE)throw new InterruptedIOException();
+        Request.Builder request=new Request.Builder().url(url).header("User-Agent","LunaTV");
+        if(origin.scheme().equals(url.scheme())&&origin.host().equals(url.host())&&origin.port()==url.port())
+            for(java.util.Map.Entry<String,String> header:stream.headers.entrySet())if(!header.getKey().equalsIgnoreCase("Range")&&!header.getKey().equalsIgnoreCase("Host")&&!header.getKey().equalsIgnoreCase("Content-Length"))request.header(header.getKey(),header.getValue());
+        request.header("Accept-Encoding","identity");run.call=client.newCall(request.build());
+        if(run.stopped.get()!=Stop.NONE){run.call.cancel();throw new InterruptedIOException();}
+        Response response=run.call.execute();if(response.code()!=200||response.body()==null){response.close();throw new IOException("Recording request rejected");}return response;
+    }
+    private void captureHls(Run run,HttpUrl url,Channel stream,InputStream input,DvrFiles.Session.Writer output)throws IOException{
+        DvrHlsCapture capture=new DvrHlsCapture(url,new DvrHlsCapture.Sink(){
+            public Response get(HttpUrl resource)throws IOException{return request(run,url,resource,stream);}
+            public void check()throws IOException{run.sample();if(run.stopped.get()!=Stop.NONE)throw new InterruptedIOException();}
+            public void segmentStarted(){run.hlsPending=true;}
+            public void append(byte[] bytes)throws IOException{
+                check();if(!jobs.active(run.claim,run.now())){run.stop(Stop.INVALID);throw new InterruptedIOException();}
+                try{output.append(bytes,0,bytes.length);}catch(TransportPackets.Unsupported invalid){throw invalid;}catch(IOException storage){throw new DvrFiles.StorageFailure();}
+                run.hlsPending=false;run.lastData=clock.elapsedMs();if(!jobs.progress(run.claim,output.bytes(),run.now())){run.stop(Stop.INVALID);throw new InterruptedIOException();}
+            }
+        });
+        DvrHlsCapture.Result result=capture.begin(input);
+        while(run.stopped.get()==Stop.NONE){
+            if(result.ended)throw new DvrHlsCapture.Incomplete();
+            try{Thread.sleep(result.reloadMs);}catch(InterruptedException stopped){run.sample();throw new InterruptedIOException();}
+            run.sample();if(run.stopped.get()==Stop.NONE)result=capture.refresh();
         }
     }
     private void copy(Run run,InputStream input,DvrFiles.Session.Writer output)throws IOException{
@@ -126,7 +152,7 @@ public final class DvrRecorder implements Closeable {
         else if(stop==Stop.INVALID)jobs.fail(run.claim,DvrJob.Reason.INCOMPLETE,run.now());
         if(output!=null){
             try{
-                if(stop==Stop.END&&output.bytes()>=376&&run.lastData>=0&&clock.elapsedMs()-run.lastData<=5000&&jobs.owns(run.claim,run.now())&&jobs.progress(run.claim,output.bytes(),run.now())){
+                if(stop==Stop.END&&!run.hlsPending&&output.bytes()>=376&&run.lastData>=0&&clock.elapsedMs()-run.lastData<=5000&&jobs.owns(run.claim,run.now())&&jobs.progress(run.claim,output.bytes(),run.now())){
                     // Reopen-free sync/publication must happen before COMPLETED. A rejected DB commit rolls back visibility.
                     boolean committed=false;
                     try{output.publish();DvrJob current=jobs.get(run.claim.job.id);
