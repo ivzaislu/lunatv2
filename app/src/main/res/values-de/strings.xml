@@ -435,4 +435,9 @@
     <string name="bk_settings_preview">%1$d unterstützte Einstellungen ersetzen? Die vorhandenen Werte werden überschrieben. Bei der Rückkehr zur Hauptansicht wird die Oberfläche neu geladen; die Wiedergabe kann unterbrochen werden.</string>
     <string name="bk_settings_done">%1$d Einstellungen wiederhergestellt. Zur Hauptansicht zurückkehren, um neu zu laden.</string>
     <string name="bk_settings_incomplete">Die Wiederherstellung ist möglicherweise unvollständig. Einstellungen nach der Rückkehr zur Hauptansicht prüfen.</string>
+    <string name="bk_preferences_scope">Benutzerdaten enthalten Favoriten, Namen, Gruppen, Reihenfolge und ausgeblendete Sender, Live-Verlauf, VOD-Favoriten und Fortschritt sowie Archivpositionen. Zuerst Quellenverbindungen wiederherstellen. Nur fehlende Einträge passender Verbindungen werden importiert; der Live-Verlauf nur, wenn er leer ist.</string>
+    <string name="bk_preferences_export">Benutzerdaten exportieren</string>
+    <string name="bk_preferences_restore">Benutzerdaten wiederherstellen</string>
+    <string name="bk_preferences_preview">Einträge: %1$d. Passende Verbindungen: %2$d Einträge. Vorhandene Werte bleiben erhalten. Nicht passende Einträge werden übersprungen; Live-Verlauf wird nur importiert, wenn er leer ist. Zur Hauptansicht zurückkehren.</string>
+    <string name="bk_preferences_done">Importiert: %1$d. Übersprungen: %2$d. Zur Hauptansicht zurückkehren.</string>
 </resources>

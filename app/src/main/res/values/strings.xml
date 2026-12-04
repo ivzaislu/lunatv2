@@ -435,4 +435,9 @@
     <string name="bk_settings_preview">Replace %1$d supported settings? Existing values in these sections will be overwritten. Returning to the main screen reloads the interface and may interrupt playback.</string>
     <string name="bk_settings_done">Restored %1$d settings. Return to the main screen to reload.</string>
     <string name="bk_settings_incomplete">Restore may be incomplete. Review settings after returning to the main screen.</string>
+    <string name="bk_preferences_scope">User data files include channel favorites, names, groups, ordering, hidden channels, Live history, VOD favorites and progress, and archive positions. Restore source connections first. Only matching connections and missing records are imported; Live history is imported only if empty.</string>
+    <string name="bk_preferences_export">Export user data</string>
+    <string name="bk_preferences_restore">Restore user data</string>
+    <string name="bk_preferences_preview">Records: %1$d. Matching connections: %2$d records. Existing values are kept. Unmatched records are skipped; Live history is imported only if empty. Return to the main screen to reload.</string>
+    <string name="bk_preferences_done">Imported: %1$d. Skipped: %2$d. Return to the main screen to reload.</string>
 </resources>

@@ -44,4 +44,16 @@ public class BackupActivityTest {
         dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
+    @Test public void userDataHasSeparateDocumentScopeAndCancel()throws Exception{
+        click(R.string.bk_preferences_export);
+        Intent create=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT,create.getAction());assertEquals("LunaTV-preferences.lunabkp",create.getStringExtra(Intent.EXTRA_TITLE));
+        click(R.string.bk_preferences_restore);
+        Intent open=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,open.getAction());
+        result(6,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/preferences")));
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(1,fields.size());
+        dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
 }
