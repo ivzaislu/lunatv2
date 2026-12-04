@@ -122,7 +122,7 @@ public final class VodPlayerActivity extends Activity {
             try{
                 SourceConfiguration connection=service.connection(source);
                 StoredMedia ready=service.playable(source,kind,parent,id);
-                StoredMedia following=service.nextEpisode(ready);
+                StoredMedia following=connection.source.type==IptvSource.Type.VPORTAL?null:service.nextEpisode(ready);
                 ParentalPolicy.Target parentalTarget=service.parentalTarget(ready);
                 handler.post(()->{
                     if(!active||request!=ticket)return;
