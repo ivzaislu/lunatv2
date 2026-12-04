@@ -9,6 +9,8 @@ import java.io.File;
 public final class AppServices {
     private static AppServices instance;
     public final ChannelDb database;
+    public final ParentalService parental;
+    public final app.lunatv.player.ui.ParentalAccess parentalAccess;
     public final SourceService sources;
     public final EpgCoordinator guide;
     public final EpgSettings epgSettings;
@@ -33,6 +35,9 @@ public final class AppServices {
     public final MultiviewService multiview;
     private AppServices(Context app){
         database=new ChannelDb(app);
+        parental=database.parental(app.getSharedPreferences("parental",Context.MODE_PRIVATE));
+        database.additionalProtectedData(parental::required);
+        parentalAccess=new app.lunatv.player.ui.ParentalAccess((android.app.Application)app,parental);
         dvrSettings=new DvrSettings(app.getSharedPreferences("dvr",Context.MODE_PRIVATE));
         dvr=database.dvr(dvrSettings);
         timeshiftSettings=new TimeshiftSettings(app.getSharedPreferences("timeshift",Context.MODE_PRIVATE));

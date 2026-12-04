@@ -374,4 +374,23 @@
     <string name="rm_clock_changed">Во время отправки изменилось системное время</string>
     <string name="rm_unconfirmed">Не удалось подтвердить отправку уведомления</string>
     <string name="rm_missing">Этого напоминания больше нет в списке.</string>
+    <string name="pc_create">Задать PIN воспроизведения</string>
+    <string name="pc_change">Изменить PIN</string>
+    <string name="pc_remove">Отключить PIN-защиту</string>
+    <string name="pc_lock">Заблокировать просмотр сейчас</string>
+    <string name="pc_locked">Просмотр закрыт — нажмите Play и введите PIN</string>
+    <string name="pc_help">Что защищено</string>
+    <string name="pc_help_text">Первый режим требует PIN для любого видео и текущий PIN для изменения или отключения защиты. Названия каналов и передач, каталоги и уведомления остаются видимыми. Допуск действует на текущем экране и отзывается при уходе с него, смене PIN или ручной блокировке. Ранее запланированная запись DVR/TimeShift пока не фильтруется родительским контролем. Выборочные запреты каналов и возраста ещё не реализованы. Это локальная защита приложения: очистка его данных или управление Android могут обойти её. PIN по умолчанию и обхода восстановления нет. Потеря ключа или PIN может закрыть доступ.</string>
+    <string name="pc_pin">PIN</string>
+    <string name="pc_old">Текущий PIN</string>
+    <string name="pc_new">Новый PIN</string>
+    <string name="pc_confirm">Повторите новый PIN</string>
+    <string name="pc_prompt">Введите PIN воспроизведения. Отмена оставит просмотр закрытым.</string>
+    <string name="pc_rules">От 4 до 8 цифр. Для действующей защиты нужен текущий PIN. После подтверждения дождитесь операции: принятая смена может завершиться и после ухода с экрана.</string>
+    <string name="pc_working">Проверка PIN…</string>
+    <string name="pc_wrong">Неверный PIN</string>
+    <string name="pc_wait">Слишком много попыток. Повторите через %d сек.</string>
+    <string name="pc_invalid">Нужны 4–8 цифр и совпадающие новые PIN.</string>
+    <string name="pc_unavailable">Хранилище PIN недоступно. Просмотр остаётся закрытым.</string>
+    <string name="pc_saved">Настройки защиты сохранены</string>
 </resources>

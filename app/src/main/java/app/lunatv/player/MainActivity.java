@@ -443,7 +443,7 @@ public final class MainActivity extends Activity {
     }
     private void togglePlaybackPause(){
         if(playback==null)return;
-        if(playback.state()==PlaybackController.State.ERROR){timeshiftNavigation.setPaused(false);playback.retry();return;}
+        if(playback.state()==PlaybackController.State.ERROR||playback.state()==PlaybackController.State.LOCKED){timeshiftNavigation.setPaused(false);playback.retry();return;}
         pausePlayback(timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback());
     }
     private void pausePlayback(boolean pause){
@@ -603,21 +603,22 @@ public final class MainActivity extends Activity {
             case PAUSED:res=R.string.player_paused;break;
             case RETRYING:res=R.string.player_reconnecting;break;
             case ERROR:res=R.string.player_error;break;
+            case LOCKED:res=R.string.pc_locked;break;
             default:res=R.string.player_idle;
         }
         String text=getString(res);
-        if(timeshiftPlayback!=null&&timeshiftNavigation.waiting())text=getString(timeshiftNavigation.expired()?R.string.timeshift_expired:timeshiftNavigation.wantsPlayback()?R.string.timeshift_wait:R.string.player_paused);
+        if(state!=PlaybackController.State.LOCKED&&timeshiftPlayback!=null&&timeshiftNavigation.waiting())text=getString(timeshiftNavigation.expired()?R.string.timeshift_expired:timeshiftNavigation.wantsPlayback()?R.string.timeshift_wait:R.string.player_paused);
         if(started&&selectedRow!=null&&historyGate.claim(state==PlaybackController.State.PLAYING,history.enabled())){
             history.record(selectedRow.sourceId,selectedRow.key,System.currentTimeMillis(),this::applyHistory);
         }
-        if(state==PlaybackController.State.ERROR)refreshController.idle();
+        if(state==PlaybackController.State.ERROR||state==PlaybackController.State.LOCKED)refreshController.idle();
         if(state==PlaybackController.State.RETRYING)text+=" ("+attempt+"/5)";
         osdState.setText(text);status.setText(text);
         pauseButton.setText(state==PlaybackController.State.ERROR?R.string.player_retry:
-            state==PlaybackController.State.PAUSED||state==PlaybackController.State.ENDED?R.string.player_play:R.string.player_pause);
+            state==PlaybackController.State.PAUSED||state==PlaybackController.State.ENDED||state==PlaybackController.State.LOCKED?R.string.player_play:R.string.player_pause);
         if(timeshiftPlayback!=null&&timeshiftNavigation.waiting())pauseButton.setText(timeshiftNavigation.wantsPlayback()?R.string.player_pause:R.string.player_play);
         boolean busy=state==PlaybackController.State.CONNECTING||state==PlaybackController.State.BUFFERING||
-            state==PlaybackController.State.RETRYING||state==PlaybackController.State.ERROR;
+            state==PlaybackController.State.RETRYING||state==PlaybackController.State.ERROR||state==PlaybackController.State.LOCKED;
         busy|=timeshiftPlayback!=null&&timeshiftNavigation.waiting();
         videoMessage.setText(text);videoMessage.setVisibility(busy?View.VISIBLE:View.GONE);
     }
@@ -691,7 +692,7 @@ public final class MainActivity extends Activity {
             setting(R.string.dvr_title,null,this::chooseDvrSettings),
             setting(R.string.mv_title,null,this::chooseMultiviewSettings),
             setting(R.string.rm_title,null,this::chooseReminderSettings),
-            setting(R.string.settings_parental,getString(R.string.settings_planned),()->plannedSection(R.string.settings_parental)),
+            setting(R.string.settings_parental,null,this::chooseParentalSettings),
             setting(R.string.settings_other,getString(R.string.settings_planned),()->plannedSection(R.string.settings_other)),
             setting(R.string.settings_about,null,this::chooseAbout)));
     }
@@ -720,6 +721,8 @@ public final class MainActivity extends Activity {
     private AlertDialog multiviewDialog;
     private app.lunatv.player.ui.ReminderSettingsPanel reminderSettingsUi;
     private final app.lunatv.player.playback.ReminderLaunch reminderLaunch=new app.lunatv.player.playback.ReminderLaunch();
+    private app.lunatv.player.ui.ParentalSettingsPanel parentalSettingsUi;
+    private void chooseParentalSettings(){if(parentalSettingsUi!=null)parentalSettingsUi.close();AppServices services=AppServices.get(this);parentalSettingsUi=new app.lunatv.player.ui.ParentalSettingsPanel(this,settingsPanel,services.parental,services.parentalAccess);parentalSettingsUi.open();}
     private void chooseReminderSettings(){if(reminderSettingsUi!=null)reminderSettingsUi.close();reminderSettingsUi=new app.lunatv.player.ui.ReminderSettingsPanel(this,settingsPanel,AppServices.get(this).reminderSettings,()->AppServices.get(this).reminderScheduler.refresh(),()->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,null,null)));reminderSettingsUi.open();}
     private void readReminderIntent(Intent intent){if(intent!=null&&intent.getBooleanExtra("reminder_live",false)){reminderLaunch.request(intent.getStringExtra("source"),intent.getStringExtra("channel_key"));intent.removeExtra("reminder_live");}}
     private void applyReminderLive(boolean loaded){if(!started)return;app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.ready();if(target==null)return;for(java.util.Map.Entry<Channel,StoredChannel> entry:channelRows.entrySet())if(target.source.equals(entry.getValue().sourceId)&&target.key.equals(entry.getValue().key)){reminderLaunch.cancel();tune(entry.getKey());setFull(true);return;}if(loaded){reminderLaunch.cancel();guideToast(R.string.load_failed);}}
@@ -1973,6 +1976,7 @@ public final class MainActivity extends Activity {
         if(dvrSettingsUi!=null)dvrSettingsUi.close();
         if(multiviewSettingsUi!=null)multiviewSettingsUi.close();
         if(reminderSettingsUi!=null)reminderSettingsUi.close();
+        if(parentalSettingsUi!=null)parentalSettingsUi.close();
         if(multiviewDialog!=null)multiviewDialog.dismiss();
         if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         if(settingsPanel!=null)settingsPanel.close();

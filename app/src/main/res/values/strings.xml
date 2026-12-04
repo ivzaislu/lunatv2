@@ -374,4 +374,23 @@
     <string name="rm_clock_changed">System time changed during delivery</string>
     <string name="rm_unconfirmed">Notification delivery could not be confirmed</string>
     <string name="rm_missing">This reminder is no longer in the list.</string>
+    <string name="pc_create">Set playback PIN</string>
+    <string name="pc_change">Change PIN</string>
+    <string name="pc_remove">Disable PIN protection</string>
+    <string name="pc_lock">Lock playback now</string>
+    <string name="pc_locked">Playback locked — press Play and enter PIN</string>
+    <string name="pc_help">Protection scope</string>
+    <string name="pc_help_text">This first mode requires a PIN for all video playback and a current PIN to change or remove protection. Channel and programme names, catalogues and notifications remain visible. A grant belongs to the current screen and is revoked when it stops, when PIN changes or on manual lock. Existing scheduled DVR/TimeShift capture is not parental-filtered. Selective channel/age restrictions are not implemented yet. This is local app control; clearing app data or controlling Android can bypass it. There is no default PIN or recovery bypass. Losing the key or PIN can prevent access.</string>
+    <string name="pc_pin">PIN</string>
+    <string name="pc_old">Current PIN</string>
+    <string name="pc_new">New PIN</string>
+    <string name="pc_confirm">Repeat new PIN</string>
+    <string name="pc_prompt">Enter the playback PIN. Cancel keeps playback locked.</string>
+    <string name="pc_rules">Use 4–8 digits. Existing protection requires the current PIN. After confirming, wait for the operation; leaving may still complete an accepted change.</string>
+    <string name="pc_working">Checking PIN…</string>
+    <string name="pc_wrong">Incorrect PIN</string>
+    <string name="pc_wait">Too many attempts. Try again in %d seconds.</string>
+    <string name="pc_invalid">Use 4–8 digits and matching new PIN entries.</string>
+    <string name="pc_unavailable">PIN storage is unavailable. Access remains locked.</string>
+    <string name="pc_saved">Protection settings saved</string>
 </resources>

@@ -24,6 +24,8 @@ import org.json.JSONException;
 
 public final class ChannelDb extends SQLiteOpenHelper {
     private volatile Runnable dvrChanged=()->{};
+    private java.util.function.BooleanSupplier additionalProtected=()->false;
+    public void additionalProtectedData(java.util.function.BooleanSupplier present){additionalProtected=present;}
     public void onDvrChanged(Runnable listener){dvrChanged=listener;}
 
     private static final String FIELDS="name,url,group_name,tvg_id,logo,provider_id,channel_number,catchup,catchup_source,catchup_days,headers,attributes";
@@ -42,6 +44,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
     }
     @Override public void onCreate(SQLiteDatabase db){createV3(db);addV4(db);VodStore.create(db);EpgStore.create(db);EpgStore.addOwnership(db);HistoryStore.create(db);ArchiveProgress.create(db);DvrService.create(db);DvrService.createPlayback(db);ReminderService.create(db);}
     public ReminderService reminders(ReminderSettings settings){return new ReminderService(this,cipher,settings);}
+    public ParentalService parental(android.content.SharedPreferences store){return new ParentalService(store,cipher,()->requireExistingKey(getReadableDatabase()));}
     public DvrService dvr(DvrSettings settings){return new DvrService(this,cipher,settings);}
     public EpgStore epg(){return new EpgStore(this,cipher);}
     public VodStore vod(){return new VodStore(this,cipher);}
@@ -144,6 +147,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
         }finally{db.endTransaction();}
     }
     void requireExistingKey(SQLiteDatabase db){
+        if(additionalProtected.getAsBoolean()){cipher.requireExistingKey();return;}
         try(Cursor c=db.rawQuery("SELECT 1 FROM sources WHERE protected_config IS NOT NULL OR protected_epg IS NOT NULL LIMIT 1",null)){
             if(c.moveToFirst()){cipher.requireExistingKey();return;}
         }

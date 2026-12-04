@@ -374,4 +374,23 @@
     <string name="rm_clock_changed">Systemzeit während der Zustellung geändert</string>
     <string name="rm_unconfirmed">Übergabe der Benachrichtigung nicht bestätigt</string>
     <string name="rm_missing">Diese Erinnerung ist nicht mehr in der Liste.</string>
+    <string name="pc_create">Wiedergabe-PIN festlegen</string>
+    <string name="pc_change">PIN ändern</string>
+    <string name="pc_remove">PIN-Schutz deaktivieren</string>
+    <string name="pc_lock">Wiedergabe jetzt sperren</string>
+    <string name="pc_locked">Wiedergabe gesperrt — Play drücken und PIN eingeben</string>
+    <string name="pc_help">Umfang des Schutzes</string>
+    <string name="pc_help_text">Dieser erste Modus verlangt eine PIN für jede Videowiedergabe und die aktuelle PIN zum Ändern oder Entfernen des Schutzes. Sendernamen, Sendungen, Kataloge und Benachrichtigungen bleiben sichtbar. Freigabe gilt für den aktuellen Bildschirm und endet beim Verlassen, PIN-Wechsel oder manuellem Sperren. Bereits geplante DVR/TimeShift-Aufnahme wird noch nicht durch Elternregeln gefiltert. Einzelne Sender- und Altersregeln sind noch nicht implementiert. Lokale App-Kontrolle: Löschen der App-Daten oder Android-Verwaltung können sie umgehen. Keine Standard-PIN und kein Wiederherstellungsumweg. Verlust von Schlüssel oder PIN kann den Zugriff sperren.</string>
+    <string name="pc_pin">PIN</string>
+    <string name="pc_old">Aktuelle PIN</string>
+    <string name="pc_new">Neue PIN</string>
+    <string name="pc_confirm">Neue PIN wiederholen</string>
+    <string name="pc_prompt">Wiedergabe-PIN eingeben. Abbrechen lässt die Wiedergabe gesperrt.</string>
+    <string name="pc_rules">4–8 Ziffern. Bestehender Schutz verlangt die aktuelle PIN. Nach Bestätigung warten; eine angenommene Änderung kann nach Verlassen noch abgeschlossen werden.</string>
+    <string name="pc_working">PIN wird geprüft…</string>
+    <string name="pc_wrong">Falsche PIN</string>
+    <string name="pc_wait">Zu viele Versuche. In %d Sekunden erneut versuchen.</string>
+    <string name="pc_invalid">4–8 Ziffern und übereinstimmende neue PIN-Eingaben verwenden.</string>
+    <string name="pc_unavailable">PIN-Speicher nicht verfügbar. Zugriff bleibt gesperrt.</string>
+    <string name="pc_saved">Schutzeinstellungen gespeichert</string>
 </resources>

@@ -93,11 +93,11 @@ public final class VodPlayerActivity extends Activity {
         refresh=new DisplayRefreshController(this);
         controller=new PlaybackController(this,video,settings,(s,a)->{
             if(!active)return;
-            status.setText(s==PlaybackController.State.ERROR?R.string.load_failed:s==PlaybackController.State.ENDED?R.string.vod_completed:R.string.vod_playing);
-            pause.setText(s==PlaybackController.State.ERROR?R.string.vod_retry:controller!=null&&controller.wantsPlayback()?R.string.vod_pause:R.string.vod_play);
+            status.setText(s==PlaybackController.State.LOCKED?R.string.pc_locked:s==PlaybackController.State.ERROR?R.string.load_failed:s==PlaybackController.State.ENDED?R.string.vod_completed:R.string.vod_playing);
+            pause.setText(s==PlaybackController.State.LOCKED?R.string.vod_play:s==PlaybackController.State.ERROR?R.string.vod_retry:controller!=null&&controller.wantsPlayback()?R.string.vod_pause:R.string.vod_play);
             if(s==PlaybackController.State.PLAYING)completed=false;
             if(s==PlaybackController.State.ENDED){completed=true;save();refresh.idle();}
-            if(s==PlaybackController.State.ERROR)refresh.idle();
+            if(s==PlaybackController.State.ERROR||s==PlaybackController.State.LOCKED)refresh.idle();
         });
     }
     private TextView label(LinearLayout root){TextView v=new TextView(this);v.setTextColor(getColor(R.color.text_primary));v.setTextSize(18);root.addView(v);return v;}

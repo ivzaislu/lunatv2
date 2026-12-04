@@ -36,7 +36,7 @@ import app.lunatv.player.data.EpgUpdatePolicy;
 
 @UnstableApi
 public final class PlaybackController {
-    public enum State { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, RETRYING, ERROR, ENDED }
+    public enum State { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, RETRYING, ERROR, ENDED, LOCKED }
     public interface Listener { void changed(State state,int attempt); }
     public interface StreamResolver { Channel resolve() throws SourceException; }
     public static final class Track {
@@ -51,6 +51,9 @@ public final class PlaybackController {
     }
     private final app.lunatv.player.data.MultiviewSettings.Quality paneLimits;
     private boolean audioActive=true;
+    private final app.lunatv.player.data.ParentalService parental;
+    private final app.lunatv.player.ui.ParentalAccess parentalAccess;
+    private final Runnable parentalChanged;
     private final Context context;
     private final PlayerView view;
     private final Listener listener;
@@ -116,6 +119,8 @@ public final class PlaybackController {
     public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener) {this(context,view,settings,listener,null);}
     public PlaybackController(Context context,PlayerView view,PlaybackSettings settings,Listener listener,app.lunatv.player.data.MultiviewSettings.Quality paneLimits) {
         this.paneLimits=paneLimits;
+        app.lunatv.player.data.AppServices services=app.lunatv.player.data.AppServices.get(context);parental=services.parental;parentalAccess=services.parentalAccess;
+        parentalChanged=()->handler.post(()->{if(!released&&!canPlay()&&state!=State.LOCKED){generation++;lockVideo();}});parental.listen(parentalChanged);
         this.context=context;this.view=view;this.profile=settings.bufferProfile();this.listener=listener;
         audioOutput=settings.audioOutput();audioLanguage=settings.audioLanguage();subtitleLanguage=settings.subtitleLanguage();
         view.setUseController(false);view.setKeepContentOnPlayerReset(false);
@@ -283,7 +288,10 @@ public final class PlaybackController {
         MediaItem item=current.getCurrentMediaItem();
         return item!=null&&!expectedMediaId.isEmpty()&&expectedMediaId.equals(item.mediaId);
     }
+    private boolean canPlay(){return !parental.required()||context instanceof android.app.Activity&&parentalAccess.allowed((android.app.Activity)context);}
+    private void lockVideo(){capturePosition();cancelRetry();cancelResolution();disposePlayer();emit(State.LOCKED);}
     private void start(boolean resetTrackOverrides) {
+        if(!canPlay()){long ticket=generation;lockVideo();if(context instanceof android.app.Activity)parentalAccess.request((android.app.Activity)context,()->{if(!released&&generation==ticket&&canPlay())start(resetTrackOverrides);},()->{if(!released&&generation==ticket){wantPlay=false;emit(State.LOCKED);}});return;}
         cancelResolution();
         monitor.reset();rebufferStarted=-1;playedSource=false;
         attemptStarted=SystemClock.elapsedRealtime();firstFrameMs=-1;
@@ -309,6 +317,7 @@ public final class PlaybackController {
         });
     }
     private void startResolved(Channel stream,boolean resetTrackOverrides){
+        if(!canPlay()){start(resetTrackOverrides);return;}
         if(stream.url==null||stream.url.isEmpty()){failSource();return;}
         ExoPlayer current;
         try{current=ensurePlayer();}catch(RuntimeException unavailable){disposePlayer();failSource();return;}
@@ -330,11 +339,13 @@ public final class PlaybackController {
         expectedMediaId=(finite?"vod-":"live-")+(++sourceSequence);
         MediaItem item=mediaItem(expectedMediaId,stream.url,clipDuration);
             if(resetTrackOverrides)applyTrackPreferences(current);
-            current.setMediaSource(new DefaultMediaSourceFactory(localSource!=null?localSource:http).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
+            DataSource.Factory delegate=localSource!=null?localSource:http;Object owner=context instanceof android.app.Activity?parentalAccess.token((android.app.Activity)context):null;
+            DataSource.Factory guarded=()->new ParentalDataSource(delegate.createDataSource(),parental,owner);
+            current.setMediaSource(new DefaultMediaSourceFactory(guarded).createMediaSource(item),finite?resumePosition:C.TIME_UNSET);
             current.setPlayWhenReady(wantPlay);
             emit(wantPlay?State.CONNECTING:State.PAUSED);
             current.prepare();
-            if(!finite&&localSource==null&&liveStreamListener!=null)liveStreamListener.accept(stream);
+            if(canPlay()&&!finite&&localSource==null&&liveStreamListener!=null)liveStreamListener.accept(stream);
         }catch(RuntimeException invalidSource){
             failSource();return;
         }finally{changing=false;}
@@ -414,15 +425,16 @@ public final class PlaybackController {
     public void retry(){
         if(channel!=null&&!released&&!heldSource){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
     }
-    public void togglePause(){if(state==State.ERROR)retry();else setPaused(wantPlay);}
+    public void togglePause(){if(state==State.ERROR||state==State.LOCKED)retry();else setPaused(wantPlay);}
     public void setPaused(boolean pause){
         if(released||channel==null||heldSource)return;
         if(pause&&state==State.ERROR)return;
+        if(pause&&state==State.LOCKED){wantPlay=false;return;}
         if(pause){
             wantPlay=false;cancelRetry();monitor.reset();
             if(player!=null)player.pause();emit(State.PAUSED);
         }else{
-            if(state==State.ERROR){retry();return;}
+            if(state==State.ERROR||state==State.LOCKED){retry();return;}
             if(wantPlay)return;
             wantPlay=true;
             if(finite&&(state==State.ENDED||(player!=null&&isCurrentSource(player)&&player.getPlaybackState()==Player.STATE_ENDED))){resumePosition=0;start(false);return;}
@@ -519,5 +531,5 @@ public final class PlaybackController {
         if(released)return;
         capturePosition();generation++;wantPlay=false;cancelRetry();cancelResolution();disposePlayer();emit(State.PAUSED);
     }
-    public void release(){released=true;generation++;cancelRetry();cancelResolution();resolverWorker.shutdownNow();handler.removeCallbacks(watchdog);disposePlayer();}
+    public void release(){parental.unlisten(parentalChanged);released=true;generation++;cancelRetry();cancelResolution();resolverWorker.shutdownNow();handler.removeCallbacks(watchdog);disposePlayer();}
 }
