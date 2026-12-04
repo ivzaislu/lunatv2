@@ -24,13 +24,14 @@ public final class ParentalService {
     ParentalService(SharedPreferences store,SecretCipher cipher,Hasher hasher,LongSupplier clock){this(store,cipher,hasher,clock,()->{});}
     ParentalService(SharedPreferences store,SecretCipher cipher,Hasher hasher,LongSupplier clock,Runnable keyGuard){this.store=store;this.cipher=cipher;this.hasher=hasher;this.clock=clock;this.keyGuard=keyGuard;}
     public ParentalPolicy policy(){return policy;}
+    synchronized ParentalPolicy backupPolicy(){load();if(broken||record==null)throw new IllegalArgumentException("PIN required");return policy;}
     public boolean ready(){return broken||!required()||loaded;}
     public synchronized void initialize(){try{load();}catch(RuntimeException unavailable){/* load already revokes access. */}}
     public boolean protects(ParentalPolicy.Target target){return required()&&(broken||!loaded||policy.protects(target));}
     public boolean allowed(Object owner,ParentalPolicy.Target target){return !protects(target)||allowed(owner);}
     public synchronized Check updatePolicy(char[] pin,java.util.function.UnaryOperator<ParentalPolicy> change){
         if(!required())return result(Status.INVALID,0,false,epoch.get());Check check=verify(pin);if(check.status!=Status.OK)return check;
-        try{ParentalPolicy next=Objects.requireNonNull(change.apply(policy));record.put("policy",next.json());persist();policy=next;lock();return result(Status.OK,0,false,epoch.get());}
+        try{if(check.epoch!=epoch.get()||Thread.currentThread().isInterrupted())throw new IllegalArgumentException();ParentalPolicy next=Objects.requireNonNull(change.apply(policy));if(check.epoch!=epoch.get()||Thread.currentThread().isInterrupted())throw new IllegalArgumentException();record.put("policy",next.json());persist();policy=next;lock();return result(Status.OK,0,false,epoch.get());}
         catch(IllegalArgumentException invalid){return result(Status.INVALID,0,false,epoch.get());}
         catch(RuntimeException|JSONException unavailable){broken=true;lock();return result(Status.UNAVAILABLE,0,false,epoch.get());}
     }
