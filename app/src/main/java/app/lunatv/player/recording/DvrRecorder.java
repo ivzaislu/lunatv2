@@ -11,13 +11,14 @@ import okhttp3.*;
 /** Explicit worker executor, not an Android background scheduler. Direct clear MPEG-TS only. */
 public final class DvrRecorder implements Closeable {
     public interface Clock {long wallMs();long elapsedMs();}
-    private enum Stop { NONE, END, INVALID, USER }
+    private enum Stop { NONE, END, INVALID, USER, SYSTEM }
     private final DvrService jobs;private final SourceService sources;private final DvrFiles files;private final Clock clock;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService monitor=Executors.newSingleThreadScheduledExecutor();
     private final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
     private volatile Run running;private boolean recovered,closed;private Future<DvrJob> task;
     private final java.util.List<Future<DvrJob>> queued=new java.util.ArrayList<>();
+    private final java.util.Set<String> systemBlocked=ConcurrentHashMap.newKeySet();
     public DvrRecorder(DvrService jobs,SourceService sources,DvrFiles files){this(jobs,sources,files,new Clock(){public long wallMs(){return System.currentTimeMillis();}public long elapsedMs(){return SystemClock.elapsedRealtime();}});}
     public DvrRecorder(DvrService jobs,SourceService sources,DvrFiles files,Clock clock){this.jobs=jobs;this.sources=sources;this.files=files;this.clock=clock;}
     public synchronized Future<DvrJob> runNext(){
@@ -26,11 +27,15 @@ public final class DvrRecorder implements Closeable {
     }
     /** A deliberate new job waits for cancellation/cleanup of the previous writer instead of sharing its Future. */
     public synchronized Future<DvrJob> enqueueNext(){
+        return enqueue(null);
+    }
+    public synchronized Future<DvrJob> enqueue(String jobId){
         if(closed)throw new IllegalStateException("Recording executor closed");queued.removeIf(Future::isDone);
-        if(queued.size()>=16)throw new RejectedExecutionException("Recording queue full");Future<DvrJob> next=worker.submit(this::recordNext);queued.add(next);return next;
+        if(queued.size()>=16)throw new RejectedExecutionException("Recording queue full");Future<DvrJob> next=worker.submit(()->recordNext(jobId));queued.add(next);return next;
     }
     public void stopCurrent(){Run run=running;if(run!=null)run.stop(Stop.USER);}
     public void stop(String jobId){Run run=running;if(run!=null&&run.claim.job.id.equals(jobId))run.stop(Stop.USER);}
+    public void stopForSystem(String jobId){if(jobId==null)return;systemBlocked.add(jobId);Run run=running;if(run!=null&&run.claim.job.id.equals(jobId))run.stop(Stop.SYSTEM);}
     private final class Run {
         final DvrService.Claim claim;final long wall,elapsed;final Thread thread=Thread.currentThread();
         final AtomicReference<Stop> stopped=new AtomicReference<>(Stop.NONE);volatile Call call;long lastData=-1;
@@ -52,10 +57,14 @@ public final class DvrRecorder implements Closeable {
         recovered=true;
     }
     private DvrJob recordNext()throws IOException{
+        return recordNext(null);
+    }
+    private DvrJob recordNext(String requestedId)throws IOException{
         DvrService.Claim claim=null;
         try(DvrFiles.Session session=files.lock()){
             recover(session);
-            claim=jobs.claimNext(clock.wallMs());if(claim==null)return null;
+            if(requestedId!=null&&systemBlocked.contains(requestedId)){jobs.restrict(requestedId,clock.wallMs());return jobs.get(requestedId);}
+            claim=jobs.claimNext(clock.wallMs(),requestedId);if(claim==null)return null;
             execute(claim,session);return jobs.get(claim.job.id);
         }catch(DvrFiles.Busy busy){return null;}
         catch(IOException|RuntimeException storage){if(claim!=null){jobs.fail(claim,DvrJob.Reason.STORAGE,clock.wallMs());return jobs.get(claim.job.id);}throw new IOException("Recording storage unavailable");}
@@ -64,6 +73,7 @@ public final class DvrRecorder implements Closeable {
         Run run=new Run(claim);running=run;ScheduledFuture<?> watch=null;
         DvrFiles.Session.Writer output=null;
         try{
+            if(systemBlocked.contains(claim.job.id)){run.stop(Stop.SYSTEM);finishStopped(run,null,session);return;}
             watch=monitor.scheduleWithFixedDelay(run::sample,0,100,TimeUnit.MILLISECONDS);
             Channel stream=jobs.resolve(claim,sources,run::now);
             if(run.stopped.get()!=Stop.NONE){finishStopped(run,null,session);return;}
@@ -83,7 +93,7 @@ public final class DvrRecorder implements Closeable {
         catch(DvrFiles.StorageFailure storage){jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         catch(SourceException source){if(run.stopped.get()==Stop.NONE){jobs.fail(claim,source.kind==SourceException.Kind.UNSUPPORTED_FORMAT?DvrJob.Reason.UNSUPPORTED:DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
         catch(IOException network){run.sample();if(run.stopped.get()==Stop.NONE){jobs.fail(claim,DvrJob.Reason.NETWORK,run.now());run.stop(Stop.INVALID);}finishStopped(run,output,session);}
-        catch(RuntimeException failure){if(run.stopped.get()==Stop.USER)jobs.cancel(claim.job.id,run.now());else jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
+        catch(RuntimeException failure){if(run.stopped.get()==Stop.USER)jobs.cancel(claim.job.id,run.now());else if(run.stopped.get()==Stop.SYSTEM)jobs.interrupt(claim,run.now());else jobs.fail(claim,DvrJob.Reason.STORAGE,run.now());run.stop(Stop.INVALID);}
         finally{
             if(watch!=null)watch.cancel(false);Call call=run.call;if(call!=null)call.cancel();Thread.interrupted();
             try{
@@ -112,6 +122,7 @@ public final class DvrRecorder implements Closeable {
     private void finishStopped(Run run,DvrFiles.Session.Writer output,DvrFiles.Session session)throws IOException{
         Thread.interrupted();Stop stop=run.stopped.get();
         if(stop==Stop.USER)jobs.cancel(run.claim.job.id,run.now());
+        else if(stop==Stop.SYSTEM)jobs.interrupt(run.claim,run.now());
         else if(stop==Stop.INVALID)jobs.fail(run.claim,DvrJob.Reason.INCOMPLETE,run.now());
         if(output!=null){
             try{

@@ -267,7 +267,7 @@
     <string name="dvr_title">Recordings</string>
     <string name="dvr_library">DVR library</string>
     <string name="dvr_empty">No recordings yet</string>
-    <string name="dvr_foreground_only">Recording works only on this screen. Leaving stops it; background scheduling is not available yet.</string>
+    <string name="dvr_foreground_only">Recording continues after leaving this screen. Android may interrupt it. Future starts are not scheduled yet.</string>
     <string name="dvr_record_now">Record now</string>
     <string name="dvr_play">Watch</string>
     <string name="dvr_cancel">Cancel recording</string>
@@ -280,7 +280,7 @@
     <string name="dvr_after">Padding after</string>
     <string name="dvr_resume">Resume watching</string>
     <string name="dvr_help">Recording support</string>
-    <string name="dvr_support">Direct clear TS streams without redirects are supported. HLS and background recording are not connected yet. Files stay inside the app and are never deleted automatically. Padding applies to new jobs. Watching uses shared playback settings.</string>
+    <string name="dvr_support">Direct clear TS without redirects; HLS is not recorded yet. Recording uses an additional connection and visible notifications. Android 15 limits background recording time; battery settings and process termination can interrupt recording. Future starts and boot recovery are not scheduled yet. Existing files are never deleted automatically. Padding applies to new jobs; watching uses shared playback settings.</string>
     <string name="dvr_disable_confirm">Disabling will stop the current recording. Continue?</string>
     <string name="dvr_quota_confirm">Reducing the limit may stop recording. Existing files are not deleted automatically. Continue?</string>
     <string name="dvr_choose_channel">Select a live channel first, then open Recordings.</string>
@@ -311,4 +311,14 @@
     <string name="dvr_reason_storage">Storage full or damaged file</string>
     <string name="dvr_reason_format">Unsupported stream format</string>
     <string name="dvr_reason_incomplete">Incomplete data received</string>
+    <string name="dvr_notification_channel">DVR recording</string>
+    <string name="dvr_bg_preparing">Preparing recording</string>
+    <string name="dvr_bg_progress">Recorded: %d MiB</string>
+    <string name="dvr_notifications">DVR notifications</string>
+    <string name="dvr_notifications_needed">Allow app and DVR channel notifications in system settings.</string>
+    <string name="dvr_start_restricted">Android did not allow background recording. Check notifications and system restrictions.</string>
+    <string name="dvr_epg_record">Record programme</string>
+    <string name="dvr_epg_confirm">Record the rest of the current programme? Recording continues after leaving the app. Only direct TS streams are supported.</string>
+    <string name="dvr_future_pending">Starting future programmes on a schedule is not connected yet.</string>
+    <string name="dvr_reason_system">Stopped or restricted by Android</string>
 </resources>

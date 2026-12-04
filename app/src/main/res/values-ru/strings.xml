@@ -267,7 +267,7 @@
     <string name="dvr_title">Записи</string>
     <string name="dvr_library">Библиотека DVR</string>
     <string name="dvr_empty">Записей пока нет</string>
-    <string name="dvr_foreground_only">Запись работает только на этом экране. Выход остановит её; фонового расписания пока нет.</string>
+    <string name="dvr_foreground_only">Запись продолжается при выходе с экрана. Android может прервать её. Запуск будущих заданий пока не подключён.</string>
     <string name="dvr_record_now">Записать сейчас</string>
     <string name="dvr_play">Смотреть</string>
     <string name="dvr_cancel">Отменить запись</string>
@@ -280,7 +280,7 @@
     <string name="dvr_after">Запас после окончания</string>
     <string name="dvr_resume">Продолжать просмотр</string>
     <string name="dvr_help">Возможности записи</string>
-    <string name="dvr_support">Пока доступны прямые незашифрованные потоки TS без перенаправлений. HLS и запись в фоне не подключены. Файлы хранятся внутри приложения и не удаляются автоматически. Запасы времени применяются к новым заданиям. Общие настройки воспроизведения используются при просмотре.</string>
+    <string name="dvr_support">Прямые TS без шифрования и перенаправлений; HLS пока не записывается. Нужны дополнительное подключение и видимые уведомления. Android 15 ограничивает время фоновой записи; энергосбережение и завершение процесса могут прервать запись. Запуск будущих передач и расписание после перезагрузки ещё не подключены. Старые файлы автоматически не удаляются. Запасы времени применяются к новым заданиям, просмотр использует общие настройки.</string>
     <string name="dvr_disable_confirm">Выключение остановит текущую запись. Продолжить?</string>
     <string name="dvr_quota_confirm">Уменьшение лимита может остановить запись. Старые файлы автоматически не удаляются. Продолжить?</string>
     <string name="dvr_choose_channel">Сначала выберите канал в телеэфире, затем откройте «Записи».</string>
@@ -311,4 +311,14 @@
     <string name="dvr_reason_storage">Недостаточно места или файл повреждён</string>
     <string name="dvr_reason_format">Формат потока не поддерживается</string>
     <string name="dvr_reason_incomplete">Получены неполные данные</string>
+    <string name="dvr_notification_channel">Запись DVR</string>
+    <string name="dvr_bg_preparing">Подготовка записи</string>
+    <string name="dvr_bg_progress">Записано: %d MiB</string>
+    <string name="dvr_notifications">Уведомления DVR</string>
+    <string name="dvr_notifications_needed">Разрешите уведомления приложения и канала DVR в системных настройках.</string>
+    <string name="dvr_start_restricted">Android не разрешил фоновую запись. Проверьте уведомления и системные ограничения.</string>
+    <string name="dvr_epg_record">Записать передачу</string>
+    <string name="dvr_epg_confirm">Записать оставшуюся часть текущей передачи? Запись продолжится при выходе из приложения. Поддерживаются только прямые потоки TS.</string>
+    <string name="dvr_future_pending">Запуск будущих передач по расписанию ещё не подключён.</string>
+    <string name="dvr_reason_system">Остановлено или запрещено Android</string>
 </resources>

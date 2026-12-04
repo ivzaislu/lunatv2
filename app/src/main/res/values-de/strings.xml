@@ -267,7 +267,7 @@
     <string name="dvr_title">Aufnahmen</string>
     <string name="dvr_library">DVR-Bibliothek</string>
     <string name="dvr_empty">Noch keine Aufnahmen</string>
-    <string name="dvr_foreground_only">Aufnahme nur auf diesem Bildschirm. Beim Verlassen wird sie gestoppt; Hintergrundplanung ist noch nicht verfügbar.</string>
+    <string name="dvr_foreground_only">Die Aufnahme läuft nach Verlassen weiter. Android kann sie stoppen. Zukünftige Starts werden noch nicht geplant.</string>
     <string name="dvr_record_now">Jetzt aufnehmen</string>
     <string name="dvr_play">Ansehen</string>
     <string name="dvr_cancel">Aufnahme abbrechen</string>
@@ -280,7 +280,7 @@
     <string name="dvr_after">Nachlaufzeit</string>
     <string name="dvr_resume">Wiedergabe fortsetzen</string>
     <string name="dvr_help">Aufnahmefunktionen</string>
-    <string name="dvr_support">Direkte unverschlüsselte TS-Streams ohne Weiterleitungen werden unterstützt. HLS und Hintergrundaufnahme sind noch nicht angebunden. Dateien bleiben in der App und werden nie automatisch gelöscht. Vorlauf und Nachlauf gelten für neue Aufträge. Die Wiedergabe nutzt die gemeinsamen Einstellungen.</string>
+    <string name="dvr_support">Direkte unverschlüsselte TS ohne Weiterleitungen; HLS wird noch nicht aufgenommen. Aufnahme benötigt eine weitere Verbindung und sichtbare Benachrichtigungen. Android 15 begrenzt die Aufnahmezeit im Hintergrund; Energiesparen und Prozessende können die Aufnahme unterbrechen. Zukünftige Starts und Planung nach Neustart sind noch nicht angebunden. Vorhandene Dateien werden nie automatisch gelöscht. Vorlauf und Nachlauf gelten für neue Aufträge; die Wiedergabe nutzt gemeinsame Einstellungen.</string>
     <string name="dvr_disable_confirm">Das Ausschalten stoppt die aktuelle Aufnahme. Fortfahren?</string>
     <string name="dvr_quota_confirm">Ein kleineres Limit kann die Aufnahme stoppen. Vorhandene Dateien werden nicht automatisch gelöscht. Fortfahren?</string>
     <string name="dvr_choose_channel">Zuerst einen Live-Sender wählen, dann Aufnahmen öffnen.</string>
@@ -311,4 +311,14 @@
     <string name="dvr_reason_storage">Speicher voll oder Datei beschädigt</string>
     <string name="dvr_reason_format">Streamformat nicht unterstützt</string>
     <string name="dvr_reason_incomplete">Unvollständige Daten empfangen</string>
+    <string name="dvr_notification_channel">DVR-Aufnahme</string>
+    <string name="dvr_bg_preparing">Aufnahme wird vorbereitet</string>
+    <string name="dvr_bg_progress">Aufgenommen: %d MiB</string>
+    <string name="dvr_notifications">DVR-Benachrichtigungen</string>
+    <string name="dvr_notifications_needed">App- und DVR-Kanalbenachrichtigungen in den Systemeinstellungen erlauben.</string>
+    <string name="dvr_start_restricted">Android hat die Hintergrundaufnahme nicht erlaubt. Benachrichtigungen und Systembeschränkungen prüfen.</string>
+    <string name="dvr_epg_record">Sendung aufnehmen</string>
+    <string name="dvr_epg_confirm">Den Rest der aktuellen Sendung aufnehmen? Die Aufnahme läuft nach Verlassen der App weiter. Nur direkte TS-Streams werden unterstützt.</string>
+    <string name="dvr_future_pending">Der geplante Start zukünftiger Sendungen ist noch nicht angebunden.</string>
+    <string name="dvr_reason_system">Von Android gestoppt oder eingeschränkt</string>
 </resources>

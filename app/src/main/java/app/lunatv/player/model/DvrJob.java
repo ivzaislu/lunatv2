@@ -3,7 +3,7 @@ package app.lunatv.player.model;
 /** Durable recording intent. Provider URLs/headers are never part of a job or its log representation. */
 public final class DvrJob {
     public enum State { SCHEDULED, RECORDING, COMPLETED, CANCELLED, FAILED, MISSED, INTERRUPTED }
-    public enum Reason { NONE, USER, DISABLED, SOURCE_UNAVAILABLE, SOURCE_CHANGED, WINDOW_EXPIRED, TOO_LATE, PROCESS_RESTART, NETWORK, STORAGE, UNSUPPORTED, INCOMPLETE }
+    public enum Reason { NONE, USER, DISABLED, SOURCE_UNAVAILABLE, SOURCE_CHANGED, WINDOW_EXPIRED, TOO_LATE, PROCESS_RESTART, NETWORK, STORAGE, UNSUPPORTED, INCOMPLETE, SYSTEM_RESTRICTED }
     public final String id,sourceId,channelKey,title,channelName;
     public final long startMs,endMs,captureStartMs,captureEndMs,dueMs,createdMs,updatedMs,startedMs,bytesWritten,revision;
     public final State state;

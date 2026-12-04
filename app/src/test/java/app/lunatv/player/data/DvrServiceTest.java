@@ -29,6 +29,18 @@ public class DvrServiceTest {
     }
     @After public void cleanup(){db.close();context.deleteDatabase(NAME);}
     private DvrJob plan(long start,long end)throws Exception{return dvr.schedule(config,key,"Programme synthetic-title",start,end,NOW);}
+    @Test public void targetedClaimNeverTakesAnotherDueJob()throws Exception{
+        DvrJob first=plan(NOW,END),future=plan(END,END+600000);
+        assertNull(dvr.claimNext(NOW,future.id));assertEquals(DvrJob.State.SCHEDULED,dvr.get(first.id).state);
+        assertEquals(first.id,dvr.claimNext(NOW,first.id).job.id);
+    }
+    @Test public void restrictionInvalidatesClaimButPreservesTerminalResults()throws Exception{
+        DvrJob first=plan(NOW,END);DvrService.Claim claim=dvr.claimNext(NOW,first.id);dvr.restrict(first.id,NOW+1);
+        assertEquals(DvrJob.State.INTERRUPTED,dvr.get(first.id).state);assertFalse(dvr.progress(claim,376,NOW+2));assertFalse(dvr.complete(claim,END));
+        DvrJob second=plan(NOW,END);DvrService.Claim fresh=dvr.claimNext(NOW,second.id);assertTrue(dvr.progress(fresh,376,NOW+2));assertTrue(dvr.complete(fresh,END));
+        dvr.restrict(second.id,END+1);assertEquals(DvrJob.State.COMPLETED,dvr.get(second.id).state);
+        DvrJob third=plan(END,END+600000);dvr.cancel(third.id,END);dvr.restrict(third.id,END+1);assertEquals(DvrJob.State.CANCELLED,dvr.get(third.id).state);
+    }
     @Test public void disabledStaleOrInvisibleSourceCannotCreatePlan()throws Exception{
         settings.setEnabled(false);assertEquals(DvrException.Kind.DISABLED,assertThrows(DvrException.class,()->plan(NOW,END)).kind);settings.setEnabled(true);
         SourceConfiguration changed=new SourceConfiguration(config.source,"new","different","","AUTO","PAGED");db.updateConfiguration(changed);

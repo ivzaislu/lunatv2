@@ -113,6 +113,9 @@ public final class DvrService {
     }
     /** Claims at most one due job. No network request or actual recorder is started here. */
     public Claim claimNext(long now){
+        return claimNext(now,null);
+    }
+    public Claim claimNext(long now,String requestedId){
         if(now<=0)throw new IllegalArgumentException("Invalid DVR clock");
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();
         try{
@@ -120,7 +123,7 @@ public final class DvrService {
             try(Cursor c=db.rawQuery("SELECT 1 FROM dvr_jobs WHERE state='RECORDING' LIMIT 1",null)){if(c.moveToFirst()){db.setTransactionSuccessful();return null;}}
             for(int i=0;i<1000;i++){
                 DvrJob job;
-                try(Cursor c=db.rawQuery("SELECT * FROM dvr_jobs WHERE state='SCHEDULED' AND due_ms<=? ORDER BY due_ms,id LIMIT 1",new String[]{""+now})){if(!c.moveToFirst()){db.setTransactionSuccessful();return null;}job=read(c);}
+                try(Cursor c=db.rawQuery("SELECT * FROM dvr_jobs WHERE state='SCHEDULED' AND due_ms<=?"+(requestedId==null?"":" AND id=?")+" ORDER BY due_ms,id LIMIT 1",requestedId==null?new String[]{""+now}:new String[]{""+now,requestedId})){if(!c.moveToFirst()){db.setTransactionSuccessful();return null;}job=read(c);}
                 if(DvrPolicy.tooLate(job.dueMs,now)){end(db,job.id,DvrJob.State.MISSED,DvrJob.Reason.TOO_LATE,now);continue;}
                 DvrJob.Reason reason=availability(db,job);if(reason!=DvrJob.Reason.NONE){end(db,job.id,DvrJob.State.FAILED,reason,now);continue;}
                 try(Cursor c=db.rawQuery("SELECT COALESCE(SUM(bytes_written),0) FROM dvr_jobs",null)){c.moveToFirst();if(c.getLong(0)>=settings.bytesLimit()){end(db,job.id,DvrJob.State.FAILED,DvrJob.Reason.STORAGE,now);continue;}}
@@ -192,6 +195,13 @@ public final class DvrService {
     public boolean cancel(String id,long now){
         if(now<=0)throw new IllegalArgumentException("Invalid DVR clock");
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{DvrJob job=get(db,id);if(job==null||job.terminal()){db.setTransactionSuccessful();return false;}end(db,id,DvrJob.State.CANCELLED,DvrJob.Reason.USER,now);db.setTransactionSuccessful();return true;}finally{db.endTransaction();}
+    }
+    /** A service/platform failure is not a successful recording or a user cancellation. */
+    public void restrict(String id,long now){
+        helper.getWritableDatabase().execSQL("UPDATE dvr_jobs SET state=CASE WHEN state='SCHEDULED' THEN 'MISSED' ELSE 'INTERRUPTED' END,reason='SYSTEM_RESTRICTED',updated_ms=?,run_token=NULL,revision=revision+1 WHERE id=? AND state IN ('SCHEDULED','RECORDING')",new Object[]{now,id});
+    }
+    public void interrupt(Claim claim,long now){
+        if(claim!=null)helper.getWritableDatabase().execSQL("UPDATE dvr_jobs SET state='INTERRUPTED',reason='SYSTEM_RESTRICTED',updated_ms=?,run_token=NULL,revision=revision+1 WHERE id=? AND state='RECORDING' AND run_token=? AND revision=?",new Object[]{now,claim.job.id,claim.token,claim.job.revision});
     }
     /** Startup reconciliation only, before a new process starts any recording worker. */
     public void recoverInterrupted(long now){

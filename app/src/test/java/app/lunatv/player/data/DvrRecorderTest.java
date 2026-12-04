@@ -37,6 +37,22 @@ public class DvrRecorderTest {
     private static byte[] packets(int n){return DvrFilesTest.packets(n);}
     private static void await(BooleanSupplier done)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!done.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(10);assertTrue(done.getAsBoolean());}
     private MockResponse heldBody(){return new MockResponse().setBody(new Buffer().write(packets(2))).setHeader("Content-Length","1000000");}
+    @Test public void systemStopInterruptsBlockedReadWithoutPublishing()throws Exception{
+        DvrJob job=plan(2000);server.enqueue(heldBody());Future<DvrJob> task=recorder().enqueue(job.id);await(()->new File(root,job.id+".part").length()==376);
+        recorder.stopForSystem(job.id);DvrJob result=task.get(5,TimeUnit.SECONDS);
+        assertEquals(DvrJob.State.INTERRUPTED,result.state);assertEquals(DvrJob.Reason.SYSTEM_RESTRICTED,result.reason);
+        assertEquals(376,result.bytesWritten);assertFalse(new File(root,job.id+".ts").exists());
+    }
+    @Test public void systemStopBeforeQueueExecutionPreventsNetworkStart()throws Exception{
+        DvrJob job=plan(2000);recorder().stopForSystem(job.id);DvrJob result=recorder.enqueue(job.id).get(5,TimeUnit.SECONDS);
+        assertEquals(DvrJob.State.MISSED,result.state);assertEquals(DvrJob.Reason.SYSTEM_RESTRICTED,result.reason);assertEquals(0,server.getRequestCount());
+    }
+    @Test public void staleStopCannotCancelAnotherJob()throws Exception{
+        DvrJob old=plan(2000);jobs.cancel(old.id,NOW);DvrJob current=plan(2000);server.enqueue(heldBody());
+        Future<DvrJob> task=recorder().enqueue(current.id);await(()->new File(root,current.id+".part").length()==376);
+        recorder.stop(old.id);recorder.stopForSystem(old.id);elapsed.set(2000);
+        assertEquals(DvrJob.State.COMPLETED,task.get(5,TimeUnit.SECONDS).state);assertEquals(1,server.getRequestCount());
+    }
     @Test public void recordsUntilMonotonicDeadlineThenPublishesAndCommits()throws Exception{
         DvrJob job=plan(2000);server.enqueue(heldBody());Future<DvrJob> task=recorder().runNext();await(()->new File(root,job.id+".part").length()==376);
         assertFalse(new File(root,job.id+".ts").exists());wallOffset.set(-3600000);elapsed.set(2000);

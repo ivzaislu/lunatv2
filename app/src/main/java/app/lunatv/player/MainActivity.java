@@ -1805,6 +1805,9 @@ public final class MainActivity extends Activity {
     }
     private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(programme.title).setMessage(text).setPositiveButton(android.R.string.ok,null);
+        long now=System.currentTimeMillis();
+        if(row!=null&&AppServices.get(this).dvrSettings.enabled()&&programme.startMillis<=now&&now<programme.endMillis&&programme.endMillis-now<=app.lunatv.player.data.DvrPolicy.MAX_DURATION_MS)
+            dialog.setNegativeButton(R.string.dvr_epg_record,(d,w)->startActivity(app.lunatv.player.ui.DvrActivity.programmeIntent(this,row,programme)));
         if(row!=null&&AppServices.get(this).catchupSettings.enabled()&&
             app.lunatv.player.data.CatchupService.availability(row,programme.startMillis,programme.endMillis,System.currentTimeMillis())==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE){
             dialog.setNeutralButton(R.string.archive_play,(d,w)->startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,row.sourceId,row.key,programme),204));

@@ -19,6 +19,7 @@ public final class DvrSettingsPanel {
             row(R.string.dvr_before,activity.getString(R.string.timeshift_minutes,settings.beforeMinutes()),()->padding(true)),
             row(R.string.dvr_after,activity.getString(R.string.timeshift_minutes,settings.afterMinutes()),()->padding(false)),
             row(R.string.dvr_resume,text(settings.resume()?R.string.player_afr_on:R.string.player_afr_off),()->choice(R.string.dvr_resume,new String[]{text(R.string.player_afr_off),text(R.string.player_afr_on)},settings.resume()?1:0,which->apply(()->settings.setResume(which==1)))),
+            row(R.string.dvr_notifications,text(app.lunatv.player.recording.DvrPlatform.notifications(activity)?R.string.player_afr_on:R.string.player_afr_off),()->app.lunatv.player.recording.DvrPlatform.notificationSettings(activity)),
             row(R.string.dvr_help,text(R.string.dvr_foreground_only),()->{dialog=new AlertDialog.Builder(activity).setTitle(R.string.dvr_help).setMessage(R.string.dvr_support).setPositiveButton(android.R.string.ok,null).create();dialog.show();})));if(library!=null)result.add(0,row(R.string.dvr_library,null,library));return result;};
         if(panel.isOpen())panel.push(text(R.string.dvr_title),rows);else panel.open(text(R.string.dvr_title),rows);
     }
