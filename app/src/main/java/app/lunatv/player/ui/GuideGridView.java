@@ -34,9 +34,10 @@ public final class GuideGridView extends View {
     private final Listener listener;
     private List<String> names=Collections.emptyList();
     private final Map<Integer,List<GuideTimeline.Cell>> data=new HashMap<>();
-    private long from,anchor,ticket,minFrom,maxFrom;
-    private int first,row,playing=-1,requestedCount;
-    private boolean loading,failed,ready;
+    private long from,anchor,minFrom,maxFrom;
+    private int first,row,playing=-1;
+    private boolean ready;
+    private final GuideViewportState viewport=new GuideViewportState();
     private GuideDensity density=GuideDensity.NORMAL;
     private List<String> logos=Collections.emptyList();
     private final VisibleArtwork visibleLogos=new VisibleArtwork(this::invalidate);
@@ -99,20 +100,21 @@ public final class GuideGridView extends View {
         first=Math.max(0,Math.min(first,Math.max(0,names.size()-fullRows())));
     }
     public void reload(){
-        data.clear();failed=false;long id=++ticket;
-        requestedCount=ready&&getWidth()>0&&getHeight()>0&&isShown()?Math.min(visible(),Math.max(0,names.size()-first)):0;
-        loading=requestedCount>0;updateLogos();invalidate();notifyFocus();
-        if(loading)listener.request(id,from,from+GuideTimeline.WINDOW,first,requestedCount);
+        data.clear();
+        int count=ready&&getWidth()>0&&getHeight()>0&&isShown()?Math.min(visible(),Math.max(0,names.size()-first)):0;
+        long id=viewport.begin(first,count);updateLogos();invalidate();notifyFocus();
+        if(viewport.loading())listener.request(id,from,from+GuideTimeline.WINDOW,first,count);
     }
     public void accept(long id,int start,List<List<EpgProgramme>> rows){
-        if(id!=ticket||start!=first)return;
-        loading=false;failed=rows==null;data.clear();
-        if(rows!=null)for(int i=0;i<rows.size()&&i<requestedCount;i++)
+        if(start!=first||!viewport.accept(id,start,rows))return;
+        data.clear();
+        if(!viewport.failed())for(int i=0;i<rows.size();i++)
             data.put(start+i,GuideTimeline.cells(from,from+GuideTimeline.WINDOW,rows.get(i)));
         invalidate();notifyFocus();
     }
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);ensureVisible();reload();}
-    public void deactivate(){ticket++;data.clear();loading=false;requestedCount=0;visibleLogos.clear();invalidate();}
+    public boolean loadFailed(){return viewport.failed();}
+    public void deactivate(){viewport.deactivate();data.clear();visibleLogos.clear();invalidate();}
     private List<GuideTimeline.Cell> rowCells(int index){
         List<GuideTimeline.Cell> cells=data.get(index);
         return cells==null?GuideTimeline.cells(from,from+GuideTimeline.WINDOW,Collections.emptyList()):cells;
@@ -153,7 +155,7 @@ public final class GuideGridView extends View {
             case KeyEvent.KEYCODE_DPAD_LEFT:horizontal(-1);return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:horizontal(1);return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:
-                if(e.getRepeatCount()==0&&!names.isEmpty()&&!loading){
+                if(e.getRepeatCount()==0&&!names.isEmpty()&&!viewport.loading()){
                     EpgProgramme p=focusedProgramme();long now=System.currentTimeMillis();
                     List<GuideTimeline.Cell> cells=rowCells(row);
                     GuideTimeline.Cell cell=cells.get(GuideTimeline.cellAt(cells,anchor));
@@ -220,7 +222,7 @@ public final class GuideGridView extends View {
                 EpgProgramme p=cell.programme;boolean live=p!=null&&p.startMillis<=now&&now<p.endMillis;
                 fill(c,l,top,r,bottom,p!=null?card:panel);
                 if(live)fill(c,l,top,r,top+dp(3),accent);
-                String label=p!=null?p.title:!data.containsKey(index)?getContext().getString(failed?R.string.epg_failed:R.string.loading):getContext().getString(R.string.guide_no_data);
+                String label=p!=null?p.title:!data.containsKey(index)?getContext().getString(viewport.failed()?R.string.epg_failed:R.string.loading):getContext().getString(R.string.guide_no_data);
                 drawText(c,label,l+dp(8),top,r-l-dp(16),rh,p==null?secondary:primary,15,false);
                 if(hasFocus()&&index==row&&anchor>=cell.start&&anchor<cell.end)outline(c,l,top,r,bottom,accent);
             }

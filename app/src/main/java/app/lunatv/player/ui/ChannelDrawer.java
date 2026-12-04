@@ -239,7 +239,7 @@ public final class ChannelDrawer {
     }
     private void selectProgramme(int pos){
         EpgProgramme p=programmeAt(pos);guideState.select(p);
-        details.show(guideState.channel()==null?"":guideState.channel().displayChannel().name,p,!guideState.loading());
+        details.show(guideState.channel()==null?"":guideState.channel().displayChannel().name,p,!guideState.loading(),guideState.failed());
     }
     private void activateProgramme(int pos){
         if(guideState.channel()==null||guideState.loading()||pos<0||pos>=programmeCount())return;
@@ -284,7 +284,7 @@ public final class ChannelDrawer {
         });
         int selected=guideState.selectedIndex();
         if(programmes.getCount()>0)programmes.setSelection(selected>=0?selected+programmeOffset():0);
-        details.show(row==null?"":row.displayChannel().name,guideState.loading()?null:guideState.selected(),!guideState.loading());
+        details.show(row==null?"":row.displayChannel().name,guideState.loading()?null:guideState.selected(),!guideState.loading(),guideState.failed());
         if(zone==1)programmes.requestFocus();else if(zone==2)details.requestFocus();
         guideRendering=false;
     }

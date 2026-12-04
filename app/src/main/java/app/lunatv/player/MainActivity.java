@@ -1886,7 +1886,7 @@ public final class MainActivity extends Activity {
         if(focusedProgramme==null)return;
         if(row<0||row>=shown.size()){focusedProgramme.show("",null,true);updateFavoriteButton(null);return;}
         navigation.remember(row);updateFavoriteButton(channelRows.get(shown.get(row)));
-        focusedProgramme.show(shown.get(row).name,p,loaded);
+        focusedProgramme.show(shown.get(row).name,p,loaded,guideGrid!=null&&guideGrid.loadFailed());
     }
     private void showGuideDetails(){
         EpgProgramme programme=focusedProgramme.programme();int index=navigation.focusedIndex();

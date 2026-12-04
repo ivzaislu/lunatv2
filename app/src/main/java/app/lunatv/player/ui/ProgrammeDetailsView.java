@@ -44,11 +44,12 @@ public final class ProgrammeDetailsView extends ScrollView {
         v.setTypeface(Typeface.DEFAULT,bold?Typeface.BOLD:Typeface.NORMAL);v.setPadding(0,dp(4),0,dp(5));
         body.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;
     }
-    public void show(String nameOfChannel,EpgProgramme p,boolean loaded){
+    public void show(String nameOfChannel,EpgProgramme p,boolean loaded){show(nameOfChannel,p,loaded,false);}
+    public void show(String nameOfChannel,EpgProgramme p,boolean loaded,boolean failed){
         boolean changed=!channelName.equals(nameOfChannel)||!DrawerGuideState.same(programme,p);
         channelName=nameOfChannel;programme=p;
         channel.setText(nameOfChannel);
-        name.setText(p==null?getContext().getString(loaded?R.string.guide_no_data:R.string.loading):p.title);
+        name.setText(p==null?getContext().getString(failed?R.string.epg_failed:loaded?R.string.guide_no_data:R.string.loading):p.title);
         time.setVisibility(p==null?View.GONE:View.VISIBLE);
         category.setVisibility(p!=null&&!p.category.isEmpty()?View.VISIBLE:View.GONE);
         description.setVisibility(p==null?View.GONE:View.VISIBLE);
