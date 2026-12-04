@@ -228,4 +228,15 @@
     <string name="vod_no_next">Keine nächste Folge</string>
     <string name="vod_next_more">Weitere Folgen laden</string>
     <string name="vod_next_retry">Folgensuche wiederholen</string>
+    <string name="vod_search_partial">Serversuche: gesamte Mediathek; weitere Ergebnisse verfügbar.</string>
+    <string name="vod_search_done">Serversuche: gesamte Mediathek; Ergebnisse geladen.</string>
+    <string name="vod_year">Jahr</string>
+    <string name="vod_duration">Dauer</string>
+    <string name="vod_age">Alter</string>
+    <string name="vod_country">Land</string>
+    <string name="vod_genre">Genre</string>
+    <string name="vod_rating">Bewertung</string>
+    <string name="vod_director">Regie</string>
+    <string name="vod_cast">Besetzung</string>
+    <string name="vod_formats">Formate</string>
 </resources>

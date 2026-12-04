@@ -44,7 +44,7 @@ public final class VodStore {
     }
     private byte[] seal(String source,MediaEntry e,String parent){
         try{
-            JSONObject o=new JSONObject();o.put("url",value(e.url));o.put("poster",value(e.poster));o.put("command",value(e.command));o.put("headers",new JSONObject(e.headers));
+            JSONObject o=new JSONObject();o.put("url",value(e.url));o.put("poster",value(e.poster));o.put("command",value(e.command));o.put("headers",new JSONObject(e.headers));o.put("metadata",new JSONObject(e.metadata));
             return cipher.seal(scope(source,e.kind,parent,e.id),o.toString());
         }catch(JSONException ex){throw new SecretStorageException();}
     }
@@ -211,7 +211,7 @@ public final class VodStore {
                 try{
                     JSONObject o=new JSONObject(cipher.open(scope(src,k,par,id),c.getBlob(10)));
                     MediaEntry e=new MediaEntry(k,id,c.getString(4),c.getString(5),o.getString("poster"),c.getString(6),
-                        c.getString(7),o.getString("url"),par,c.getInt(8),c.getInt(9),o.optString("command",""),readHeaders(o.optJSONObject("headers")));
+                        c.getString(7),o.getString("url"),par,c.getInt(8),c.getInt(9),o.optString("command",""),readHeaders(o.optJSONObject("headers")),readHeaders(o.optJSONObject("metadata")));
                     result.add(new StoredMedia(src,e,c.getInt(11)!=0,c.getInt(12)!=0,c.getLong(13),c.getLong(14),c.getLong(15)));
                 }catch(JSONException ex){throw new SecretStorageException();}
             }

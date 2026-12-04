@@ -228,7 +228,7 @@ public final class VodActivity extends Activity {
             boolean portal=service.connection(q.source).source.type==IptvSource.Type.VPORTAL;
             List<VPortalClient.Section> sections=Collections.emptyList();
             if(portal&&q.kind!=MediaEntry.Kind.EPISODE){
-                try{sections=service.portalSections(q.source);}catch(SourceException ex){failed=true;}
+                if(q.search.isEmpty()||q.filter!=VodBrowseState.Filter.ALL)try{sections=service.portalSections(q.source);}catch(SourceException ex){failed=true;}
                 if(q.category!=null&&q.filter==VodBrowseState.Filter.ALL&&q.search.isEmpty()){
                     streaming=true;
                     try{
@@ -239,6 +239,17 @@ public final class VodActivity extends Activity {
                     }catch(SourceException|RuntimeException ex){failed=true;streaming=false;items=read(q);}
                     if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 }
+            }
+            if(portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.filter==VodBrowseState.Filter.ALL&&!q.search.isEmpty()){
+                streaming=true;
+                try{
+                    String scope=VodService.searchScope(q.search);
+                    if(force||sectionSession==null||!sectionSession.matches(q.source,q.kind,scope)){
+                        sectionSession=service.openSearch(q.source,q.kind,q.search);portalOffsets.clear();
+                    }
+                    VodService.Slice slice=sectionSession.page(q.offset,VodBrowseState.PAGE+1);items=slice.rows;remoteMore=slice.more;
+                }catch(SourceException|RuntimeException ex){failed=true;streaming=false;items=service.list(q.source,q.kind,"",null,q.search,false,false,VodBrowseState.PAGE+1,q.offset);}
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             }
             if(portal&&q.kind==MediaEntry.Kind.EPISODE&&q.season==null&&q.filter==VodBrowseState.Filter.ALL&&q.search.isEmpty()){
                 streaming=true;
@@ -264,6 +275,7 @@ public final class VodActivity extends Activity {
             boolean hasMore=result.remoteMore||result.rows.size()>VodBrowseState.PAGE;
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
             status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
+            if(portal&&q.kind!=MediaEntry.Kind.EPISODE&&!q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL&&!result.failed)status.setText(result.remoteMore?R.string.vod_search_partial:R.string.vod_search_done);
             if(!rows.isEmpty())grid.requestFocus();
         });
     }
@@ -302,9 +314,18 @@ public final class VodActivity extends Activity {
         selected=row;description.scrollTo(0,0);
         title.setText(row==null?"":row.entry.name);
         meta.setText(row==null?"":row.entry.kind==MediaEntry.Kind.EPISODE?getString(R.string.vod_episode,row.entry.season,row.entry.episode):row.completed?getString(R.string.vod_completed):row.durationMs>0?getString(R.string.vod_progress,Math.min(100,(int)(100.0*row.positionMs/row.durationMs))):"");
-        plot.setText(row==null?"":row.entry.plot.isEmpty()?getString(R.string.guide_no_description):row.entry.plot);
+        plot.setText(row==null?"":details(row.entry));
         if(row!=null&&started&&images)detailArtwork.show(row.entry.poster);else detailArtwork.clear();
         updateControls();
+    }
+    private String details(MediaEntry entry){
+        StringBuilder text=new StringBuilder();
+        String[] keys={"year","duration","agelimit","country","genre","rating","director","actors"};
+        int[] labels={R.string.vod_year,R.string.vod_duration,R.string.vod_age,R.string.vod_country,R.string.vod_genre,R.string.vod_rating,R.string.vod_director,R.string.vod_cast};
+        for(int i=0;i<keys.length;i++){String value=entry.metadata.get(keys[i]);if(value!=null&&!value.isEmpty())text.append(getString(labels[i])).append(": ").append(value).append("\n");}
+        StringBuilder formats=new StringBuilder();for(String key:new String[]{"fhd","4k","hdr"}){String v=entry.metadata.get(key);if("1".equals(v)||"true".equalsIgnoreCase(v)){if(formats.length()>0)formats.append(" · ");formats.append(key.toUpperCase(Locale.ROOT));}}
+        if(formats.length()>0)text.append(getString(R.string.vod_formats)).append(": ").append(formats).append("\n");
+        if(text.length()>0)text.append("\n");return text.append(entry.plot.isEmpty()?getString(R.string.guide_no_description):entry.plot).toString();
     }
     private void openSelected(){
         if(busy||selected==null)return;

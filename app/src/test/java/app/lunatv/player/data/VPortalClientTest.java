@@ -7,6 +7,16 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void searchCursorPaginatesAndInheritsOptionalMetadata()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"category\",\"year\":2020,\"duration\":\"45 min\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"One\",\"year\":2024,\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}"));
+            VPortalClient.SectionCursor cursor=new VPortalClient(config(s)).searchCursor("test");MediaEntry first=cursor.next().movies.get(0);
+            assertTrue(cursor.hasMore());assertEquals("2024",first.metadata.get("year"));assertEquals("45 min",first.metadata.get("duration"));
+            s.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"multistream\",\"fid\":2,\"title\":\"Show\",\"request\":{\"cmd\":\"show\",\"fid\":2}}]}"));
+            assertEquals(1,cursor.next().series.size());assertFalse(cursor.hasMore());s.takeRequest();
+            JSONObject next=new JSONObject(s.takeRequest().getBody().readUtf8());assertEquals("search",next.getString("cmd"));assertEquals("test",next.getString("query"));assertEquals(1,next.getInt("offset"));
+        }
+    }
     @Test public void cursorStopsAfterOneProviderPage()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}"));

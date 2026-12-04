@@ -26,6 +26,22 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void serverSearchReusesCachedIdentityAndPreservesProgressAndMetadata()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);String oldId=ChannelIdentity.digest("films/id:42");
+            MediaEntry cached=new MediaEntry(MediaEntry.Kind.MOVIE,oldId,"Old","films","","","","","",0,0,"{\"request\":{\"cmd\":\"play\",\"fid\":42}}",Collections.emptyMap());
+            db.vod().replaceCatalogue("v",MediaEntry.Kind.MOVIE,Collections.singletonList(new ProviderCategory("films","Films","")),Collections.singletonList(cached));
+            vod.setFavorite("v",MediaEntry.Kind.MOVIE,"",oldId,true);vod.saveProgressVerified(config,db.vod().item("v",MediaEntry.Kind.MOVIE,"",oldId),40,100,false,123);
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":42,\"title\":\"Updated\",\"year\":2024,\"duration\":\"1:30:00\",\"agelimit\":16,\"fhd\":1,\"hdr\":true,\"request\":{\"cmd\":\"play\",\"fid\":42}}]}"));
+            VodService.Slice slice=vod.openSearch("v",MediaEntry.Kind.MOVIE,"matrix").page(0,30);
+            assertFalse(slice.more);assertEquals(1,slice.rows.size());StoredMedia found=slice.rows.get(0);
+            assertEquals(oldId,found.entry.id);assertEquals("films",found.entry.categoryId);assertTrue(found.favorite);assertEquals(40,found.positionMs);
+            assertEquals("2024",found.entry.metadata.get("year"));assertEquals("1:30:00",found.entry.metadata.get("duration"));assertEquals("16",found.entry.metadata.get("agelimit"));
+            assertEquals("true",found.entry.metadata.get("hdr"));assertEquals(1,vod.list("v",MediaEntry.Kind.MOVIE,"",null,"",false,false,10,0).size());
+            org.json.JSONObject request=new org.json.JSONObject(server.takeRequest().getBody().readUtf8());assertEquals("search",request.getString("cmd"));assertEquals("matrix",request.getString("query"));
+        }
+    }
     @Test public void nextLookupLoadsUncachedEpisodeAcrossSeasonBoundary()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");

@@ -228,4 +228,15 @@
     <string name="vod_no_next">Следующей серии нет</string>
     <string name="vod_next_more">Загрузить ещё серии</string>
     <string name="vod_next_retry">Повторить поиск серии</string>
+    <string name="vod_search_partial">Поиск на сервере: вся медиатека; есть продолжение.</string>
+    <string name="vod_search_done">Поиск на сервере: вся медиатека; результаты загружены.</string>
+    <string name="vod_year">Год</string>
+    <string name="vod_duration">Длительность</string>
+    <string name="vod_age">Возраст</string>
+    <string name="vod_country">Страна</string>
+    <string name="vod_genre">Жанр</string>
+    <string name="vod_rating">Рейтинг</string>
+    <string name="vod_director">Режиссёр</string>
+    <string name="vod_cast">В ролях</string>
+    <string name="vod_formats">Форматы</string>
 </resources>

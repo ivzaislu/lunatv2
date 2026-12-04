@@ -228,4 +228,15 @@
     <string name="vod_no_next">No next episode</string>
     <string name="vod_next_more">Load more episodes</string>
     <string name="vod_next_retry">Retry episode lookup</string>
+    <string name="vod_search_partial">Server search: entire library; more results available.</string>
+    <string name="vod_search_done">Server search: entire library; results loaded.</string>
+    <string name="vod_year">Year</string>
+    <string name="vod_duration">Duration</string>
+    <string name="vod_age">Age</string>
+    <string name="vod_country">Country</string>
+    <string name="vod_genre">Genre</string>
+    <string name="vod_rating">Rating</string>
+    <string name="vod_director">Director</string>
+    <string name="vod_cast">Cast</string>
+    <string name="vod_formats">Formats</string>
 </resources>
