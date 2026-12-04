@@ -16,4 +16,10 @@ public class MultiviewSessionTest {
     @Test public void onlyTwoPanesAndIdentifiersAreAccepted(){
         MultiviewSession s=new MultiviewSession();assertThrows(IllegalArgumentException.class,()->s.select(2));assertThrows(IllegalArgumentException.class,()->s.ref(-1));assertThrows(IllegalArgumentException.class,()->new MultiviewSession.Ref("","key"));
     }
+    @Test public void delayedValidationOfReplacedPaneDoesNotAffectOtherPane(){
+        MultiviewSession s=new MultiviewSession();s.put(0,new MultiviewSession.Ref("source","a"));s.put(1,new MultiviewSession.Ref("source","b"));s.start();
+        long oldA=s.version(0),b=s.version(1);s.put(0,new MultiviewSession.Ref("other","c"));
+        assertFalse(s.accepts(0,oldA));assertTrue(s.accepts(1,b));s.select(1);s.select(1);assertTrue(s.audio(1));assertEquals(b,s.version(1));
+        s.put(0,null);assertTrue(s.accepts(1,b));assertTrue(s.audio(1));s.stop();assertFalse(s.accepts(1,b));assertEquals("b",s.ref(1).key);assertEquals(1,s.selected());
+    }
 }

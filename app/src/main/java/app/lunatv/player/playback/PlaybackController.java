@@ -178,7 +178,7 @@ public final class PlaybackController {
     }
     /** Pane-local audio ownership; never edits shared language/output preferences. */
     public void setAudioActive(boolean active){
-        audioActive=active;if(player==null)return;
+        if(released||audioActive==active)return;audioActive=active;if(player==null)return;
         player.setVolume(active?1f:0f);
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),active);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,!active).build());
@@ -226,10 +226,6 @@ public final class PlaybackController {
         current.setVolume(audioActive?1f:0f);
         applyTrackPreferences(current);
         current.addListener(new Player.Listener(){
-            @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size){
-                if(paneLimits!=null&&player==current&&!released&&!changing&&isCurrentSource(current)&&(size.width>paneLimits.width||size.height>paneLimits.height))failSource();
-            }
-
             @Override public void onEvents(Player callbackPlayer,Player.Events events){
                 // Read a coherent snapshot rather than applying delayed per-event state values.
                 if(player!=current||released||changing||pendingRetry!=null||!isCurrentSource(current))return;
@@ -247,6 +243,9 @@ public final class PlaybackController {
                 return player==current&&!released&&!expectedMediaId.isEmpty()&&
                     event.windowIndex>=0&&event.windowIndex<event.timeline.getWindowCount()&&
                     expectedMediaId.equals(event.timeline.getWindow(event.windowIndex,new Timeline.Window()).mediaItem.mediaId);
+            }
+            @Override public void onVideoSizeChanged(EventTime event,androidx.media3.common.VideoSize size){
+                if(paneLimits!=null&&matches(event)&&!changing&&(size.width>paneLimits.width||size.height>paneLimits.height))failSource();
             }
             @Override public void onRenderedFirstFrame(EventTime event,Object output,long renderTimeMs){
                 if(!matches(event)||attemptStarted<0||renderTimeMs<attemptStarted)return;
