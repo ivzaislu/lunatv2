@@ -7,7 +7,7 @@ import java.util.*;
 import org.json.*;
 /** Durable, blocking, network-free EPG reminder repository. Notification delivery is separate. */
 public final class ReminderService {
-    public static final long HORIZON=30*24*60*60*1000L,GRACE=120000;
+    public static final long HORIZON=EpgActionPolicy.REMINDER_HORIZON_MS,GRACE=120000;
     private final ChannelDb helper;private final SecretCipher cipher;private final ReminderSettings settings;
     ReminderService(ChannelDb helper,SecretCipher cipher,ReminderSettings settings){this.helper=helper;this.cipher=cipher;this.settings=settings;}
     static void create(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS programme_reminders (id TEXT PRIMARY KEY NOT NULL,source TEXT NOT NULL,channel_key TEXT NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,due_ms INTEGER NOT NULL,created_ms INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL,reason TEXT NOT NULL,payload BLOB NOT NULL)");db.execSQL("CREATE INDEX IF NOT EXISTS reminder_due ON programme_reminders(state,due_ms,id)");}
@@ -27,7 +27,7 @@ public final class ReminderService {
     }
     private static String text(String value){String v=value==null?"":value.trim();return v.length()>512?v.substring(0,512):v;}
     public ProgrammeReminder add(String source,String key,EpgProgramme programme,long now){
-        if(now<=0||programme==null||programme.startMillis<=now||programme.endMillis<=programme.startMillis||programme.startMillis-now>HORIZON)throw new IllegalArgumentException("Invalid reminder window");
+        if(programme==null||!EpgActionPolicy.canRemind(programme.startMillis,programme.endMillis,now))throw new IllegalArgumentException("Invalid reminder window");
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{
             if(!settings.enabled())throw new IllegalStateException("Reminders disabled");StoredChannel channel=helper.enabledChannel(source,key);SourceConfiguration config=configuration(source);if(channel==null||config==null)throw new IllegalArgumentException("Channel unavailable");
             try(Cursor c=db.query("programme_reminders",null,"source=? AND channel_key=? AND start_ms=? AND end_ms=? AND state IN ('PENDING','POSTING','SENT')",new String[]{source,key,""+programme.startMillis,""+programme.endMillis},null,null,null)){if(c.moveToFirst()){ProgrammeReminder duplicate=read(c);db.setTransactionSuccessful();return duplicate;}}

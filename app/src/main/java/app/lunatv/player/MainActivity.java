@@ -35,6 +35,7 @@ import android.widget.TextView;
 import androidx.media3.ui.PlayerView;
 import app.lunatv.player.data.SourceService;
 import app.lunatv.player.data.EpgSettings;
+import app.lunatv.player.data.EpgActionPolicy;
 import app.lunatv.player.data.EpgCoordinator;
 import app.lunatv.player.model.EpgProgramme;
 import app.lunatv.player.model.EpgSource;
@@ -1892,17 +1893,44 @@ public final class MainActivity extends Activity {
         if(programme==null||index<0||index>=shown.size())return;
         showArchiveProgramme(channelRows.get(shown.get(index)),programme,focusedProgramme.fullText());
     }
+    private enum ProgrammeAction { REMINDER, RECORD, ARCHIVE }
+    private StoredChannel currentProgrammeChannel(StoredChannel row){
+        if(row==null)return null;
+        Channel display=displays.get(ChannelNavigation.identity(row));
+        StoredChannel current=display==null?null:channelRows.get(display);
+        return current==null||current.preferences.hidden?null:current;
+    }
+    private boolean programmeActionAvailable(ProgrammeAction action,StoredChannel row,EpgProgramme programme,long now){
+        if(row==null||programme==null||!EpgActionPolicy.validRange(programme.startMillis,programme.endMillis,now))return false;
+        AppServices services=AppServices.get(this);
+        switch(action){
+            case REMINDER:return services.reminderSettings.enabled()&&EpgActionPolicy.canRemind(programme.startMillis,programme.endMillis,now);
+            case RECORD:return services.dvrSettings.enabled()&&EpgActionPolicy.canRecord(programme.startMillis,programme.endMillis,now,
+                services.dvrSettings.beforeMinutes(),services.dvrSettings.afterMinutes());
+            case ARCHIVE:return services.catchupSettings.enabled()&&app.lunatv.player.data.CatchupService.availability(row,programme.startMillis,programme.endMillis,now)==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE;
+            default:return false;
+        }
+    }
+    private void runProgrammeAction(ProgrammeAction action,StoredChannel row,EpgProgramme programme){
+        if(!started||isDestroyed())return;
+        StoredChannel current=currentProgrammeChannel(row);
+        if(!programmeActionAvailable(action,current,programme,System.currentTimeMillis())){guideToast(R.string.load_failed);return;}
+        switch(action){
+            case REMINDER:startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,current,programme));break;
+            case RECORD:startActivity(app.lunatv.player.ui.DvrActivity.programmeIntent(this,current,programme));break;
+            case ARCHIVE:startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,current.sourceId,current.key,programme),204);break;
+        }
+    }
     private void showArchiveProgramme(StoredChannel row,EpgProgramme programme,String text){
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(programme.title).setMessage(text).setPositiveButton(android.R.string.ok,null);
         long now=System.currentTimeMillis();
-        if(row!=null&&AppServices.get(this).reminderSettings.enabled()&&programme.startMillis>now&&programme.startMillis-now<=app.lunatv.player.data.ReminderService.HORIZON)
-            dialog.setNeutralButton(R.string.rm_add,(d,w)->startActivity(app.lunatv.player.ui.RemindersActivity.intent(this,row,programme)));
-        if(row!=null&&AppServices.get(this).dvrSettings.enabled()&&now<programme.endMillis&&programme.endMillis-programme.startMillis<=app.lunatv.player.data.DvrPolicy.MAX_DURATION_MS)
-            dialog.setNegativeButton(R.string.dvr_epg_record,(d,w)->startActivity(app.lunatv.player.ui.DvrActivity.programmeIntent(this,row,programme)));
-        if(row!=null&&AppServices.get(this).catchupSettings.enabled()&&
-            app.lunatv.player.data.CatchupService.availability(row,programme.startMillis,programme.endMillis,System.currentTimeMillis())==app.lunatv.player.data.CatchupPolicy.Availability.AVAILABLE){
-            dialog.setNeutralButton(R.string.archive_play,(d,w)->startActivityForResult(app.lunatv.player.ui.VodPlayerActivity.archiveIntent(this,row.sourceId,row.key,programme),204));
-        }
+        StoredChannel current=currentProgrammeChannel(row);
+        if(programmeActionAvailable(ProgrammeAction.REMINDER,current,programme,now))
+            dialog.setNeutralButton(R.string.rm_add,(d,w)->runProgrammeAction(ProgrammeAction.REMINDER,row,programme));
+        if(programmeActionAvailable(ProgrammeAction.RECORD,current,programme,now))
+            dialog.setNegativeButton(R.string.dvr_epg_record,(d,w)->runProgrammeAction(ProgrammeAction.RECORD,row,programme));
+        if(programmeActionAvailable(ProgrammeAction.ARCHIVE,current,programme,now))
+            dialog.setNeutralButton(R.string.archive_play,(d,w)->runProgrammeAction(ProgrammeAction.ARCHIVE,row,programme));
         dialog.show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
