@@ -123,6 +123,31 @@ public final class DvrService {
     public boolean active(Claim claim,long now){
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{DvrJob job=authorized(db,claim,now);boolean active=job!=null&&now>=job.startedMs&&now<job.captureEndMs;db.setTransactionSuccessful();return active;}finally{db.endTransaction();}
     }
+    public boolean owns(Claim claim,long now){
+        SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{boolean owns=authorized(db,claim,now)!=null;db.setTransactionSuccessful();return owns;}finally{db.endTransaction();}
+    }
+    /** Resolve at execution time, with cancellation/source validation on both sides of provider IO. */
+    public Channel resolve(Claim claim,SourceService sources,java.util.function.LongSupplier now)throws SourceException{
+        if(!active(claim,now.getAsLong()))throw new SourceException(SourceException.Kind.CANCELLED);
+        StoredChannel row=helper.enabledChannel(claim.job.sourceId,claim.job.channelKey);
+        if(row==null)throw new SourceException(SourceException.Kind.CANCELLED);
+        Channel stream=row.sourceType==IptvSource.Type.STALKER?sources.resolve(row.sourceId,row.key):row.displayChannel();
+        if(!active(claim,now.getAsLong()))throw new SourceException(SourceException.Kind.CANCELLED);
+        return stream;
+    }
+    /** File inventory is authoritative after process recovery; never changes a live recording. */
+    public void reconcileFile(String id,long actualBytes,boolean ready,long now){
+        if(actualBytes<0||now<=0)throw new IllegalArgumentException("Invalid recording artifact");
+        SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();try{
+            DvrJob job=get(db,id);if(job==null||!job.terminal()){db.setTransactionSuccessful();return;}
+            boolean damaged=job.state==DvrJob.State.COMPLETED&&(!ready||actualBytes!=job.bytesWritten);
+            if(actualBytes!=job.bytesWritten||damaged){
+                ContentValues values=new ContentValues();values.put("bytes_written",actualBytes);values.put("updated_ms",now);values.put("revision",job.revision+1);
+                if(damaged){values.put("state","FAILED");values.put("reason","STORAGE");}db.update("dvr_jobs",values,"id=?",new String[]{id});
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     /** Metadata accounting only. The future writer must enforce physical space before writing bytes. */
     public boolean progress(Claim claim,long bytes,long now){
         SQLiteDatabase db=helper.getWritableDatabase();db.beginTransaction();

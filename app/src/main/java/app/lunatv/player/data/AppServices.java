@@ -22,6 +22,8 @@ public final class AppServices {
     public final app.lunatv.player.playback.TimeshiftService timeshift;
     public final DvrSettings dvrSettings;
     public final DvrService dvr;
+    public final app.lunatv.player.recording.DvrFiles dvrFiles;
+    public final app.lunatv.player.recording.DvrRecorder dvrRecorder;
     private AppServices(Context app){
         database=new ChannelDb(app);
         dvrSettings=new DvrSettings(app.getSharedPreferences("dvr",Context.MODE_PRIVATE));
@@ -30,6 +32,8 @@ public final class AppServices {
         android.os.Handler callbacks=new android.os.Handler(android.os.Looper.getMainLooper());
         timeshift=new app.lunatv.player.playback.TimeshiftService(new File(app.getCacheDir(),"timeshift"),task->callbacks.post(task));
         sources=new SourceService(database);
+        dvrFiles=new app.lunatv.player.recording.DvrFiles(new File(app.getFilesDir(),"recordings"),dvrSettings::bytesLimit,dvrSettings::freeReserveBytes);
+        dvrRecorder=new app.lunatv.player.recording.DvrRecorder(dvr,sources,dvrFiles);
         vod=new VodService(database,sources);
         catchupSettings=new CatchupSettings(app.getSharedPreferences("catchup",Context.MODE_PRIVATE));
         catchup=new CatchupService(database,catchupSettings,sources);
