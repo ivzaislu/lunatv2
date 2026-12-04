@@ -26,6 +26,7 @@ public final class GuideGridView extends View {
         void activated(int row,EpgProgramme programme,boolean live);
         void groups();
         default void details(){}
+        default void focusDetails(){}
     }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -172,6 +173,7 @@ public final class GuideGridView extends View {
                 }
                 return true;
             case KeyEvent.KEYCODE_PAGE_UP:listener.groups();return true;
+            case KeyEvent.KEYCODE_PAGE_DOWN:if(e.getRepeatCount()==0)listener.focusDetails();return true;
             case KeyEvent.KEYCODE_INFO:if(e.getRepeatCount()==0)listener.details();return true;
             default:return super.onKeyDown(key,e);
         }

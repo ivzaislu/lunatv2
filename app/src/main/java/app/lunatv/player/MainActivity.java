@@ -316,8 +316,8 @@ public final class MainActivity extends Activity {
         previewDetails.addView(title);
         guideProgramme=label("",15,color(R.color.text_primary));guideProgramme.setMaxLines(2);
         guideProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);previewDetails.addView(guideProgramme);
-        focusedProgramme=new ProgrammeDetailsView(this);focusedProgramme.setFocusable(false);
-        Button programmeInfo=new Button(this);programmeInfo.setText(R.string.guide_details);
+        focusedProgramme=new ProgrammeDetailsView(this);focusedProgramme.setId(View.generateViewId());
+        Button programmeInfo=new Button(this);programmeInfo.setId(View.generateViewId());programmeInfo.setText(R.string.guide_details);
         programmeInfo.setOnClickListener(v->showGuideDetails());
         previewDetails.addView(programmeInfo);
         status=label("",14,color(R.color.text_secondary));previewDetails.addView(status);
@@ -330,7 +330,18 @@ public final class MainActivity extends Activity {
             public void activated(int row,EpgProgramme programme,boolean live){activateGuideRow(row,programme,live);}
             public void groups(){focusGroups();}
             public void details(){showGuideDetails();}
+            public void focusDetails(){focusedProgramme.requestFocus();}
         });
+        guideGrid.setId(View.generateViewId());
+        guideGrid.setNextFocusUpId(programmeInfo.getId());
+        programmeInfo.setNextFocusDownId(guideGrid.getId());
+        programmeInfo.setNextFocusRightId(focusedProgramme.getId());
+        programmeInfo.setOnKeyListener((v,key,event)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)focusedProgramme.requestFocus();
+            return true;
+        });
+        focusedProgramme.setGuideActions(()->guideGrid.requestFocus(),this::showGuideDetails);
         guideArea=new LinearLayout(this);guideArea.setOrientation(LinearLayout.HORIZONTAL);
         guideArea.addView(guideGrid,new LinearLayout.LayoutParams(0,-1,72));
         LinearLayout.LayoutParams programmeParams=new LinearLayout.LayoutParams(0,-1,28);programmeParams.leftMargin=dp(6);
@@ -1326,7 +1337,12 @@ public final class MainActivity extends Activity {
     private RemotePressState.Owner remoteOwner(){
         if(settingsPanel!=null&&settingsPanel.isOpen())return RemotePressState.Owner.SETTINGS;
         if(channelDrawer!=null&&channelDrawer.isOpen())return RemotePressState.Owner.DRAWER;
-        if(!full)return RemotePressState.Owner.GUIDE;
+        if(!full){
+            if(focusedProgramme!=null&&focusedProgramme.hasFocus())return RemotePressState.Owner.GUIDE_DETAILS;
+            if(groupList!=null&&groupList.hasFocus())return RemotePressState.Owner.GUIDE_GROUPS;
+            if(guideGrid!=null&&guideGrid.hasFocus())return RemotePressState.Owner.GUIDE;
+            return RemotePressState.Owner.GUIDE_HEADER;
+        }
         return osd!=null&&osd.hasFocus()?RemotePressState.Owner.OSD:RemotePressState.Owner.VIDEO;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
@@ -2042,7 +2058,7 @@ public final class MainActivity extends Activity {
         if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
         if(channelDrawer!=null&&channelDrawer.isOpen()){channelDrawer.back();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();
-        else if(full)setFull(false);else if(guideGrid.hasFocus())focusGroups();else super.onBackPressed();
+        else if(full)setFull(false);else if(focusedProgramme.hasFocus())guideGrid.requestFocus();else if(guideGrid.hasFocus())focusGroups();else super.onBackPressed();
     }
     @Override protected void onStart(){
         super.onStart();

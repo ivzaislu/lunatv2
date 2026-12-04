@@ -2,6 +2,11 @@ package app.lunatv.player.ui;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
@@ -75,6 +80,31 @@ public final class ProgrammeDetailsView extends ScrollView {
     public String fullText(){
         if(programme==null)return name.getText().toString();
         return channelName+"\n"+time.getText()+(programme.category.isEmpty()?"":"\n"+programme.category)+"\n\n"+description.getText();
+    }
+    /** Main guide: explicit remote focus and return, without affecting drawer navigation. */
+    public void setGuideActions(Runnable back,Runnable action){
+        setFocusable(true);setFocusableInTouchMode(true);setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
+        GradientDrawable outline=new GradientDrawable();outline.setColor(Color.TRANSPARENT);
+        outline.setStroke(dp(2),getContext().getColor(R.color.accent));
+        StateListDrawable foreground=new StateListDrawable();
+        foreground.addState(new int[]{android.R.attr.state_focused},outline);
+        foreground.addState(new int[]{},new ColorDrawable(Color.TRANSPARENT));
+        setForeground(foreground);
+        setOnKeyListener((v,key,event)->{
+            switch(key){
+                case KeyEvent.KEYCODE_DPAD_UP:case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if(event.getAction()==KeyEvent.ACTION_DOWN)scrollByStep(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)back.run();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_INFO:
+                    if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)action.run();
+                    return true;
+                default:return false;
+            }
+        });
     }
     public void scrollByStep(int direction){smoothScrollBy(0,direction*Math.max(dp(40),getHeight()*2/3));}
 }

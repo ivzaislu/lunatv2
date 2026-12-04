@@ -7,7 +7,7 @@ import java.util.Set;
 
 /** Keeps repeats and key-up tied to the input region that received the first down. */
 public final class RemotePressState {
-    public enum Owner { GUIDE, VIDEO, OSD, DRAWER, SETTINGS }
+    public enum Owner { GUIDE, GUIDE_GROUPS, GUIDE_HEADER, GUIDE_DETAILS, VIDEO, OSD, DRAWER, SETTINGS }
     private final Set<Integer> handled=new HashSet<>(),blocked=new HashSet<>();
     private final Map<Integer,Owner> owners=new HashMap<>();
 

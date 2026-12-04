@@ -32,4 +32,23 @@ public class RemotePressStateTest {
         assertTrue(s.suppressDown(KEY,1,VIDEO,true));assertFalse(s.suppressDown(KEY,1,GUIDE,false));
         assertFalse(s.suppressDown(24,1,null,false));
     }
+
+    @Test public void guideZonesDoNotShareHeldKeys(){
+        RemotePressState.Owner[] regions={GUIDE,GUIDE_GROUPS,GUIDE_HEADER,GUIDE_DETAILS};
+        for(RemotePressState.Owner from:regions)for(RemotePressState.Owner to:regions){
+            RemotePressState s=new RemotePressState();
+            s.beginDown(KEY,0,from);
+            assertEquals(from!=to,s.suppressDown(KEY,1,to,false));
+            assertEquals(from!=to,s.release(KEY,to));
+            s.beginDown(KEY,0,to);
+            assertFalse(s.suppressDown(KEY,1,to,false));
+            assertFalse(s.release(KEY,to));
+        }
+    }
+    @Test public void detailsScrollingKeepsRepeatsWithinPanel(){
+        RemotePressState s=new RemotePressState();
+        s.beginDown(KEY,0,GUIDE_DETAILS);s.consume(KEY);
+        assertFalse(s.suppressDown(KEY,1,GUIDE_DETAILS,false));
+        assertTrue(s.release(KEY,GUIDE_DETAILS));
+    }
 }
