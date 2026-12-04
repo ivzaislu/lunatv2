@@ -19,7 +19,7 @@ import org.json.*;
  */
 public final class SettingsBackupService {
     private static final String SCOPE="settings-v1";
-    private final Context context;
+    private final java.util.function.Function<String,SharedPreferences> stores;
     private final BackupFile files;
     private static final class Field {
         final String group,key;final Object fallback;final Predicate<Object> valid;
@@ -64,8 +64,9 @@ public final class SettingsBackupService {
         private Preview(SettingsBackupService owner,Map<Field,Object> values){this.owner=owner;this.values=Collections.unmodifiableMap(new LinkedHashMap<>(values));count=values.size();}
     }
     public SettingsBackupService(Context context){this(context,new BackupFile());}
-    SettingsBackupService(Context context,BackupFile files){this.context=context.getApplicationContext();this.files=files;}
-    private SharedPreferences prefs(String group){return context.getSharedPreferences(group,Context.MODE_PRIVATE);}
+    SettingsBackupService(Context context,BackupFile files){this(group->context.getApplicationContext().getSharedPreferences(group,Context.MODE_PRIVATE),files);}
+    SettingsBackupService(java.util.function.Function<String,SharedPreferences> stores,BackupFile files){this.stores=stores;this.files=files;}
+    private SharedPreferences prefs(String group){return stores.apply(group);}
     private static void interrupted(){if(Thread.currentThread().isInterrupted())throw new CancellationException();}
     public byte[] export(char[] password){
         Map<Field,Object> values=new LinkedHashMap<>();
@@ -128,12 +129,16 @@ public final class SettingsBackupService {
             for(Map.Entry<String,Map<Field,Object>> group:groups.entrySet()){
                 interrupted();attempted.add(group.getKey());
                 if(!write(group.getKey(),group.getValue()))throw new IllegalStateException("Settings commit failed");
+                interrupted();
             }
             return preview.count;
         }catch(RuntimeException failure){
             // A failed commit may already have modified the in-memory preference map.
             Collections.reverse(attempted);boolean rollback=true;
-            for(String group:attempted)try{rollback=write(group,previous.get(group))&&rollback;}catch(RuntimeException ex){rollback=false;}
+            // Commit may wait for Android disk IO. Do not let an already-set interrupt prevent compensation.
+            boolean cancelled=Thread.interrupted();
+            try{for(String group:attempted)try{rollback=write(group,previous.get(group))&&rollback;}catch(RuntimeException ex){rollback=false;}}
+            finally{if(cancelled)Thread.currentThread().interrupt();}
             if(!rollback)throw new IncompleteRestoreException();
             throw failure;
         }

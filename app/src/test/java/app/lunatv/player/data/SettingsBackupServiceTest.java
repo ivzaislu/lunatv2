@@ -68,4 +68,31 @@ public class SettingsBackupServiceTest {
         try{assertThrows(java.util.concurrent.CancellationException.class,()->service.restore(preview));}finally{Thread.interrupted();}
         assertEquals(GuideDensity.LARGE,appearance.density());
     }
+    @Test public void failedCommitCompensatesEarlierGroupsAndFailedGroup(){
+        android.content.SharedPreferences appearance=context.getSharedPreferences("appearance",0);
+        android.content.SharedPreferences playback=context.getSharedPreferences("playback",0);
+        appearance.edit().putString("guide_density","LARGE").commit();
+        playback.edit().putString("buffer_profile","STABLE").commit();
+        byte[] file=service.export(password);
+        appearance.edit().putString("guide_density","COMPACT").commit();
+        playback.edit().putString("buffer_profile","FAST").commit();
+        java.util.concurrent.atomic.AtomicBoolean fail=new java.util.concurrent.atomic.AtomicBoolean(true);
+        SettingsBackupService guarded=new SettingsBackupService(group->group.equals("playback")?failing(playback,fail):context.getSharedPreferences(group,0),files);
+        SettingsBackupService.Preview preview=guarded.inspect(file,password);
+        assertThrows(IllegalStateException.class,()->guarded.restore(preview));
+        assertEquals("COMPACT",appearance.getString("guide_density",""));assertEquals("FAST",playback.getString("buffer_profile",""));
+        assertFalse(appearance.contains("language"));assertFalse(playback.contains("afr_enabled"));
+    }
+    private static android.content.SharedPreferences failing(android.content.SharedPreferences prefs,java.util.concurrent.atomic.AtomicBoolean fail){
+        ClassLoader loader=android.content.SharedPreferences.class.getClassLoader();
+        return (android.content.SharedPreferences)java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{android.content.SharedPreferences.class},(proxy,method,args)->{
+            Object result=method.invoke(prefs,args);if(!method.getName().equals("edit"))return result;
+            android.content.SharedPreferences.Editor real=(android.content.SharedPreferences.Editor)result;
+            return java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{android.content.SharedPreferences.Editor.class},(editor,m,a)->{
+                Object value=m.invoke(real,a);if(m.getName().equals("commit")&&fail.compareAndSet(true,false))return false;
+                return value==real?editor:value;
+            });
+        });
+    }
+
 }

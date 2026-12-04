@@ -39,6 +39,8 @@ public final class BackupActivity extends Activity {
             .setMessage(getString(R.string.bk_settings_preview,preview.count))
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(R.string.bk_settings_restore,(d,w)->guard(()->{
+                // A confirmed restore can commit immediately before stop; always request reload on return.
+                settingsRestored=true;reportResult();
                 long request=begin();
                 task=io.submit(()->{try{
                     int count=settingsBackups.restore(preview);
