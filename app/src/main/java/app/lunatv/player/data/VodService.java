@@ -209,6 +209,37 @@ public final class VodService {
             throw new SourceException(SourceException.Kind.CANCELLED);
         return new Channel(row.entry.name,url,"","",row.entry.poster,"","","","",0,row.entry.headers,Collections.emptyMap());
     }
+    public static final class NextEpisodeResult {
+        public final StoredMedia next;public final boolean complete;
+        NextEpisodeResult(StoredMedia next,boolean complete){this.next=next;this.complete=complete;}
+    }
+    public final class NextEpisodeLookup {
+        private final SourceConfiguration expected;private final StoredMedia current;private final SectionSession session;
+        private int offset;private boolean found,complete;private StoredMedia best;
+        private NextEpisodeLookup(SourceConfiguration expected,StoredMedia current,SectionSession session){this.expected=expected;this.current=current;this.session=session;}
+        public NextEpisodeResult advance()throws SourceException{
+            interrupted();
+            if(!SourceService.sameConnection(expected,configuration(current.sourceId)))throw new SourceException(SourceException.Kind.CANCELLED);
+            StoredMedia latest=playable(current.sourceId,current.entry.kind,current.entry.seriesId,current.entry.id);
+            if(!current.entry.command.equals(latest.entry.command))throw new SourceException(SourceException.Kind.CANCELLED);
+            if(complete)return new NextEpisodeResult(best,true);
+            Slice slice=session.page(offset,500);offset+=slice.rows.size();
+            for(StoredMedia row:slice.rows){
+                if(row.entry.id.equals(current.entry.id))found=true;
+                if(after(row,current)&&(best==null||after(best,row)))best=row;
+            }
+            // A cached later episode does not establish that the current episode is still in the provider catalogue.
+            if((found&&best!=null)||!slice.more)complete=true;
+            if(complete&&!found)throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            return new NextEpisodeResult(complete?best:null,complete);
+        }
+    }
+    private static boolean after(StoredMedia a,StoredMedia b){return a.entry.season>b.entry.season||(a.entry.season==b.entry.season&&a.entry.episode>b.entry.episode);}
+    public NextEpisodeLookup openNextEpisodeLookup(SourceConfiguration expected,StoredMedia current)throws SourceException{
+        if(expected==null||current.entry.kind!=MediaEntry.Kind.EPISODE||!expected.source.id.equals(current.sourceId)||expected.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        if(!SourceService.sameConnection(expected,configuration(current.sourceId)))throw new SourceException(SourceException.Kind.CANCELLED);
+        return new NextEpisodeLookup(expected,current,openEpisodes(current.sourceId,current.entry.seriesId));
+    }
     public StoredMedia nextEpisode(StoredMedia current)throws SourceException{
         if(current.entry.kind!=MediaEntry.Kind.EPISODE)return null;
         // Read in bounded pages, using the store's season/episode order across seasons.

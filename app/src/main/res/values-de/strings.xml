@@ -225,4 +225,7 @@
     <string name="vod_choose_section">Bereich zum Laden wählen. Suche und Verlauf umfassen gespeicherte Bereiche.</string>
     <string name="vod_partial">Bereich teilweise geladen. Weiter lädt mehr; Suche umfasst gespeicherte Einträge.</string>
     <string name="vod_cached_episodes">Staffel und Filter zeigen geladene Folgen. Alle Staffeln wählen, um weitere zu laden.</string>
+    <string name="vod_no_next">Keine nächste Folge</string>
+    <string name="vod_next_more">Weitere Folgen laden</string>
+    <string name="vod_next_retry">Folgensuche wiederholen</string>
 </resources>

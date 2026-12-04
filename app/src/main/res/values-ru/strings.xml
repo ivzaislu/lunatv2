@@ -225,4 +225,7 @@
     <string name="vod_choose_section">Выберите раздел для загрузки. Поиск и история охватывают сохранённые разделы.</string>
     <string name="vod_partial">Раздел загружен частично. «Далее» загружает продолжение; поиск — по сохранённому.</string>
     <string name="vod_cached_episodes">Сезон и фильтры показывают загруженные серии. Для продолжения загрузки выберите все сезоны.</string>
+    <string name="vod_no_next">Следующей серии нет</string>
+    <string name="vod_next_more">Загрузить ещё серии</string>
+    <string name="vod_next_retry">Повторить поиск серии</string>
 </resources>

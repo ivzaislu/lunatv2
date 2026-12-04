@@ -26,6 +26,37 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void nextLookupLoadsUncachedEpisodeAcrossSeasonBoundary()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);
+            MediaEntry show=new MediaEntry(MediaEntry.Kind.SERIES,"show","Show","","","","","","",0,0,"{\"cmd\":\"show\",\"fid\":1}",Collections.emptyMap());
+            db.vod().replaceCatalogue("v",MediaEntry.Kind.SERIES,Collections.emptyList(),Collections.singletonList(show));
+            String first="{\"type\":\"multistream\",\"items\":[{\"type\":\"stream\",\"title\":\"S01E10\",\"fid\":110,\"request\":{\"cmd\":\"play\",\"fid\":110}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}";
+            server.enqueue(reply(first));StoredMedia current=vod.openEpisodes("v","show").page(0,1).rows.get(0);
+            vod.saveProgressVerified(config,current,50,100,false,123);assertNull(vod.nextEpisode(current));
+            server.enqueue(reply(first));server.enqueue(reply("{\"type\":\"multistream\",\"items\":[{\"type\":\"stream\",\"title\":\"S02E01\",\"fid\":201,\"request\":{\"cmd\":\"play\",\"fid\":201}}]}"));
+            VodService.NextEpisodeLookup lookup=vod.openNextEpisodeLookup(config,current);VodService.NextEpisodeResult result=lookup.advance();
+            assertTrue(result.complete);assertNotNull(result.next);assertEquals(2,result.next.entry.season);assertEquals(1,result.next.entry.episode);
+            assertEquals(50,vod.item("v",MediaEntry.Kind.EPISODE,"show",current.entry.id).positionMs);
+            assertEquals(3,server.getRequestCount());
+            db.updateConfiguration(new SourceConfiguration(config.source,"", "changed-key","","AUTO","PAGED"));
+            assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,lookup::advance).kind);assertEquals(3,server.getRequestCount());
+        }
+    }
+    @Test public void failedNextLookupKeepsCurrentProgress()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);
+            MediaEntry show=new MediaEntry(MediaEntry.Kind.SERIES,"show","Show","","","","","","",0,0,"{\"cmd\":\"show\"}",Collections.emptyMap());
+            db.vod().replaceCatalogue("v",MediaEntry.Kind.SERIES,Collections.emptyList(),Collections.singletonList(show));
+            MediaEntry e=new MediaEntry(MediaEntry.Kind.EPISODE,"episode","Episode","","","","","","show",1,1,"{\"request\":{\"cmd\":\"play\"}}",Collections.emptyMap());
+            db.vod().replaceEpisodes("v","show",Collections.singletonList(e));StoredMedia current=vod.playable("v",MediaEntry.Kind.EPISODE,"show","episode");
+            vod.saveProgressVerified(config,current,30,100,false,123);server.enqueue(new MockResponse().setResponseCode(503));
+            assertEquals(SourceException.Kind.HTTP,assertThrows(SourceException.class,()->vod.openNextEpisodeLookup(config,current).advance()).kind);
+            assertEquals(30,vod.item("v",MediaEntry.Kind.EPISODE,"show","episode").positionMs);
+        }
+    }
     @Test public void episodePagesPreserveProgressAndRejectChangedSeries()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
