@@ -26,6 +26,21 @@ public class VodServiceTest {
         db.register(config);return config;
     }
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void incrementalPageRemainsCachedWhenNextPageFails()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();SourceConfiguration config=VPortalLink.parse("portal::[key:synthetic-only]"+server.url("/api/v1/")).configuration("v","Library");
+            new SourceService(db).registerLibrary(config);
+            String root="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}";
+            server.enqueue(reply(root));String section=vod.portalSections("v").get(0).id;
+            server.enqueue(reply(root));VodService.SectionSession session=vod.openSection("v",MediaEntry.Kind.MOVIE,section);
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"One\",\"fid\":1,\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}"));
+            VodService.Slice first=session.page(0,1);assertEquals(1,first.rows.size());assertTrue(first.more);StoredMedia movie=first.rows.get(0);
+            vod.saveProgressVerified(config,movie,20,100,false,123);vod.setFavorite("v",MediaEntry.Kind.MOVIE,"",movie.entry.id,true);
+            server.enqueue(new MockResponse().setResponseCode(503));assertThrows(SourceException.class,()->session.page(1,1));
+            StoredMedia cached=vod.item("v",MediaEntry.Kind.MOVIE,"",movie.entry.id);assertEquals(20,cached.positionMs);assertTrue(cached.favorite);
+            assertFalse(session.matches("v",MediaEntry.Kind.MOVIE,section));
+        }
+    }
     @Test public void oldPlaybackCannotWriteProgressAfterConnectionChanges()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();SourceConfiguration config=register(server,"a",IptvSource.Type.XTREAM);

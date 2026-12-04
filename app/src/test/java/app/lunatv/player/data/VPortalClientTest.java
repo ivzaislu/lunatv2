@@ -7,6 +7,16 @@ import static org.junit.Assert.*;
 public class VPortalClientTest {
     private static SourceConfiguration config(MockWebServer s)throws Exception{return VPortalLink.parse("portal::[key:synthetic-only]"+s.url("/api/v1/")).configuration("library","Library");}
     private static MockResponse reply(String text){return new MockResponse().setBody(text);}
+    @Test public void cursorStopsAfterOneProviderPage()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}"));
+            VPortalClient client=new VPortalClient(config(s));VPortalClient.SectionCursor cursor=client.sectionCursor(client.sections().get(0));
+            s.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"One\",\"fid\":1,\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"next\",\"request\":{\"offset\":1}}]}"));
+            assertEquals(1,cursor.next().movies.size());assertTrue(cursor.hasMore());assertEquals(2,s.getRequestCount());
+            s.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"title\":\"Two\",\"fid\":2,\"request\":{\"cmd\":\"play\",\"fid\":2}}]}"));
+            assertEquals(1,cursor.next().movies.size());assertFalse(cursor.hasMore());assertEquals(3,s.getRequestCount());
+        }
+    }
     @Test public void discoversSectionsWithoutFetchingTheirContent()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}},{\"type\":\"category\",\"title\":\"Shows\",\"request\":{\"cmd\":\"flicks\",\"fid\":2}}]}"));

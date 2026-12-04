@@ -133,12 +133,26 @@ public final class VPortalClient {
         try{return scan(new JSONObject(request),parent);}catch(JSONException ex){throw invalid();}
     }
     private Catalogue scan(JSONObject initial,String parent)throws SourceException{return scan(initial,parent,"","");}
+    public SectionCursor sectionCursor(Section section)throws SourceException{
+        try{return new SectionCursor(new JSONObject(section.request),null,section.id,section.name);}catch(JSONException ex){throw invalid();}
+    }
     private Catalogue scan(JSONObject initial,String parent,String rootCategory,String rootPath)throws SourceException{
-        Catalogue out=new Catalogue();if(!rootCategory.isEmpty())out.categories.add(new ProviderCategory(rootCategory,rootPath,""));
-        Deque<Task> queue=new ArrayDeque<>();queue.add(new Task(initial,rootCategory,rootPath,0));
-        Set<String> visited=new HashSet<>(),identities=new HashSet<>();Map<Integer,Integer> sequence=new HashMap<>();
-        try{
-            while(!queue.isEmpty()){
+        SectionCursor cursor=new SectionCursor(initial,parent,rootCategory,rootPath);Catalogue all=new Catalogue();
+        while(cursor.hasMore()){Catalogue batch=cursor.next();all.movies.addAll(batch.movies);all.series.addAll(batch.series);all.episodes.addAll(batch.episodes);all.categories.addAll(batch.categories);}
+        return all;
+    }
+    public final class SectionCursor {
+        private final Deque<Task> queue=new ArrayDeque<>();
+        private final Set<String> visited=new HashSet<>(),identities=new HashSet<>();
+        private final Map<Integer,Integer> sequence=new HashMap<>();
+        private final String parent,rootCategory,rootPath;
+        private boolean first=true;
+        private SectionCursor(JSONObject initial,String parent,String category,String path){this.parent=parent;rootCategory=category;rootPath=path;queue.add(new Task(initial,category,path,0));}
+        public boolean hasMore(){return !queue.isEmpty();}
+        public Catalogue next()throws SourceException{
+            Catalogue out=new Catalogue();if(first&&!rootCategory.isEmpty())out.categories.add(new ProviderCategory(rootCategory,rootPath,""));first=false;
+            try{
+                if(!queue.isEmpty()){
                 interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(!visited.add(canonical(task.request)))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                 task.request.put("limit",300);
@@ -179,9 +193,10 @@ public final class VPortalClient {
                         if(parent==null)out.movies.add(e);else out.episodes.add(e);
                     }else throw invalid();
                 }
-            }
-            return out;
-        }catch(JSONException ex){throw invalid();}
+                }
+                return out;
+            }catch(JSONException ex){throw invalid();}
+        }
     }
     public String resolve(String locator)throws SourceException{return resolve(locator,VodQuality.AUTO);}
     public String resolve(String locator,VodQuality quality)throws SourceException{

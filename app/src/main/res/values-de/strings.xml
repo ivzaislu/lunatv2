@@ -223,4 +223,5 @@
     <string name="vod_saved_sections">Gespeicherte Bereiche</string>
     <string name="vod_portal_section">Mediathekbereich</string>
     <string name="vod_choose_section">Bereich zum Laden wählen. Suche und Verlauf umfassen gespeicherte Bereiche.</string>
+    <string name="vod_partial">Bereich teilweise geladen. Weiter lädt mehr; Suche umfasst gespeicherte Einträge.</string>
 </resources>

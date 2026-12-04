@@ -80,6 +80,9 @@ public final class VodStore {
         }finally{db.endTransaction();}
     }
     void replaceSectionVerified(SourceConfiguration expected,MediaEntry.Kind kind,String section,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
+        mergeSectionVerified(expected,kind,section,categories,entries,false);
+    }
+    void mergeSectionVerified(SourceConfiguration expected,MediaEntry.Kind kind,String section,List<ProviderCategory> categories,List<MediaEntry> entries,boolean merge)throws SourceException{
         if(blank(section))throw new IllegalArgumentException("Missing section");
         SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
         try{
@@ -87,12 +90,13 @@ public final class VodStore {
                 if(!c.moveToFirst()||c.getInt(0)==0)throw new SourceException(SourceException.Kind.CANCELLED);
             }
             if(!SourceService.sameConnection(expected,owner.configuration(expected.source.id))||Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
-            replace(expected.source.id,kind,"",categories,entries,section);db.setTransactionSuccessful();
+            replace(expected.source.id,kind,"",categories,entries,section,merge);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
     private void replace(String source,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries){replace(source,kind,parent,categories,entries,null);}
-    private void replace(String source,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries,String section){
-        if(blank(source)||entries==null||entries.isEmpty())throw new IllegalArgumentException("Empty VOD update");
+    private void replace(String source,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries,String section){replace(source,kind,parent,categories,entries,section,false);}
+    private void replace(String source,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries,String section,boolean merge){
+        if(blank(source)||entries==null||(!merge&&entries.isEmpty()))throw new IllegalArgumentException("Empty VOD update");
         if(kind!=MediaEntry.Kind.EPISODE&&categories==null)throw new IllegalArgumentException("Missing categories");
         Set<String> ids=new HashSet<>();
         for(MediaEntry e:entries){
@@ -108,7 +112,7 @@ public final class VodStore {
                     if(!c.moveToFirst())throw new IllegalArgumentException("Unknown series");
                 }
             }
-            if(section!=null){
+            if(section!=null&&!merge){
                 String subtree="WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.category_id FROM vod_categories c JOIN tree t ON c.parent_id=t.id WHERE c.source=? AND c.kind=?) SELECT id FROM tree";
                 Object[] args={source,kind.name(),section,source,kind.name()};
                 db.execSQL("DELETE FROM vod_items WHERE source=? AND kind=? AND category_id IN ("+subtree+")",args);
@@ -121,7 +125,7 @@ public final class VodStore {
                     if(c==null||blank(c.id)||blank(c.name)||!catIds.add(c.id))throw new IllegalArgumentException("Invalid VOD categories");
                     ContentValues row=new ContentValues();row.put("source",source);row.put("kind",kind.name());
                     row.put("category_id",c.id);row.put("name",c.name);row.put("parent_id",value(c.parentId));row.put("provider_order",order++);
-                    db.insertOrThrow("vod_categories",null,row);
+                    if(merge){if(db.insertWithOnConflict("vod_categories",null,row,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IllegalStateException("Cannot save category");}else db.insertOrThrow("vod_categories",null,row);
                 }
             }
             if(section==null)db.delete("vod_items","source=? AND kind=? AND parent_id=?",new String[]{source,kind.name(),parent});
@@ -132,7 +136,7 @@ public final class VodStore {
                 row.put("search_name",e.name.toLowerCase(Locale.ROOT));row.put("category_id",value(e.categoryId));
                 row.put("plot",value(e.plot));row.put("extension",value(e.extension));row.put("season",e.season);
                 row.put("episode",e.episode);row.put("provider_order",order++);row.put("payload",seal(source,e,parent));
-                db.insertOrThrow("vod_items",null,row);
+                if(merge){if(db.insertWithOnConflict("vod_items",null,row,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IllegalStateException("Cannot save item");}else db.insertOrThrow("vod_items",null,row);
             }
             if(kind==MediaEntry.Kind.SERIES){
                 db.execSQL("DELETE FROM vod_items WHERE source=? AND kind='EPISODE' AND NOT EXISTS (SELECT 1 FROM vod_items s WHERE s.source=vod_items.source AND s.kind='SERIES' AND s.parent_id='' AND s.media_id=vod_items.parent_id)",new Object[]{source});

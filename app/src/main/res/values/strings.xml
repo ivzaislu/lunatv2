@@ -223,4 +223,5 @@
     <string name="vod_saved_sections">Saved sections</string>
     <string name="vod_portal_section">Library section</string>
     <string name="vod_choose_section">Choose a library section to load. Search and history cover saved sections.</string>
+    <string name="vod_partial">Section partially loaded. Next loads more; search covers saved items.</string>
 </resources>

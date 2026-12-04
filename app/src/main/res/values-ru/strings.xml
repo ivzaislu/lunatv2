@@ -223,4 +223,5 @@
     <string name="vod_saved_sections">Сохранённые разделы</string>
     <string name="vod_portal_section">Раздел медиатеки</string>
     <string name="vod_choose_section">Выберите раздел для загрузки. Поиск и история охватывают сохранённые разделы.</string>
+    <string name="vod_partial">Раздел загружен частично. «Далее» загружает продолжение; поиск — по сохранённому.</string>
 </resources>

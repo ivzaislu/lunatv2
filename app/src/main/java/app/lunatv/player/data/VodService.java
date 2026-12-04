@@ -79,6 +79,37 @@ public final class VodService {
         if(!SourceService.sameConnection(config,configuration(source)))throw new SourceException(SourceException.Kind.CANCELLED);
         return sections;
     }
+    public final class SectionSession {
+        private final SourceConfiguration config;private final MediaEntry.Kind kind;private final String section;
+        private final VPortalClient.SectionCursor cursor;private final List<String> ids=new ArrayList<>();private boolean failed;
+        private SectionSession(SourceConfiguration config,MediaEntry.Kind kind,String section,VPortalClient.SectionCursor cursor){this.config=config;this.kind=kind;this.section=section;this.cursor=cursor;}
+        public boolean matches(String source,MediaEntry.Kind kind,String section){return !failed&&config.source.id.equals(source)&&this.kind==kind&&this.section.equals(section);}
+        public Slice page(int offset,int limit)throws SourceException{
+            if(offset<0||limit<1||limit>500||failed)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+            try{
+                if(!SourceService.sameConnection(config,configuration(config.source.id)))throw new SourceException(SourceException.Kind.CANCELLED);
+                int requests=0;
+                while(ids.size()<offset+limit&&cursor.hasMore()&&requests++<4){
+                    VPortalClient.Catalogue batch=cursor.next();List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?batch.movies:batch.series;
+                    store.mergeSectionVerified(config,kind,section,batch.categories,entries,true);
+                    for(MediaEntry entry:entries)ids.add(entry.id);
+                }
+                List<StoredMedia> rows=new ArrayList<>();for(int n=offset;n<Math.min(ids.size(),offset+limit);n++){StoredMedia row=store.item(config.source.id,kind,"",ids.get(n));if(row!=null)rows.add(row);}
+                return new Slice(rows,cursor.hasMore()||ids.size()>offset+limit);
+            }catch(SourceException ex){failed=true;throw ex;}
+            catch(RuntimeException ex){failed=true;throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
+        }
+    }
+    public static final class Slice {
+        public final List<StoredMedia> rows;public final boolean more;
+        Slice(List<StoredMedia> rows,boolean more){this.rows=Collections.unmodifiableList(rows);this.more=more;}
+    }
+    public SectionSession openSection(String source,MediaEntry.Kind kind,String sectionId)throws SourceException{
+        if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        SourceConfiguration config=configuration(source);VPortalClient client=new VPortalClient(config);
+        for(VPortalClient.Section section:client.sections())if(section.id.equals(sectionId))return new SectionSession(config,kind,sectionId,client.sectionCursor(section));
+        throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+    }
     public int refreshSection(String source,MediaEntry.Kind kind,String sectionId)throws SourceException{
         if(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         SourceConfiguration config=configuration(source);VPortalClient client=new VPortalClient(config);
