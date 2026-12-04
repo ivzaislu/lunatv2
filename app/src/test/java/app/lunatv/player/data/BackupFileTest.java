@@ -33,4 +33,25 @@ public class BackupFileTest {
         finally{Thread.interrupted();}
     }
 
+
+    @Test public void exactPayloadAndFileLimitsRoundTrip()throws Exception{
+        BackupFile codec=fast();
+        byte[] plain=new byte[BackupFile.MAX_PAYLOAD];
+        new Random(27).nextBytes(plain);
+        byte[] file=codec.seal(plain,password());
+        assertEquals(BackupFile.MAX_FILE,file.length);
+        assertArrayEquals(plain,codec.open(file,password()));
+        assertArrayEquals(file,BackupFile.read(new ByteArrayInputStream(file)));
+        assertArrayEquals(new byte[0],codec.open(codec.seal(new byte[0],password()),password()));
+    }
+    @Test public void preInterruptedOperationsDoNotEnterKdf(){
+        BackupFile codec=new BackupFile((p,s)->{throw new AssertionError("KDF must not run");});
+        byte[] file=fast().seal(new byte[]{1},password());
+        Thread.currentThread().interrupt();
+        try{
+            assertThrows(java.util.concurrent.CancellationException.class,()->codec.seal(new byte[0],password()));
+            assertThrows(java.util.concurrent.CancellationException.class,()->codec.open(file,password()));
+            assertThrows(java.util.concurrent.CancellationException.class,()->BackupFile.read(new ByteArrayInputStream(file)));
+        }finally{Thread.interrupted();}
+    }
 }
