@@ -20,10 +20,19 @@ public final class VPortalClient {
         this.http=http.newBuilder().followRedirects(false).followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES)
             .connectTimeout(15,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).callTimeout(30,TimeUnit.SECONDS).build();
     }
+    static void diagnostic(boolean warning,String message){
+        try{if(warning)android.util.Log.w("LunaVPortal",message);else android.util.Log.i("LunaVPortal",message);}
+        catch(RuntimeException unavailable){/* Plain JVM unit tests have no Android logger. */}
+    }
+    private String tag(){return "source="+Integer.toHexString(config.source.id.hashCode());}
+    private static String safeType(String type){switch(type){case "videoportal":case "category":case "multistream":case "stream":case "error":return type;default:return "unknown";}}
     private static SourceException invalid(){return new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     private static void interrupted()throws SourceException{if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);}
     private JSONObject request(JSONObject params)throws SourceException{
         interrupted();if(++pages>1000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        int code=0;long start=System.nanoTime();
+        String scope=params.length()==0?"root":params.has("cursor")||params.has("offset")||params.has("page")?"page":"content";
+        diagnostic(false,tag()+" stage=request scope="+scope+" request="+pages);
         try{
             JSONObject body=new JSONObject(params.toString());body.put("app","LunaTV");body.put("key",config.password);
             Request req=new Request.Builder().url(config.source.endpoint).post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),body.toString()))
@@ -31,17 +40,19 @@ public final class VPortalClient {
             Call call=http.newCall(req);Thread owner=Thread.currentThread();
             ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
             try(Response response=call.execute()){
-                int code=response.code();
+                code=response.code();
                 if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
                 if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
                 if(!response.isSuccessful()||response.body()==null)throw new SourceException(SourceException.Kind.HTTP,code);
                 Reader reader=new BoundedReader(response.body().charStream(),8L*1024*1024);StringBuilder text=new StringBuilder();char[] buffer=new char[8192];int n;
                 while((n=reader.read(buffer))!=-1){interrupted();characters+=n;if(characters>32L*1024*1024)throw new SourceException(SourceException.Kind.TOO_LARGE);text.append(buffer,0,n);}
-                JSONObject result=new JSONObject(text.toString());if("error".equals(result.optString("type")))throw invalid();return result;
+                JSONObject result=new JSONObject(text.toString());String type=safeType(result.optString("type"));JSONArray items=result.optJSONArray("items");
+                diagnostic(false,tag()+" stage=response http="+code+" type="+type+" rows="+(items==null?-1:items.length())+" truncated="+result.optBoolean("truncated")+" ms="+((System.nanoTime()-start)/1000000));
+                if("error".equals(type))throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);return result;
             }finally{watcher.cancel(false);}
-        }catch(SourceException ex){throw ex;}
-        catch(IOException ex){interrupted();throw new SourceException(SourceException.Kind.NETWORK);}
-        catch(JSONException|IllegalArgumentException ex){throw invalid();}
+        }catch(SourceException ex){diagnostic(true,tag()+" stage=request result="+ex.kind+" http="+(ex.status>0?ex.status:code));throw ex;}
+        catch(IOException ex){SourceException.Kind kind=Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK;diagnostic(true,tag()+" stage=request result="+kind+" http="+code);throw new SourceException(kind);}
+        catch(JSONException|IllegalArgumentException ex){diagnostic(true,tag()+" stage=decode result=INVALID_RESPONSE http="+code);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
     }
     private static String canonical(JSONObject object)throws JSONException{return canonicalValue(object,0);}
     private static String canonicalValue(Object value,int depth)throws JSONException{
@@ -103,7 +114,9 @@ public final class VPortalClient {
             List<Section> out=new ArrayList<>();Set<String> ids=new HashSet<>();
             for(int i=0;i<items.length();i++){
                 JSONObject row=items.getJSONObject(i);String type=row.getString("type");
-                if(type.equals("search")||type.equals("filter"))continue;
+                // Direct root titles and root pagination are handled by the full catalogue scan,
+                // not by the section picker. They must not make valid category discovery fail.
+                if(type.equals("search")||type.equals("filter")||type.equals("stream")||type.equals("multistream")||type.equals("next"))continue;
                 if(!type.equals("category"))throw new SourceException(SourceException.Kind.UNSUPPORTED_FORMAT);
                 String id=identity(row,""),name=row.getString("title");if(name.trim().isEmpty()||!ids.add(id))throw invalid();
                 out.add(new Section(id,name,params(row).toString()));
@@ -173,8 +186,10 @@ public final class VPortalClient {
             try{
                 if(!queue.isEmpty()){
                 interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                // Preserve a smaller provider-supplied page limit; normalize before cycle detection.
+                if(!task.request.has("limit"))task.request.put("limit",300);
+                else {String limit=task.request.get("limit").toString();if(!limit.matches("[0-9]{1,9}"))throw invalid();int n=Integer.parseInt(limit);if(n<1||n>300)throw new SourceException(SourceException.Kind.TOO_LARGE);}
                 if(!visited.add(canonical(task.request)))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
-                task.request.put("limit",300);
                 JSONObject data=request(task.request);String type=data.optString("type");
                 if(!(type.equals("videoportal")||type.equals("category")||type.equals("multistream"))||data.optBoolean("truncated"))throw invalid();
                 int pageSeason=VodEpisodeMetadata.season(data.optInt("season",data.optInt("season_number",-1)),data.optString("title",""),task.season);

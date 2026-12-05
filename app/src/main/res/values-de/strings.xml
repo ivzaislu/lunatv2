@@ -222,7 +222,7 @@
     <string name="vod_quality_high">Höchste verfügbar</string>
     <string name="vod_saved_sections">Gespeicherte Bereiche</string>
     <string name="vod_portal_section">Mediathekbereich</string>
-    <string name="vod_choose_section">Bereich zum Laden wählen. Suche und Verlauf umfassen gespeicherte Bereiche.</string>
+    <string name="vod_choose_section">Bereich wählen oder mit Aktualisieren die Bibliothek importieren. Gespeicherte Titel sind offline verfügbar.</string>
     <string name="vod_partial">Bereich teilweise geladen. Weiter lädt mehr; Suche umfasst gespeicherte Einträge.</string>
     <string name="vod_cached_episodes">Staffel und Filter zeigen geladene Folgen. Alle Staffeln wählen, um weitere zu laden.</string>
     <string name="vod_no_next">Keine nächste Folge</string>

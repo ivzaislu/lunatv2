@@ -103,5 +103,15 @@ public class VodActivityReturnTest {
         state().source("a");state().page(60);start();assertEquals(30,state().query().offset);assertNotNull(selected());
         assertEquals(View.GONE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
     }
+    @Test public void portalRootRefreshActuallyImportsBothKindsAndKeepsCacheOnFailure()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();db.register(VPortalLink.parse("portal::[key:synthetic]"+server.url("/api/v1/")).configuration("v","Portal"));
+            String root="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Library\",\"request\":{\"cmd\":\"list\"}}]}";
+            server.enqueue(new MockResponse().setBody(root));state().source("v");start();assertNull(selected());assertEquals(1,server.getRequestCount());
+            server.enqueue(new MockResponse().setBody(root));server.enqueue(new MockResponse().setBody("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"Film\",\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"multistream\",\"fid\":2,\"title\":\"Show\",\"request\":{\"cmd\":\"show\",\"fid\":2}}]}"));server.enqueue(new MockResponse().setBody(root));
+            click("refresh");drain();assertNotNull(selected());assertEquals("Film",selected().entry.name);assertEquals(1,db.vod().list("v",MediaEntry.Kind.SERIES,"",null,"",false,false,10,0).size());assertEquals(4,server.getRequestCount());
+            server.enqueue(new MockResponse().setResponseCode(503));server.enqueue(new MockResponse().setBody(root));click("refresh");drain();assertEquals("Film",selected().entry.name);assertEquals(View.VISIBLE,control("retry").getVisibility());assertEquals(6,server.getRequestCount());
+        }
+    }
     @Test public void portalFailureKeepsCachedCardsAndExposesRetry()throws Exception{try(MockWebServer server=new MockWebServer()){server.start();db.register(VPortalLink.parse("portal::[key:synthetic]"+server.url("/api/v1/")).configuration("v","Portal"));VodUiFixtures.movies(db,"v",null);server.enqueue(new MockResponse().setResponseCode(503));state().source("v");start();assertNotNull(selected());assertEquals("v",selected().sourceId);assertEquals(View.VISIBLE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertTrue(control("open").isEnabled());assertEquals(activity.getString(R.string.vod_cached_error),((android.widget.TextView)control("status")).getText().toString());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}}
 }

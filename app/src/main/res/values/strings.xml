@@ -222,7 +222,7 @@
     <string name="vod_quality_high">Highest available</string>
     <string name="vod_saved_sections">Saved sections</string>
     <string name="vod_portal_section">Library section</string>
-    <string name="vod_choose_section">Choose a library section to load. Search and history cover saved sections.</string>
+    <string name="vod_choose_section">Choose a section, or Refresh to import the library. Saved titles remain available offline.</string>
     <string name="vod_partial">Section partially loaded. Next loads more; search covers saved items.</string>
     <string name="vod_cached_episodes">Season and filters cover loaded episodes. Select all seasons to load more.</string>
     <string name="vod_no_next">No next episode</string>

@@ -54,6 +54,17 @@ public class VPortalClientTest {
             new VPortalClient(config(s)).validateAccess();assertEquals(1,s.getRequestCount());
         }
     }
+    @Test public void sectionPickerAcceptsRootWithDirectTitlesAndNextPage()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"Film\",\"request\":{\"cmd\":\"play\"}},{\"type\":\"category\",\"title\":\"Shows\",\"request\":{\"cmd\":\"list\"}},{\"type\":\"next\",\"request\":{\"offset\":2}}]}"));
+            java.util.List<VPortalClient.Section> sections=new VPortalClient(config(server)).sections();assertEquals(1,sections.size());assertEquals("Shows",sections.get(0).name);
+        }
+    }
+    @Test public void malformedResponseRetainsHttpStatusWithoutLeakingBody()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(reply("<html>synthetic-private-body</html>"));SourceException ex=assertThrows(SourceException.class,()->new VPortalClient(config(server)).validateAccess());assertEquals(SourceException.Kind.INVALID_RESPONSE,ex.kind);assertEquals(200,ex.status);assertFalse(ex.toString().contains("synthetic-private-body"));
+        }
+    }
     @Test public void paginationPreservesRouteAndRequiresProgress()throws Exception{
         JSONObject current=new JSONObject("{\"cmd\":\"list\",\"id\":7,\"offset\":10}");
         JSONObject next=VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12}"),2);
@@ -68,7 +79,7 @@ public class VPortalClientTest {
             s.start();s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"title\":\"One\",\"id\":1,\"url\":\"https://example.test/one.mp4\"},{\"type\":\"search\"},{\"type\":\"next\",\"request\":{\"limit\":10}}]}"));
             s.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"stream\",\"title\":\"Two\",\"id\":2,\"url\":\"https://example.test/two.mp4\"}]}"));
             assertEquals(2,new VPortalClient(config(s)).catalogue().movies.size());s.takeRequest();
-            assertEquals(1,new JSONObject(s.takeRequest().getBody().readUtf8()).getInt("offset"));
+            JSONObject next=new JSONObject(s.takeRequest().getBody().readUtf8());assertEquals(1,next.getInt("offset"));assertEquals(10,next.getInt("limit"));
         }
     }
     @Test public void interruptCancelsInFlightHttpCall()throws Exception{

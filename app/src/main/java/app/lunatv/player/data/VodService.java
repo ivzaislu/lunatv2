@@ -212,15 +212,21 @@ public final class VodService {
     public int refreshLibrary(String source)throws SourceException{
         SourceConfiguration config=configuration(source);
         if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        VPortalClient.Catalogue catalogue=new VPortalClient(config).catalogue();
-        if(catalogue.movies.isEmpty()&&catalogue.series.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
-        android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+        String tag="source="+Integer.toHexString(config.source.id.hashCode());long start=System.nanoTime();
+        VPortalClient.diagnostic(false,tag+" stage=library refresh start");
         try{
-            if(!catalogue.movies.isEmpty())commit(config,MediaEntry.Kind.MOVIE,"",catalogue.categories,catalogue.movies);
-            if(!catalogue.series.isEmpty())commit(config,MediaEntry.Kind.SERIES,"",catalogue.categories,catalogue.series);
-            database.setTransactionSuccessful();
-        }finally{database.endTransaction();}
-        return catalogue.movies.size()+catalogue.series.size();
+            VPortalClient.Catalogue catalogue=new VPortalClient(config).catalogue();
+            if(catalogue.movies.isEmpty()&&catalogue.series.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+            interrupted();android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+            try{
+                if(!catalogue.movies.isEmpty())commit(config,MediaEntry.Kind.MOVIE,"",catalogue.categories,catalogue.movies);
+                if(!catalogue.series.isEmpty())commit(config,MediaEntry.Kind.SERIES,"",catalogue.categories,catalogue.series);
+                interrupted();database.setTransactionSuccessful();
+            }finally{database.endTransaction();}
+            VPortalClient.diagnostic(false,tag+" stage=library saved movies="+catalogue.movies.size()+" series="+catalogue.series.size()+" categories="+catalogue.categories.size()+" ms="+((System.nanoTime()-start)/1000000));
+            return catalogue.movies.size()+catalogue.series.size();
+        }catch(SourceException ex){VPortalClient.diagnostic(true,tag+" stage=library result="+ex.kind+" http="+ex.status);throw ex;}
+        catch(RuntimeException ex){VPortalClient.diagnostic(true,tag+" stage=library result=LOCAL_STORAGE");throw ex;}
     }
     public int refreshEpisodes(String source,String series)throws SourceException{
         SourceConfiguration config=configuration(source);

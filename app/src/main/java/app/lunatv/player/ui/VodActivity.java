@@ -172,7 +172,7 @@ public final class VodActivity extends Activity {
     @Override public void onBackPressed(){if(!started||isFinishing())return;if(state.back())loadPage(false,false,state.restoreId());else finish();}
     private void showDialog(AlertDialog.Builder builder){if(!started)return;if(catalogueDialog!=null)catalogueDialog.dismiss();catalogueDialog=builder.create();catalogueDialog.show();}
     private boolean dialogCurrent(android.content.DialogInterface dialog){return started&&!busy&&catalogueDialog==dialog&&catalogueDialog.isShowing();}
-    private void recoverFocus(){if(!started||busy||!rows.isEmpty())return;View target=failedPage?retry:state.query().source==null?live:!state.query().search.isEmpty()?search:state.query().filter!=VodBrowseState.Filter.ALL?filter:portal||state.query().category!=null||state.query().season!=null?category:refresh;if(target.isEnabled()&&target.getVisibility()==View.VISIBLE)target.requestFocus();}
+    private void recoverFocus(){if(!started||busy||!rows.isEmpty())return;View target=failedPage?retry:state.query().source==null?live:!state.query().search.isEmpty()?search:state.query().filter!=VodBrowseState.Filter.ALL?filter:(portal&&!portalSections.isEmpty())||state.query().category!=null||state.query().season!=null?category:refresh;if(target.isEnabled()&&target.getVisibility()==View.VISIBLE)target.requestFocus();}
     private void changeKind(MediaEntry.Kind kind){
         if(state.query().kind==kind)return;
         state.kind(kind);loadPage(false,true,null);
@@ -247,6 +247,13 @@ public final class VodActivity extends Activity {
             boolean portal=service.connection(q.source).source.type==IptvSource.Type.VPORTAL;
             List<VPortalClient.Section> sections=Collections.emptyList();
             if(portal&&q.kind!=MediaEntry.Kind.EPISODE){
+                // Explicit refresh at the unfiltered saved-library root must import both kinds.
+                if(force&&q.category==null&&q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL){
+                    sectionSession=null;portalOffsets.clear();
+                    try{service.refreshLibrary(q.source);}catch(SourceException|RuntimeException ex){failed=true;}
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                    items=read(q);
+                }
                 if(q.search.isEmpty()||q.filter!=VodBrowseState.Filter.ALL)try{sections=service.portalSections(q.source);}catch(SourceException ex){failed=true;}
                 if(q.category!=null&&q.filter==VodBrowseState.Filter.ALL&&q.search.isEmpty()){
                     streaming=true;
@@ -296,7 +303,7 @@ public final class VodActivity extends Activity {
             boolean hasMore=result.remoteMore||result.rows.size()>VodBrowseState.PAGE;
             if(!result.failed&&result.rows.isEmpty())state.focus(null);
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
-            status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
+            status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null&&rows.isEmpty()?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
             if(portal&&q.kind!=MediaEntry.Kind.EPISODE&&!q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL&&!result.failed)status.setText(result.remoteMore?R.string.vod_search_partial:R.string.vod_search_done);
             if(!rows.isEmpty())grid.requestFocus();else recoverFocus();
         });

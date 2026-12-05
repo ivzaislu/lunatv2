@@ -222,7 +222,7 @@
     <string name="vod_quality_high">Максимальное доступное</string>
     <string name="vod_saved_sections">Сохранённые разделы</string>
     <string name="vod_portal_section">Раздел медиатеки</string>
-    <string name="vod_choose_section">Выберите раздел для загрузки. Поиск и история охватывают сохранённые разделы.</string>
+    <string name="vod_choose_section">Выберите раздел или нажмите «Обновить» для импорта каталога. Сохранённые названия доступны без сети.</string>
     <string name="vod_partial">Раздел загружен частично. «Далее» загружает продолжение; поиск — по сохранённому.</string>
     <string name="vod_cached_episodes">Сезон и фильтры показывают загруженные серии. Для продолжения загрузки выберите все сезоны.</string>
     <string name="vod_no_next">Следующей серии нет</string>
