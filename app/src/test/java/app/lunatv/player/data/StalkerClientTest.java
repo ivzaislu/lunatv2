@@ -144,6 +144,32 @@ public class StalkerClientTest {
             assertEquals(4,server.getRequestCount());
         }
     }
+    @Test public void browserPathFallsBackOnNonJsonHandshakeBeforeAuthorization()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(reply("<html>Browser entry</html>"));login(server,"synthetic");genres(server);server.enqueue(page(1,row(1)));server.start();
+            IptvSource s=source(server,"/c/");assertEquals(1,client(s).fetch(s).channels.size());
+            RecordedRequest first=action(server,"handshake"),second=action(server,"handshake");assertEquals("/c/portal.php",first.getRequestUrl().encodedPath());assertEquals("/portal.php",second.getRequestUrl().encodedPath());assertNull(second.getHeader("Authorization"));
+            assertEquals("/portal.php",action(server,"get_profile").getRequestUrl().encodedPath());action(server,"get_genres");assertEquals("/portal.php",action(server,"get_ordered_list").getRequestUrl().encodedPath());
+        }
+    }
+    @Test public void preferredPagingFallsBackToAllChannels()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");genres(server);server.enqueue(reply("{\"js\":{}}"));server.enqueue(page(2,row(1)+","+row(2)));server.start();
+            IptvSource s=source(server,"/");assertEquals(2,client(s).fetch(s).channels.size());action(server,"handshake");action(server,"get_profile");action(server,"get_genres");action(server,"get_ordered_list");action(server,"get_all_channels");
+        }
+    }
+    @Test public void rejectedBothWildcardStrategiesScanEveryGenre()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(reply("{\"js\":[{\"id\":\"2\",\"title\":\"News\"},{\"id\":\"3\",\"title\":\"Music\"}]}"));server.enqueue(page(0,""));server.enqueue(new MockResponse().setResponseCode(404));server.enqueue(page(2,row(1)));server.enqueue(page(2,row(2)));server.enqueue(page(1,row(3).replace("tv_genre_id\":\"2","tv_genre_id\":\"3")));server.start();
+            IptvSource s=source(server,"/");Playlist p=client(s).fetch(s);assertEquals(3,p.channels.size());assertEquals("Music",p.channels.get(2).group);
+            action(server,"handshake");action(server,"get_profile");action(server,"get_genres");assertEquals("*",action(server,"get_ordered_list").getRequestUrl().queryParameter("genre"));action(server,"get_all_channels");assertEquals("2",action(server,"get_ordered_list").getRequestUrl().queryParameter("genre"));assertEquals("2",action(server,"get_ordered_list").getRequestUrl().queryParameter("p"));assertEquals("3",action(server,"get_ordered_list").getRequestUrl().queryParameter("genre"));
+        }
+    }
+    @Test public void browserPathDoesNotTryOtherEndpointsAfterExplicitDenial()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(new MockResponse().setResponseCode(403));server.start();IptvSource s=source(server,"/c/");assertEquals(SourceException.Kind.AUTHENTICATION,assertThrows(SourceException.class,()->client(s).fetch(s)).kind);assertEquals(1,server.getRequestCount());
+        }
+    }
     @Test public void redirectsDoNotForwardIdentity()throws Exception{
         try(MockWebServer server=new MockWebServer();MockWebServer other=new MockWebServer()){
             other.start();server.enqueue(new MockResponse().setResponseCode(302).addHeader("Location",other.url("/").toString()));server.start();

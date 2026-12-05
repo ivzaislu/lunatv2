@@ -83,6 +83,21 @@ public class SourceServiceTest {
             assertEquals(10,s.getRequestCount());
         }
     }
+    @Test public void initialStalkerLiveFailureStillSavesVerifiedMoviesAndSeries()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));server.enqueue(reply("{\"js\":{\"id\":1}}"));
+            server.enqueue(reply("{\"js\":[]}"));server.enqueue(reply("{\"js\":{}}"));server.enqueue(reply("{\"js\":{}}"));
+            server.enqueue(reply("{\"js\":[{\"id\":\"films\",\"title\":\"Films\"}]}"));server.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"film\",\"name\":\"Film\",\"cmd\":\"ffmpeg /film\"}]}}"));
+            server.enqueue(reply("{\"js\":[{\"id\":\"shows\",\"title\":\"Shows\"}]}"));server.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"show\",\"name\":\"Show\"}]}}"));server.start();
+            assertTrue(service.add(config(server,"portal",IptvSource.Type.STALKER)));assertEquals(1,service.sources().size());assertTrue(service.channels().isEmpty());assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film"));assertNotNull(db.vod().item("portal",MediaEntry.Kind.SERIES,"","show"));assertEquals(9,server.getRequestCount());
+        }
+    }
+    @Test public void initialStalkerAllFailedDoesNotRegisterEmptySource()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));server.enqueue(reply("{\"js\":{\"id\":1}}"));server.enqueue(reply("{\"js\":[]}"));server.enqueue(reply("{\"js\":{}}"));server.enqueue(reply("{\"js\":{}}"));server.enqueue(new MockResponse().setResponseCode(503));server.enqueue(new MockResponse().setResponseCode(503));server.start();
+            assertThrows(SourceException.class,()->service.add(config(server,"portal",IptvSource.Type.STALKER)));assertTrue(service.sources().isEmpty());assertEquals(7,server.getRequestCount());
+        }
+    }
     @Test public void verifiedEditIsAtomicAndPreservesSourceIdentity()throws Exception{
         try(MockWebServer s=new MockWebServer()){
             s.enqueue(reply("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\",Old\nhttp://example.test/one.ts\n"));

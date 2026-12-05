@@ -30,7 +30,9 @@ public final class StalkerClient implements SourceClient {
     private static final java.util.concurrent.ScheduledExecutorService CANCEL=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"portal-cancel");t.setDaemon(true);return t;});
     private final OkHttpClient client;
     private final IptvSource configured;
-    private final HttpUrl endpoint;
+    private HttpUrl endpoint;
+    private final List<HttpUrl> handshakeEndpoints;
+    private int endpointIndex;
     private final String mac;
     private final CatalogueMode mode;
     private String token;
@@ -46,12 +48,23 @@ public final class StalkerClient implements SourceClient {
         if(url==null||!url.username().isEmpty()||!url.password().isEmpty()||url.query()!=null||url.fragment()!=null)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         String path=url.encodedPath();
+        HttpUrl browserBase=null;
+        if(path.endsWith("/c/")||path.endsWith("/c")){
+            HttpUrl trimmed=path.endsWith("/")?url.newBuilder().removePathSegment(url.pathSize()-1).build():url;
+            browserBase=trimmed.newBuilder().removePathSegment(trimmed.pathSize()-1).build();
+        }
         if(!path.endsWith("/portal.php")&&!path.endsWith("/server/load.php")){
             if(path.endsWith(".php"))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
             if(url.pathSize()>1&&path.endsWith("/"))url=url.newBuilder().removePathSegment(url.pathSize()-1).build();
             url=url.newBuilder().addPathSegment("portal.php").build();
         }
         this.endpoint=url;this.configured=source;this.mode=mode;mac=registeredMac.toUpperCase(Locale.ROOT);
+        List<HttpUrl> candidates=new ArrayList<>();candidates.add(url);
+        if(browserBase!=null){
+            candidates.add(browserBase.newBuilder().addPathSegment("portal.php").build());
+            candidates.add(browserBase.newBuilder().addPathSegment("server").addPathSegment("load.php").build());
+        }
+        handshakeEndpoints=Collections.unmodifiableList(candidates);
         this.client=client.newBuilder().followRedirects(false).followSslRedirects(false)
             .cookieJar(CookieJar.NO_COOKIES).build();
     }
@@ -83,8 +96,9 @@ public final class StalkerClient implements SourceClient {
         okhttp3.Call call=client.newCall(req);Thread owner=Thread.currentThread();
         if(type.equals("epg")||type.equals("tv_archive"))call.timeout().timeout(15,TimeUnit.SECONDS);
         java.util.concurrent.ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
+        int code=0;
         try(Response res=call.execute()){
-            int code=res.code();
+            code=res.code();
             if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
             if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
             ResponseBody body=res.body();
@@ -106,20 +120,36 @@ public final class StalkerClient implements SourceClient {
                 normalized.equals("invalid token")||normalized.equals("token expired")||
                 normalized.equals("unauthorized"))throw new SourceException(SourceException.Kind.AUTHENTICATION);
             return json;
-        }catch(SourceException ex){throw ex;}
-        catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK);}
-        catch(JSONException|RuntimeException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+        }catch(SourceException ex){logRequestFailure(type,action,ex.kind,ex.status>0?ex.status:code);throw ex;}
+        catch(IOException ex){SourceException.Kind kind=Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK;logRequestFailure(type,action,kind,code);throw new SourceException(kind);}
+        catch(JSONException|RuntimeException ex){logRequestFailure(type,action,SourceException.Kind.INVALID_RESPONSE,code);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
         finally{watcher.cancel(false);}
     }
     static void diagnostic(boolean warning,String message){
         try{if(warning)android.util.Log.w("LunaStalker",message);else android.util.Log.i("LunaStalker",message);}
         catch(RuntimeException unavailable){/* Plain JVM unit tests have no Android logger. */}
     }
+    private void logRequestFailure(String type,String action,SourceException.Kind kind,int http){
+        diagnostic(true,"source="+Integer.toHexString(configured.id.hashCode())+" api="+type+"/"+action+" endpointVariant="+(endpointIndex+1)+" result="+kind+" http="+http);
+    }
+    private String handshake()throws SourceException,JSONException{
+        // Try only fixed same-origin API paths derived from a browser /c/ URL, before obtaining a token.
+        for(;;){
+            try{return StalkerParser.token(request("stb","handshake",null,Collections.singletonMap("token","")));}
+            catch(SourceException failure){
+                boolean wrongPath=failure.kind==SourceException.Kind.INVALID_RESPONSE||failure.kind==SourceException.Kind.HTTP&&(failure.status==404||failure.status==405||failure.status==501);
+                if(!wrongPath||endpointIndex+1>=handshakeEndpoints.size())throw failure;
+                endpoint=handshakeEndpoints.get(++endpointIndex);
+                diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" stage=handshake alternativeEndpoint="+(endpointIndex+1));
+            }
+        }
+    }
+    synchronized boolean authenticated(){return token!=null;}
     private void authenticate()throws SourceException{
         token=null;
         String next;
         try{
-            next=StalkerParser.token(request("stb","handshake",null,Collections.singletonMap("token","")));
+            next=handshake();
             if(next.trim().isEmpty())throw new JSONException("Empty token");
             JSONObject profile=new JSONObject(request("stb","get_profile",next,Collections.emptyMap())).optJSONObject("js");
             if(profile==null||profile.length()==0)throw new SourceException(SourceException.Kind.AUTHENTICATION);
@@ -128,8 +158,8 @@ public final class StalkerClient implements SourceClient {
                 throw new SourceException(SourceException.Kind.AUTHENTICATION);
             if(!JsonFields.str(profile,"error").isEmpty()&&!"0".equals(JsonFields.str(profile,"error")))
                 throw new SourceException(SourceException.Kind.AUTHENTICATION);
-            token=next;
-        }catch(JSONException ex){throw new SourceException(SourceException.Kind.AUTHENTICATION);}
+            token=next;diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" stage=profile verified endpointVariant="+(endpointIndex+1));
+        }catch(JSONException ex){logRequestFailure("stb","handshake/profile",SourceException.Kind.AUTHENTICATION,0);throw new SourceException(SourceException.Kind.AUTHENTICATION);}
     }
     public synchronized void invalidate(){token=null;}
     private String authorized(String type,String action,Map<String,String> params)throws SourceException{
@@ -150,16 +180,62 @@ public final class StalkerClient implements SourceClient {
         try{return Collections.unmodifiableList(StalkerParser.categories(authorized("itv","get_genres",Collections.emptyMap())));}
         catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
+    private static boolean liveFallback(SourceException failure){
+        // A malformed/unsupported/empty response may mean a different API; inconsistent pages
+        // must never be treated as a successful partial import.
+        return failure.kind!=SourceException.Kind.INCOMPLETE_CATALOGUE&&StalkerCataloguePolicy.categoryFallback(failure);
+    }
     @Override public synchronized Playlist fetch(IptvSource source)throws SourceException{
-        check(source);
-        List<ProviderCategory> categories=liveCategories(source);
+        check(source);List<ProviderCategory> categories;
+        try{categories=liveCategories(source);}
+        catch(SourceException failure){
+            if(!liveFallback(failure))throw failure;
+            diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE genres="+failure.kind);
+            categories=Collections.emptyList();
+        }
+        int[] budget={MAX_PAGES};SourceException first;
+        try{return livePlaylist(livePages(source,categories,mode,"*",budget));}
+        catch(SourceException failure){
+            if(!liveFallback(failure)&&!(mode==CatalogueMode.ALL&&failure.kind==SourceException.Kind.INCOMPLETE_CATALOGUE))throw failure;
+            first=failure;
+        }
+        CatalogueMode alternative=mode==CatalogueMode.PAGED?CatalogueMode.ALL:CatalogueMode.PAGED;
+        diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE preferred="+mode+" result="+first.kind+" fallback="+alternative);
+        try{return livePlaylist(livePages(source,categories,alternative,"*",budget));}
+        catch(SourceException failure){
+            if((!liveFallback(failure)&&!(alternative==CatalogueMode.ALL&&failure.kind==SourceException.Kind.INCOMPLETE_CATALOGUE))||categories.isEmpty())throw failure;
+            diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE wildcard="+failure.kind+" fallback=genres");
+        }
+        if(categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        Map<String,Channel> combined=new LinkedHashMap<>();java.util.Set<String> seen=new java.util.HashSet<>();
+        for(ProviderCategory category:categories){
+            if(!seen.add(category.id))continue;
+            for(Channel c:livePages(source,categories,CatalogueMode.PAGED,category.id,budget)){
+                Channel old=combined.get(c.providerId);
+                if(old!=null){
+                    if(!old.name.equals(c.name)||!old.attributes.get("stalker_cmd").equals(c.attributes.get("stalker_cmd")))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                    continue;
+                }
+                if(combined.size()>=MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                combined.put(c.providerId,c);
+            }
+            diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE genresDone="+seen.size()+"/"+categories.size()+" items="+combined.size());
+        }
+        return livePlaylist(new ArrayList<>(combined.values()));
+    }
+    private Playlist livePlaylist(List<Channel> channels)throws SourceException{
+        if(channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+        return new Playlist(channels,Collections.emptyList(),Collections.emptyMap());
+    }
+    private List<Channel> livePages(IptvSource source,List<ProviderCategory> categories,CatalogueMode strategy,String genre,int[] budget)throws SourceException{
         Map<String,Channel> channels=new LinkedHashMap<>();
         try{
             int expected=-1,rawCount=0;
             for(int page=1;page<=MAX_PAGES;page++){
+                check(source);if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 Map<String,String> params=new LinkedHashMap<>();
-                if(mode==CatalogueMode.PAGED){params.put("genre","*");params.put("p",Integer.toString(page));}
-                String action=mode==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels";
+                if(strategy==CatalogueMode.PAGED){params.put("genre",genre);params.put("p",Integer.toString(page));}
+                String action=strategy==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels";
                 StalkerParser.Page<Channel> result=StalkerParser.channels(authorized("itv",action,params),categories);
                 if(expected<0)expected=result.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
@@ -171,19 +247,19 @@ public final class StalkerClient implements SourceClient {
                     if(cmd==null||cmd.trim().isEmpty()||channels.containsKey(c.providerId))
                         throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                     Map<String,String> attrs=new LinkedHashMap<>(c.attributes);attrs.put("source_id",source.id);
-                    channels.put(c.providerId,new Channel(c.name,"",c.group,c.tvgId,c.logo,c.providerId,c.number,
+                    String group=c.group;
+                    if(group.isEmpty()&&!"*".equals(genre))for(ProviderCategory category:categories)if(category.id.equals(genre)){group=category.name;attrs.put("category_id",genre);break;}
+                    channels.put(c.providerId,new Channel(c.name,"",group,c.tvgId,c.logo,c.providerId,c.number,
                         c.catchup,c.catchupSource,c.catchupDays,c.headers,attrs));
                 }
                 rawCount+=result.rawCount;
                 if(rawCount>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
-                if(rawCount==expected){
-                    if(channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
-                    return new Playlist(new ArrayList<>(channels.values()),Collections.emptyList(),Collections.emptyMap());
-                }
-                if(mode==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(page==1||page%50==0||rawCount==expected)diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE strategy="+strategy+" scope="+("*".equals(genre)?"all":"genre")+" page="+page+" rows="+rawCount+"/"+expected);
+                if(rawCount==expected)return new ArrayList<>(channels.values());
+                if(strategy==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
             }
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
-        }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+        }catch(JSONException ex){logRequestFailure("itv",strategy==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels",SourceException.Kind.INVALID_RESPONSE,0);throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
     public synchronized List<ProviderCategory> movieCategories(IptvSource source)throws SourceException{
         check(source);

@@ -114,9 +114,9 @@
     <string name="source_rename">Playlist umbenennen</string>
     <string name="source_disabled">Playlist vor der Aktualisierung aktivieren</string>
     <string name="source_format">Streamformat</string>
-    <string name="source_catalogue_mode">Portalkatalog-Modus</string>
-    <string name="source_paged">Seitenweise</string>
-    <string name="source_all">Alle Sender</string>
+    <string name="source_catalogue_mode">TV-Laden (Filme und Serien automatisch)</string>
+    <string name="source_paged">Zuerst seitenweise (automatisch)</string>
+    <string name="source_all">Zuerst alle Sender (automatisch)</string>
     <string name="epg_manage">EPG-Quellen verwalten</string>
     <string name="epg_mapping">Manuelle Senderzuordnung</string>
     <string name="epg_select_channel">Zuerst einen TV-Sender auswählen</string>

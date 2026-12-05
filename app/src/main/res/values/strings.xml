@@ -114,9 +114,9 @@
     <string name="source_rename">Rename playlist</string>
     <string name="source_disabled">Enable this playlist before refreshing</string>
     <string name="source_format">Stream format</string>
-    <string name="source_catalogue_mode">Portal catalogue mode</string>
-    <string name="source_paged">Paged</string>
-    <string name="source_all">All channels</string>
+    <string name="source_catalogue_mode">Live loading preference (movies and series automatic)</string>
+    <string name="source_paged">Paged first (automatic fallback)</string>
+    <string name="source_all">All channels first (automatic fallback)</string>
     <string name="epg_manage">Manage EPG sources</string>
     <string name="epg_mapping">Manual channel mapping</string>
     <string name="epg_select_channel">Select a TV channel first</string>

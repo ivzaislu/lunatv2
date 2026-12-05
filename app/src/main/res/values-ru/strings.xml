@@ -114,9 +114,9 @@
     <string name="source_rename">Переименовать плейлист</string>
     <string name="source_disabled">Включите плейлист перед обновлением</string>
     <string name="source_format">Формат потока</string>
-    <string name="source_catalogue_mode">Режим каталога портала</string>
-    <string name="source_paged">Постраничный</string>
-    <string name="source_all">Все каналы</string>
+    <string name="source_catalogue_mode">Загрузка ТВ (фильмы и сериалы автоматически)</string>
+    <string name="source_paged">Сначала постранично (автоподбор)</string>
+    <string name="source_all">Сначала весь список (автоподбор)</string>
     <string name="epg_manage">Источники EPG</string>
     <string name="epg_mapping">Ручная привязка канала</string>
     <string name="epg_select_channel">Сначала выберите телеканал</string>

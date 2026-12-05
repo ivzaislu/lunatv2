@@ -51,16 +51,38 @@ public final class SourceService {
         if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
     }
     /** Fetch first, then insert configuration and catalogue in a single transaction. */
-    /** Returns true if Live was saved but at least one optional Stalker media catalogue failed. */
+    /** Returns true if at least one Stalker catalogue failed but another was saved. */
     public boolean add(SourceConfiguration config)throws SourceException{
         if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         if(config.source.type==IptvSource.Type.VPORTAL){
             new VPortalClient(config).validateAccess();interrupted();registerLibrary(config);return false;
         }
-        interrupted();Playlist playlist=fetchLive(config);interrupted();
-        db.install(config,playlist);
+        interrupted();Playlist playlist;
+        try{playlist=fetchLive(config);}
+        catch(SourceException failure){
+            if(config.source.type!=IptvSource.Type.STALKER||!portal(config).authenticated()||failure.kind==SourceException.Kind.CANCELLED||failure.kind==SourceException.Kind.AUTHENTICATION||failure.kind==SourceException.Kind.REDIRECT)throw failure;
+            return installStalkerMediaOnly(config,failure);
+        }
+        interrupted();db.install(config,playlist);
         if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(config.source.id.hashCode())+" kind=LIVE saved");
         return config.source.type==IptvSource.Type.STALKER&&refreshStalkerMedia(config);
+    }
+    /** An authenticated portal may expose media but no compatible Live catalogue. Fetch first;
+     * publish the source and all successfully validated media together, never an empty registry entry. */
+    private boolean installStalkerMediaOnly(SourceConfiguration config,SourceException liveFailure)throws SourceException{
+        VodService vod=new VodService(db,this);java.util.List<VodService.StalkerMedia> ready=new java.util.ArrayList<>();
+        String tag=Integer.toHexString(config.source.id.hashCode());
+        for(app.lunatv.player.model.MediaEntry.Kind kind:new app.lunatv.player.model.MediaEntry.Kind[]{app.lunatv.player.model.MediaEntry.Kind.MOVIE,app.lunatv.player.model.MediaEntry.Kind.SERIES}){
+            interrupted();StalkerClient.diagnostic(false,"source="+tag+" kind="+kind+" stage=initial fetch after Live failure");
+            try{ready.add(vod.fetchStalker(config,kind,java.util.Collections.emptyList()));}
+            catch(SourceException failure){if(failure.kind==SourceException.Kind.CANCELLED)throw failure;StalkerClient.diagnostic(true,"source="+tag+" kind="+kind+" result="+failure.kind+" http="+failure.status);}
+        }
+        interrupted();if(ready.isEmpty())throw liveFailure;
+        android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+        try{db.register(config);for(VodService.StalkerMedia media:ready){vod.saveStalker(config,media);interrupted();}database.setTransactionSuccessful();}
+        finally{database.endTransaction();}
+        for(VodService.StalkerMedia media:ready)StalkerClient.diagnostic(false,"source="+tag+" kind="+media.kind+" saved="+media.entries.size()+" (Live unavailable)");
+        return true;
     }
     /** Offline VOD-only registration. Does not claim network/catalogue validation. */
     public void registerLibrary(SourceConfiguration config)throws SourceException{
