@@ -337,6 +337,7 @@ public final class StalkerClient implements SourceClient {
                 rawCount+=result.rawCount;
                 if(rawCount>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                 if(verified!=null)for(Channel c:result.items){if(verified.size()>=MAX_CHANNELS&&!verified.containsKey(c.providerId))throw new SourceException(SourceException.Kind.TOO_LARGE);verified.putIfAbsent(c.providerId,channels.get(c.providerId));}
+                CatalogueProgress.publish(CatalogueProgress.Stage.LIVE,"*".equals(genre)?rawCount:verified==null?rawCount:verified.size(),"*".equals(genre)?expected:-1);
                 if(page==1||page%50==0||rawCount==expected)diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE strategy="+strategy+" scope="+("*".equals(genre)?"all":"genre")+" page="+page+" rows="+rawCount+"/"+expected);
                 if(rawCount==expected)return new ArrayList<>(channels.values());
                 if(strategy==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -414,6 +415,7 @@ public final class StalkerClient implements SourceClient {
                     if(item.categoryId.isEmpty()&&!"*".equals(category))item=new app.lunatv.player.model.MediaEntry(item.kind,item.id,item.name,category,item.poster,item.plot,item.extension,item.url,item.seriesId,item.season,item.episode,item.command,item.headers,item.metadata);
                     if(verified.size()>=MAX_CHANNELS&&!verified.containsKey(item.id))throw new SourceException(SourceException.Kind.TOO_LARGE);verified.putIfAbsent(item.id,item);
                 }
+                CatalogueProgress.publish(series?CatalogueProgress.Stage.SERIES:CatalogueProgress.Stage.MOVIE,"*".equals(category)?count:verified==null?count:verified.size(),"*".equals(category)?expected:-1);
                 if(page==1||page%50==0||count==expected)diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" kind="+(series?"SERIES":"MOVIE")+" scope="+("*".equals(category)?"all":"category")+" page="+page+" rows="+count+"/"+expected);
                 if(count==expected)return new ArrayList<>(out.values());
             }

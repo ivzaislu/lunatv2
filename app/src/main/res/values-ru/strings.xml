@@ -454,4 +454,12 @@
     <string name="epg_pass_result">EPG: успешно %1$d, ошибок %2$d</string>
     <string name="epg_feed_result">Последнее общее обновление: %1$d передач</string>
     <string name="epg_feed_error">Последнее общее обновление: %1$s</string>
+    <string name="catalogue_live">Телеканалы</string>
+    <string name="catalogue_movies">Фильмы</string>
+    <string name="catalogue_series">Сериалы</string>
+    <string name="catalogue_library">Видеотека</string>
+    <string name="catalogue_received">%1$s: получено %2$d</string>
+    <string name="catalogue_received_total">%1$s: получено %2$d из %3$d</string>
+    <string name="catalogue_saving">Сохранение записей в базу: %1$d…</string>
+    <string name="catalogue_incomplete">Импорт завершён с ошибками. Проверьте сохранённый каталог.</string>
 </resources>

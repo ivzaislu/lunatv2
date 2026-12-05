@@ -136,7 +136,10 @@ public final class VodActivity extends Activity {
     private <T> void submit(Job<T> job,Result<T> result){
         if(!started)return;cancel();long id=++ticket;busy=true;failedPage=false;updateControls();status.setText(R.string.loading);
         task=worker.submit(()->{
-            T value=null;try{value=job.run();}catch(Exception ignored){}
+            T value=null;
+            try(CatalogueProgress.Scope progress=CatalogueProgress.capture(update->runOnUiThread(()->{
+                if(started&&!isDestroyed()&&busy&&id==ticket)status.setText(CatalogueProgressText.format(this,update));
+            }))){value=job.run();}catch(Exception ignored){}
             if(Thread.currentThread().isInterrupted())return;
             final T ready=value;runOnUiThread(()->{
                 if(!started||isDestroyed()||id!=ticket)return;

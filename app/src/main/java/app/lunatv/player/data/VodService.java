@@ -97,7 +97,7 @@ public final class VodService {
         StalkerMedia(MediaEntry.Kind kind,List<ProviderCategory> categories,List<MediaEntry> entries,SourceException failure){this.kind=kind;this.categories=categories;this.entries=entries;this.failure=failure;}
     }
     StalkerMedia fetchStalker(SourceConfiguration config,MediaEntry.Kind kind,List<ProviderCategory> cached)throws SourceException{
-        interrupted();StalkerClient portal=sources.portal(config);List<ProviderCategory> categories;
+        interrupted();CatalogueProgress.publish(kind==MediaEntry.Kind.SERIES?CatalogueProgress.Stage.SERIES:CatalogueProgress.Stage.MOVIE,0,-1);StalkerClient portal=sources.portal(config);List<ProviderCategory> categories;
         try{categories=kind==MediaEntry.Kind.MOVIE?portal.movieCategories(config.source):portal.seriesCategories(config.source);}
         catch(SourceException failure){
             if(!StalkerCataloguePolicy.categoryFallback(failure))throw failure;
@@ -114,7 +114,7 @@ public final class VodService {
             return new StalkerMedia(kind,categories,new java.util.ArrayList<>(verified.values()),failure);
         }
     }
-    void saveStalker(SourceConfiguration config,StalkerMedia media)throws SourceException{commit(config,media.kind,"",media.categories,media.entries,media.failure!=null);}
+    void saveStalker(SourceConfiguration config,StalkerMedia media)throws SourceException{CatalogueProgress.publish(CatalogueProgress.Stage.SAVING,media.entries.size(),-1);commit(config,media.kind,"",media.categories,media.entries,media.failure!=null);}
     public List<VPortalClient.Section> portalSections(String source)throws SourceException{
         SourceConfiguration config=configuration(source);
         if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
@@ -222,9 +222,10 @@ public final class VodService {
         String tag="source="+Integer.toHexString(config.source.id.hashCode());long start=System.nanoTime();
         VPortalClient.diagnostic(false,tag+" stage=library refresh start");
         try{
+            CatalogueProgress.publish(CatalogueProgress.Stage.VPORTAL,0,-1);
             VPortalClient.Catalogue catalogue=new VPortalClient(config).catalogue();
             if(catalogue.movies.isEmpty()&&catalogue.series.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
-            interrupted();android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
+            interrupted();CatalogueProgress.publish(CatalogueProgress.Stage.SAVING,catalogue.movies.size()+catalogue.series.size(),-1);android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
             try{
                 if(!catalogue.movies.isEmpty())commit(config,MediaEntry.Kind.MOVIE,"",catalogue.categories,catalogue.movies);
                 if(!catalogue.series.isEmpty())commit(config,MediaEntry.Kind.SERIES,"",catalogue.categories,catalogue.series);

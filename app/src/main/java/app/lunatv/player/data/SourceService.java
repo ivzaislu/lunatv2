@@ -71,7 +71,7 @@ public final class SourceService {
             if(verified.isEmpty())return installStalkerMediaOnly(config,failure);
             playlist=verifiedPlaylist(verified);incomplete=true;
         }
-        interrupted();db.install(config,playlist);
+        interrupted();if(verified!=null)CatalogueProgress.publish(CatalogueProgress.Stage.SAVING,playlist.channels.size(),-1);db.install(config,playlist);
         if(config.source.type==IptvSource.Type.STALKER){
             StalkerClient.diagnostic(incomplete,"source="+Integer.toHexString(config.source.id.hashCode())+" kind=LIVE saved="+playlist.channels.size()+" complete="+!incomplete);
             boolean mediaFailed=refreshStalkerMedia(config);return incomplete||mediaFailed;
@@ -115,12 +115,14 @@ public final class SourceService {
         Map<String,Channel> verified=config.source.type==IptvSource.Type.STALKER?new LinkedHashMap<>():null;
         try{
             Playlist playlist=fetchLive(config,verified);interrupted();
+            if(verified!=null)CatalogueProgress.publish(CatalogueProgress.Stage.SAVING,playlist.channels.size(),-1);
             db.replaceIfCurrent(config,playlist);
             if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE saved");
         }catch(SourceException failure){
             if(config.source.type!=IptvSource.Type.STALKER||Thread.currentThread().isInterrupted())throw failure;
             liveFailed=true;StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE result="+failure.kind+" http="+failure.status);
             if(verified!=null&&!verified.isEmpty()&&mayKeepVerified(failure)&&portal(config).authenticated()){
+                CatalogueProgress.publish(CatalogueProgress.Stage.SAVING,verified.size(),-1);
                 db.mergeIfCurrent(config,verifiedPlaylist(verified));
                 StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE merged="+verified.size()+" complete=false");
             }
@@ -138,6 +140,7 @@ public final class SourceService {
     private Playlist fetchLive(SourceConfiguration config,Map<String,Channel> verified)throws SourceException{
         if(config.source.type!=IptvSource.Type.STALKER)return client(config).fetch(config.source);
         String tag=Integer.toHexString(config.source.id.hashCode());long start=System.nanoTime();
+        CatalogueProgress.publish(CatalogueProgress.Stage.LIVE,0,-1);
         StalkerClient.diagnostic(false,"source="+tag+" kind=LIVE stage=fetch start");
         try{
             Playlist playlist=portal(config).fetch(config.source,verified);

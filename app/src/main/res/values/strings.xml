@@ -454,4 +454,12 @@
     <string name="epg_pass_result">EPG update: %1$d successful, %2$d errors</string>
     <string name="epg_feed_result">Last batch: %1$d programmes</string>
     <string name="epg_feed_error">Last batch: %1$s</string>
+    <string name="catalogue_live">TV channels</string>
+    <string name="catalogue_movies">Movies</string>
+    <string name="catalogue_series">Series</string>
+    <string name="catalogue_library">Video library</string>
+    <string name="catalogue_received">%1$s: received %2$d</string>
+    <string name="catalogue_received_total">%1$s: received %2$d / %3$d</string>
+    <string name="catalogue_saving">Saving %1$d entries to database…</string>
+    <string name="catalogue_incomplete">Import finished with errors. Check the saved catalogue.</string>
 </resources>

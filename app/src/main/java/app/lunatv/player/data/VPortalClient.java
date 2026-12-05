@@ -192,6 +192,7 @@ public final class VPortalClient {
         private final Map<Integer,Integer> sequence=new HashMap<>();
         private final String parent,rootCategory,rootPath;
         private boolean first=true;
+        private int received;
         private SectionCursor(JSONObject initial,String parent,String category,String path){this.parent=parent;rootCategory=category;rootPath=path;queue.add(new Task(initial,category,path,0));}
         public boolean hasMore(){return !queue.isEmpty();}
         public Catalogue next()throws SourceException{
@@ -243,6 +244,8 @@ public final class VPortalClient {
                     }else throw invalid();
                 }
                 }
+                received+=out.movies.size()+out.series.size()+out.episodes.size();
+                CatalogueProgress.publish(CatalogueProgress.Stage.VPORTAL,received,-1);
                 return out;
             }catch(JSONException ex){throw invalid();}
         }

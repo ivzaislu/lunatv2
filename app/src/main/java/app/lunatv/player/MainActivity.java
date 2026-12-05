@@ -34,6 +34,8 @@ import android.widget.ListView;
 import android.widget.TextView;
 import androidx.media3.ui.PlayerView;
 import app.lunatv.player.data.SourceService;
+import app.lunatv.player.data.CatalogueProgress;
+import app.lunatv.player.ui.CatalogueProgressText;
 import app.lunatv.player.data.EpgSettings;
 import app.lunatv.player.data.EpgActionPolicy;
 import app.lunatv.player.data.EpgCoordinator;
@@ -1890,25 +1892,32 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private interface CatalogueJob{boolean run()throws Exception;}
+    private long catalogueJobId;
     private void catalogueJob(CatalogueJob job){catalogueJob(job,null);}
     private void catalogueJob(CatalogueJob job,String retuneId){catalogueJob(job,retuneId,true);}
     private void catalogueJob(CatalogueJob job,String retuneId,boolean refreshGuide){
         if(!sourceActionReady())return;
-        load.setEnabled(false);refreshSources.setEnabled(false);status.setText(R.string.loading);
+        final long jobId=++catalogueJobId;
+        load.setEnabled(false);refreshSources.setEnabled(false);status.setText(R.string.loading);settingsPanel.setProgress(getString(R.string.loading));
         io.execute(()->{
-            try{
+            try(CatalogueProgress.Scope progress=CatalogueProgress.capture(update->runOnUiThread(()->{
+                if(isDestroyed()||jobId!=catalogueJobId)return;
+                String label=CatalogueProgressText.format(this,update);status.setText(label);settingsPanel.setProgress(label);
+            }))){
                 boolean failed=job.run();List<StoredChannel> list=sources.navigationChannels();List<StoredSource> registry=sources.sources();
                 runOnUiThread(()->{
-                    if(isDestroyed())return;
+                    if(isDestroyed()||jobId!=catalogueJobId)return;
+                    catalogueJobId++;settingsPanel.setProgress(null);
                     load.setEnabled(true);refreshSources.setEnabled(true);
                     sourceRegistry=registry;registryLoaded=true;showChannels(list,retuneId);settingsPanel.refresh();
-                    if(failed){status.setText(R.string.load_failed);if(settingsPanel.isOpen())guideToast(R.string.load_failed);}
+                    if(failed){status.setText(R.string.catalogue_incomplete);if(settingsPanel.isOpen())guideToast(R.string.catalogue_incomplete);}
                     if(refreshGuide&&started)requestGuideUpdate(false,false);
                     if(refreshGuide&&!settingsPanel.isOpen()&&!channelDrawer.isOpen()&&!full)groupList.requestFocus();
                 });
             }catch(Exception e){
                 runOnUiThread(()->{
-                    if(isDestroyed())return;
+                    if(isDestroyed()||jobId!=catalogueJobId)return;
+                    catalogueJobId++;settingsPanel.setProgress(null);
                     load.setEnabled(true);refreshSources.setEnabled(true);status.setText(R.string.load_failed);
                     if(settingsPanel.isOpen())guideToast(R.string.load_failed);
                 });
@@ -2302,7 +2311,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        catalogueRecovery.invalidate();
+        catalogueJobId++;catalogueRecovery.invalidate();
         if(channelDrawer!=null)channelDrawer.destroy();
         guideIo.shutdownNow();guideReadIo.shutdownNow();viewportIo.shutdownNow();io.shutdownNow();
         // Process-owned services remain valid for in-flight work and the next Activity.

@@ -32,7 +32,7 @@ public final class SettingsPanel {
     private final ViewGroup content;
     private final LinearLayout panel,items;
     private final ScrollView scroll;
-    private final TextView heading;
+    private final TextView heading,progress;
     private final SettingsStack<Page> stack=new SettingsStack<>();
     private final List<View> buttons=new ArrayList<>();
     private final Runnable visibilityChanged;
@@ -60,6 +60,7 @@ public final class SettingsPanel {
         items=new LinearLayout(context);items.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(items,new ScrollView.LayoutParams(-1,-2));
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        progress=text("",14,color(R.color.accent));progress.setPadding(0,dp(8),0,0);progress.setVisibility(View.GONE);progress.setFocusable(false);panel.addView(progress);
         TextView hint=text(context.getString(R.string.settings_back_hint),13,color(R.color.text_secondary));
         hint.setPadding(0,dp(12),0,0);panel.addView(hint);
     }
@@ -87,6 +88,8 @@ public final class SettingsPanel {
         if(!isOpen()){open(title,rows);stack.remember(selected);render();return;}
         remember();stack.push(new Page(title,rows),selected);render();
     }
+    /** Status updates do not rebuild the page or change focus. */
+    public void setProgress(String label){progress.setText(label==null?"":label);progress.setVisibility(label==null||label.isEmpty()?View.GONE:View.VISIBLE);}
     public void refresh(){if(isOpen()){remember();render();}}
     public void back(){
         if(!isOpen())return;

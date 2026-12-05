@@ -853,3 +853,8 @@ f45124c подтверждён CI 47571523565 (777/777) и перенесён в
 ### Stalker partial-import data loss (05.12.2026 22:49)
 
 VPortal d4b237e CI 47572827224 passed 782/782, main fast-forward. User reports TiviMate loads all catalogues; LunaTV log shows >900 channels and >=700 titles per media kind received, but all are discarded on later decode failures. Service add/refresh now preserve verified prefixes and attempt remaining categories; partial writes merge, not delete, and return failure status. Strict public fetch and verified connection edits unchanged. Two regression tests pending. Actual full import and malformed response cause unresolved, no APK/miniserver.
+
+
+### Видимый прогресс импорта (этап 4)
+
+6b41e4c: CI 47573921236 — 784/784, main fast-forward, main CI 47574550939 success. Пользователь сообщил, что фильмы VPortal появились; Stalker импортируется повторно. Без изменения сетевого кода добавлена ограниченная по частоте индикация полученных записей и сохранения в Main/VOD, в настройках без потери фокуса; RU/DE/EN. Три теста, CI ожидается. Сохранение на диск не является следствием одного лишь счётчика полученных записей. Сериалы/полнота и работа на устройстве ещё не подтверждены. Этап 5 не начинать до разрешения блокеров.

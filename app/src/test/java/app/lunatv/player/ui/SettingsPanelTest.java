@@ -38,6 +38,17 @@ public class SettingsPanelTest {
             panel.close();panel.move(1);assertTrue(backing.hasFocus());assertFalse(panel.isOpen());
         }finally{screen.pause().stop().destroy();}
     }
+    @Test public void progressDoesNotRebuildRowsOrChangeFocus()throws Exception{
+        ActivityController<Activity> screen=Robolectric.buildActivity(Activity.class).setup();
+        try{Activity a=screen.get();FrameLayout host=new FrameLayout(a),content=new FrameLayout(a);host.addView(content);a.setContentView(host);
+            SettingsPanel panel=new SettingsPanel(a,host,content,()->{});panel.open("Root",()->Collections.singletonList(new SettingsPanel.Row("Action",null,()->{})));
+            View before=row(panel);Object visit=panel.pageToken();assertTrue(before.hasFocus());
+            panel.setProgress("Received 100");assertSame(before,row(panel));assertTrue(before.hasFocus());assertTrue(panel.isCurrent(visit));
+            java.lang.reflect.Field field=SettingsPanel.class.getDeclaredField("progress");field.setAccessible(true);android.widget.TextView progress=(android.widget.TextView)field.get(panel);
+            assertEquals("Received 100",progress.getText().toString());assertEquals(View.VISIBLE,progress.getVisibility());assertFalse(progress.isFocusable());
+            panel.setProgress(null);assertEquals(View.GONE,progress.getVisibility());assertTrue(before.hasFocus());
+        }finally{screen.pause().stop().destroy();}
+    }
     @Test public void detachedRowsCannotExecuteAfterRefreshBackOrClose()throws Exception{
         ActivityController<Activity> screen=Robolectric.buildActivity(Activity.class).setup();
         try{

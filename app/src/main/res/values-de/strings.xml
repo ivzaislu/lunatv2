@@ -454,4 +454,12 @@
     <string name="epg_pass_result">EPG: %1$d erfolgreich, %2$d Fehler</string>
     <string name="epg_feed_result">Letzter Durchlauf: %1$d Sendungen</string>
     <string name="epg_feed_error">Letzter Durchlauf: %1$s</string>
+    <string name="catalogue_live">TV-Sender</string>
+    <string name="catalogue_movies">Filme</string>
+    <string name="catalogue_series">Serien</string>
+    <string name="catalogue_library">Videothek</string>
+    <string name="catalogue_received">%1$s: %2$d empfangen</string>
+    <string name="catalogue_received_total">%1$s: %2$d von %3$d empfangen</string>
+    <string name="catalogue_saving">%1$d Einträge werden gespeichert…</string>
+    <string name="catalogue_incomplete">Import mit Fehlern beendet. Gespeicherten Katalog prüfen.</string>
 </resources>
