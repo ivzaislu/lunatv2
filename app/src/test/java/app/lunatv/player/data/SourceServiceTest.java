@@ -92,6 +92,22 @@ public class SourceServiceTest {
             assertTrue(service.add(config(server,"portal",IptvSource.Type.STALKER)));assertEquals(1,service.sources().size());assertTrue(service.channels().isEmpty());assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film"));assertNotNull(db.vod().item("portal",MediaEntry.Kind.SERIES,"","show"));assertEquals(9,server.getRequestCount());
         }
     }
+    @Test public void verifiedStalkerPrefixesAreSavedAndPartialRefreshDoesNotDeleteOldRows()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));server.enqueue(reply("{\"js\":{\"id\":1}}"));
+            for(int pass=1;pass<=2;pass++){
+                server.enqueue(reply("{\"js\":[]}"));
+                server.enqueue(reply("{\"js\":{\"total_items\":2,\"data\":[{\"id\":\""+pass+"\",\"name\":\"Channel "+pass+"\",\"cmd\":\"ffmpeg /channel\"}]}}"));server.enqueue(new MockResponse().setResponseCode(503));
+                server.enqueue(reply("{\"js\":[]}"));server.enqueue(reply("{\"js\":{\"total_items\":2,\"data\":[{\"id\":\"film"+pass+"\",\"name\":\"Film "+pass+"\",\"cmd\":\"ffmpeg /film\"}]}}"));server.enqueue(new MockResponse().setResponseCode(503));
+                server.enqueue(reply("{\"js\":[]}"));server.enqueue(reply("{\"js\":{\"total_items\":2,\"data\":[{\"id\":\"show"+pass+"\",\"name\":\"Show "+pass+"\"}]}}"));server.enqueue(new MockResponse().setResponseCode(503));
+            }
+            assertTrue(service.add(config(server,"portal",IptvSource.Type.STALKER)));assertEquals(1,service.sources().size());assertEquals(1,service.channels().size());
+            assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film1"));assertNotNull(db.vod().item("portal",MediaEntry.Kind.SERIES,"","show1"));
+            assertTrue(service.refresh("portal"));assertEquals(2,service.channels().size());
+            for(int pass=1;pass<=2;pass++){assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film"+pass));assertNotNull(db.vod().item("portal",MediaEntry.Kind.SERIES,"","show"+pass));}
+            assertEquals(20,server.getRequestCount());
+        }
+    }
     @Test public void initialStalkerAllFailedDoesNotRegisterEmptySource()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));server.enqueue(reply("{\"js\":{\"id\":1}}"));server.enqueue(reply("{\"js\":[]}"));server.enqueue(reply("{\"js\":{}}"));server.enqueue(reply("{\"js\":{}}"));server.enqueue(new MockResponse().setResponseCode(503));server.enqueue(new MockResponse().setResponseCode(503));server.start();

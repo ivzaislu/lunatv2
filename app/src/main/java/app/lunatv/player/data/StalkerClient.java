@@ -257,7 +257,8 @@ public final class StalkerClient implements SourceClient {
         // must never be treated as a successful partial import.
         return failure.kind!=SourceException.Kind.INCOMPLETE_CATALOGUE&&StalkerCataloguePolicy.categoryFallback(failure);
     }
-    @Override public synchronized Playlist fetch(IptvSource source)throws SourceException{
+    @Override public synchronized Playlist fetch(IptvSource source)throws SourceException{return fetch(source,null);}
+    synchronized Playlist fetch(IptvSource source,Map<String,Channel> verified)throws SourceException{
         check(source);List<ProviderCategory> categories;
         try{categories=liveCategories(source);}
         catch(SourceException failure){
@@ -266,23 +267,31 @@ public final class StalkerClient implements SourceClient {
             categories=Collections.emptyList();
         }
         int[] budget={MAX_PAGES};SourceException first;
-        try{return livePlaylist(livePages(source,categories,mode,"*",budget));}
+        try{return livePlaylist(livePages(source,categories,mode,"*",budget,verified));}
         catch(SourceException failure){
             if(!liveFallback(failure)&&!(mode==CatalogueMode.ALL&&failure.kind==SourceException.Kind.INCOMPLETE_CATALOGUE))throw failure;
             first=failure;
         }
         CatalogueMode alternative=mode==CatalogueMode.PAGED?CatalogueMode.ALL:CatalogueMode.PAGED;
         diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE preferred="+mode+" result="+first.kind+" fallback="+alternative);
-        try{return livePlaylist(livePages(source,categories,alternative,"*",budget));}
+        try{return livePlaylist(livePages(source,categories,alternative,"*",budget,verified));}
         catch(SourceException failure){
             if((!liveFallback(failure)&&!(alternative==CatalogueMode.ALL&&failure.kind==SourceException.Kind.INCOMPLETE_CATALOGUE))||categories.isEmpty())throw failure;
             diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE wildcard="+failure.kind+" fallback=genres");
         }
         if(categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);
         Map<String,Channel> combined=new LinkedHashMap<>();java.util.Set<String> seen=new java.util.HashSet<>();
+        SourceException incomplete=null;
         for(ProviderCategory category:categories){
             if(!seen.add(category.id))continue;
-            for(Channel c:livePages(source,categories,CatalogueMode.PAGED,category.id,budget)){
+            List<Channel> part;
+            try{part=livePages(source,categories,CatalogueMode.PAGED,category.id,budget,verified);}
+            catch(SourceException failure){
+                if(verified==null||!StalkerCataloguePolicy.categoryFallback(failure))throw failure;
+                if(incomplete==null)incomplete=failure;
+                diagnostic(true,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE genreFailed="+seen.size()+"/"+categories.size()+" result="+failure.kind+" verified="+verified.size());continue;
+            }
+            for(Channel c:part){
                 Channel old=combined.get(c.providerId);
                 if(old!=null){
                     if(!old.name.equals(c.name)||!old.attributes.get("stalker_cmd").equals(c.attributes.get("stalker_cmd")))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -293,13 +302,14 @@ public final class StalkerClient implements SourceClient {
             }
             diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE genresDone="+seen.size()+"/"+categories.size()+" items="+combined.size());
         }
+        if(incomplete!=null)throw incomplete;
         return livePlaylist(new ArrayList<>(combined.values()));
     }
     private Playlist livePlaylist(List<Channel> channels)throws SourceException{
         if(channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
         return new Playlist(channels,Collections.emptyList(),Collections.emptyMap());
     }
-    private List<Channel> livePages(IptvSource source,List<ProviderCategory> categories,CatalogueMode strategy,String genre,int[] budget)throws SourceException{
+    private List<Channel> livePages(IptvSource source,List<ProviderCategory> categories,CatalogueMode strategy,String genre,int[] budget,Map<String,Channel> verified)throws SourceException{
         Map<String,Channel> channels=new LinkedHashMap<>();
         try{
             int expected=-1,rawCount=0;
@@ -326,6 +336,7 @@ public final class StalkerClient implements SourceClient {
                 }
                 rawCount+=result.rawCount;
                 if(rawCount>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(verified!=null)for(Channel c:result.items){if(verified.size()>=MAX_CHANNELS&&!verified.containsKey(c.providerId))throw new SourceException(SourceException.Kind.TOO_LARGE);verified.putIfAbsent(c.providerId,channels.get(c.providerId));}
                 if(page==1||page%50==0||rawCount==expected)diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE strategy="+strategy+" scope="+("*".equals(genre)?"all":"genre")+" page="+page+" rows="+rawCount+"/"+expected);
                 if(rawCount==expected)return new ArrayList<>(channels.values());
                 if(strategy==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -342,13 +353,14 @@ public final class StalkerClient implements SourceClient {
         return movies(source,Collections.emptyList());
     }
     public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source)throws SourceException{return series(source,Collections.emptyList());}
-    public synchronized List<app.lunatv.player.model.MediaEntry> movies(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,false,categories);}
-    public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,true,categories);}
-    private List<app.lunatv.player.model.MediaEntry> mediaCatalogue(IptvSource source,boolean series,List<ProviderCategory> categories)throws SourceException{
+    public synchronized List<app.lunatv.player.model.MediaEntry> movies(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,false,categories,null);}
+    public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,true,categories,null);}
+    synchronized List<app.lunatv.player.model.MediaEntry> importMedia(IptvSource source,boolean series,List<ProviderCategory> categories,Map<String,app.lunatv.player.model.MediaEntry> verified)throws SourceException{return mediaCatalogue(source,series,categories,verified);}
+    private List<app.lunatv.player.model.MediaEntry> mediaCatalogue(IptvSource source,boolean series,List<ProviderCategory> categories,Map<String,app.lunatv.player.model.MediaEntry> verified)throws SourceException{
         check(source);
         String tag=Integer.toHexString(source.id.hashCode()),kind=series?"SERIES":"MOVIE";
         try{
-            List<app.lunatv.player.model.MediaEntry> all=mediaPages(series,"*",new int[]{MAX_PAGES});
+            List<app.lunatv.player.model.MediaEntry> all=mediaPages(series,"*",new int[]{MAX_PAGES},verified);
             if(!all.isEmpty()||categories.isEmpty())return all;
             diagnostic(false,"source="+tag+" kind="+kind+" wildcard empty; category fallback");
         }catch(SourceException failure){
@@ -359,9 +371,17 @@ public final class StalkerClient implements SourceClient {
         Map<String,app.lunatv.player.model.MediaEntry> combined=new LinkedHashMap<>();
         java.util.Set<String> seen=new java.util.HashSet<>();int[] budget={MAX_PAGES};
         if(categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        SourceException incomplete=null;
         for(ProviderCategory category:categories){
             if(!seen.add(category.id))continue;
-            for(app.lunatv.player.model.MediaEntry item:mediaPages(series,category.id,budget)){
+            List<app.lunatv.player.model.MediaEntry> part;
+            try{part=mediaPages(series,category.id,budget,verified);}
+            catch(SourceException failure){
+                if(verified==null||!StalkerCataloguePolicy.categoryFallback(failure))throw failure;
+                if(incomplete==null)incomplete=failure;
+                diagnostic(true,"source="+tag+" kind="+kind+" categoryFailed="+seen.size()+"/"+categories.size()+" result="+failure.kind+" verified="+verified.size());continue;
+            }
+            for(app.lunatv.player.model.MediaEntry item:part){
                 app.lunatv.player.model.MediaEntry previous=combined.get(item.id);
                 if(previous!=null){
                     if(!previous.command.equals(item.command)||!previous.name.equals(item.name))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -373,9 +393,10 @@ public final class StalkerClient implements SourceClient {
             }
             diagnostic(false,"source="+tag+" kind="+kind+" categoriesDone="+seen.size()+"/"+categories.size()+" items="+combined.size());
         }
+        if(incomplete!=null)throw incomplete;
         return new ArrayList<>(combined.values());
     }
-    private List<app.lunatv.player.model.MediaEntry> mediaPages(boolean series,String category,int[] budget)throws SourceException{
+    private List<app.lunatv.player.model.MediaEntry> mediaPages(boolean series,String category,int[] budget,Map<String,app.lunatv.player.model.MediaEntry> verified)throws SourceException{
         Map<String,app.lunatv.player.model.MediaEntry> out=new LinkedHashMap<>();int expected=-1,count=0;
         try{
             for(int page=1;page<=MAX_PAGES;page++){
@@ -389,6 +410,10 @@ public final class StalkerClient implements SourceClient {
                     if((!series&&e.command.trim().isEmpty())||out.put(e.id,e)!=null)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                 }
                 count+=rows.rawCount;if(count>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(verified!=null)for(app.lunatv.player.model.MediaEntry item:rows.items){
+                    if(item.categoryId.isEmpty()&&!"*".equals(category))item=new app.lunatv.player.model.MediaEntry(item.kind,item.id,item.name,category,item.poster,item.plot,item.extension,item.url,item.seriesId,item.season,item.episode,item.command,item.headers,item.metadata);
+                    if(verified.size()>=MAX_CHANNELS&&!verified.containsKey(item.id))throw new SourceException(SourceException.Kind.TOO_LARGE);verified.putIfAbsent(item.id,item);
+                }
                 if(page==1||page%50==0||count==expected)diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" kind="+(series?"SERIES":"MOVIE")+" scope="+("*".equals(category)?"all":"category")+" page="+page+" rows="+count+"/"+expected);
                 if(count==expected)return new ArrayList<>(out.values());
             }

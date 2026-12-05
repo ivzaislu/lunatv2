@@ -50,6 +50,12 @@ public final class SourceService {
     private static void interrupted()throws SourceException{
         if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
     }
+    static boolean mayKeepVerified(SourceException failure){
+        switch(failure.kind){
+            case INVALID_RESPONSE:case INCOMPLETE_CATALOGUE:case EMPTY_PLAYLIST:case UNSUPPORTED_FORMAT:case HTTP:case NETWORK:case TOO_LARGE:return true;
+            default:return false;
+        }
+    }
     /** Fetch first, then insert configuration and catalogue in a single transaction. */
     /** Returns true if at least one Stalker catalogue failed but another was saved. */
     public boolean add(SourceConfiguration config)throws SourceException{
@@ -57,16 +63,22 @@ public final class SourceService {
         if(config.source.type==IptvSource.Type.VPORTAL){
             new VPortalClient(config).validateAccess();interrupted();registerLibrary(config);return false;
         }
-        interrupted();Playlist playlist;
-        try{playlist=fetchLive(config);}
+        interrupted();Playlist playlist;boolean incomplete=false;
+        Map<String,Channel> verified=config.source.type==IptvSource.Type.STALKER?new LinkedHashMap<>():null;
+        try{playlist=fetchLive(config,verified);}
         catch(SourceException failure){
-            if(config.source.type!=IptvSource.Type.STALKER||!portal(config).authenticated()||failure.kind==SourceException.Kind.CANCELLED||failure.kind==SourceException.Kind.AUTHENTICATION||failure.kind==SourceException.Kind.REDIRECT)throw failure;
-            return installStalkerMediaOnly(config,failure);
+            if(verified==null||!portal(config).authenticated()||!mayKeepVerified(failure))throw failure;
+            if(verified.isEmpty())return installStalkerMediaOnly(config,failure);
+            playlist=verifiedPlaylist(verified);incomplete=true;
         }
         interrupted();db.install(config,playlist);
-        if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(config.source.id.hashCode())+" kind=LIVE saved");
-        return config.source.type==IptvSource.Type.STALKER&&refreshStalkerMedia(config);
+        if(config.source.type==IptvSource.Type.STALKER){
+            StalkerClient.diagnostic(incomplete,"source="+Integer.toHexString(config.source.id.hashCode())+" kind=LIVE saved="+playlist.channels.size()+" complete="+!incomplete);
+            boolean mediaFailed=refreshStalkerMedia(config);return incomplete||mediaFailed;
+        }
+        return false;
     }
+    private static Playlist verifiedPlaylist(Map<String,Channel> verified){return new Playlist(new java.util.ArrayList<>(verified.values()),java.util.Collections.emptyList(),java.util.Collections.emptyMap());}
     /** An authenticated portal may expose media but no compatible Live catalogue. Fetch first;
      * publish the source and all successfully validated media together, never an empty registry entry. */
     private boolean installStalkerMediaOnly(SourceConfiguration config,SourceException liveFailure)throws SourceException{
@@ -81,7 +93,7 @@ public final class SourceService {
         android.database.sqlite.SQLiteDatabase database=db.getWritableDatabase();database.beginTransaction();
         try{db.register(config);for(VodService.StalkerMedia media:ready){vod.saveStalker(config,media);interrupted();}database.setTransactionSuccessful();}
         finally{database.endTransaction();}
-        for(VodService.StalkerMedia media:ready)StalkerClient.diagnostic(false,"source="+tag+" kind="+media.kind+" saved="+media.entries.size()+" (Live unavailable)");
+        for(VodService.StalkerMedia media:ready)StalkerClient.diagnostic(false,"source="+tag+" kind="+media.kind+" saved="+media.entries.size()+" complete="+(media.failure==null)+" (Live unavailable)");
         return true;
     }
     /** Offline VOD-only registration. Does not claim network/catalogue validation. */
@@ -100,13 +112,18 @@ public final class SourceService {
         if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         if(config.source.type==IptvSource.Type.VPORTAL){new VodService(db,this).refreshLibrary(id);return false;}
         boolean liveFailed=false;
+        Map<String,Channel> verified=config.source.type==IptvSource.Type.STALKER?new LinkedHashMap<>():null;
         try{
-            Playlist playlist=fetchLive(config);interrupted();
+            Playlist playlist=fetchLive(config,verified);interrupted();
             db.replaceIfCurrent(config,playlist);
             if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE saved");
         }catch(SourceException failure){
             if(config.source.type!=IptvSource.Type.STALKER||Thread.currentThread().isInterrupted())throw failure;
             liveFailed=true;StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE result="+failure.kind+" http="+failure.status);
+            if(verified!=null&&!verified.isEmpty()&&mayKeepVerified(failure)&&portal(config).authenticated()){
+                db.mergeIfCurrent(config,verifiedPlaylist(verified));
+                StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE merged="+verified.size()+" complete=false");
+            }
         }catch(RuntimeException failure){
             if(config.source.type!=IptvSource.Type.STALKER)throw failure;
             liveFailed=true;StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE result=LOCAL_STORAGE");
@@ -117,12 +134,13 @@ public final class SourceService {
         }
         return false;
     }
-    private Playlist fetchLive(SourceConfiguration config)throws SourceException{
+    private Playlist fetchLive(SourceConfiguration config)throws SourceException{return fetchLive(config,null);}
+    private Playlist fetchLive(SourceConfiguration config,Map<String,Channel> verified)throws SourceException{
         if(config.source.type!=IptvSource.Type.STALKER)return client(config).fetch(config.source);
         String tag=Integer.toHexString(config.source.id.hashCode());long start=System.nanoTime();
         StalkerClient.diagnostic(false,"source="+tag+" kind=LIVE stage=fetch start");
         try{
-            Playlist playlist=client(config).fetch(config.source);
+            Playlist playlist=portal(config).fetch(config.source,verified);
             StalkerClient.diagnostic(false,"source="+tag+" kind=LIVE stage=fetched rows="+playlist.channels.size()+" ms="+((System.nanoTime()-start)/1000000));
             return playlist;
         }catch(SourceException failure){

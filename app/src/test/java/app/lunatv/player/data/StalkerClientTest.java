@@ -236,6 +236,14 @@ public class StalkerClientTest {
             assertEquals("b",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
         }
     }
+    @Test public void importCollectorContinuesAfterBrokenCategoryButReportsIncomplete()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(page(0,""));server.enqueue(reply("{\"js\":{}}"));server.enqueue(page(1,"{\"id\":1,\"name\":\"One\",\"cmd\":\"ffmpeg /1\"}"));server.start();
+            IptvSource s=source(server,"/");StalkerClient c=client(s);java.util.List<app.lunatv.player.model.ProviderCategory> categories=java.util.Arrays.asList(new app.lunatv.player.model.ProviderCategory("a","A",""),new app.lunatv.player.model.ProviderCategory("b","B",""));
+            java.util.Map<String,app.lunatv.player.model.MediaEntry> verified=new java.util.LinkedHashMap<>();
+            assertEquals(SourceException.Kind.INVALID_RESPONSE,assertThrows(SourceException.class,()->c.importMedia(s,false,categories,verified)).kind);assertEquals(1,verified.size());assertEquals("b",verified.get("1").categoryId);assertEquals(5,server.getRequestCount());
+        }
+    }
     @Test public void failedCategoryNeverReturnsPartialMediaCatalogue()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");server.enqueue(page(0,""));

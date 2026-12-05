@@ -80,6 +80,7 @@ public final class VodService {
         try{
             StalkerMedia media=fetchStalker(config,kind,store.categories(config.source.id,kind));
             saveStalker(config,media);
+            if(media.failure!=null){StalkerClient.diagnostic(true,"source="+tag+" kind="+kind+" merged="+media.entries.size()+" complete=false");throw media.failure;}
             List<ProviderCategory> categories=media.categories;List<MediaEntry> entries=media.entries;
             StalkerClient.diagnostic(false,"source="+tag+" kind="+kind+" result=ok categories="+categories.size()+" saved="+entries.size()+" ms="+((System.nanoTime()-start)/1000000));
             return entries.size();
@@ -92,8 +93,8 @@ public final class VodService {
         }
     }
     static final class StalkerMedia {
-        final MediaEntry.Kind kind;final List<ProviderCategory> categories;final List<MediaEntry> entries;
-        StalkerMedia(MediaEntry.Kind kind,List<ProviderCategory> categories,List<MediaEntry> entries){this.kind=kind;this.categories=categories;this.entries=entries;}
+        final MediaEntry.Kind kind;final List<ProviderCategory> categories;final List<MediaEntry> entries;final SourceException failure;
+        StalkerMedia(MediaEntry.Kind kind,List<ProviderCategory> categories,List<MediaEntry> entries,SourceException failure){this.kind=kind;this.categories=categories;this.entries=entries;this.failure=failure;}
     }
     StalkerMedia fetchStalker(SourceConfiguration config,MediaEntry.Kind kind,List<ProviderCategory> cached)throws SourceException{
         interrupted();StalkerClient portal=sources.portal(config);List<ProviderCategory> categories;
@@ -103,11 +104,17 @@ public final class VodService {
             StalkerClient.diagnostic(true,"source="+Integer.toHexString(config.source.id.hashCode())+" kind="+kind+" categories="+failure.kind+" http="+failure.status);
             categories=cached;
         }
-        List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?portal.movies(config.source,categories):portal.series(config.source,categories);
-        if(entries.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
-        return new StalkerMedia(kind,categories,entries);
+        java.util.Map<String,MediaEntry> verified=new java.util.LinkedHashMap<>();
+        try{
+            List<MediaEntry> entries=portal.importMedia(config.source,kind==MediaEntry.Kind.SERIES,categories,verified);
+            if(entries.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
+            return new StalkerMedia(kind,categories,entries,null);
+        }catch(SourceException failure){
+            if(verified.isEmpty()||!portal.authenticated()||!SourceService.mayKeepVerified(failure))throw failure;
+            return new StalkerMedia(kind,categories,new java.util.ArrayList<>(verified.values()),failure);
+        }
     }
-    void saveStalker(SourceConfiguration config,StalkerMedia media)throws SourceException{commit(config,media.kind,"",media.categories,media.entries);}
+    void saveStalker(SourceConfiguration config,StalkerMedia media)throws SourceException{commit(config,media.kind,"",media.categories,media.entries,media.failure!=null);}
     public List<VPortalClient.Section> portalSections(String source)throws SourceException{
         SourceConfiguration config=configuration(source);
         if(config.source.type!=IptvSource.Type.VPORTAL)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
@@ -241,7 +248,8 @@ public final class VodService {
         }
         commit(config,MediaEntry.Kind.EPISODE,series,null,entries);return entries.size();
     }
-    private void commit(SourceConfiguration config,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{
+    private void commit(SourceConfiguration config,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries)throws SourceException{commit(config,kind,parent,categories,entries,false);}
+    private void commit(SourceConfiguration config,MediaEntry.Kind kind,String parent,List<ProviderCategory> categories,List<MediaEntry> entries,boolean merge)throws SourceException{
         interrupted();
         if(entries.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
         if(entries.size()>MAX_ITEMS||(categories!=null&&categories.size()>MAX_CATEGORIES))
@@ -249,7 +257,7 @@ public final class VodService {
         for(MediaEntry e:entries){
             if(e.kind!=MediaEntry.Kind.SERIES&&!((config.source.type==IptvSource.Type.STALKER||config.source.type==IptvSource.Type.VPORTAL)&&!e.command.trim().isEmpty())&&!validUrl(e.url))throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
         }
-        try{store.replaceVerified(config,kind,parent,categories,entries);}
+        try{store.replaceVerified(config,kind,parent,categories,entries,merge);}
         catch(IllegalArgumentException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
         catch(IllegalStateException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
     }

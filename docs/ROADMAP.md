@@ -848,3 +848,8 @@ f45124c подтверждён CI 47571523565 (777/777) и перенесён в
 ### VPortal TOO_LARGE (05.12.2026 22:41)
 
 9ed45d9 подтверждён CI 47572494870: 780/780, main fast-forward. VPortal root доступен (HTTP 200, 10 пунктов), полный импорт завершается TOO_LARGE до второго запроса. Устранено преждевременное отклонение provider limit >300/0/-1; нормализация до 300, меньшие положительные значения сохраняются. Увеличены общие бюджеты прохода, сохранены per-response/row/depth bounds; добавлены конкретные budget diagnostics. Два новых теста и усилен UI regression, CI ожидается. Точный limit и фактический импорт ещё не подтверждены. Мини-сервер отложен.
+
+
+### Stalker partial-import data loss (05.12.2026 22:49)
+
+VPortal d4b237e CI 47572827224 passed 782/782, main fast-forward. User reports TiviMate loads all catalogues; LunaTV log shows >900 channels and >=700 titles per media kind received, but all are discarded on later decode failures. Service add/refresh now preserve verified prefixes and attempt remaining categories; partial writes merge, not delete, and return failure status. Strict public fetch and verified connection edits unchanged. Two regression tests pending. Actual full import and malformed response cause unresolved, no APK/miniserver.

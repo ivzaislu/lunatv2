@@ -196,7 +196,9 @@ public final class ChannelDb extends SQLiteOpenHelper {
         row.put("id",source.id);row.put("type",source.type.name());row.put("name",source.name);
         row.put("protected_config",records.configuration(config));db.insertOrThrow("sources",null,row);
     }
-    public void replaceIfCurrent(SourceConfiguration config,Playlist playlist)throws SourceException{
+    public void replaceIfCurrent(SourceConfiguration config,Playlist playlist)throws SourceException{writeIfCurrent(config,playlist,false);}
+    void mergeIfCurrent(SourceConfiguration config,Playlist playlist)throws SourceException{writeIfCurrent(config,playlist,true);}
+    private void writeIfCurrent(SourceConfiguration config,Playlist playlist,boolean merge)throws SourceException{
         if(playlist==null||playlist.channels.isEmpty())throw new SourceException(SourceException.Kind.EMPTY_PLAYLIST);
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{
@@ -205,7 +207,7 @@ public final class ChannelDb extends SQLiteOpenHelper {
                 SourceConfiguration current=records.configuration(config.source.id,IptvSource.Type.valueOf(c.getString(0)),c.getString(1),c.getBlob(3));
                 if(!SourceService.sameConnection(config,current))throw new SourceException(SourceException.Kind.CANCELLED);
             }
-            requireExistingKey(db);replaceRows(db,config.source.id,playlist.channels,true);saveEpg(db,config.source.id,playlist.epgUrls);
+            requireExistingKey(db);replaceRows(db,config.source.id,playlist.channels,true,merge);if(!merge)saveEpg(db,config.source.id,playlist.epgUrls);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();dvrChanged.run();}
     }
@@ -312,11 +314,13 @@ public final class ChannelDb extends SQLiteOpenHelper {
     private static void clearSensitive(ContentValues row){
         row.put("url","");row.put("logo","");row.put("catchup_source","");row.put("headers","{}");row.put("attributes","{}");
     }
-    private void replaceRows(SQLiteDatabase db,String id,List<Channel> channels,boolean protect){
+    private void replaceRows(SQLiteDatabase db,String id,List<Channel> channels,boolean protect){replaceRows(db,id,channels,protect,false);}
+    private void replaceRows(SQLiteDatabase db,String id,List<Channel> channels,boolean protect,boolean merge){
         Map<String,Channel> assigned=ChannelIdentity.assign(channels);
         if(assigned.isEmpty())throw new IllegalArgumentException("Empty import");
-        db.execSQL("UPDATE channels SET seen=0 WHERE source=?",new Object[]{id});
+        if(!merge)db.execSQL("UPDATE channels SET seen=0 WHERE source=?",new Object[]{id});
         int order=0;
+        if(merge)try(Cursor c=db.rawQuery("SELECT COALESCE(MAX(provider_order),-1)+1 FROM channels WHERE source=?",new String[]{id})){if(c.moveToFirst())order=c.getInt(0);}
         for(Map.Entry<String,Channel> entry:assigned.entrySet()){
             Channel c=entry.getValue();
             ContentValues row=new ContentValues();
@@ -326,11 +330,12 @@ public final class ChannelDb extends SQLiteOpenHelper {
             row.put("catchup_days",c.catchupDays);row.put("headers",new JSONObject(c.headers).toString());
             row.put("attributes",new JSONObject(c.attributes).toString());row.put("provider_order",order++);row.put("seen",1);
             if(protect){row.put("protected_payload",records.channel(id,entry.getKey(),c));clearSensitive(row);}
+            int providerOrder=row.getAsInteger("provider_order");if(merge)row.remove("provider_order");
             if(db.update("channels",row,"source=? AND channel_key=?",new String[]{id,entry.getKey()})==0){
-                row.put("source",id);row.put("channel_key",entry.getKey());db.insertOrThrow("channels",null,row);
+                row.put("provider_order",providerOrder);row.put("source",id);row.put("channel_key",entry.getKey());db.insertOrThrow("channels",null,row);
             }
         }
-        db.delete("channels","source=? AND seen=0",new String[]{id});
+        if(!merge)db.delete("channels","source=? AND seen=0",new String[]{id});
         ContentValues stamp=new ContentValues();stamp.put("updated_at",System.currentTimeMillis());
         db.update("sources",stamp,"id=?",new String[]{id});
     }
