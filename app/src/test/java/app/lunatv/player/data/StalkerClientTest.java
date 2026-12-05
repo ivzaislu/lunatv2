@@ -152,6 +152,29 @@ public class StalkerClientTest {
             assertEquals("/portal.php",action(server,"get_profile").getRequestUrl().encodedPath());action(server,"get_genres");assertEquals("/portal.php",action(server,"get_ordered_list").getRequestUrl().encodedPath());
         }
     }
+    @Test public void failedHttp200PageRetriesSameIndexBeforeMovingOn()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");genres(server);server.enqueue(page(3,row(1)));server.enqueue(reply("<html>temporary response</html>"));server.enqueue(page(3,row(2)));server.enqueue(page(3,row(3)));server.start();
+            IptvSource s=source(server,"/");assertEquals(3,client(s).fetch(s).channels.size());action(server,"handshake");action(server,"get_profile");action(server,"get_genres");
+            for(String p:new String[]{"1","2","2","3"})assertEquals(p,action(server,"get_ordered_list").getRequestUrl().queryParameter("p"));
+            assertEquals(7,server.getRequestCount());
+        }
+    }
+    @Test public void mediaRetriesAreBoundedAndDoNotPublishPartialCatalogue()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(page(2,"{\"id\":1,\"name\":\"Film 1\",\"cmd\":\"ffmpeg /1\"}"));
+            for(int i=0;i<3;i++)server.enqueue(reply("<html>invalid</html>"));server.start();
+            IptvSource s=source(server,"/");SourceException failure=assertThrows(SourceException.class,()->client(s).movies(s));assertEquals(SourceException.Kind.INVALID_RESPONSE,failure.kind);assertEquals(200,failure.status);action(server,"handshake");action(server,"get_profile");
+            for(String p:new String[]{"1","2","2","2"})assertEquals(p,action(server,"get_ordered_list").getRequestUrl().queryParameter("p"));assertEquals(6,server.getRequestCount());
+        }
+    }
+    @Test public void rawQuotedControlRepairPreservesValuesAndDoesNotInventStructure()throws Exception{
+        String raw="{\"js\":{\"name\":\"a"+'\n'+"b"+'\t'+"c\",\"path\":\"x\\\\y\"}}";
+        String fixed=StalkerClient.escapeRawStringControls(raw);assertNotEquals(raw,fixed);
+        org.json.JSONObject value=new org.json.JSONObject(fixed).getJSONObject("js");assertEquals("a\nb\tc",value.getString("name"));assertEquals("x\\y",value.getString("path"));
+        String normal="{\"js\":[]}";assertSame(normal,StalkerClient.escapeRawStringControls(normal));String html="<html>bad</html>";assertSame(html,StalkerClient.escapeRawStringControls(html));assertEquals("markup",StalkerClient.responseShape(html));assertEquals("object",StalkerClient.responseShape(raw));
+        String broken="{\"js\":\"a"+'\n';assertThrows(org.json.JSONException.class,()->new org.json.JSONObject(StalkerClient.escapeRawStringControls(broken)));
+    }
     @Test public void preferredPagingFallsBackToAllChannels()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");genres(server);server.enqueue(reply("{\"js\":{}}"));server.enqueue(page(2,row(1)+","+row(2)));server.start();

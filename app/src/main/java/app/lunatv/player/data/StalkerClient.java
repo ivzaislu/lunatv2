@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit;
 public final class StalkerClient implements SourceClient {
     public enum CatalogueMode { PAGED, ALL }
     private static final long LIMIT=32L*1024*1024;
-    private static final int MAX_PAGES=2000, MAX_CHANNELS=100000;
+    private static final int MAX_PAGES=12000, MAX_CHANNELS=100000;
+    private static final int PAGE_RETRIES=2;
     private static final java.util.concurrent.ScheduledExecutorService CANCEL=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"portal-cancel");t.setDaemon(true);return t;});
     private final OkHttpClient client;
     private final IptvSource configured;
@@ -96,19 +97,29 @@ public final class StalkerClient implements SourceClient {
         okhttp3.Call call=client.newCall(req);Thread owner=Thread.currentThread();
         if(type.equals("epg")||type.equals("tv_archive"))call.timeout().timeout(15,TimeUnit.SECONDS);
         java.util.concurrent.ScheduledFuture<?> watcher=CANCEL.scheduleAtFixedRate(()->{if(owner.isInterrupted())call.cancel();},100,100,TimeUnit.MILLISECONDS);
-        int code=0;
+        int code=0;String contentKind="unknown";
         try(Response res=call.execute()){
             code=res.code();
             if(code>=300&&code<400)throw new SourceException(SourceException.Kind.REDIRECT,code);
             if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
             ResponseBody body=res.body();
             if(!res.isSuccessful()||body==null)throw new SourceException(SourceException.Kind.HTTP,code);
+            contentKind=responseKind(body.contentType());
             Reader reader=new BoundedReader(body.charStream(),LIMIT);
             StringBuilder result=new StringBuilder();char[] buffer=new char[8192];int count;
-            while((count=reader.read(buffer))!=-1)result.append(buffer,0,count);
+            while((count=reader.read(buffer))!=-1){if(owner.isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);result.append(buffer,0,count);}
             String json=result.toString();
-            if(json.trim().equalsIgnoreCase("Authorization failed."))throw new SourceException(SourceException.Kind.AUTHENTICATION);
-            JSONObject root=new JSONObject(json);
+            if(json.length()<128&&json.trim().equalsIgnoreCase("Authorization failed."))throw new SourceException(SourceException.Kind.AUTHENTICATION);
+            JSONObject root;
+            try{root=new JSONObject(json);}
+            catch(JSONException malformed){
+                String repaired=escapeRawStringControls(json);
+                if(repaired!=json){
+                    try{root=new JSONObject(repaired);json=repaired;
+                        diagnostic(false,requestContext(type,action,params)+" stage=decode recovered=quoted_controls");
+                    }catch(JSONException stillInvalid){logDecode(type,action,params,code,contentKind,json,stillInvalid);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
+                }else{logDecode(type,action,params,code,contentKind,json,malformed);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
+            }
             Object payload=root.opt("js");
             String error=JsonFields.str(root,"error");
             if(payload instanceof JSONObject){
@@ -120,14 +131,61 @@ public final class StalkerClient implements SourceClient {
                 normalized.equals("invalid token")||normalized.equals("token expired")||
                 normalized.equals("unauthorized"))throw new SourceException(SourceException.Kind.AUTHENTICATION);
             return json;
-        }catch(SourceException ex){logRequestFailure(type,action,ex.kind,ex.status>0?ex.status:code);throw ex;}
-        catch(IOException ex){SourceException.Kind kind=Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK;logRequestFailure(type,action,kind,code);throw new SourceException(kind);}
-        catch(JSONException|RuntimeException ex){logRequestFailure(type,action,SourceException.Kind.INVALID_RESPONSE,code);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
+        }catch(SourceException ex){diagnostic(true,requestContext(type,action,params)+" result="+ex.kind+" http="+(ex.status>0?ex.status:code));throw ex;}
+        catch(IOException ex){SourceException.Kind kind=Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK;diagnostic(true,requestContext(type,action,params)+" result="+kind+" http="+code);throw new SourceException(kind);}
+        catch(RuntimeException ex){diagnostic(true,requestContext(type,action,params)+" stage=transport result=INVALID_RESPONSE http="+code);throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);}
         finally{watcher.cancel(false);}
     }
     static void diagnostic(boolean warning,String message){
         try{if(warning)android.util.Log.w("LunaStalker",message);else android.util.Log.i("LunaStalker",message);}
         catch(RuntimeException unavailable){/* Plain JVM unit tests have no Android logger. */}
+    }
+    private String requestContext(String type,String action,Map<String,String> params){
+        String page=params.get("p");
+        return "source="+Integer.toHexString(configured.id.hashCode())+" api="+type+"/"+action+" endpointVariant="+(endpointIndex+1)+(page!=null&&page.matches("[0-9]{1,6}")?" page="+page:"");
+    }
+    private static String responseKind(okhttp3.MediaType type){
+        if(type==null)return "unknown";
+        String subtype=type.subtype().toLowerCase(Locale.ROOT);
+        if(subtype.equals("json")||subtype.endsWith("+json"))return "json";
+        if(subtype.equals("html"))return "html";
+        if(type.type().equals("text"))return "text";
+        return "other";
+    }
+    static String responseShape(String value){
+        for(int i=0;i<value.length();i++){
+            char c=value.charAt(i);if(Character.isWhitespace(c)||c=='\uFEFF')continue;
+            if(c=='{')return "object";if(c=='[')return "array";if(c=='<')return "markup";if(c=='\"')return "string";
+            return "other";
+        }
+        return "empty";
+    }
+    private void logDecode(String type,String action,Map<String,String> params,int code,String contentKind,String json,JSONException error){
+        // Never log parser exception messages: they can include the complete provider response.
+        String message=error.getMessage();String reason="syntax";
+        if(message!=null){String lower=message.substring(0,Math.min(96,message.length())).toLowerCase(Locale.ROOT);
+            if(lower.startsWith("unterminated")||lower.startsWith("end of input")||lower.startsWith("unexpected end"))reason="unterminated";
+            else if(lower.startsWith("expected")||lower.startsWith("a jsonobject text must begin"))reason="unexpected_token";
+            else if(lower.startsWith("illegal escape")||lower.startsWith("illegal character"))reason="escape_or_character";
+        }
+        diagnostic(true,requestContext(type,action,params)+" stage=decode http="+code+" content="+contentKind+" shape="+responseShape(json)+" chars="+json.length()+" reason="+reason);
+    }
+    /** Repair only unescaped C0 characters inside double-quoted JSON strings. No bytes
+     * are discarded and no missing delimiters, rows, or fields are synthesized. */
+    static String escapeRawStringControls(String json){
+        if(!"object".equals(responseShape(json)))return json;
+        StringBuilder out=null;boolean quoted=false,escaped=false;int copied=0;
+        for(int i=0;i<json.length();i++){
+            char c=json.charAt(i);
+            if(quoted&&escaped){escaped=false;continue;}
+            if(quoted&&c=='\\'){escaped=true;continue;}
+            if(c=='\"'){quoted=!quoted;continue;}
+            if(quoted&&c<32){
+                if(out==null)out=new StringBuilder(json.length());
+                out.append(json,copied,i).append("\\u00").append("0123456789abcdef".charAt(c>>4)).append("0123456789abcdef".charAt(c&15));copied=i+1;
+            }
+        }
+        if(out==null)return json;return out.append(json,copied,json.length()).toString();
     }
     private void logRequestFailure(String type,String action,SourceException.Kind kind,int http){
         diagnostic(true,"source="+Integer.toHexString(configured.id.hashCode())+" api="+type+"/"+action+" endpointVariant="+(endpointIndex+1)+" result="+kind+" http="+http);
@@ -172,6 +230,20 @@ public final class StalkerClient implements SourceClient {
             catch(SourceException second){
                 if(second.kind==SourceException.Kind.AUTHENTICATION)token=null;
                 throw second;
+            }
+        }
+    }
+    private String catalogueRequest(String type,String action,Map<String,String> params,int[] budget)throws SourceException{
+        for(int attempt=0;;attempt++){
+            if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+            if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
+            try{return authorized(type,action,params);}
+            catch(SourceException failure){
+                // Only retry a read-only paged catalogue request that returned an undecodable 200.
+                // No retry on denial, redirect, inconsistent page counts or unsupported actions.
+                if(!"get_ordered_list".equals(action)||failure.kind!=SourceException.Kind.INVALID_RESPONSE||failure.status!=200||attempt>=PAGE_RETRIES)throw failure;
+                diagnostic(true,requestContext(type,action,params)+" stage=retry samePage attempt="+(attempt+1)+"/"+PAGE_RETRIES);
+                try{Thread.sleep(500L*(attempt+1));}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new SourceException(SourceException.Kind.CANCELLED);}
             }
         }
     }
@@ -232,11 +304,11 @@ public final class StalkerClient implements SourceClient {
         try{
             int expected=-1,rawCount=0;
             for(int page=1;page<=MAX_PAGES;page++){
-                check(source);if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                check(source);
                 Map<String,String> params=new LinkedHashMap<>();
                 if(strategy==CatalogueMode.PAGED){params.put("genre",genre);params.put("p",Integer.toString(page));}
                 String action=strategy==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels";
-                StalkerParser.Page<Channel> result=StalkerParser.channels(authorized("itv",action,params),categories);
+                StalkerParser.Page<Channel> result=StalkerParser.channels(catalogueRequest("itv",action,params,budget),categories);
                 if(expected<0)expected=result.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(result.totalItems!=expected||result.rawCount!=result.items.size()||
@@ -308,9 +380,8 @@ public final class StalkerClient implements SourceClient {
         try{
             for(int page=1;page<=MAX_PAGES;page++){
                 if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
-                if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 Map<String,String> params=new LinkedHashMap<>();params.put("category",category);params.put("p",Integer.toString(page));
-                StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(authorized(series?"series":"vod","get_ordered_list",params),series?app.lunatv.player.model.MediaEntry.Kind.SERIES:app.lunatv.player.model.MediaEntry.Kind.MOVIE);
+                StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(catalogueRequest(series?"series":"vod","get_ordered_list",params,budget),series?app.lunatv.player.model.MediaEntry.Kind.SERIES:app.lunatv.player.model.MediaEntry.Kind.MOVIE);
                 if(expected<0)expected=rows.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(rows.totalItems!=expected||rows.items.size()!=rows.rawCount||(rows.rawCount==0&&count<expected))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -331,12 +402,12 @@ public final class StalkerClient implements SourceClient {
     public synchronized List<app.lunatv.player.model.MediaEntry> episodes(IptvSource source,String parent)throws SourceException{
         check(source);if(parent==null||parent.trim().isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         List<app.lunatv.player.model.MediaEntry> out=new ArrayList<>();java.util.Set<String> ids=new java.util.HashSet<>();
-        int count=0,expected=-1;
+        int count=0,expected=-1;int[] budget={MAX_PAGES};
         try{
             for(int page=1;page<=MAX_PAGES;page++){
                 if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
                 Map<String,String> params=new LinkedHashMap<>();params.put("movie_id",parent);params.put("p",Integer.toString(page));
-                String json=authorized("series","get_ordered_list",params);
+                String json=catalogueRequest("series","get_ordered_list",params,budget);
                 JSONObject body=new JSONObject(json).getJSONObject("js");org.json.JSONArray rows=body.getJSONArray("data");
                 int total=body.getInt("total_items");if(expected<0)expected=total;
                 if(total!=expected||total<0||total>MAX_CHANNELS||(rows.length()==0&&count<expected))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
