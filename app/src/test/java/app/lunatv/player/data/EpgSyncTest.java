@@ -123,4 +123,32 @@ public class EpgSyncTest {
             assertEquals(1,server.getRequestCount());clean();
         }
     }
+
+    @Test public void brokenEncryptedEndpointAndHttpFailureDoNotStopHealthyFeed()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(new MockResponse().setResponseCode(401));
+            server.enqueue(new MockResponse().setBody(xml("Healthy")));server.start();
+            feed(server,"a-corrupt",true);feed(server,"b-denied",true);feed(server,"c-healthy",true);feed(server,"d-disabled",false);
+            db.getWritableDatabase().execSQL("UPDATE epg_sources SET endpoint=? WHERE id=?",new Object[]{new byte[]{1,2,3},"a-corrupt"});
+            List<EpgSync.Result> results=sync(100000).refreshAll(NOW,1,7);
+            assertEquals(3,results.size());
+            assertEquals("a-corrupt",results.get(0).feedId);assertEquals(SourceException.Kind.LOCAL_STORAGE,results.get(0).failure);
+            assertEquals("b-denied",results.get(1).feedId);assertEquals(SourceException.Kind.AUTHENTICATION,results.get(1).failure);
+            assertEquals("c-healthy",results.get(2).feedId);assertNull(results.get(2).failure);assertEquals(1,results.get(2).programmes);
+            assertEquals("Healthy",current("c-healthy"));assertEquals(2,server.getRequestCount());clean();
+        }
+    }
+    @Test public void failedFeedPreservesOwnCachedProgrammesAndLaterFeedUpdates()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(new MockResponse().setBody(xml("Old")));
+            server.enqueue(new MockResponse().setResponseCode(404));
+            server.enqueue(new MockResponse().setBody(xml("New")));server.start();
+            EpgSource first=feed(server,"a",true);feed(server,"b",true);EpgSync sync=sync(100000);
+            sync.refresh(first,NOW,1,7);
+            List<EpgSync.Result> results=sync.refreshAll(NOW+1,1,7);
+            assertEquals(2,results.size());assertEquals(SourceException.Kind.HTTP,results.get(0).failure);assertNull(results.get(1).failure);
+            assertEquals("Old",current("a"));assertEquals("New",current("b"));assertEquals(NOW,store.source("a").updatedAt);
+            assertEquals(NOW+1,store.source("b").updatedAt);clean();
+        }
+    }
 }

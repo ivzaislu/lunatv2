@@ -27,7 +27,17 @@ public final class EpgSync {
     public EpgSync(EpgStore store,File cache){this(store,new EpgClient(),cache,Thread::sleep);}
     EpgSync(EpgStore store,EpgClient client,File cache,Sleeper sleeper){this.store=store;this.client=client;this.cache=cache;this.sleeper=sleeper;}
     public synchronized int refresh(EpgSource source,long now,int pastDays,int futureDays)throws SourceException{
-        return refreshInternal(source,null,now,pastDays,futureDays);
+        String tag=source==null?"unknown":Integer.toHexString(source.id.hashCode());
+        long start=System.nanoTime();
+        android.util.Log.i("LunaEPG","feed="+tag+" stage=refresh start");
+        try{
+            int count=refreshInternal(source,null,now,pastDays,futureDays);
+            android.util.Log.i("LunaEPG","feed="+tag+" result=ok programmes="+count+" ms="+((System.nanoTime()-start)/1000000));
+            return count;
+        }catch(SourceException failure){
+            android.util.Log.w("LunaEPG","feed="+tag+" result="+failure.kind+" http="+failure.status+" ms="+((System.nanoTime()-start)/1000000));
+            throw failure;
+        }
     }
     synchronized int editEndpoint(EpgSource old,String endpoint,long now,int pastDays,int futureDays)throws SourceException{
         if(old==null||old.ownerSource!=null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
@@ -46,6 +56,7 @@ public final class EpgSync {
                 catch(SourceException ex){
                     long delay=EpgUpdatePolicy.retryDelay(attempt);
                     if(delay<0||!EpgUpdatePolicy.retryable(ex))throw ex;
+                    android.util.Log.i("LunaEPG","feed="+Integer.toHexString(source.id.hashCode())+" stage=retry attempt="+(attempt+1)+" reason="+ex.kind+" http="+ex.status+" delayMs="+delay);
                     try{sleeper.sleep(delay);}catch(InterruptedException interrupted){
                         Thread.currentThread().interrupt();throw new SourceException(SourceException.Kind.CANCELLED);
                     }
@@ -71,12 +82,24 @@ public final class EpgSync {
     public synchronized List<Result> refreshAll(long now,int pastDays,int futureDays){return refreshPass(now,0,pastDays,futureDays,true);}
     private List<Result> refreshPass(long now,int intervalHours,int pastDays,int futureDays,boolean force){
         List<Result> out=new ArrayList<>();
-        for(EpgSource source:store.activeSources()){
+        List<app.lunatv.player.model.EpgFeedInfo> feeds=store.feedInfo();
+        android.util.Log.i("LunaEPG","pass start force="+force+" registered="+feeds.size());
+        for(app.lunatv.player.model.EpgFeedInfo feed:feeds){
             if(Thread.currentThread().isInterrupted())break;
-            if(!force&&!EpgUpdatePolicy.due(source,now,intervalHours))continue;
-            try{out.add(new Result(source.id,refresh(source,now,pastDays,futureDays),null));}
-            catch(SourceException ex){out.add(new Result(source.id,0,ex.kind));if(Thread.currentThread().isInterrupted())break;}
+            if(!feed.active()||!force&&!EpgUpdatePolicy.due(true,feed.updatedAt,now,intervalHours))continue;
+            try{
+                EpgSource source=store.source(feed.id);
+                if(!store.active(feed.id))continue;
+                out.add(new Result(feed.id,refresh(source,now,pastDays,futureDays),null));
+            }catch(SourceException ex){out.add(new Result(feed.id,0,ex.kind));}
+            catch(RuntimeException ex){
+                android.util.Log.w("LunaEPG","feed="+Integer.toHexString(feed.id.hashCode())+" result=LOCAL_STORAGE");
+                out.add(new Result(feed.id,0,SourceException.Kind.LOCAL_STORAGE));
+            }
+            if(Thread.currentThread().isInterrupted())break;
         }
+        int errors=0;for(Result result:out)if(result.failure!=null)errors++;
+        android.util.Log.i("LunaEPG","pass end ok="+(out.size()-errors)+" errors="+errors+" interrupted="+Thread.currentThread().isInterrupted());
         return Collections.unmodifiableList(out);
     }
 }

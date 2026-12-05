@@ -35,7 +35,8 @@ public final class EpgCoordinator {
     }
     public int refreshOne(String id,long now,int past,int future)throws SourceException{
         synchronized(UPDATE_LOCK){
-            store.reconcileDiscovered();
+            try{store.reconcileDiscovered();}
+            catch(RuntimeException failure){android.util.Log.w("LunaEPG","stage=discovery result=LOCAL_STORAGE");}
             if(!store.active(id))throw new SourceException(SourceException.Kind.INVALID_SOURCE);
             return preparedSync().refresh(store.source(id),now,past,future);
         }
@@ -70,10 +71,16 @@ public final class EpgCoordinator {
     public List<EpgSync.Result> update(boolean force,long now,int hours,int pastDays,int futureDays){
         synchronized(UPDATE_LOCK){
             if(Thread.currentThread().isInterrupted())return Collections.emptyList();
-            store.reconcileDiscovered();
+            boolean discoveryFailed=false;
+            try{store.reconcileDiscovered();}
+            catch(RuntimeException failure){discoveryFailed=true;android.util.Log.w("LunaEPG","stage=discovery result=LOCAL_STORAGE");}
             EpgSync sync=preparedSync();
             if(!force&&hours==0)return Collections.emptyList();
-            return force?sync.refreshAll(now,pastDays,futureDays):sync.refreshDue(now,hours,pastDays,futureDays);
+            List<EpgSync.Result> results=force?sync.refreshAll(now,pastDays,futureDays):sync.refreshDue(now,hours,pastDays,futureDays);
+            if(!discoveryFailed)return results;
+            List<EpgSync.Result> combined=new java.util.ArrayList<>(results);
+            combined.add(new EpgSync.Result("",0,SourceException.Kind.LOCAL_STORAGE));
+            return Collections.unmodifiableList(combined);
         }
     }
 }

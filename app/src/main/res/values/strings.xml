@@ -451,4 +451,7 @@
     <string name="bk_parental_preview">Rules in file: %1$d. The current PIN is required; existing restrictions remain. The stricter policy wins. All referenced source connections must match. Continue?</string>
     <string name="bk_parental_pin">Enter the current PIN to merge restrictions. If a referenced source is missing or changed, the import is rejected. Restore matching connections first.</string>
     <string name="bk_parental_done">Parental rules merged. The local PIN remains unchanged.</string>
+    <string name="epg_pass_result">EPG update: %1$d successful, %2$d errors</string>
+    <string name="epg_feed_result">Last batch: %1$d programmes</string>
+    <string name="epg_feed_error">Last batch: %1$s</string>
 </resources>

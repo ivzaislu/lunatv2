@@ -451,4 +451,7 @@
     <string name="bk_parental_preview">Regeln in der Datei: %1$d. Die aktuelle PIN ist erforderlich. Vorhandene Beschränkungen bleiben erhalten; die strengere Regelung gilt. Alle referenzierten Verbindungen müssen übereinstimmen. Fortfahren?</string>
     <string name="bk_parental_pin">Aktuelle PIN eingeben, um Beschränkungen zusammenzuführen. Bei fehlenden oder geänderten Quellen wird der Import abgelehnt. Zuerst passende Verbindungen wiederherstellen.</string>
     <string name="bk_parental_done">Jugendschutzregeln zusammengeführt. Die lokale PIN bleibt unverändert.</string>
+    <string name="epg_pass_result">EPG: %1$d erfolgreich, %2$d Fehler</string>
+    <string name="epg_feed_result">Letzter Durchlauf: %1$d Sendungen</string>
+    <string name="epg_feed_error">Letzter Durchlauf: %1$s</string>
 </resources>

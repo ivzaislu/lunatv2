@@ -123,7 +123,8 @@ public final class MainActivity extends Activity {
     private EpgSettings epgSettings;
     private TextView guideProgramme,osdProgramme;
     private String liveProgrammeText="";
-    private boolean guideBusy,guidePending,guideLookupBusy;
+    private boolean guideBusy,guidePending,guideLookupBusy,guideForcePending;
+    private final Map<String,app.lunatv.player.data.EpgSync.Result> guidePassResults=new java.util.HashMap<>();
     private List<EpgFeedInfo> guideRegistry=Collections.emptyList();
     private boolean guideRegistryLoaded;
     private long guideSelection;
@@ -1509,7 +1510,8 @@ public final class MainActivity extends Activity {
     }
     private void guideToast(int resource){android.widget.Toast.makeText(this,resource,android.widget.Toast.LENGTH_SHORT).show();}
     private interface GuideJob{boolean run()throws Exception;}
-    private void guideJob(GuideJob job,boolean notify){
+    private void guideJob(GuideJob job,boolean notify){guideJob(job,notify,null);}
+    private void guideJob(GuideJob job,boolean notify,java.util.function.Supplier<List<app.lunatv.player.data.EpgSync.Result>> pass){
         if(!started||isDestroyed())return;
         if(guideBusy){if(notify)guideToast(R.string.epg_busy);else guidePending=true;return;}
         guideBusy=true;
@@ -1522,23 +1524,41 @@ public final class MainActivity extends Activity {
                 guideBusy=false;
                 if(isDestroyed())return;
                 if(feeds!=null){guideRegistry=feeds;guideRegistryLoaded=true;}
+                List<app.lunatv.player.data.EpgSync.Result> results=pass==null?null:pass.get();
+                int successes=0,failures=0;
+                if(results!=null)for(app.lunatv.player.data.EpgSync.Result result:results){
+                    if(!result.feedId.isEmpty())guidePassResults.put(result.feedId,result);
+                    if(result.failure==null)successes++;else failures++;
+                }
                 if(!started)return;
                 settingsPanel.refresh();
-                if(notify)guideToast(error?R.string.epg_failed:R.string.epg_updated);
+                if(notify){
+                    if(results!=null)android.widget.Toast.makeText(this,getString(R.string.epg_pass_result,successes,failures),android.widget.Toast.LENGTH_LONG).show();
+                    else guideToast(error?R.string.epg_failed:R.string.epg_updated);
+                }
                 guideSelection++;lookupProgramme();
                 if(!full)guideGrid.reload();else if(channelDrawer.isOpen())channelDrawer.refreshGuide();
-                if(guidePending){guidePending=false;requestGuideUpdate(false,false);}
+                if(guideForcePending){guidePending=false;requestGuideUpdate(true,true);}
+                else if(guidePending){guidePending=false;requestGuideUpdate(false,false);}
             });
         });
     }
     private void requestGuideUpdate(boolean force,boolean notify){
+        if(!started||isDestroyed())return;
+        if(guideBusy){
+            if(force){guideForcePending=true;guideToast(R.string.epg_busy);}else guidePending=true;
+            return;
+        }
+        final boolean manual=force||guideForcePending;
+        guideForcePending=false;guidePending=false;
         int hours=epgSettings.intervalHours(),past=epgSettings.pastDays(),future=epgSettings.futureDays();
+        java.util.concurrent.atomic.AtomicReference<List<app.lunatv.player.data.EpgSync.Result>> pass=new java.util.concurrent.atomic.AtomicReference<>();
         guideJob(()->{
-            boolean failed=false;
-            for(app.lunatv.player.data.EpgSync.Result result:guide.update(force,System.currentTimeMillis(),hours,past,future))
-                if(result.failure!=null)failed=true;
-            return failed;
-        },notify);
+            List<app.lunatv.player.data.EpgSync.Result> results=guide.update(manual,System.currentTimeMillis(),hours,past,future);
+            pass.set(results);
+            for(app.lunatv.player.data.EpgSync.Result result:results)if(result.failure!=null)return true;
+            return false;
+        },notify||manual,pass::get);
     }
     private void chooseEpgSettings(){
         settingsPage(R.string.epg_title,()->Arrays.asList(
@@ -1571,10 +1591,15 @@ public final class MainActivity extends Activity {
         return getString(R.string.epg_discovered,feed.ownerName==null||feed.ownerName.isEmpty()?getString(R.string.settings_playlists):feed.ownerName);
     }
     private String guideName(EpgFeedInfo feed){return feed.name.isEmpty()?"XMLTV":feed.name;}
+    private String guidePassLabel(String id){
+        app.lunatv.player.data.EpgSync.Result result=guidePassResults.get(id);
+        if(result==null)return "";
+        return " · "+(result.failure==null?getString(R.string.epg_feed_result,result.programmes):getString(R.string.epg_feed_error,result.failure.name()));
+    }
     private void manageGuideSources(){
         settingsPage(R.string.epg_manage,()->{
             List<SettingsPanel.Row> rows=new ArrayList<>();
-            for(EpgFeedInfo feed:guideRegistry)rows.add(new SettingsPanel.Row(guideName(feed),guideOrigin(feed)+" · "+onOff(feed.active()),()->guideDetails(feed.id)));
+            for(EpgFeedInfo feed:guideRegistry)rows.add(new SettingsPanel.Row(guideName(feed),guideOrigin(feed)+" · "+onOff(feed.active())+guidePassLabel(feed.id),()->guideDetails(feed.id)));
             if(rows.isEmpty())rows.add(setting(guideRegistryLoaded?R.string.epg_add:R.string.loading,null,()->{if(guideRegistryLoaded)addGuideSource();}));
             return rows;
         });
@@ -1589,7 +1614,7 @@ public final class MainActivity extends Activity {
             rows.add(setting(R.string.epg_priority,Integer.toString(f.priority),()->guideProperties(f)));
             rows.add(setting(R.string.epg_shift,getString(R.string.epg_minutes,f.shiftMinutes),()->guideProperties(f)));
             String last=f.updatedAt<=0?getString(R.string.player_unknown):java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(f.updatedAt));
-            rows.add(setting(R.string.epg_refresh,last,()->{
+            rows.add(setting(R.string.epg_refresh,last+guidePassLabel(id),()->{
                 if(!f.active()){guideToast(R.string.source_disabled);return;}
                 int past=epgSettings.pastDays(),future=epgSettings.futureDays();
                 guideJob(()->{guide.refreshOne(id,System.currentTimeMillis(),past,future);return false;},true);
