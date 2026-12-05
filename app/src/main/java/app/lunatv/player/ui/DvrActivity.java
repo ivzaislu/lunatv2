@@ -69,7 +69,17 @@ public final class DvrActivity extends Activity {
     private void mutate(boolean remove){DvrJob row=selected();if(!active||loadFailed||row==null||busy)return;long dialogEpoch=beginDialog();dialog=new AlertDialog.Builder(this).setTitle(remove?R.string.dvr_delete:R.string.dvr_cancel).setMessage(getString(remove?R.string.dvr_delete_confirm:R.string.dvr_cancel_confirm,row.title)).setPositiveButton(android.R.string.ok,(d,w)->{if(!currentDialog(d,dialogEpoch))return;busy=true;update();long lifetime=epoch;io.execute(()->{int error=0;try{if(remove)services.recordings.delete(row.id);else{jobs.cancel(row.id,System.currentTimeMillis());services.dvrRecorder.stop(row.id);}services.dvrScheduler.refresh();}catch(app.lunatv.player.recording.DvrFiles.Busy locked){error=R.string.dvr_busy;}catch(Exception failure){error=R.string.load_failed;}int message=error;handler.post(()->{if(!active||epoch!=lifetime)return;busy=false;if(message!=0)DvrUi.toast(this,message);reload();update();});});}).setNegativeButton(android.R.string.cancel,null).create();dialog.show();}
     private void play(){if(!active||busy||loadFailed)return;DvrJob row=selected();if(row==null||row.state!=DvrJob.State.COMPLETED)return;stopScreen();startActivity(DvrPlayerActivity.intent(this,row.id));}
     private final Runnable tick=new Runnable(){public void run(){if(active){load();handler.postDelayed(this,1000);}}};
-    protected void onStart(){super.onStart();services.dvrScheduler.refresh();active=true;epoch++;if(requestingExact){requestingExact=false;if(!app.lunatv.player.recording.DvrAlarmScheduler.exact(this)){epgHandled=true;DvrUi.toast(this,R.string.dvr_exact_needed);}}handler.post(tick);if(!requestingNotifications){if(notificationAction!=NO_NOTIFICATION_ACTION)handler.post(this::continueAfterNotifications);else if(getIntent().getBooleanExtra("epg",false)&&!epgHandled)handler.post(this::offerProgramme);}}
+    protected void onStart(){
+        super.onStart();services.dvrScheduler.refresh();active=true;epoch++;
+        // A saved request can outlive its callback; trust the actual permission, not the saved flag.
+        if(requestingNotifications&&DvrPlatform.notifications(this))requestingNotifications=false;
+        if(requestingExact){requestingExact=false;if(!app.lunatv.player.recording.DvrAlarmScheduler.exact(this)){epgHandled=true;DvrUi.toast(this,R.string.dvr_exact_needed);}}
+        handler.post(tick);
+        if(!requestingNotifications){
+            if(notificationAction!=NO_NOTIFICATION_ACTION)handler.post(this::continueAfterNotifications);
+            else if(getIntent().getBooleanExtra("epg",false)&&!epgHandled)handler.post(this::offerProgramme);
+        }
+    }
     @Override public void finish(){stopScreen();super.finish();}
     protected void onStop(){stopScreen();super.onStop();}
     private void stopScreen(){if(!active)return;active=false;epoch++;request++;loading=false;busy=false;handler.removeCallbacks(tick);if(dialog!=null)dialog.dismiss();if(settingsUi!=null)settingsUi.close();settings.close();String id=ownedId;if(id!=null&&!id.equals(submittedId)){services.dvrRecorder.stop(id);io.execute(()->{jobs.cancel(id,System.currentTimeMillis());services.dvrScheduler.refresh();});}update();}
