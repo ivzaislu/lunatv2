@@ -32,6 +32,7 @@ public final class VodPlayerActivity extends Activity {
     private final ExecutorService nextIo=Executors.newSingleThreadExecutor();
     private VodService.NextEpisodeLookup nextLookup;
     private boolean nextBusy,nextOpening;
+    private final NextEpisodeRecovery nextRecovery=new NextEpisodeRecovery();
     private String source,parent,id;
     private final FinitePlayerRemote mediaKeys=new FinitePlayerRemote(new FinitePlayerRemote.Actions(){
         public void toggle(){togglePlayback();}public void play(){setPaused(false);}public void pause(){setPaused(true);}
@@ -66,7 +67,7 @@ public final class VodPlayerActivity extends Activity {
         archive=getIntent().getBooleanExtra("archive",false);archiveStart=getIntent().getLongExtra("start",0);archiveEnd=getIntent().getLongExtra("end",0);archiveKey=getIntent().getStringExtra("channel_key");
         source=getIntent().getStringExtra("source");parent=getIntent().getStringExtra("parent");id=getIntent().getStringExtra("id");
         try{kind=MediaEntry.Kind.valueOf(getIntent().getStringExtra("kind"));}catch(RuntimeException ex){finish();return;}
-        if(state!=null){savedPosition=state.getLong("position");savedDuration=state.getLong("duration");completed=state.getBoolean("completed");autoplay=state.getBoolean("autoplay",true);positionChosen=state.getBoolean("position_chosen",true);}
+        if(state!=null){savedPosition=state.getLong("position");savedDuration=state.getLong("duration");completed=state.getBoolean("completed");autoplay=state.getBoolean("autoplay",true);positionChosen=state.getBoolean("position_chosen",true);nextRecovery.restore(!archive&&kind==MediaEntry.Kind.EPISODE&&state.getBoolean("next_pending",false));}
         service=AppServices.get(this).vod;catchup=AppServices.get(this).catchup;
         settings=new PlaybackSettings(getSharedPreferences("playback",MODE_PRIVATE),null);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -108,7 +109,7 @@ public final class VodPlayerActivity extends Activity {
     private Button button(LinearLayout bar,int text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
     private void seek(int fraction){if(active&&prepared&&controller!=null&&controller.seekable()){completed=false;controller.seekTo((long)(controller.durationMs()*(fraction/10000.0)));}}
     @Override protected void onStart(){
-        super.onStart();if(controller==null)return;active=true;nextOpening=false;loadPlayback();
+        super.onStart();if(controller==null)return;active=true;nextOpening=false;nextRecovery.start();loadPlayback();
     }
     private void pendingLabel(){if(!prepared)pause.setText(loadFailed?R.string.vod_retry:autoplay?R.string.vod_pause:R.string.vod_play);}
     private void togglePlayback(){if(!active||controller==null)return;if(prepared){if(completed){restartPlayback();return;}controller.togglePause();autoplay=controller.wantsPlayback();}else if(loadFailed){autoplay=true;loadPlayback();}else{autoplay=!autoplay;pendingLabel();}}
@@ -130,6 +131,7 @@ public final class VodPlayerActivity extends Activity {
                     if(!positionChosen){savedPosition=ready.completed?0:ready.positionMs;savedDuration=ready.durationMs;positionChosen=true;}
                     controller.playVod(new Channel(item.entry.name,item.entry.url,"","",item.entry.poster),savedPosition,()->service.resolve(source,kind,parent,id,settings.vodQuality()),parentalTarget,autoplay&&!completed);
                     refresh.setActive(settings.afrEnabled());handler.post(tick);
+                    if(nextRecovery.afterMetadata())searchNextEpisode();
                 });
             }catch(Exception ex){handler.post(()->{failLoading(request,R.string.load_failed);});}
         });
@@ -157,22 +159,25 @@ public final class VodPlayerActivity extends Activity {
     private void nextEpisode(){
         if(!active||!prepared||nextBusy||nextOpening)return;
         if(next!=null){nextOpening=true;nextButton.setEnabled(false);stopPlayback();startActivity(intent(this,next));finish();return;}
-        if(item==null||playbackConnection==null||playbackConnection.source.type!=IptvSource.Type.VPORTAL)return;
+        searchNextEpisode();
+    }
+    private void searchNextEpisode(){
+        if(!active||!prepared||nextBusy||nextOpening||next!=null||item==null||item.entry.kind!=MediaEntry.Kind.EPISODE||playbackConnection==null||playbackConnection.source.type!=IptvSource.Type.VPORTAL)return;
         StoredMedia row=item;SourceConfiguration connection=playbackConnection;long request=ticket;
-        VodService.NextEpisodeLookup existing=nextLookup;nextBusy=true;nextButton.setEnabled(false);nextButton.setText(R.string.loading);
+        VodService.NextEpisodeLookup existing=nextLookup;nextBusy=true;nextRecovery.begin();nextButton.setEnabled(false);nextButton.setText(R.string.loading);
         nextLoading=nextIo.submit(()->{
             try{
                 VodService.NextEpisodeLookup lookup=existing==null?service.openNextEpisodeLookup(connection,row):existing;
                 VodService.NextEpisodeResult result=lookup.advance();
                 handler.post(()->{
                     if(!active||request!=ticket)return;
-                    nextBusy=false;nextLoading=null;nextLookup=lookup;next=result.next;
+                    nextBusy=false;nextRecovery.complete();nextLoading=null;nextLookup=lookup;next=result.next;
                     nextButton.setEnabled(next!=null||!result.complete);if(next==null&&result.complete)pause.requestFocus();
                     nextButton.setText(next!=null?R.string.vod_next_episode:result.complete?R.string.vod_no_next:R.string.vod_next_more);
                 });
             }catch(SourceException|RuntimeException ex){handler.post(()->{
                 if(!active||request!=ticket)return;
-                nextBusy=false;nextLoading=null;nextLookup=null;nextButton.setEnabled(true);nextButton.setText(R.string.vod_next_retry);
+                nextBusy=false;nextRecovery.complete();nextLoading=null;nextLookup=null;nextButton.setEnabled(true);nextButton.setText(R.string.vod_next_retry);
             });}
         });
     }
@@ -197,11 +202,11 @@ public final class VodPlayerActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){if(mediaKeys.dispatch(event,active&&controller!=null))return true;return super.dispatchKeyEvent(event);}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)mediaKeys.clear();}
-    @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",prepared&&controller!=null?controller.wantsPlayback():autoplay);out.putBoolean("position_chosen",positionChosen);super.onSaveInstanceState(out);}
-    @Override public void finish(){stopPlayback();super.finish();}
+    @Override protected void onSaveInstanceState(Bundle out){capture();out.putLong("position",savedPosition);out.putLong("duration",savedDuration);out.putBoolean("completed",completed);out.putBoolean("autoplay",prepared&&controller!=null?controller.wantsPlayback():autoplay);out.putBoolean("position_chosen",positionChosen);out.putBoolean("next_pending",nextRecovery.saved());super.onSaveInstanceState(out);}
+    @Override public void finish(){stopPlayback();nextRecovery.discard();super.finish();}
     @Override protected void onStop(){stopPlayback();super.onStop();}
     private void stopPlayback(){
-        if(!active)return;active=false;mediaKeys.clear();
+        if(!active)return;active=false;nextRecovery.stop();mediaKeys.clear();
         if(controller!=null){if(prepared)autoplay=controller.wantsPlayback();save();controller.suspend();refresh.setActive(false);}
         prepared=false;preparing=false;loadFailed=false;ticket++;if(nextLoading!=null){nextLoading.cancel(true);nextLoading=null;}nextBusy=false;nextLookup=null;if(loading!=null){loading.cancel(true);loading=null;}handler.removeCallbacks(tick);
     }

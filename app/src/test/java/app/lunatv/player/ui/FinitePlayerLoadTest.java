@@ -89,4 +89,51 @@ public class FinitePlayerLoadTest {
     @Test public void portalNextSearchWaitsForLaterPagesWithCloserEpisode()throws Exception{try(MockWebServer server=new MockWebServer()){portal(server);server.enqueue(page(episode(1,1,1)+","+episode(2,1,201)+more(1)));for(int n=2;n<=4;n++)server.enqueue(page(episode(2,n,200+n)+more(n)));next().performClick();drainNext();assertNull(get(activity,"next"));assertTrue(next().isEnabled());assertEquals(activity.getString(R.string.vod_next_more),next().getText().toString());assertEquals(5,server.getRequestCount());server.enqueue(page(episode(1,2,2)));next().performClick();drainNext();StoredMedia found=(StoredMedia)get(activity,"next");assertNotNull(found);assertEquals(1,found.entry.season);assertEquals(2,found.entry.episode);assertEquals(6,server.getRequestCount());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}}
     @Test public void portalNoNextReturnsFocusToPause()throws Exception{try(MockWebServer server=new MockWebServer()){portal(server);server.enqueue(page(episode(1,1,1)));next().requestFocus();next().performClick();drainNext();assertFalse(next().isEnabled());assertEquals(activity.getString(R.string.vod_no_next),next().getText().toString());assertTrue(pause().hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}}
     @Test public void portalQueuedNextResultIsRejectedAfterStop()throws Exception{try(MockWebServer server=new MockWebServer()){portal(server);server.enqueue(page(episode(1,1,1)+","+episode(1,2,2)));next().performClick();nextIo().submit(()->{}).get(5,TimeUnit.SECONDS);assertNull(get(activity,"next"));screen.pause().stop();long ticket=(Long)get(activity,"ticket");Shadows.shadowOf(Looper.getMainLooper()).idle();assertNull(get(activity,"next"));assertEquals(ticket,(long)(Long)get(activity,"ticket"));assertFalse((Boolean)get(activity,"nextBusy"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());screen.start().resume().visible();drain();assertTrue((Boolean)get(activity,"prepared"));assertNull(get(activity,"next"));assertTrue(next().isEnabled());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}}
+
+    private Bundle recreateVod(Intent intent,boolean afterStop)throws Exception{
+        ExecutorService oldIo=io(),oldNext=nextIo();
+        Bundle saved=afterStop?null:snapshot();
+        screen.pause().stop();
+        if(afterStop)saved=snapshot();
+        screen.destroy();assertTrue(oldIo.awaitTermination(5,TimeUnit.SECONDS));assertTrue(oldNext.awaitTermination(5,TimeUnit.SECONDS));
+        screen=Robolectric.buildActivity(VodPlayerActivity.class,intent).create(saved);activity=screen.get();
+        set(activity,"service",fixture.vod);set(activity,"catchup",fixture.catchup);
+        start();drain();return saved;
+    }
+    private void portalPendingSearchRecreates(boolean afterStop)throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            StoredMedia current=portal(server);command(KeyEvent.KEYCODE_MEDIA_PAUSE,10);
+            server.enqueue(page(episode(1,1,1)+","+episode(1,2,2)));
+            next().performClick();nextIo().submit(()->{}).get(5,TimeUnit.SECONDS);
+            assertTrue((Boolean)get(activity,"nextBusy"));assertNull(get(activity,"next"));
+            server.enqueue(page(episode(1,1,1)+","+episode(1,2,2)));
+            Bundle saved=recreateVod(VodPlayerActivity.intent(activity,current),afterStop);drainNext();
+            assertTrue(saved.getBoolean("next_pending"));assertEquals(3,server.getRequestCount());
+            StoredMedia found=(StoredMedia)get(activity,"next");assertNotNull(found);assertEquals(2,found.entry.episode);
+            assertEquals(6000,controller().positionMs());assertFalse(controller().wantsPlayback());
+            assertFalse(snapshot().getBoolean("next_pending"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+            assertEquals(PlaybackController.State.LOCKED,controller().state());
+        }
+    }
+    @Test public void portalPendingSearchRecreatesBeforeStopSnapshot()throws Exception{portalPendingSearchRecreates(false);}
+    @Test public void portalPendingSearchRecreatesAfterStopSnapshot()throws Exception{portalPendingSearchRecreates(true);}
+    @Test public void completedPortalSearchDoesNotRestartOrLaunchOnRecreation()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            StoredMedia current=portal(server);server.enqueue(page(episode(1,1,1)+","+episode(1,2,2)));
+            next().performClick();drainNext();assertNotNull(get(activity,"next"));
+            Bundle saved=recreateVod(VodPlayerActivity.intent(activity,current),false);drainNext();
+            assertFalse(saved.getBoolean("next_pending"));assertEquals(2,server.getRequestCount());
+            assertNull(get(activity,"next"));assertTrue(next().isEnabled());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        }
+    }
+    @Test public void archiveRecreationRetainsExactIdentityPositionAndPause()throws Exception{
+        create(1,null);start();drain();
+        long from=(Long)get(activity,"archiveStart"),until=(Long)get(activity,"archiveEnd");
+        new FinitePlaybackFixtures(controller(),15000,60000,false);
+        Bundle saved=recreateVod(new Intent(activity.getIntent()),true);
+        assertEquals(15000,saved.getLong("position"));assertFalse(saved.getBoolean("autoplay",true));
+        assertEquals(from,(long)(Long)get(activity,"archiveStart"));assertEquals(until,(long)(Long)get(activity,"archiveEnd"));
+        assertEquals(15000,controller().positionMs());assertFalse(controller().wantsPlayback());
+        assertEquals(PlaybackController.State.LOCKED,controller().state());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+    }
 }
