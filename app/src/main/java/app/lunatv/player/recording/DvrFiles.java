@@ -72,23 +72,29 @@ public final class DvrFiles {
             writer=new Writer(part,ready,new FileOutputStream(part));return writer;
         }
         public final class Writer implements Closeable {
-            private final File part,ready;private final FileOutputStream output;private long bytes;private boolean finished,published,synced;
+            private final File part,ready;private final FileOutputStream output;private long bytes;private boolean finished,published,synced,failed;
             private Writer(File part,File ready,FileOutputStream output){this.part=part;this.ready=ready;this.output=output;}
             public long bytes(){return bytes;}
             public void append(byte[] buffer,int off,int count)throws IOException{
-                current();if(finished)throw new StorageFailure();TransportPackets.validate(buffer,off,count);
-                long limit=quota.getAsLong(),free=base.getUsableSpace(),reserved=reserve.getAsLong();
-                if(limit<0||reserved<0||used>limit||count>limit-used||free<reserved||count>free-reserved)throw new StorageFailure();
-                // Charge before IO. A short/failed write remains a partial artifact, never a published recording.
-                used+=count;output.write(buffer,off,count);bytes+=count;
+                current();if(finished||failed)throw new StorageFailure();
+                try{
+                    TransportPackets.validate(buffer,off,count);
+                    long limit=quota.getAsLong(),free=base.getUsableSpace(),reserved=reserve.getAsLong();
+                    if(limit<0||reserved<0||used>limit||count>limit-used||free<reserved||count>free-reserved)throw new StorageFailure();
+                    // Charge before IO. A short/failed write remains a partial artifact, never a published recording.
+                    used+=count;output.write(buffer,off,count);bytes+=count;
+                }catch(IOException|RuntimeException failure){failed=true;throw failure;}
             }
             public void publish()throws IOException{
-                current();if(bytes<376||bytes%188!=0||(finished&&!synced))throw new StorageFailure();
-                if(!finished){output.flush();output.getFD().sync();synced=true;close();}
-                if(ready.exists()||!part.renameTo(ready))throw new StorageFailure();published=true;
+                current();if(failed||bytes<376||bytes%188!=0||(finished&&!synced))throw new StorageFailure();
+                try{
+                    if(!finished){output.flush();output.getFD().sync();close();synced=true;}
+                    if(!safe(part).isFile()||part.length()!=bytes||safe(ready).exists()||!part.renameTo(ready))throw new StorageFailure();
+                    published=true;
+                }catch(IOException|RuntimeException failure){failed=true;throw failure;}
             }
             public void unpublish()throws IOException{if(published){if(part.exists()||!ready.renameTo(part))throw new StorageFailure();published=false;}}
-            @Override public void close()throws IOException{if(!finished){finished=true;output.close();}}
+            @Override public void close()throws IOException{if(!finished){finished=true;try{output.close();}catch(IOException|RuntimeException failure){failed=true;throw failure;}}}
         }
         @Override public void close()throws IOException{
             if(closed)return;closed=true;try{if(writer!=null)writer.close();}finally{try{lease.release();}finally{lockHandle.close();}}

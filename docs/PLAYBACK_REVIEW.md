@@ -88,3 +88,11 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | --- | --- | --- |
 | Switch Live channel while the TimeShift worker is delayed and request a range with the new token | No old-channel segments returned; only the new buffer becomes readable after it is created | TimeshiftServiceTest with a gated worker and MockWebServer |
 | Release a retired range whose segment cannot be deleted while a different session is recording | Retired cleanup error does not change current session state or range; its own cleanup remains retryable | TimeshiftServiceTest with injected filesystem failure; actual disk failure on TV deferred |
+
+
+## DVR storage failure regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Write valid packets, then hit quota, malformed TS or output write failure | Writer cannot accept more data or publish the earlier tail; partial stays accounted | DvrFilesTest, independent Java filesystem checks |
+| Truncate staging file before publication | Refuse rename and keep recording partial | DvrFilesTest; actual device disk exhaustion/crash recovery deferred |

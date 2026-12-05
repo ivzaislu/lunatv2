@@ -45,4 +45,45 @@ public class DvrFilesTest {
             assertFalse(new File(root,id+".ts").exists());assertEquals(376,new File(root,id+".part").length());
         }
     }
+
+    @Test public void quotaFailurePermanentlyPreventsPublishingPreviouslyWrittenTail()throws Exception{
+        File root=temp.newFolder();String id=UUID.randomUUID().toString();
+        java.util.concurrent.atomic.AtomicLong quota=new java.util.concurrent.atomic.AtomicLong(376);
+        try(DvrFiles.Session session=new DvrFiles(root,quota::get,()->0).lock()){
+            DvrFiles.Session.Writer output=session.begin(id);output.append(packets(2),0,376);
+            assertThrows(DvrFiles.StorageFailure.class,()->output.append(packets(1),0,188));
+            quota.set(10000);assertThrows(IOException.class,()->output.append(packets(1),0,188));
+            assertThrows(IOException.class,output::publish);
+            assertFalse(new File(root,id+".ts").exists());assertEquals(376,session.bytes(id));
+        }
+    }
+    @Test public void invalidTransportAfterValidPacketsCannotPublishTail()throws Exception{
+        File root=temp.newFolder();String id=UUID.randomUUID().toString();
+        try(DvrFiles.Session session=new DvrFiles(root,()->10000,()->0).lock()){
+            DvrFiles.Session.Writer output=session.begin(id);output.append(packets(2),0,376);
+            assertThrows(TransportPackets.Unsupported.class,()->output.append(new byte[188],0,188));
+            assertThrows(IOException.class,output::publish);
+            assertFalse(new File(root,id+".ts").exists());assertEquals(376,session.bytes(id));
+        }
+    }
+    @Test public void fileWriteFailurePreventsAnySubsequentPublication()throws Exception{
+        File root=temp.newFolder();String id=UUID.randomUUID().toString();
+        try(DvrFiles.Session session=new DvrFiles(root,()->10000,()->0).lock()){
+            DvrFiles.Session.Writer output=session.begin(id);output.append(packets(2),0,376);
+            java.lang.reflect.Field field=output.getClass().getDeclaredField("output");field.setAccessible(true);
+            ((FileOutputStream)field.get(output)).close();
+            assertThrows(IOException.class,()->output.append(packets(1),0,188));
+            assertThrows(IOException.class,output::publish);
+            assertFalse(new File(root,id+".ts").exists());assertEquals(376,session.bytes(id));
+        }
+    }
+    @Test public void truncatedStagingFileIsNotRenamedToReadyRecording()throws Exception{
+        File root=temp.newFolder();String id=UUID.randomUUID().toString();
+        try(DvrFiles.Session session=new DvrFiles(root,()->10000,()->0).lock()){
+            DvrFiles.Session.Writer output=session.begin(id);output.append(packets(2),0,376);
+            try(RandomAccessFile partial=new RandomAccessFile(new File(root,id+".part"),"rw")){partial.setLength(188);}
+            assertThrows(IOException.class,output::publish);assertThrows(IOException.class,output::publish);
+            assertFalse(new File(root,id+".ts").exists());assertEquals(188,session.bytes(id));
+        }
+    }
 }
