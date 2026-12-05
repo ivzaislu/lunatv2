@@ -194,11 +194,13 @@ public final class VodPlayerActivity extends Activity {
         if(archive){
             if(!archiveLoaded||playbackConnection==null)return;capture();
             long position=Math.min(savedPosition,archiveEnd-archiveStart),request=ticket;SourceConfiguration connection=playbackConnection;
-            io.submit(()->{try{catchup.saveProgress(connection,archiveKey,archiveStart,archiveEnd,position,System.currentTimeMillis());}catch(SourceException|RuntimeException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});return;
+            FiniteProgressWrites.enqueue(io,()->{try{catchup.saveProgress(connection,archiveKey,archiveStart,archiveEnd,position,System.currentTimeMillis());}catch(SourceException|RuntimeException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}},
+                "archive",connection.source.id,archiveKey,Long.toString(archiveStart),Long.toString(archiveEnd));return;
         }
         if(item==null||playbackConnection==null||controller.durationMs()<=0)return;capture();if(savedDuration<=0)return;
         StoredMedia row=item;long p=Math.min(savedPosition,savedDuration),d=savedDuration,at=System.currentTimeMillis();boolean done=completed;SourceConfiguration connection=playbackConnection;long request=ticket;
-        io.submit(()->{try{service.saveProgressVerified(connection,row,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}});
+        FiniteProgressWrites.enqueue(io,()->{try{service.saveProgressVerified(connection,row,p,d,done,at);}catch(SourceException ex){handler.post(()->{if(active&&request==ticket)status.setText(R.string.vod_save_failed);});}},
+            "vod",row.sourceId,row.entry.kind.name(),row.entry.seriesId,row.entry.id);
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){if(mediaKeys.dispatch(event,active&&controller!=null))return true;return super.dispatchKeyEvent(event);}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)mediaKeys.clear();}

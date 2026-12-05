@@ -136,4 +136,34 @@ public class FinitePlayerLoadTest {
         assertEquals(15000,controller().positionMs());assertFalse(controller().wantsPlayback());
         assertEquals(PlaybackController.State.LOCKED,controller().state());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
     }
+
+    private void oldProgressWriteCannotOverwriteRecreatedPlayer(int mode)throws Exception{
+        if(mode==2)fixture.completeRecording();
+        create(mode,null);start();drain();
+        Activity oldActivity=activity;ActivityController<? extends Activity> oldScreen=screen;ExecutorService oldIo=io();
+        long from=mode==1?(Long)get(activity,"archiveStart"):0,until=mode==1?(Long)get(activity,"archiveEnd"):0;
+        Intent intent=new Intent(activity.getIntent());
+        new FinitePlaybackFixtures(controller(),12000,60000,false);
+        block();CountDownLatch releaseOld=unblock;
+        try{
+            Bundle saved=snapshot();oldScreen.pause().stop().destroy();
+            if(mode==2){
+                screen=Robolectric.buildActivity(DvrPlayerActivity.class,intent).create(saved);activity=screen.get();
+                set(activity,"library",fixture.library);set(activity,"jobs",fixture.jobs);
+            }else{
+                screen=Robolectric.buildActivity(VodPlayerActivity.class,intent).create(saved);activity=screen.get();
+                set(activity,"service",fixture.vod);set(activity,"catchup",fixture.catchup);
+            }
+            start();drain();assertNotSame(oldActivity,activity);assertEquals(12000,controller().positionMs());
+            new FinitePlaybackFixtures(controller(),30000,60000,false);
+            activity.finish();io().submit(()->{}).get(5,TimeUnit.SECONDS);
+            releaseOld.countDown();assertTrue(oldIo.awaitTermination(5,TimeUnit.SECONDS));
+            if(mode==0)assertEquals(30000,fixture.db.vod().item("a",MediaEntry.Kind.MOVIE,"","m0").positionMs);
+            if(mode==1)assertEquals(30000,fixture.catchup.position("finite",fixture.key,from,until));
+            if(mode==2)assertEquals(30000,fixture.jobs.playback(fixture.recording).positionMs);
+        }finally{releaseOld.countDown();oldIo.awaitTermination(5,TimeUnit.SECONDS);}
+    }
+    @Test public void delayedOldVodProgressCannotOverwriteRecreatedPlayer()throws Exception{oldProgressWriteCannotOverwriteRecreatedPlayer(0);}
+    @Test public void delayedOldArchiveProgressCannotOverwriteRecreatedPlayer()throws Exception{oldProgressWriteCannotOverwriteRecreatedPlayer(1);}
+    @Test public void delayedOldDvrProgressCannotOverwriteRecreatedPlayer()throws Exception{oldProgressWriteCannotOverwriteRecreatedPlayer(2);}
 }
