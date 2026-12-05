@@ -108,3 +108,10 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Action | Required result | Coverage |
 | --- | --- | --- |
 | Open a film or episode twice before onStop, then deliver a late catalogue click or Back | One identity-only player Intent; catalogue deactivated before launch; restore page and selected card when returning, without autoplay | VodActivityReturnTest, recorded Intents and Activity lifecycle; actual decoder/resource overlap remains a device check |
+
+
+## TimeShift confirmation lifecycle
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Change TimeShift settings, replace or dismiss confirmation, leave screen or retune before confirming | Only a current visible confirmation may reset the session once; old confirmation cannot change settings or reset the new session | MainPlaybackHandoffTest, real dialog callbacks and Activity lifecycle; device buffer/remote behavior deferred |

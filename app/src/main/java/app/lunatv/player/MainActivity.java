@@ -442,6 +442,7 @@ public final class MainActivity extends Activity {
         capturedStream=stream;timeshiftToken=timeshift.start(stream,timeshiftSettings.limits());updateTimeshiftUi();
     }
     private void stopTimeshift(){
+        dismissTimeshiftSettingsDialog();
         timeshiftNavigation.reset();capturedStream=null;
         if(timeshiftPlayback!=null){if(playback!=null)playback.suspend();timeshift.release(timeshiftPlayback);timeshiftPlayback=null;}
         if(timeshift!=null)timeshift.stop();
@@ -827,13 +828,21 @@ public final class MainActivity extends Activity {
     private void chooseDvrSettings(){if(dvrSettingsUi!=null)dvrSettingsUi.close();dvrSettingsUi=new app.lunatv.player.ui.DvrSettingsPanel(this,settingsPanel,AppServices.get(this).dvrSettings,()->{},this::openDvr);dvrSettingsUi.open();}
     private boolean viewingWantsPlayback(){return playback==null?resumeAutoplay:timeshiftNavigation.local()||timeshiftNavigation.pending()?timeshiftNavigation.wantsPlayback():playback.wantsPlayback();}
     private void applyTimeshiftSettings(){if(selected!=null)tune(selected,viewingWantsPlayback());else stopTimeshift();updateTimeshiftUi();}
+    private void dismissTimeshiftSettingsDialog(){
+        AlertDialog old=timeshiftSettingsDialog;timeshiftSettingsDialog=null;
+        if(old!=null)old.dismiss();
+    }
     private void changeTimeshiftSettings(Runnable change){
+        if(!started||isFinishing()||isDestroyed())return;
+        dismissTimeshiftSettingsDialog();
         Runnable apply=()->{change.run();applyTimeshiftSettings();if(settingsPanel!=null)settingsPanel.refresh();};
         if(selected==null||playback==null){apply.run();return;}
-        if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
         timeshiftSettingsDialog=new AlertDialog.Builder(this).setTitle(R.string.timeshift_title).setMessage(R.string.timeshift_reset_confirm)
-            .setPositiveButton(android.R.string.ok,(dialog,which)->{if(started)apply.run();}).setNegativeButton(android.R.string.cancel,null).create();
-        timeshiftSettingsDialog.setOnDismissListener(dialog->timeshiftSettingsDialog=null);timeshiftSettingsDialog.show();
+            .setPositiveButton(android.R.string.ok,(dialog,which)->{
+                if(!started||isFinishing()||isDestroyed()||dialog!=timeshiftSettingsDialog||!timeshiftSettingsDialog.isShowing())return;
+                dismissTimeshiftSettingsDialog();apply.run();
+            }).setNegativeButton(android.R.string.cancel,null).create();
+        timeshiftSettingsDialog.setOnDismissListener(dialog->{if(dialog==timeshiftSettingsDialog)timeshiftSettingsDialog=null;});timeshiftSettingsDialog.show();
     }
     private int remoteKeyLabel(RemoteBinding.Key key){
         switch(key){
@@ -2261,7 +2270,7 @@ public final class MainActivity extends Activity {
         if(parentalSettingsUi!=null)parentalSettingsUi.close();
         if(parentalRulesUi!=null)parentalRulesUi.close();
         if(multiviewDialog!=null)multiviewDialog.dismiss();
-        if(timeshiftSettingsDialog!=null)timeshiftSettingsDialog.dismiss();
+        dismissTimeshiftSettingsDialog();
         if(settingsPanel!=null)settingsPanel.close();
         if(channelDrawer!=null)channelDrawer.close();
         hideOsd();

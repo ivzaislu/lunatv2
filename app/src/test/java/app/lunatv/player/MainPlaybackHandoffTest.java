@@ -53,6 +53,36 @@ public class MainPlaybackHandoffTest {
     @Test public void pendingTimeshiftIntentIsCapturedBeforeRequestInvalidation()throws Exception{new FinitePlaybackFixtures(controller(),5000,10000,true);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request pending=nav.request(500,false);vod().performClick();assertFalse(nav.current(pending));assertFalse(nav.pending());assertFalse(nav.local());assertFalse((Boolean)get(activity,"resumeAutoplay"));assertNull(controller());screen.pause().stop();screen.start().resume().visible();drain();assertFalse(controller().wantsPlayback());assertNull(get(activity,"timeshiftPlayback"));}
     @Test public void activeTimeshiftLeaseIsReleasedBeforeReturningToLive()throws Exception{try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,0,3))){long generation=ring.generation();ring.append(generation,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,0,1000);TimeshiftPlayback range=new TimeshiftPlayback(ring,generation);ring.reset();assertEquals(4,ring.bytes());set(activity,"timeshiftPlayback",range);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request request=nav.request(500,true);assertTrue(nav.accept(request,0,1000).accepted);new FinitePlaybackFixtures(controller(),500,1000,true);vod().performClick();assertNull(controller());assertNull(get(activity,"timeshiftPlayback"));assertFalse(nav.local());TimeshiftService service=(TimeshiftService)get(activity,"timeshift");((ExecutorService)get(service,"controls")).submit(()->{}).get(5,TimeUnit.SECONDS);assertEquals(0,ring.bytes());assertEquals(TimeshiftService.Phase.STOPPED,service.status().phase);assertTrue((Boolean)get(activity,"resumeAutoplay"));screen.pause().stop();screen.start().resume().visible();drain();assertNull(get(activity,"timeshiftPlayback"));assertTrue(controller().wantsPlayback());}}
 
+    private android.app.AlertDialog confirmTimeshiftChange(Runnable change)throws Exception{
+        call("changeTimeshiftSettings",new Class<?>[]{Runnable.class},change);
+        android.app.AlertDialog dialog=(android.app.AlertDialog)get(activity,"timeshiftSettingsDialog");assertNotNull(dialog);assertTrue(dialog.isShowing());return dialog;
+    }
+    private void confirmTimeshift(android.app.AlertDialog dialog){
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    @Test public void timeshiftConfirmationReplacedDialogCannotApplyOrClearNewDialog()throws Exception{
+        java.util.concurrent.atomic.AtomicInteger oldChanges=new java.util.concurrent.atomic.AtomicInteger(),newChanges=new java.util.concurrent.atomic.AtomicInteger();
+        android.app.AlertDialog old=confirmTimeshiftChange(oldChanges::incrementAndGet);
+        android.app.AlertDialog current=confirmTimeshiftChange(newChanges::incrementAndGet);
+        assertFalse(old.isShowing());confirmTimeshift(old);assertEquals(0,oldChanges.get());assertSame(current,get(activity,"timeshiftSettingsDialog"));assertTrue(current.isShowing());
+        confirmTimeshift(current);assertEquals(1,newChanges.get());assertNull(get(activity,"timeshiftSettingsDialog"));
+        confirmTimeshift(current);assertEquals(1,newChanges.get());drain();
+    }
+    @Test public void timeshiftConfirmationCannotResetPlaybackAfterHomeReturn()throws Exception{
+        java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
+        android.app.AlertDialog old=confirmTimeshiftChange(changes::incrementAndGet);
+        screen.pause().stop();assertFalse(old.isShowing());assertNull(get(activity,"timeshiftSettingsDialog"));
+        screen.start().resume().visible();drain();PlaybackController current=controller();long generation=(Long)get(current,"generation");
+        confirmTimeshift(old);assertEquals(0,changes.get());assertSame(current,controller());assertEquals(generation,((Long)get(current,"generation")).longValue());
+        android.app.AlertDialog fresh=confirmTimeshiftChange(changes::incrementAndGet);confirmTimeshift(fresh);assertEquals(1,changes.get());drain();
+    }
+    @Test public void timeshiftConfirmationIsInvalidatedWhenPlaybackSessionChanges()throws Exception{
+        java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
+        android.app.AlertDialog old=confirmTimeshiftChange(changes::incrementAndGet);
+        Channel selected=(Channel)get(activity,"selected");call("tune",new Class<?>[]{Channel.class,boolean.class},selected,false);drain();
+        assertFalse(old.isShowing());assertNull(get(activity,"timeshiftSettingsDialog"));long generation=(Long)get(controller(),"generation");
+        confirmTimeshift(old);assertEquals(0,changes.get());assertEquals(generation,((Long)get(controller(),"generation")).longValue());assertFalse(controller().wantsPlayback());
+    }
     @Test public void homeStopStartRetainsCatalogueAndFocusWithoutReloadingIt()throws Exception{
         Object rows=get(activity,"shown");int count=((List<?>)rows).size();assertTrue(count>0);
         app.lunatv.player.ui.ChannelNavigation nav=(app.lunatv.player.ui.ChannelNavigation)get(activity,"navigation");String focus=nav.focusedIdentity();
