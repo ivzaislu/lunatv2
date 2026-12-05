@@ -65,4 +65,37 @@ public class SecondaryScreenLifecycleTest {
     @Test @Config(sdk=35) public void futureDvrPermissionRecheckKeepsProgrammeOfferPending()throws Exception{openScheduledDvr();long start=System.currentTimeMillis()+3600000,end=start+3600000;activity.getIntent().putExtra("epg",true).putExtra("epg_start",start).putExtra("epg_end",end).putExtra("epg_title","Future");set(activity,"epgHandled",true);Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);call("startJob",new Class<?>[]{long.class,long.class,String.class,int.class},start,end,"Future",0);assertFalse((Boolean)get(activity,"epgHandled"));assertTrue((Boolean)get(activity,"requestingNotifications"));assertFalse((Boolean)get(activity,"busy"));assertNull(dialog());assertEquals(1,fixture.jobs.list(100,0).size());}
     @Test @Config(sdk=35) public void dvrExactAlarmReturnDoesNotLoopAndGrantOffersFreshConfirmation()throws Exception{openScheduledDvr();AppServices.get(activity).dvrSettings.setEnabled(true);Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);long start=System.currentTimeMillis()+3600000;activity.getIntent().putExtra("epg",true).putExtra("epg_start",start).putExtra("epg_end",start+3600000).putExtra("epg_title","Future");for(boolean granted:new boolean[]{false,true}){org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(false);set(activity,"epgHandled",false);call("offerProgramme",new Class<?>[]{});Intent settings=Shadows.shadowOf(activity).getNextStartedActivity();assertNotNull(settings);assertEquals(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,settings.getAction());call("offerProgramme",new Class<?>[]{});assertNull(Shadows.shadowOf(activity).getNextStartedActivity());assertTrue((Boolean)get(activity,"requestingExact"));screen.pause().stop();org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(granted);screen.start().resume().visible();drain();assertFalse((Boolean)get(activity,"requestingExact"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());if(granted){assertNotNull(dialog());assertTrue(dialog().isShowing());}else assertNull(dialog());assertEquals(1,fixture.jobs.list(100,0).size());}}
     @Test @Config(sdk=35) public void reminderExactAlarmReturnDoesNotLoopAndGrantOffersFreshConfirmation()throws Exception{open(2);AppServices.get(activity).reminderSettings.setEnabled(true);Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);long start=System.currentTimeMillis()+10800000;activity.getIntent().putExtra("source","finite").putExtra("key",fixture.key).putExtra("start",start).putExtra("end",start+3600000).putExtra("title","Future");for(boolean granted:new boolean[]{false,true}){org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(false);set(activity,"handled",false);call("offer",new Class<?>[]{});Intent settings=Shadows.shadowOf(activity).getNextStartedActivity();assertNotNull(settings);assertEquals(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,settings.getAction());call("offer",new Class<?>[]{});assertNull(Shadows.shadowOf(activity).getNextStartedActivity());assertTrue((Boolean)get(activity,"requestingExact"));screen.pause().stop();org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(granted);screen.start().resume().visible();drain();assertFalse((Boolean)get(activity,"requestingExact"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());if(granted){assertNotNull(dialog());assertTrue(dialog().isShowing());}else assertNull(dialog());assertEquals(1,((ReminderService)get(activity,"reminders")).list(0).size());}}
+
+    private Bundle recreateMultiview(boolean saveAfterStop)throws Exception{
+        Bundle saved=new Bundle();ExecutorService oldWorker=io();
+        if(!saveAfterStop)call("onSaveInstanceState",new Class<?>[]{Bundle.class},saved);
+        screen.pause().stop();
+        if(saveAfterStop)call("onSaveInstanceState",new Class<?>[]{Bundle.class},saved);
+        screen.destroy();assertTrue(oldWorker.awaitTermination(5,TimeUnit.SECONDS));
+        screen=Robolectric.buildActivity(MultiviewActivity.class).create(saved);activity=screen.get();
+        set(activity,"catalogue",new MultiviewService(fixture.db,new SourceService(fixture.db),AppServices.get(activity).multiviewSettings));
+        screen.start().resume().visible();drain();return saved;
+    }
+    private void unfinishedMultiviewPageRestores(boolean afterStop)throws Exception{
+        open(0);fakePanes();
+        call("choose",new Class<?>[]{int.class,int.class},1,100);
+        io().submit(()->{}).get(5,TimeUnit.SECONDS); // worker finished, UI callback deliberately still queued
+        Bundle saved=recreateMultiview(afterStop);
+        assertEquals(1,saved.getInt("chooser_slot",-1));assertEquals(100,saved.getInt("chooser_offset",-1));
+        AlertDialog fresh=(AlertDialog)get(activity,"dialog");assertNotNull(fresh);assertTrue(fresh.isShowing());
+        assertEquals(activity.getString(R.string.player_previous),fresh.getListView().getAdapter().getItem(0));
+        assertEquals("finite",session().ref(0).source);assertEquals("other",session().ref(1).source);
+        assertEquals(1,session().selected());assertFalse(players()[0].wantsPlayback());assertTrue(players()[1].wantsPlayback());
+        Bundle again=new Bundle();call("onSaveInstanceState",new Class<?>[]{Bundle.class},again);
+        assertFalse(again.containsKey("chooser_slot"));assertFalse(again.containsKey("chooser_offset"));
+    }
+    @Test public void multiviewUnfinishedPageRestoresAfterSaveBeforeStop()throws Exception{unfinishedMultiviewPageRestores(false);}
+    @Test public void multiviewUnfinishedPageRestoresAfterSaveFollowingStop()throws Exception{unfinishedMultiviewPageRestores(true);}
+    @Test public void multiviewCompletedDialogIsNotReopenedOnRecreation()throws Exception{
+        open(0);call("choose",new Class<?>[]{int.class,int.class},1,0);drain();
+        assertTrue(((AlertDialog)get(activity,"dialog")).isShowing());
+        Bundle saved=recreateMultiview(false);
+        assertFalse(saved.containsKey("chooser_slot"));assertNull(get(activity,"dialog"));
+        assertEquals("other",session().ref(1).source);
+    }
 }
