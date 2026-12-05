@@ -20,7 +20,7 @@ public final class Channel {
         this.name=name; this.url=url; this.group=group; this.tvgId=tvgId; this.logo=logo;
         this.providerId=providerId; this.number=number; this.catchup=catchup;
         this.catchupSource=catchupSource; this.catchupDays=Math.max(0,catchupDays);
-        this.headers=Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        this.attributes=Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
+        this.headers=headers.isEmpty()?Collections.emptyMap():Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        this.attributes=attributes.isEmpty()?Collections.emptyMap():Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
     }
 }

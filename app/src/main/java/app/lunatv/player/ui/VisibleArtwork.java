@@ -18,6 +18,8 @@ final class VisibleArtwork {
     private final Map<String,Entry> entries=new LinkedHashMap<>();
     private final Runnable changed;
     private final int maxEdge;
+    private java.util.function.Function<String,String> resolver=value->value;
+    void channelSource(app.lunatv.player.data.SourceService source){clear();resolver=value->app.lunatv.player.data.ChannelLogoRef.parse(value)==null?value:source.channelLogo(value);}
     VisibleArtwork(Runnable changed){this(changed,ArtworkPolicy.LOGO_EDGE);}
     VisibleArtwork(Runnable changed,int maxEdge){this.changed=changed;this.maxEdge=maxEdge;}
     static Set<String> wanted(List<String> urls,int first,int count){
@@ -25,7 +27,7 @@ final class VisibleArtwork {
         if(first<0||count<=0||first>=urls.size())return result;
         int end=first+Math.min(Math.min(count,LIMIT),urls.size()-first);
         for(int i=first;i<end;i++){
-            String url=urls.get(i);if(ArtworkPolicy.url(url)!=null)result.add(url);
+            String url=urls.get(i);if(ArtworkPolicy.url(url)!=null||app.lunatv.player.data.ChannelLogoRef.parse(url)!=null)result.add(url);
         }
         return result;
     }
@@ -40,7 +42,7 @@ final class VisibleArtwork {
             entry.loader=new ProgrammeArtwork(bitmap->{
                 entry.bitmap=bitmap;
                 if(bitmap!=null&&entries.get(key)==entry)changed.run();
-            },maxEdge);
+            },maxEdge,resolver);
             entries.put(key,entry);entry.loader.show(key);
         }
     }

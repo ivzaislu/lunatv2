@@ -52,4 +52,28 @@ public class MainPlaybackHandoffTest {
     @Test public void remoteOkStartsChannelAfterEpgReadFailed()throws Exception{startWithoutSchedule(2);}
     @Test public void pendingTimeshiftIntentIsCapturedBeforeRequestInvalidation()throws Exception{new FinitePlaybackFixtures(controller(),5000,10000,true);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request pending=nav.request(500,false);vod().performClick();assertFalse(nav.current(pending));assertFalse(nav.pending());assertFalse(nav.local());assertFalse((Boolean)get(activity,"resumeAutoplay"));assertNull(controller());screen.pause().stop();screen.start().resume().visible();drain();assertFalse(controller().wantsPlayback());assertNull(get(activity,"timeshiftPlayback"));}
     @Test public void activeTimeshiftLeaseIsReleasedBeforeReturningToLive()throws Exception{try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,0,3))){long generation=ring.generation();ring.append(generation,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,0,1000);TimeshiftPlayback range=new TimeshiftPlayback(ring,generation);ring.reset();assertEquals(4,ring.bytes());set(activity,"timeshiftPlayback",range);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request request=nav.request(500,true);assertTrue(nav.accept(request,0,1000).accepted);new FinitePlaybackFixtures(controller(),500,1000,true);vod().performClick();assertNull(controller());assertNull(get(activity,"timeshiftPlayback"));assertFalse(nav.local());TimeshiftService service=(TimeshiftService)get(activity,"timeshift");((ExecutorService)get(service,"controls")).submit(()->{}).get(5,TimeUnit.SECONDS);assertEquals(0,ring.bytes());assertEquals(TimeshiftService.Phase.STOPPED,service.status().phase);assertTrue((Boolean)get(activity,"resumeAutoplay"));screen.pause().stop();screen.start().resume().visible();drain();assertNull(get(activity,"timeshiftPlayback"));assertTrue(controller().wantsPlayback());}}
+
+    @Test public void homeStopStartRetainsCatalogueAndFocusWithoutReloadingIt()throws Exception{
+        Object rows=get(activity,"shown");int count=((List<?>)rows).size();assertTrue(count>0);
+        app.lunatv.player.ui.ChannelNavigation nav=(app.lunatv.player.ui.ChannelNavigation)get(activity,"navigation");String focus=nav.focusedIdentity();
+        screen.pause().stop();assertSame(rows,get(activity,"shown"));assertEquals(count,((List<?>)get(get(activity,"guideGrid"),"names")).size());assertNull(controller());
+        screen.start().resume().visible();drain();assertSame(rows,get(activity,"shown"));assertEquals(count,((List<?>)get(get(activity,"guideGrid"),"names")).size());assertEquals(focus,nav.focusedIdentity());assertEquals(row.key,((StoredChannel)get(activity,"selectedRow")).key);assertNotNull(controller());
+    }
+    @Test public void recreatedMainLoadsNavigationMetadataAndAllowsRemoteWithoutEpg()throws Exception{
+        set(AppServices.get(activity),"sources",new SourceService(fixture.db));screen.recreate();activity=screen.get();drain();
+        assertFalse(((List<?>)get(activity,"shown")).isEmpty());java.util.Map<?,StoredChannel> rows=(java.util.Map<?,StoredChannel>)get(activity,"channelRows");assertFalse(rows.isEmpty());for(StoredChannel item:rows.values()){assertFalse(item.protectedLoaded);assertEquals("",item.channel.url);}
+        startWithoutSchedule(1);
+    }
+    @Test public void metadataRefreshChecksSelectedChannelWithoutRetuningUnchangedStream()throws Exception{
+        PlaybackController old=controller();call("showChannels",new Class<?>[]{List.class},fixture.db.navigationChannels());drain();assertSame(old,controller());StoredChannel current=(StoredChannel)get(activity,"selectedRow");assertTrue(current.protectedLoaded);assertEquals(row.channel.url,current.channel.url);assertEquals(row.key,current.key);
+    }
+    @Test public void removedSelectedChannelDuringMetadataRefreshClearsOnlyPlayback()throws Exception{
+        fixture.db.hideChannel(row.sourceId,row.key,true);call("showChannels",new Class<?>[]{List.class},fixture.db.navigationChannels());drain();assertNull(controller());assertNull(get(activity,"selectedRow"));assertTrue(((List<?>)get(activity,"shown")).isEmpty());
+    }
+
+    @Test public void programmeDetailsHydrateOnlyChosenMetadataChannelBeforeArchiveAction()throws Exception{
+        call("clearLostLiveChannel",new Class<?>[]{});List<StoredChannel> metadata=fixture.db.navigationChannels();call("showChannels",new Class<?>[]{List.class},metadata);AppServices.get(activity).catchupSettings.setEnabled(true);
+        long now=System.currentTimeMillis();EpgProgramme programme=new EpgProgramme("channel",now-7200000,now-3600000,"Past","","","");call("showArchiveProgramme",new Class<?>[]{StoredChannel.class,EpgProgramme.class,String.class},metadata.get(0),programme,"Details");drain();
+        android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);assertTrue(dialog.isShowing());assertEquals(activity.getString(R.string.archive_play),dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).getText().toString());StoredChannel current=((java.util.Map<Channel,StoredChannel>)get(activity,"channelRows")).get(((List<Channel>)get(activity,"shown")).get(0));assertTrue(current.protectedLoaded);assertFalse(current.channel.catchupSource.isEmpty());assertNull(get(activity,"selectedRow"));dialog.dismiss();
+    }
 }

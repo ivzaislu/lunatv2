@@ -441,9 +441,25 @@ public final class ChannelDb extends SQLiteOpenHelper {
             while(c.moveToNext()){
                 if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
                 ChannelPreferences prefs=new ChannelPreferences(c.getInt(10)!=0,c.getInt(11)!=0,c.getString(12),c.getString(13),c.isNull(14)?null:c.getInt(14));
-                String id=c.getString(1),channelKey=c.getString(2);
-                Channel channel=records.channel(id,channelKey,c.getString(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getInt(9),c.getBlob(15),reader);
-                out.add(new StoredChannel(c.getLong(0),id,channelKey,channel,prefs,IptvSource.Type.valueOf(c.getString(16))));
+                String id=c.getString(1),channelKey=c.getString(2);byte[] payload=c.getBlob(15);
+                Channel channel=records.channel(id,channelKey,c.getString(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getInt(9),payload,reader);
+                out.add(new StoredChannel(c.getLong(0),id,channelKey,channel,prefs,IptvSource.Type.valueOf(c.getString(16)),true,ChannelLogoRef.revision(payload)));
+            }
+        }
+        return out;
+    }
+    /** Navigation metadata only: no envelope decryption and no stream credentials. */
+    public List<StoredChannel> navigationChannels(){
+        if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+        String sql="SELECT c.id,c.source,c.channel_key,c.name,c.group_name,c.tvg_id,c.provider_id,c.channel_number,c.catchup,c.catchup_days,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,hex(substr(c.protected_payload,1,13)),s.type FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE s.enabled=1 AND COALESCE(p.hidden,0)=0 ORDER BY s.rowid,COALESCE(p.sort_order,c.provider_order),c.provider_order,c.id";
+        List<StoredChannel> out=new ArrayList<>();
+        try(Cursor c=getReadableDatabase().rawQuery(sql,null)){
+            while(c.moveToNext()){
+                if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+                String source=c.getString(1),key=c.getString(2),revision=c.getString(15);
+                Channel visible=new Channel(c.getString(3),"",c.getString(4),c.getString(5),ChannelLogoRef.create(source,key,revision),c.getString(6),c.getString(7),c.getString(8),"",c.getInt(9),Collections.emptyMap(),Collections.emptyMap());
+                ChannelPreferences prefs=new ChannelPreferences(c.getInt(10)!=0,c.getInt(11)!=0,c.getString(12),c.getString(13),c.isNull(14)?null:c.getInt(14));
+                out.add(new StoredChannel(c.getLong(0),source,key,visible,prefs,IptvSource.Type.valueOf(c.getString(16)),false,revision));
             }
         }
         return out;

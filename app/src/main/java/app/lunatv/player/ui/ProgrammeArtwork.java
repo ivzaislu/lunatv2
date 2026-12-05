@@ -35,13 +35,15 @@ final class ProgrammeArtwork {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final java.util.function.Consumer<Bitmap> sink;
     private final int maxEdge;
+    private final java.util.function.Function<String,String> resolver;
     private Runnable pending;
     private Future<?> task;
-    private Call call;
+    private volatile Call call;
     private String current;
-    private long ticket;
+    private volatile long ticket;
     ProgrammeArtwork(ImageView view){this(bitmap->{view.setImageBitmap(bitmap);view.setVisibility(bitmap==null?View.GONE:View.VISIBLE);},ArtworkPolicy.MAX_EDGE);}
-    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge){this.sink=sink;this.maxEdge=maxEdge;}
+    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge){this(sink,maxEdge,value->value);}
+    ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge,java.util.function.Function<String,String> resolver){this.sink=sink;this.maxEdge=maxEdge;this.resolver=resolver;}
     void clear(){
         ticket++;current=null;
         if(pending!=null){main.removeCallbacks(pending);pending=null;}
@@ -51,7 +53,8 @@ final class ProgrammeArtwork {
     }
     void show(String value){
         HttpUrl url=ArtworkPolicy.url(value);
-        String key=url==null?null:cacheKey(maxEdge+":"+url.toString());
+        String input=url!=null?url.toString():app.lunatv.player.data.ChannelLogoRef.parse(value)!=null?value:null;
+        String key=input==null?null:cacheKey(maxEdge+":"+input);
         if(key==null){clear();return;}
         if(key.equals(current))return;
         clear();current=key;long id=ticket;
@@ -59,12 +62,18 @@ final class ProgrammeArtwork {
         if(cached!=null){display(cached);return;}
         pending=()->{
             pending=null;
-            Call request=HTTP.newCall(new Request.Builder().url(url).header("Accept","image/*").build());
-            call=request;
             task=WORKER.submit(()->{
                 Bitmap bitmap=null;
-                try{bitmap=read(request,maxEdge);}catch(IOException|RuntimeException ignored){}
-                if(request.isCanceled()||Thread.currentThread().isInterrupted())return;
+                try{
+                    HttpUrl resolved=ArtworkPolicy.url(resolver.apply(input));
+                    if(id!=ticket||Thread.currentThread().isInterrupted())return;
+                    if(resolved!=null){
+                        Call request=HTTP.newCall(new Request.Builder().url(resolved).header("Accept","image/*").build());call=request;
+                        if(id!=ticket||Thread.currentThread().isInterrupted()){request.cancel();return;}
+                        bitmap=read(request,maxEdge);if(request.isCanceled())return;
+                    }
+                }catch(IOException|RuntimeException ignored){}
+                if(id!=ticket||Thread.currentThread().isInterrupted())return;
                 if(bitmap!=null)CACHE.put(key,bitmap);
                 Bitmap result=bitmap;
                 main.post(()->{

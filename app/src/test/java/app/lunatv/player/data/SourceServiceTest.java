@@ -70,8 +70,8 @@ public class SourceServiceTest {
             SourceConfiguration c=config(s,"portal",IptvSource.Type.STALKER);service.add(c);
             StoredChannel row=service.channels().get(0);assertEquals(IptvSource.Type.STALKER,row.sourceType);
             assertEquals("",row.channel.url);
-            assertTrue(service.resolve(row.sourceId,row.key).url.endsWith("t=1"));
-            assertTrue(service.resolve(row.sourceId,row.key).url.endsWith("t=2"));
+            assertTrue(service.resolvePlayback(row.sourceId,row.key).stream.url.endsWith("t=1"));
+            assertTrue(service.resolvePlayback(row.sourceId,row.key).stream.url.endsWith("t=2"));
             assertEquals("",service.channels().get(0).channel.url);
             db.setSourceEnabled(row.sourceId,false);assertThrows(SourceException.class,()->service.resolve(row.sourceId,row.key));
             assertEquals(6,s.getRequestCount());
@@ -163,4 +163,17 @@ public class SourceServiceTest {
         assertThrows(IllegalArgumentException.class,()->service.renameChannel("a",key,"  "));
     }
 
+
+    @Test public void metadataPlaybackAndLogoResolveFreshProtectedRecord()throws Exception{
+        SourceConfiguration config=SourceConfiguration.defaults(new IptvSource("a",IptvSource.Type.M3U,"Source","https://invalid.example/list",Collections.emptyMap()));
+        Channel first=new Channel("One","https://invalid.example/old.ts","G","epg","https://invalid.example/old.png","stable","1","append","/old/{utc}",7,Collections.singletonMap("User-Agent","Old"),Collections.emptyMap());
+        db.install(config,new Playlist(Collections.singletonList(first),Collections.emptyList(),Collections.emptyMap()));
+        StoredChannel metadata=service.navigationChannels().get(0);String oldLogo=metadata.channel.logo;
+        assertEquals(first.logo,service.channelLogo(oldLogo));
+        Channel next=new Channel("Renamed","https://invalid.example/new.ts","G","epg","https://invalid.example/new.png","stable","1","append","/new/{utc}",7,Collections.singletonMap("User-Agent","New"),Collections.emptyMap());
+        db.replace(config.source,new Playlist(Collections.singletonList(next),Collections.emptyList(),Collections.emptyMap()));
+        SourceService.PlaybackBinding binding=service.resolvePlayback("a",metadata.key);assertTrue(binding.row.protectedLoaded);assertEquals(next.url,binding.stream.url);assertEquals(next.headers,binding.stream.headers);assertEquals(next.catchupSource,binding.row.channel.catchupSource);assertNull(service.channelLogo(oldLogo));String newLogo=service.navigationChannels().get(0).channel.logo;assertEquals(next.logo,service.channelLogo(newLogo));
+        db.hideChannel("a",metadata.key,true);assertNull(service.channelLogo(newLogo));assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->service.resolvePlayback("a",metadata.key)).kind);
+        db.hideChannel("a",metadata.key,false);db.setSourceEnabled("a",false);assertNull(service.channelLogo(newLogo));assertThrows(SourceException.class,()->service.resolvePlayback("a",metadata.key));
+    }
 }

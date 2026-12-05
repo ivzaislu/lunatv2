@@ -42,6 +42,7 @@ public final class GuideGridView extends View {
     private GuideDensity density=GuideDensity.NORMAL;
     private List<String> logos=Collections.emptyList();
     private final VisibleArtwork visibleLogos=new VisibleArtwork(this::invalidate);
+    public void channelArtwork(app.lunatv.player.data.SourceService source){visibleLogos.channelSource(source);}
     private boolean logosEnabled=true,logosActive;
     public GuideGridView(Context context,Listener listener){
         super(context);this.listener=listener;

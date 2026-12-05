@@ -105,6 +105,25 @@ public final class SourceService {
     public void hideChannel(String source,String key,boolean hidden){db.hideChannel(source,key,hidden);}
     public void moveChannel(String source,String key,int direction){db.moveChannel(source,key,direction);}
     public void resetChannelOrder(String source){db.resetChannelOrder(source);}
+    public List<StoredChannel> navigationChannels(){long start=android.os.SystemClock.elapsedRealtime();List<StoredChannel> rows=db.navigationChannels();android.util.Log.i("LunaCatalogue","navigation-metadata-v1 rows="+rows.size()+" readMs="+(android.os.SystemClock.elapsedRealtime()-start));return rows;}
+    public StoredChannel enabledChannel(String source,String key){return db.enabledChannel(source,key);}
+    public String channelLogo(String value){
+        ChannelLogoRef ref=ChannelLogoRef.parse(value);if(ref==null)return null;
+        StoredChannel row=db.enabledChannel(ref.source,ref.key);
+        return row!=null&&ref.revision.equals(row.protectedRevision)?row.channel.logo:null;
+    }
+    public static final class PlaybackBinding {
+        public final StoredChannel row;public final Channel stream;
+        PlaybackBinding(StoredChannel row,Channel stream){this.row=row;this.stream=stream;}
+    }
+    public PlaybackBinding resolvePlayback(String source,String key)throws SourceException{
+        interrupted();StoredChannel row=db.enabledChannel(source,key);SourceConfiguration config=db.configuration(source);
+        if(row==null||config==null)throw new SourceException(SourceException.Kind.CANCELLED);
+        Channel stream=row.sourceType==IptvSource.Type.STALKER?resolve(source,key):row.displayChannel();interrupted();
+        StoredChannel latest=db.enabledChannel(source,key);
+        if(latest==null||!row.samePlayback(latest)||!sameConnection(config,db.configuration(source)))throw new SourceException(SourceException.Kind.CANCELLED);
+        return new PlaybackBinding(latest,stream);
+    }
     public List<StoredChannel> channels(){return db.channels(null,false,false);}
     public List<StoredSource> sources(){return db.sources();}
     /** Called for every portal playback attempt, including reconnection. */

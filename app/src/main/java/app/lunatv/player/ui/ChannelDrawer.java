@@ -56,6 +56,7 @@ public final class ChannelDrawer {
     private boolean logosEnabled=true;
     private List<String> channelLogos=Collections.emptyList();
     private final VisibleArtwork visibleLogos=new VisibleArtwork(this::updateVisibleLogoViews);
+    public void channelArtwork(app.lunatv.player.data.SourceService source){visibleLogos.channelSource(source);}
     private final TextView heading,subtitle;
     private final ListView list;
     private final ChannelNavigation navigation;
