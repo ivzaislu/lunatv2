@@ -40,6 +40,27 @@ public class VodActivityReturnTest {
     private StoredMedia selected()throws Exception{return (StoredMedia)get(activity,"selected");}
     @Test public void returningToFilteredPageRestoresSameCardWithoutStartingPlayer()throws Exception{state().source("a");state().category("c",null);state().search("Movie");state().filter(VodBrowseState.Filter.FAVORITES);state().page(30);start();choose(5);String id=selected().entry.id;screen.pause().stop();start();assertEquals(id,selected().entry.id);assertEquals(30,state().query().offset);assertEquals("Movie",state().query().search);assertEquals(VodBrowseState.Filter.FAVORITES,state().query().filter);assertTrue(((GridView)get(activity,"grid")).hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void recreationRestoresEpisodeAndBackRestoresSeriesQuery()throws Exception{state().source("a");state().kind(MediaEntry.Kind.SERIES);state().category("c",null);state().search("Show");state().filter(VodBrowseState.Filter.FAVORITES);state().enter(db.vod().item("a",MediaEntry.Kind.SERIES,"","show"));state().category(null,2);state().search("Episode");state().page(30);start();choose(6);String id=selected().entry.id;Bundle saved=new Bundle();Method save=VodActivity.class.getDeclaredMethod("onSaveInstanceState",Bundle.class);save.setAccessible(true);save.invoke(activity,saved);screen.pause().stop().destroy();screen=null;create(saved);start();assertEquals(id,selected().entry.id);assertEquals(Integer.valueOf(2),state().query().season);assertEquals(30,state().query().offset);activity.onBackPressed();drain();assertEquals(MediaEntry.Kind.SERIES,state().query().kind);assertEquals("Show",state().query().search);assertEquals(VodBrowseState.Filter.FAVORITES,state().query().filter);assertEquals("show",selected().entry.id);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
+    @Test public void movieLaunchConsumesRepeatedOpenBeforeStopAndRestoresSelection()throws Exception{
+        state().source("a");start();choose(5);String id=selected().entry.id;
+        click("open");android.content.Intent intent=Shadows.shadowOf(activity).getNextStartedActivity();
+        assertNotNull(intent);assertEquals(VodPlayerActivity.class.getName(),intent.getComponent().getClassName());
+        assertEquals(id,intent.getStringExtra("id"));assertFalse((Boolean)get(activity,"started"));
+        click("open");click("series");activity.onBackPressed();
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());assertFalse(activity.isFinishing());assertEquals(MediaEntry.Kind.MOVIE,state().query().kind);
+        screen.pause().stop();click("open");assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        start();assertEquals(id,selected().entry.id);assertTrue(control("grid").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        click("open");android.content.Intent reopened=Shadows.shadowOf(activity).getNextStartedActivity();assertNotNull(reopened);assertEquals(id,reopened.getStringExtra("id"));
+    }
+    @Test public void episodeLaunchIgnoresLateGridAndBackUntilCatalogueReturns()throws Exception{
+        state().source("a");state().kind(MediaEntry.Kind.SERIES);state().enter(db.vod().item("a",MediaEntry.Kind.SERIES,"","show"));
+        start();choose(5);String id=selected().entry.id;GridView grid=(GridView)get(activity,"grid");
+        click("open");android.content.Intent intent=Shadows.shadowOf(activity).getNextStartedActivity();assertNotNull(intent);
+        assertEquals("show",intent.getStringExtra("parent"));assertEquals(id,intent.getStringExtra("id"));
+        grid.getOnItemClickListener().onItemClick(grid,null,0,0);click("open");activity.onBackPressed();
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());assertEquals(id,state().focusedId());assertEquals(MediaEntry.Kind.EPISODE,state().query().kind);
+        screen.pause().stop();start();assertEquals(id,selected().entry.id);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        activity.onBackPressed();drain();assertEquals(MediaEntry.Kind.SERIES,state().query().kind);assertEquals("show",selected().entry.id);
+    }
     @Test public void disabledSourceFallsBackWithoutReusingOtherSourceBookmark()throws Exception{state().source("a");start();choose(5);screen.pause().stop();db.setSourceEnabled("a",false);start();assertEquals("b",state().query().source);assertEquals("b",selected().sourceId);assertEquals("m0",selected().entry.id);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void removedCardFallsBackToAvailableRowAndEmptyRegistryStaysIdle()throws Exception{state().source("a");start();choose(5);String removed=selected().entry.id;screen.pause().stop();VodUiFixtures.movies(db,"a",removed);start();assertEquals("m0",selected().entry.id);screen.pause().stop();db.setSourceEnabled("a",false);db.setSourceEnabled("b",false);start();assertNull(selected());assertNull(state().query().source);assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     private View control(String name)throws Exception{return (View)get(activity,name);}

@@ -76,7 +76,7 @@ public final class VodActivity extends Activity {
         TextView v=new TextView(this);v.setTextColor(color(tint));v.setTextSize(size);v.setPadding(dp(8),dp(4),dp(8),dp(4));return v;
     }
     private Button button(LinearLayout bar,int label,Runnable action){
-        Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setOnClickListener(v->action.run());
+        Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setOnClickListener(v->{if(started&&!isFinishing())action.run();});
         bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
     }
     private GradientDrawable shape(int fill,int outline){
@@ -126,11 +126,11 @@ public final class VodActivity extends Activity {
         });
         grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> v,View child,int pos,long id){
-                if(!rendering&&pos==grid.getSelectedItemPosition()&&pos>=0&&pos<rows.size())select(rows.get(pos));
+                if(started&&!rendering&&pos==grid.getSelectedItemPosition()&&pos>=0&&pos<rows.size())select(rows.get(pos));
             }
             public void onNothingSelected(AdapterView<?> v){}
         });
-        grid.setOnItemClickListener((v,child,pos,id)->{if(!busy&&pos>=0&&pos<rows.size()){select(rows.get(pos));if(selected.entry.kind==MediaEntry.Kind.SERIES)openSelected();else showInfo();}});
+        grid.setOnItemClickListener((v,child,pos,id)->{if(started&&!isFinishing()&&!busy&&pos>=0&&pos<rows.size()){select(rows.get(pos));if(selected.entry.kind==MediaEntry.Kind.SERIES)openSelected();else showInfo();}});
         setContentView(root);movies.requestFocus();select(null);updateControls();
     }
     private <T> void submit(Job<T> job,Result<T> result){
@@ -160,9 +160,16 @@ public final class VodActivity extends Activity {
         });
     }
     @Override protected void onSaveInstanceState(Bundle out){out.putBundle("vod_browse",VodBrowseSavedState.write(state));super.onSaveInstanceState(out);}
-    @Override protected void onStop(){if(catalogueDialog!=null){catalogueDialog.dismiss();catalogueDialog=null;}if(parentalUi!=null)parentalUi.close();started=false;cancel();visible.clear();detailArtwork.clear();super.onStop();}
+    private void stopCatalogue(){
+        if(!started)return;
+        started=false;cancel();
+        if(catalogueDialog!=null){catalogueDialog.dismiss();catalogueDialog=null;}
+        if(parentalUi!=null)parentalUi.close();visible.clear();detailArtwork.clear();
+    }
+    @Override public void finish(){stopCatalogue();super.finish();}
+    @Override protected void onStop(){stopCatalogue();super.onStop();}
     @Override protected void onDestroy(){cancel();visible.clear();detailArtwork.clear();worker.shutdownNow();super.onDestroy();}
-    @Override public void onBackPressed(){if(state.back())loadPage(false,false,state.restoreId());else finish();}
+    @Override public void onBackPressed(){if(!started||isFinishing())return;if(state.back())loadPage(false,false,state.restoreId());else finish();}
     private void showDialog(AlertDialog.Builder builder){if(!started)return;if(catalogueDialog!=null)catalogueDialog.dismiss();catalogueDialog=builder.create();catalogueDialog.show();}
     private boolean dialogCurrent(android.content.DialogInterface dialog){return started&&!busy&&catalogueDialog==dialog&&catalogueDialog.isShowing();}
     private void recoverFocus(){if(!started||busy||!rows.isEmpty())return;View target=failedPage?retry:state.query().source==null?live:!state.query().search.isEmpty()?search:state.query().filter!=VodBrowseState.Filter.ALL?filter:portal||state.query().category!=null||state.query().season!=null?category:refresh;if(target.isEnabled()&&target.getVisibility()==View.VISIBLE)target.requestFocus();}
@@ -344,8 +351,12 @@ public final class VodActivity extends Activity {
         if(text.length()>0)text.append("\n");return text.append(entry.plot.isEmpty()?getString(R.string.guide_no_description):entry.plot).toString();
     }
     private void openSelected(){
-        if(busy||selected==null)return;
-        if(selected.entry.kind!=MediaEntry.Kind.SERIES){startActivity(VodPlayerActivity.intent(this,selected));return;}
+        if(!started||isFinishing()||busy||selected==null)return;
+        if(selected.entry.kind!=MediaEntry.Kind.SERIES){
+            // Deactivate before dispatching the Intent, not only when Android calls onStop.
+            android.content.Intent intent=VodPlayerActivity.intent(this,selected);
+            stopCatalogue();startActivity(intent);return;
+        }
         state.enter(selected);loadPage(false,true,null);
     }
     private void editParental(){if(!started||busy||selected==null)return;StoredMedia row=selected;AppServices services=AppServices.get(this);if(parentalUi!=null)parentalUi.close();parentalUi=new ParentalPolicyUi(this,services.parental,services.parentalAccess,()->{});String label=row.entry.kind==MediaEntry.Kind.EPISODE?getString(R.string.pc_series_rule)+" "+state.seriesTitle():row.entry.name;parentalUi.target(ParentalPolicy.Target.media(row.sourceId,row.entry.kind,row.entry.seriesId,row.entry.id),label);}

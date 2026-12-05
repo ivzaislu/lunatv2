@@ -101,3 +101,10 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 ## Final regression index
 
 [FUNCTIONAL_READINESS.md](FUNCTIONAL_READINESS.md) maps all issue #3 requirements to available code/tests and records the remaining device and UX checks. ChannelDrawer now delegates non-player keys to Android instead of blanket interception; two MainPlaybackHandoffTest scenarios exercise drawer ownership of media/CH and pass-through of system keys (not OS dispatch). The approved mapping of Live OK/long OK and the fullscreen channel context route remain open.
+
+
+## VOD catalogue handoff regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Open a film or episode twice before onStop, then deliver a late catalogue click or Back | One identity-only player Intent; catalogue deactivated before launch; restore page and selected card when returning, without autoplay | VodActivityReturnTest, recorded Intents and Activity lifecycle; actual decoder/resource overlap remains a device check |
