@@ -17,4 +17,18 @@ public class SettingsStackTest {
     @Test public void clampsFocusAfterRowsChange(){
         assertEquals(-1,SettingsStack.clamp(2,0));assertEquals(0,SettingsStack.clamp(-2,3));assertEquals(2,SettingsStack.clamp(9,3));
     }
+
+    @Test public void refreshAndPageTransitionsInvalidateOldRows(){
+        SettingsStack<String> s=new SettingsStack<>();
+        assertNull(s.beginRender());s.open("root");
+        Object first=s.beginRender();assertTrue(s.isCurrentRender(first));
+        s.remember(4);assertTrue(s.isCurrentRender(first));
+        Object refreshed=s.beginRender();assertFalse(s.isCurrentRender(first));assertTrue(s.isCurrentRender(refreshed));
+        s.push("child",1);assertFalse(s.isCurrentRender(refreshed));
+        Object child=s.beginRender();assertTrue(s.isCurrentRender(child));
+        assertTrue(s.back());assertFalse(s.isCurrentRender(child));assertFalse(s.isCurrentRender(refreshed));
+        assertEquals(4,s.current().focus);
+        Object returned=s.beginRender();s.open("root");assertFalse(s.isCurrentRender(returned));
+        Object opened=s.beginRender();s.close();assertFalse(s.isCurrentRender(opened));assertFalse(s.isCurrentRender(null));
+    }
 }

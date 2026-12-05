@@ -80,4 +80,43 @@ public class ParentalAccessLifecycleTest {
     @Test public void withdrawingFinalPaneRejectsQueuedProofWithoutCallbacks()throws Exception{Object consumer=new Object();AtomicInteger called=new AtomicInteger();access.request(activity,consumer,called::incrementAndGet,called::incrementAndGet);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();submit(dialog);drainWorker();access.withdraw(activity,consumer);Shadows.shadowOf(Looper.getMainLooper()).idle();assertFalse(dialog.isShowing());assertFalse(access.allowed(activity));assertEquals(0,called.get());}
     @Test public void sameConsumerReplacesPendingActionRatherThanDuplicatingIt()throws Exception{Object consumer=new Object();AtomicInteger old=new AtomicInteger(),latest=new AtomicInteger();access.request(activity,consumer,old::incrementAndGet,()->{});AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();access.request(activity,consumer,latest::incrementAndGet,()->{});assertSame(dialog,ShadowAlertDialog.getLatestAlertDialog());submit(dialog);deliver();assertEquals(0,old.get());assertEquals(1,latest.get());}
     @Test public void cancelledManagementAuthorizationReleasesPendingBackupPassword()throws Exception{AtomicInteger accepted=new AtomicInteger(),declined=new AtomicInteger();app.lunatv.player.ui.ParentalPolicyUi ui=new app.lunatv.player.ui.ParentalPolicyUi(activity,service,access,()->{});try{ui.authorize(app.lunatv.player.R.string.bk_auth,accepted::incrementAndGet,declined::incrementAndGet);ShadowAlertDialog.getLatestAlertDialog().cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,accepted.get());assertEquals(1,declined.get());}finally{ui.close();}}
+
+    @Test public void dismissedManagementPinCannotAuthorizeOrInterfereWithNewDialog()throws Exception{
+        AtomicInteger oldAccepted=new AtomicInteger(),declined=new AtomicInteger(),newAccepted=new AtomicInteger();
+        app.lunatv.player.ui.ParentalPolicyUi ui=new app.lunatv.player.ui.ParentalPolicyUi(activity,service,access,()->{});
+        try{
+            ui.authorize(app.lunatv.player.R.string.pc_source_edit_guard,oldAccepted::incrementAndGet,declined::incrementAndGet);
+            AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();
+            android.widget.Button oldButton=old.getButton(AlertDialog.BUTTON_POSITIVE);EditText oldField=field(old);
+            old.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(1,declined.get());
+            ui.authorize(newAccepted::incrementAndGet);AlertDialog fresh=ShadowAlertDialog.getLatestAlertDialog();assertNotSame(old,fresh);
+            oldField.setText("1234");oldButton.performClick();deliver();
+            assertEquals(0,oldAccepted.get());assertEquals(0,newAccepted.get());assertTrue(fresh.isShowing());
+            submit(fresh);deliver();assertEquals(1,newAccepted.get());assertFalse(access.allowed(activity));
+        }finally{ui.close();}
+    }
+    @Test public void dismissedPolicyChooserCannotReplaceCurrentConfirmation()throws Exception{
+        AtomicInteger changed=new AtomicInteger();
+        app.lunatv.player.ui.ParentalPolicyUi ui=new app.lunatv.player.ui.ParentalPolicyUi(activity,service,access,changed::incrementAndGet);
+        try{
+            ui.mode();AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();android.widget.ListView oldList=old.getListView();
+            old.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
+            ui.age();AlertDialog fresh=ShadowAlertDialog.getLatestAlertDialog();fresh.getListView().performItemClick(null,3,3);
+            AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+            oldList.performItemClick(null,1,1);Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertSame(confirm,ShadowAlertDialog.getLatestAlertDialog());assertTrue(confirm.isShowing());
+            submit(confirm);deliver();assertEquals(12,service.policy().maxAge);
+            assertEquals(ParentalPolicy.Mode.ALL,service.policy().mode);assertEquals(1,changed.get());
+        }finally{ui.close();}
+    }
+    @Test public void overlappingManagementRequestDoesNotReplaceActivePin()throws Exception{
+        AtomicInteger accepted=new AtomicInteger(),other=new AtomicInteger(),declined=new AtomicInteger();
+        app.lunatv.player.ui.ParentalPolicyUi ui=new app.lunatv.player.ui.ParentalPolicyUi(activity,service,access,()->{});
+        try{
+            ui.authorize(accepted::incrementAndGet);AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();
+            ui.authorize(app.lunatv.player.R.string.pc_source_edit_guard,other::incrementAndGet,declined::incrementAndGet);
+            assertEquals(1,declined.get());assertSame(current,ShadowAlertDialog.getLatestAlertDialog());
+            submit(current);deliver();assertEquals(1,accepted.get());assertEquals(0,other.get());
+        }finally{ui.close();}
+    }
 }

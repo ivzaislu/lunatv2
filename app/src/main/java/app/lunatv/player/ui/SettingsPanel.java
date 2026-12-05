@@ -122,6 +122,7 @@ public final class SettingsPanel {
     }
     private void render(){
         SettingsStack.Entry<Page> current=stack.current();if(current==null)return;
+        Object renderToken=stack.beginRender();
         heading.setText(current.page.title);items.removeAllViews();buttons.clear();
         List<Row> rows=current.page.rows.get();
         for(Row row:rows){
@@ -134,11 +135,11 @@ public final class SettingsPanel {
             if(row.detail!=null&&!row.detail.isEmpty()){
                 TextView detail=text(row.detail,14,color(R.color.text_secondary));detail.setMaxLines(3);button.addView(detail);
             }
-            button.setOnClickListener(v->{remember();row.action.run();});
+            button.setOnClickListener(v->{if(!stack.isCurrentRender(renderToken))return;remember();row.action.run();});
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(4);
             items.addView(button,params);buttons.add(button);
         }
         int focus=SettingsStack.clamp(current.focus,buttons.size());
-        if(focus>=0){View target=buttons.get(focus);target.requestFocus();target.post(()->{if(isOpen()&&target.hasFocus())scroll.smoothScrollTo(0,target.getTop());});}
+        if(focus>=0){View target=buttons.get(focus);target.requestFocus();target.post(()->{if(stack.isCurrentRender(renderToken)&&target.hasFocus())scroll.smoothScrollTo(0,target.getTop());});}
     }
 }
