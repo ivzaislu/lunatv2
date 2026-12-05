@@ -96,3 +96,5 @@ Logcat 22:45–22:49: TiviMate reported successful same-portal full import, Luna
 ### Прогресс длинного импорта
 
 Пока пользователь повторно проверяет Stalker, добавлен worker-scoped CatalogueProgress для MainActivity и VodActivity: полученные записи Live, movies, series, VPortal; знаменатель только для wildcard с известным total; отдельный этап сохранения. Обновления одного этапа не чаще 500 мс, переходы между этапами сразу; статус в SettingsPanel обновляется без перестройки страницы/фокуса, устаревшие callbacks отклоняются по ticket. Не меняет запросы, лимиты, хранение или активную установку. Три новых теста, CI ожидается. Ошибки частичного импорта обозначаются отдельно; мини-сервер отложен до подтверждения полноты.
+
+Stalker performance target: approximately two minutes for complete Live/movie/series import on user's portal. New service-only bounded page windows (4 calls, same session, explicit first-page metadata, ordered validation, fallback serial on request failure) and new-source default ALL-first; old mode preserved. No change to full/partial write semantics. Two tests pending CI. Target not measured; no hardware claim.

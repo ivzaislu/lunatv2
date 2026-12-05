@@ -858,3 +858,8 @@ VPortal d4b237e CI 47572827224 passed 782/782, main fast-forward. User reports T
 ### Видимый прогресс импорта (этап 4)
 
 6b41e4c: CI 47573921236 — 784/784, main fast-forward, main CI 47574550939 success. Пользователь сообщил, что фильмы VPortal появились; Stalker импортируется повторно. Без изменения сетевого кода добавлена ограниченная по частоте индикация полученных записей и сохранения в Main/VOD, в настройках без потери фокуса; RU/DE/EN. Три теста, CI ожидается. Сохранение на диск не является следствием одного лишь счётчика полученных записей. Сериалы/полнота и работа на устройстве ещё не подтверждены. Этап 5 не начинать до разрешения блокеров.
+
+
+### Stalker: target speed like TiviMate
+
+User reported approximately two minutes for full catalogue. Added bounded parallel reads (up to 4, first-page metadata required, same token, owner validates original page order, serial fallback on request errors). New UI source defaults to ALL-first, existing saved setting unchanged. Two new regression tests, CI pending. No claim of reaching target until complete counts and elapsed time on same portal; durable page checkpoints and further tuning remain separate. Stage 5 deferred.

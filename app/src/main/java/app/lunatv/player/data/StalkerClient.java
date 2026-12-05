@@ -27,7 +27,8 @@ public final class StalkerClient implements SourceClient {
     public enum CatalogueMode { PAGED, ALL }
     private static final long LIMIT=32L*1024*1024;
     private static final int MAX_PAGES=12000, MAX_CHANNELS=100000;
-    private static final int PAGE_RETRIES=2;
+    private static final int PAGE_RETRIES=2, PARALLEL_PAGES=4;
+    private static final long PARALLEL_RESPONSE_LIMIT=2L*1024*1024;
     private static final java.util.concurrent.ScheduledExecutorService CANCEL=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"portal-cancel");t.setDaemon(true);return t;});
     private final OkHttpClient client;
     private final IptvSource configured;
@@ -76,10 +77,12 @@ public final class StalkerClient implements SourceClient {
             !configured.endpoint.equals(source.endpoint)||!configured.requestHeaders.equals(source.requestHeaders))
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
     }
-    private String request(String type,String action,String bearer,Map<String,String> params)throws SourceException{
+    private String request(String type,String action,String bearer,Map<String,String> params)throws SourceException{return request(type,action,bearer,params,endpoint,LIMIT);}
+    private String request(String type,String action,String bearer,Map<String,String> params,HttpUrl requestEndpoint,long responseLimit)throws SourceException{
+        if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
         Request req;
         try{
-            HttpUrl.Builder u=endpoint.newBuilder().addQueryParameter("type",type)
+            HttpUrl.Builder u=requestEndpoint.newBuilder().addQueryParameter("type",type)
                 .addQueryParameter("action",action).addQueryParameter("JsHttpRequest","1-xml");
             for(Map.Entry<String,String> p:params.entrySet())u.addQueryParameter(p.getKey(),p.getValue());
             Request.Builder b=new Request.Builder().url(u.build()).header("User-Agent","LunaTV")
@@ -105,7 +108,7 @@ public final class StalkerClient implements SourceClient {
             ResponseBody body=res.body();
             if(!res.isSuccessful()||body==null)throw new SourceException(SourceException.Kind.HTTP,code);
             contentKind=responseKind(body.contentType());
-            Reader reader=new BoundedReader(body.charStream(),LIMIT);
+            Reader reader=new BoundedReader(body.charStream(),responseLimit);
             StringBuilder result=new StringBuilder();char[] buffer=new char[8192];int count;
             while((count=reader.read(buffer))!=-1){if(owner.isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);result.append(buffer,0,count);}
             String json=result.toString();
@@ -234,7 +237,10 @@ public final class StalkerClient implements SourceClient {
         }
     }
     private String catalogueRequest(String type,String action,Map<String,String> params,int[] budget)throws SourceException{
-        for(int attempt=0;;attempt++){
+        return catalogueRequest(type,action,params,budget,0);
+    }
+    private String catalogueRequest(String type,String action,Map<String,String> params,int[] budget,int attemptStart)throws SourceException{
+        for(int attempt=attemptStart;;attempt++){
             if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
             if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
             try{return authorized(type,action,params);}
@@ -245,6 +251,83 @@ public final class StalkerClient implements SourceClient {
                 diagnostic(true,requestContext(type,action,params)+" stage=retry samePage attempt="+(attempt+1)+"/"+PAGE_RETRIES);
                 try{Thread.sleep(500L*(attempt+1));}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new SourceException(SourceException.Kind.CANCELLED);}
             }
+        }
+    }
+    /** Fan out only after an authoritative first-page count. The calling thread owns the
+     * session, budget, ordering, parser validation and SQLite publication. Worker calls use
+     * the same immutable token/endpoint snapshot and cannot initiate handshakes. */
+    private final class PageWindow implements AutoCloseable {
+        private final String type,key,value;
+        private final int[] budget;
+        private final boolean enabled;
+        private int lastPage,width=PARALLEL_PAGES;
+        private java.util.concurrent.ExecutorService pool;
+        private final Map<Integer,java.util.concurrent.Future<String>> pending=new LinkedHashMap<>();
+        private final Map<Integer,String> replies=new LinkedHashMap<>();
+        private final Map<Integer,SourceException> failures=new LinkedHashMap<>();
+        PageWindow(String type,String key,String value,int[] budget,boolean enabled){
+            this.type=type;this.key=key;this.value=value;this.budget=budget;this.enabled=enabled;
+        }
+        private Map<String,String> params(int page){
+            Map<String,String> p=new LinkedHashMap<>();p.put(key,value);p.put("p",Integer.toString(page));return p;
+        }
+        void first(StalkerParser.Page<?> page){
+            if(!enabled||!page.explicitPaging||page.pageSize<=0||page.rawCount!=page.pageSize||page.totalItems<=page.rawCount)return;
+            long count=((long)page.totalItems+page.pageSize-1)/page.pageSize;
+            if(count<=MAX_PAGES)lastPage=(int)count;
+        }
+        String get(int page)throws SourceException{
+            if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+            if(!replies.containsKey(page)&&!failures.containsKey(page)&&page>1&&page<lastPage&&width>1&&budget[0]>1)fill(page);
+            String ready=replies.remove(page);
+            if(ready!=null)return ready;
+            SourceException failure=failures.remove(page);
+            if(failure==null)return catalogueRequest(type,"get_ordered_list",params(page),budget);
+            if(failure.kind==SourceException.Kind.CANCELLED)throw failure;
+            // Do not immediately retry explicit server overload, denial/redirect or unsupported API.
+            // A stale token is renewed by the owner only after all concurrent calls have finished.
+            if(failure.kind==SourceException.Kind.AUTHENTICATION){
+                authenticate();return catalogueRequest(type,"get_ordered_list",params(page),budget);
+            }
+            if(failure.kind==SourceException.Kind.INVALID_RESPONSE&&failure.status==200){
+                diagnostic(true,requestContext(type,"get_ordered_list",params(page))+" stage=retry samePage attempt=1/"+PAGE_RETRIES);
+                try{Thread.sleep(500L);}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new SourceException(SourceException.Kind.CANCELLED);}
+                return catalogueRequest(type,"get_ordered_list",params(page),budget,1);
+            }
+            if(failure.kind==SourceException.Kind.TOO_LARGE||failure.kind==SourceException.Kind.NETWORK)
+                return catalogueRequest(type,"get_ordered_list",params(page),budget);
+            throw failure;
+        }
+        private void fill(int first)throws SourceException{
+            int n=Math.min(width,Math.min(lastPage-first+1,budget[0]));
+            if(n<2)return;
+            if(pool==null)pool=java.util.concurrent.Executors.newFixedThreadPool(PARALLEL_PAGES,r->{Thread t=new Thread(r,"stalker-page");t.setDaemon(true);return t;});
+            String bearer=token;HttpUrl target=endpoint;
+            budget[0]-=n;
+            for(int i=0;i<n;i++){
+                final int page=first+i;
+                pending.put(page,pool.submit(()->request(type,"get_ordered_list",bearer,params(page),target,PARALLEL_RESPONSE_LIMIT)));
+            }
+            try{
+                for(Map.Entry<Integer,java.util.concurrent.Future<String>> entry:pending.entrySet()){
+                    try{replies.put(entry.getKey(),entry.getValue().get());}
+                    catch(java.util.concurrent.ExecutionException ex){
+                        Throwable cause=ex.getCause();
+                        SourceException failure=cause instanceof SourceException?(SourceException)cause:new SourceException(SourceException.Kind.NETWORK);
+                        failures.put(entry.getKey(),failure);width=1;
+                    }
+                }
+            }catch(InterruptedException ex){
+                Thread.currentThread().interrupt();throw new SourceException(SourceException.Kind.CANCELLED);
+            }finally{
+                for(java.util.concurrent.Future<String> future:pending.values())if(!future.isDone())future.cancel(true);
+                pending.clear();
+            }
+            if(width==1)diagnostic(true,"source="+Integer.toHexString(configured.id.hashCode())+" api="+type+"/get_ordered_list stage=parallel fallback=serial");
+        }
+        @Override public void close(){
+            for(java.util.concurrent.Future<String> future:pending.values())future.cancel(true);
+            pending.clear();replies.clear();failures.clear();if(pool!=null)pool.shutdownNow();
         }
     }
     public synchronized List<ProviderCategory> liveCategories(IptvSource source)throws SourceException{
@@ -311,14 +394,14 @@ public final class StalkerClient implements SourceClient {
     }
     private List<Channel> livePages(IptvSource source,List<ProviderCategory> categories,CatalogueMode strategy,String genre,int[] budget,Map<String,Channel> verified)throws SourceException{
         Map<String,Channel> channels=new LinkedHashMap<>();
-        try{
+        try(PageWindow window=new PageWindow("itv","genre",genre,budget,verified!=null&&strategy==CatalogueMode.PAGED)){
             int expected=-1,rawCount=0;
             for(int page=1;page<=MAX_PAGES;page++){
                 check(source);
                 Map<String,String> params=new LinkedHashMap<>();
                 if(strategy==CatalogueMode.PAGED){params.put("genre",genre);params.put("p",Integer.toString(page));}
                 String action=strategy==CatalogueMode.PAGED?"get_ordered_list":"get_all_channels";
-                StalkerParser.Page<Channel> result=StalkerParser.channels(catalogueRequest("itv",action,params,budget),categories);
+                StalkerParser.Page<Channel> result=StalkerParser.channels(strategy==CatalogueMode.PAGED?window.get(page):catalogueRequest("itv",action,params,budget),categories);
                 if(expected<0)expected=result.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(result.totalItems!=expected||result.rawCount!=result.items.size()||
@@ -340,6 +423,7 @@ public final class StalkerClient implements SourceClient {
                 CatalogueProgress.publish(CatalogueProgress.Stage.LIVE,"*".equals(genre)?rawCount:verified==null?rawCount:verified.size(),"*".equals(genre)?expected:-1);
                 if(page==1||page%50==0||rawCount==expected)diagnostic(false,"source="+Integer.toHexString(source.id.hashCode())+" kind=LIVE strategy="+strategy+" scope="+("*".equals(genre)?"all":"genre")+" page="+page+" rows="+rawCount+"/"+expected);
                 if(rawCount==expected)return new ArrayList<>(channels.values());
+                if(page==1)window.first(result);
                 if(strategy==CatalogueMode.ALL)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
             }
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -399,11 +483,10 @@ public final class StalkerClient implements SourceClient {
     }
     private List<app.lunatv.player.model.MediaEntry> mediaPages(boolean series,String category,int[] budget,Map<String,app.lunatv.player.model.MediaEntry> verified)throws SourceException{
         Map<String,app.lunatv.player.model.MediaEntry> out=new LinkedHashMap<>();int expected=-1,count=0;
-        try{
+        try(PageWindow window=new PageWindow(series?"series":"vod","category",category,budget,verified!=null)){
             for(int page=1;page<=MAX_PAGES;page++){
                 if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
-                Map<String,String> params=new LinkedHashMap<>();params.put("category",category);params.put("p",Integer.toString(page));
-                StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(catalogueRequest(series?"series":"vod","get_ordered_list",params,budget),series?app.lunatv.player.model.MediaEntry.Kind.SERIES:app.lunatv.player.model.MediaEntry.Kind.MOVIE);
+                StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(window.get(page),series?app.lunatv.player.model.MediaEntry.Kind.SERIES:app.lunatv.player.model.MediaEntry.Kind.MOVIE);
                 if(expected<0)expected=rows.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
                 if(rows.totalItems!=expected||rows.items.size()!=rows.rawCount||(rows.rawCount==0&&count<expected))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
@@ -418,6 +501,7 @@ public final class StalkerClient implements SourceClient {
                 CatalogueProgress.publish(series?CatalogueProgress.Stage.SERIES:CatalogueProgress.Stage.MOVIE,"*".equals(category)?count:verified==null?count:verified.size(),"*".equals(category)?expected:-1);
                 if(page==1||page%50==0||count==expected)diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" kind="+(series?"SERIES":"MOVIE")+" scope="+("*".equals(category)?"all":"category")+" page="+page+" rows="+count+"/"+expected);
                 if(count==expected)return new ArrayList<>(out.values());
+                if(page==1)window.first(rows);
             }
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
         }catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}

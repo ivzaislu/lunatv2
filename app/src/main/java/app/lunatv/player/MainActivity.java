@@ -1846,7 +1846,7 @@ public final class MainActivity extends Activity {
         String[] formats={"AUTO","TS","HLS"},modes={"PAGED","ALL"};
         android.widget.Spinner format=type==IptvSource.Type.XTREAM?sourceOption(form,R.string.source_format,formats,old==null?0:Arrays.asList(formats).indexOf(old.outputFormat)):null;
         android.widget.Spinner mode=type==IptvSource.Type.STALKER?sourceOption(form,R.string.source_catalogue_mode,
-            new String[]{getString(R.string.source_paged),getString(R.string.source_all)},old==null?0:Arrays.asList(modes).indexOf(old.catalogueMode)):null;
+            new String[]{getString(R.string.source_paged),getString(R.string.source_all)},old==null?1:Arrays.asList(modes).indexOf(old.catalogueMode)):null;
         if(existing!=null)name.setText(existing.name);
         if(old!=null){
             endpoint.setText(type==IptvSource.Type.VPORTAL?"portal::[key:"+old.password+"]"+old.source.endpoint:old.source.endpoint);

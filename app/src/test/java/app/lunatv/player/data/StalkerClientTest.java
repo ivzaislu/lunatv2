@@ -244,6 +244,55 @@ public class StalkerClientTest {
             assertEquals(SourceException.Kind.INVALID_RESPONSE,assertThrows(SourceException.class,()->c.importMedia(s,false,categories,verified)).kind);assertEquals(1,verified.size());assertEquals("b",verified.get("1").categoryId);assertEquals(5,server.getRequestCount());
         }
     }
+    @Test public void serviceImportFetchesFourPagesConcurrentlyAndKeepsProviderOrder()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            java.util.concurrent.CountDownLatch batch=new java.util.concurrent.CountDownLatch(4);
+            java.util.concurrent.atomic.AtomicInteger overlapping=new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger maximum=new java.util.concurrent.atomic.AtomicInteger();
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
+                @Override public MockResponse dispatch(RecordedRequest r)throws InterruptedException{
+                    String action=r.getRequestUrl().queryParameter("action");
+                    if("handshake".equals(action))return reply("{\"js\":{\"token\":\"synthetic\"}}");
+                    if("get_profile".equals(action))return reply("{\"js\":{\"id\":1}}");
+                    if("get_genres".equals(action))return reply("{\"js\":[]}");
+                    if(!"Bearer synthetic".equals(r.getHeader("Authorization")))return new MockResponse().setResponseCode(401);
+                    int p=Integer.parseInt(r.getRequestUrl().queryParameter("p"));
+                    if(p>1&&p<=5){
+                        int active=overlapping.incrementAndGet();maximum.accumulateAndGet(active,Math::max);batch.countDown();
+                        try{if(!batch.await(4,java.util.concurrent.TimeUnit.SECONDS))return new MockResponse().setResponseCode(503);}
+                        finally{overlapping.decrementAndGet();}
+                    }
+                    return page(7,row(p));
+                }
+            });
+            server.start();IptvSource s=source(server,"/");java.util.Map<String,Channel> verified=new java.util.LinkedHashMap<>();
+            Playlist result=client(s).fetch(s,verified);
+            assertEquals(7,result.channels.size());assertEquals(7,verified.size());assertEquals(4,maximum.get());
+            for(int i=0;i<7;i++)assertEquals(Integer.toString(i+1),result.channels.get(i).providerId);
+            assertEquals(10,server.getRequestCount());
+        }
+    }
+    @Test public void parallelMediaRetriesOnlyFailedPageAndContinuesSerially()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            java.util.concurrent.atomic.AtomicInteger third=new java.util.concurrent.atomic.AtomicInteger();
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
+                @Override public MockResponse dispatch(RecordedRequest r){
+                    String action=r.getRequestUrl().queryParameter("action");
+                    if("handshake".equals(action))return reply("{\"js\":{\"token\":\"synthetic\"}}");
+                    if("get_profile".equals(action))return reply("{\"js\":{\"id\":1}}");
+                    int p=Integer.parseInt(r.getRequestUrl().queryParameter("p"));
+                    if(p==3&&third.incrementAndGet()==1)return reply("<html>temporary</html>");
+                    return page(7,"{\"id\":"+p+",\"name\":\"Film "+p+"\",\"cmd\":\"ffmpeg /"+p+"\"}");
+                }
+            });server.start();
+            IptvSource s=source(server,"/");java.util.Map<String,app.lunatv.player.model.MediaEntry> verified=new java.util.LinkedHashMap<>();
+            java.util.List<app.lunatv.player.model.MediaEntry> result=client(s).importMedia(s,false,Collections.emptyList(),verified);
+            assertEquals(7,result.size());assertEquals(7,verified.size());assertEquals(2,third.get());assertEquals(10,server.getRequestCount());
+            java.util.Map<String,Integer> counts=new java.util.HashMap<>();
+            for(int i=0;i<10;i++){RecordedRequest req=server.takeRequest();String p=req.getRequestUrl().queryParameter("p");if(p!=null)counts.put(p,counts.getOrDefault(p,0)+1);}
+            for(int i=1;i<=7;i++){assertEquals(Integer.valueOf(i==3?2:1),counts.get(Integer.toString(i)));assertEquals(Integer.toString(i),result.get(i-1).id);}
+        }
+    }
     @Test public void failedCategoryNeverReturnsPartialMediaCatalogue()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             login(server,"synthetic");server.enqueue(page(0,""));

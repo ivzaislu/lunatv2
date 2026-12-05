@@ -18,8 +18,10 @@ public final class StalkerParser {
     public static final class Page<T> {
         public final List<T> items;
         public final int totalItems,pageSize,rawCount;
-        Page(List<T> items,int totalItems,int pageSize,int rawCount){
-            this.items=Collections.unmodifiableList(new ArrayList<>(items));this.totalItems=totalItems;this.pageSize=pageSize;this.rawCount=rawCount;
+        public final boolean explicitPaging;
+        Page(List<T> items,int totalItems,int pageSize,int rawCount){this(items,totalItems,pageSize,rawCount,false);}
+        Page(List<T> items,int totalItems,int pageSize,int rawCount,boolean explicitPaging){
+            this.items=Collections.unmodifiableList(new ArrayList<>(items));this.totalItems=totalItems;this.pageSize=pageSize;this.rawCount=rawCount;this.explicitPaging=explicitPaging;
         }
     }
     public static String token(String json) throws JSONException {
@@ -108,6 +110,8 @@ public final class StalkerParser {
     }
     private static <T> Page<T> page(Object body,JSONArray raw,List<T> items){
         JSONObject meta=body instanceof JSONObject?(JSONObject)body:null;
-        return new Page<>(items,integer(meta,"total_items",raw.length()),integer(meta,"max_page_items",raw.length()),raw.length());
+        int total=integer(meta,"total_items",raw.length()),size=integer(meta,"max_page_items",raw.length());
+        boolean explicit=meta!=null&&meta.optInt("total_items",-1)==total&&meta.optInt("max_page_items",-1)==size&&size>0;
+        return new Page<>(items,total,size,raw.length(),explicit);
     }
 }
