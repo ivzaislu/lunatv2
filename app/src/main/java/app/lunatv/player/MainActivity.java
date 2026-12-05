@@ -400,6 +400,7 @@ public final class MainActivity extends Activity {
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
         channelDrawer=new ChannelDrawer(this,screen,root,navigation,guide,epgSettings,new ChannelDrawer.Listener(){
             public void selected(StoredChannel row){playDrawerChannel(row);}
+            public void context(StoredChannel row){openDrawerChannelContext(row);}
             public void closed(){if(full)videoFrame.requestFocus();}
             public boolean programme(StoredChannel row,EpgProgramme programme,String text){showArchiveProgramme(row,programme,text);return true;}
         });
@@ -2098,7 +2099,16 @@ public final class MainActivity extends Activity {
         if(index<0||index>=shown.size())return;
         StoredChannel row=channelRows.get(shown.get(index));
         if(row==null||row.preferences.hidden)return;
+        openChannelContext(new ChannelContextTarget(row));
+    }
+    private void openDrawerChannelContext(StoredChannel row){
+        if(!started||!full||!channelDrawer.isOpen()||settingsPanel.isOpen()||!sourceActionReady()||row==null||row.preferences.hidden)return;
         ChannelContextTarget target=new ChannelContextTarget(row);
+        if(target.find(navigation.inGroup(ChannelNavigation.ALL))==null){guideToast(R.string.source_missing);return;}
+        channelDrawer.close();
+        openChannelContext(target);
+    }
+    private void openChannelContext(ChannelContextTarget target){
         settingsPage(R.string.channel_manage,()->channelContextRows(target));
     }
     private List<SettingsPanel.Row> channelContextRows(ChannelContextTarget target){

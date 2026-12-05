@@ -138,7 +138,7 @@ public class MainPlaybackHandoffTest {
         app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
         PlaybackController current=controller();boolean play=current.wantsPlayback();
         String keyBefore=((StoredChannel)get(activity,"selectedRow")).key;
-        for(int key:new int[]{KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN,KeyEvent.KEYCODE_INFO,
+        for(int key:new int[]{KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_STOP,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,
             KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,
@@ -160,5 +160,42 @@ public class MainPlaybackHandoffTest {
         set(activity,"startupNavigationPending",false);
         tick.run();assertTrue((Boolean)get(activity,"guideBusy"));handler.removeCallbacks(tick);
         drain();assertFalse((Boolean)get(activity,"guideBusy"));
+    }
+
+    @Test public void drawerInfoOpensSharedContextForFocusedNonPlayingChannelWithoutTuning()throws Exception{
+        Channel second=new Channel("Other channel","https://example.test/other",row.channel.group,"other","",
+            "other","2","","",0,java.util.Collections.emptyMap(),java.util.Collections.emptyMap());
+        fixture.db.replace(fixture.config.source,new Playlist(java.util.Arrays.asList(row.channel,second),java.util.Collections.emptyList(),java.util.Collections.emptyMap()));
+        call("showChannels",new Class<?>[]{List.class},fixture.db.channels(null,false,false));drain();
+        PlaybackController original=controller();String selectedKey=((StoredChannel)get(activity,"selectedRow")).key;
+        app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
+        List<StoredChannel> rows=(List<StoredChannel>)get(drawer,"channels");
+        int other=-1;for(int i=0;i<rows.size();i++)if(!rows.get(i).key.equals(selectedKey))other=i;
+        assertTrue(other>=0);android.widget.ListView list=(android.widget.ListView)get(drawer,"list");list.setSelection(other);
+        // Deliver native layout before querying the selected position.
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(other,list.getSelectedItemPosition());
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_INFO)));
+        assertFalse(drawer.isOpen());
+        app.lunatv.player.ui.SettingsPanel settings=(app.lunatv.player.ui.SettingsPanel)get(activity,"settingsPanel");assertTrue(settings.isOpen());
+        List<?> actions=(List<?>)get(settings,"buttons");assertFalse(actions.isEmpty());
+        assertTrue(((View)actions.get(0)).getContentDescription().toString().contains("Other channel"));
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,2,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_INFO,1)));
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_INFO)));
+        assertSame(original,controller());assertEquals(selectedKey,((StoredChannel)get(activity,"selectedRow")).key);
+        activity.onBackPressed();assertFalse(settings.isOpen());assertTrue((Boolean)get(activity,"full"));assertSame(original,controller());
+    }
+    @Test public void drawerInfoInGroupsAndProgrammeZoneDoesNotOpenChannelContext()throws Exception{
+        app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
+        app.lunatv.player.ui.SettingsPanel settings=(app.lunatv.player.ui.SettingsPanel)get(activity,"settingsPanel");
+        assertTrue(drawer.handleKey(KeyEvent.KEYCODE_DPAD_LEFT,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT)));
+        assertTrue(drawer.handleKey(KeyEvent.KEYCODE_INFO,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_INFO)));
+        assertTrue(drawer.isOpen());assertFalse(settings.isOpen());
+        drawer.close();drawer=openDrawerForKeys();set(drawer,"zone",1);
+        assertTrue(drawer.handleKey(KeyEvent.KEYCODE_INFO,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_INFO)));
+        assertTrue(drawer.isOpen());assertFalse(settings.isOpen());
+        set(drawer,"zone",0);
+        assertTrue(drawer.handleKey(KeyEvent.KEYCODE_INFO,new KeyEvent(1,2,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_INFO,2)));
+        assertTrue(drawer.isOpen());assertFalse(settings.isOpen());
     }
 }

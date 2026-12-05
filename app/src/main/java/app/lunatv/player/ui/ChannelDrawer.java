@@ -35,7 +35,7 @@ import java.util.List;
 
 /** Native left overlay. Virtualized ListView; only visible rows have View instances. */
 public final class ChannelDrawer {
-    public interface Listener {void selected(StoredChannel row);void closed();default boolean programme(StoredChannel row,EpgProgramme programme,String text){return false;}}
+    public interface Listener {void selected(StoredChannel row);void closed();default boolean programme(StoredChannel row,EpgProgramme programme,String text){return false;} default void context(StoredChannel row){} }
     private final Context context;
     private final ViewGroup content;
     private final FrameLayout host,overlay;
@@ -166,6 +166,15 @@ public final class ChannelDrawer {
     public boolean handleKey(int key,KeyEvent event){
         if(!open)return false;
         if(key==KeyEvent.KEYCODE_BACK)return false;
+        if(key==KeyEvent.KEYCODE_INFO){
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0&&zone==0&&!state.showingGroups()){
+                int pos=list.getSelectedItemPosition();
+                if(pos<0)pos=state.focusedIndex();
+                // Use the rendered row, never choose() (which changes the playback group).
+                if(pos>=0&&pos<channels.size())listener.context(channels.get(pos));
+            }
+            return true;
+        }
         if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
             if(event.getAction()==KeyEvent.ACTION_DOWN){
                 int direction=key==KeyEvent.KEYCODE_DPAD_UP?-1:1;
