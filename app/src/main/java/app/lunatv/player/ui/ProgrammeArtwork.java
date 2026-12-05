@@ -38,6 +38,7 @@ final class ProgrammeArtwork {
     private final java.util.function.Function<String,String> resolver;
     private Runnable pending;
     private Future<?> task;
+    private final Object requestLock=new Object();
     private volatile Call call;
     private String current;
     private volatile long ticket;
@@ -45,9 +46,8 @@ final class ProgrammeArtwork {
     ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge){this(sink,maxEdge,value->value);}
     ProgrammeArtwork(java.util.function.Consumer<Bitmap> sink,int maxEdge,java.util.function.Function<String,String> resolver){this.sink=sink;this.maxEdge=maxEdge;this.resolver=resolver;}
     void clear(){
-        ticket++;current=null;
+        synchronized(requestLock){ticket++;if(call!=null){call.cancel();call=null;}}current=null;
         if(pending!=null){main.removeCallbacks(pending);pending=null;}
-        if(call!=null){call.cancel();call=null;}
         if(task!=null){task.cancel(true);task=null;}
         sink.accept(null);
     }
@@ -68,8 +68,8 @@ final class ProgrammeArtwork {
                     HttpUrl resolved=ArtworkPolicy.url(resolver.apply(input));
                     if(id!=ticket||Thread.currentThread().isInterrupted())return;
                     if(resolved!=null){
-                        Call request=HTTP.newCall(new Request.Builder().url(resolved).header("Accept","image/*").build());call=request;
-                        if(id!=ticket||Thread.currentThread().isInterrupted()){request.cancel();return;}
+                        Call request=HTTP.newCall(new Request.Builder().url(resolved).header("Accept","image/*").build());
+                        synchronized(requestLock){if(id!=ticket||Thread.currentThread().isInterrupted()){request.cancel();return;}call=request;}
                         bitmap=read(request,maxEdge);if(request.isCanceled())return;
                     }
                 }catch(IOException|RuntimeException ignored){}

@@ -76,4 +76,13 @@ public class MainPlaybackHandoffTest {
         long now=System.currentTimeMillis();EpgProgramme programme=new EpgProgramme("channel",now-7200000,now-3600000,"Past","","","");call("showArchiveProgramme",new Class<?>[]{StoredChannel.class,EpgProgramme.class,String.class},metadata.get(0),programme,"Details");drain();
         android.app.AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);assertTrue(dialog.isShowing());assertEquals(activity.getString(R.string.archive_play),dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).getText().toString());StoredChannel current=((java.util.Map<Channel,StoredChannel>)get(activity,"channelRows")).get(((List<Channel>)get(activity,"shown")).get(0));assertTrue(current.protectedLoaded);assertFalse(current.channel.catchupSource.isEmpty());assertNull(get(activity,"selectedRow"));dialog.dismiss();
     }
+
+    @Test public void metadataRefreshRetunesChangedProtectedHeaders()throws Exception{
+        long generation=(Long)get(controller(),"generation");Channel c=row.channel;Channel updated=new Channel(c.name,c.url,c.group,c.tvgId,c.logo,c.providerId,c.number,c.catchup,c.catchupSource,c.catchupDays,java.util.Collections.singletonMap("User-Agent","Changed"),c.attributes);fixture.db.replace(fixture.config.source,new Playlist(java.util.Collections.singletonList(updated),java.util.Collections.emptyList(),java.util.Collections.emptyMap()));
+        call("showChannels",new Class<?>[]{List.class},fixture.db.navigationChannels());drain();assertTrue((Long)get(controller(),"generation")>generation);assertEquals("Changed",((StoredChannel)get(activity,"selectedRow")).channel.headers.get("User-Agent"));
+    }
+    @Test public void olderSelectedRowReadCannotRestoreRemovedCatalogue()throws Exception{
+        CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);((ExecutorService)get(activity,"io")).execute(()->{blocked.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}});assertTrue(blocked.await(5,TimeUnit.SECONDS));
+        try{call("showChannels",new Class<?>[]{List.class},fixture.db.navigationChannels());call("showChannels",new Class<?>[]{List.class},java.util.Collections.emptyList());}finally{release.countDown();}drain();assertTrue(((List<?>)get(activity,"shown")).isEmpty());assertNull(get(activity,"selectedRow"));assertNull(controller());
+    }
 }
