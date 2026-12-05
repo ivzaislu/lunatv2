@@ -134,3 +134,12 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Start asynchronous settings read, enter child page, return before callback | A prior page visit cannot be revived; ordinary refresh retains current visit | SettingsStackTest, SettingsPanelTest |
 | Empty settings page, then rows load or disappear, then close | Focus stays in overlay, transfers to available row, restores backing focus on close | SettingsPanelTest |
 | Hold media key in settings, close overlay, deliver repeat/up | No playback change or OSD until fresh press; all player shortcuts share modal blocking | MainPlaybackHandoffTest; physical keys deferred |
+
+
+## Advanced screen settings regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Replace confirmation or leave settings page before callback | Only current visible dialog in current visit may apply once | AdvancedSettingsDialogTest |
+| Disable DVR or reminders, or toggle Multiview after cancellation/close | Stale callback cannot modify shared preferences or restart pane; fresh confirmation works | AdvancedSettingsDialogTest |
+| Player shortcut in advanced settings overlay | Shared modal shortcut policy; actual remote and notification delivery remain device checks | Shared DrawerKeyPolicy and Activity dispatch review |
