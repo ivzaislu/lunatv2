@@ -29,7 +29,8 @@ public class RemotePressStateTest {
     }
     @Test public void focusLossRejectsOrphanVideoRepeatButNotUnmappedSystemKey(){
         RemotePressState s=new RemotePressState();s.beginDown(KEY,0,VIDEO);s.clear();
-        assertTrue(s.suppressDown(KEY,1,VIDEO,true));assertFalse(s.suppressDown(KEY,1,GUIDE,false));
+        assertTrue(s.suppressDown(KEY,1,VIDEO,true));assertTrue(s.suppressDown(KEY,1,GUIDE,false));
+        assertTrue(s.release(KEY,GUIDE));s.beginDown(KEY,0,GUIDE);assertFalse(s.suppressDown(KEY,1,GUIDE,false));
         assertFalse(s.suppressDown(24,1,null,false));
     }
 
@@ -50,5 +51,33 @@ public class RemotePressStateTest {
         s.beginDown(KEY,0,GUIDE_DETAILS);s.consume(KEY);
         assertFalse(s.suppressDown(KEY,1,GUIDE_DETAILS,false));
         assertTrue(s.release(KEY,GUIDE_DETAILS));
+    }
+
+    @Test public void rejectedOrphanRepeatsStayBlockedAfterActivityConsumesThem(){
+        RemotePressState s=new RemotePressState();
+        s.beginDown(KEY,0,VIDEO);s.clear();
+        for(int repeat=1;repeat<=8;repeat++){
+            s.beginDown(KEY,repeat,VIDEO);
+            assertTrue(s.suppressDown(KEY,repeat,VIDEO,true));s.consume(KEY);
+        }
+        assertTrue(s.release(KEY,VIDEO));
+        s.beginDown(KEY,0,VIDEO);assertFalse(s.suppressDown(KEY,1,VIDEO,true));assertFalse(s.release(KEY,VIDEO));
+    }
+    @Test public void crossedRegionCannotResumeSameHoldEvenAfterReturning(){
+        for(RemotePressState.Owner from:RemotePressState.Owner.values())for(RemotePressState.Owner to:RemotePressState.Owner.values()){
+            if(from==to)continue;
+            RemotePressState s=new RemotePressState();s.beginDown(KEY,0,from);
+            assertTrue(s.suppressDown(KEY,1,to,true));s.consume(KEY);
+            assertTrue(s.suppressDown(KEY,2,from,true));
+            assertTrue(s.suppressDown(KEY,3,to,true));
+            assertTrue(s.release(KEY,from));
+            s.beginDown(KEY,0,from);assertFalse(s.suppressDown(KEY,1,from,true));assertFalse(s.release(KEY,from));
+        }
+    }
+    @Test public void blockedReleaseIsConsumedEvenWithoutExplicitConsumeAndOtherKeysRemainIndependent(){
+        RemotePressState s=new RemotePressState();
+        assertTrue(s.suppressDown(KEY,1,VIDEO,true));
+        s.beginDown(24,0,null);assertFalse(s.suppressDown(24,1,null,false));assertFalse(s.release(24,null));
+        assertTrue(s.release(KEY,VIDEO));assertFalse(s.release(KEY,VIDEO));
     }
 }

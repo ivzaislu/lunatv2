@@ -20,11 +20,13 @@ public final class RemotePressState {
         if(blocked.contains(key))return true;
         if(repeats<=0)return false;
         Owner original=owners.get(key);
-        return original!=null&&original!=owner || original==null&&guardOrphan&&!handled.contains(key);
+        boolean suppress=original!=null&&original!=owner || original==null&&guardOrphan&&!handled.contains(key);
+        if(suppress)blocked.add(key);
+        return suppress;
     }
     public boolean release(int key,Owner owner){
-        Owner original=owners.remove(key);blocked.remove(key);
-        return handled.remove(key)||original!=null&&original!=owner;
+        Owner original=owners.remove(key);boolean wasBlocked=blocked.remove(key);
+        return handled.remove(key)||wasBlocked||original!=null&&original!=owner;
     }
     public boolean consume(int key){handled.add(key);return true;}
     public boolean handled(int key){return handled.contains(key);}

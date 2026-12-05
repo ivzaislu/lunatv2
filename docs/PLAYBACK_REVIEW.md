@@ -56,3 +56,11 @@ The sections above describe the original live-player review. The later finite-pl
 | Leave while DVR open result is queued | Reject old callback and close its read lease so deletion can succeed | Real file lease and lifecycle test |
 
 Media3, physical remote sequences, source credentials/availability, HDMI/AFR and external storage remain stage 6 checks. No APK, ADB or Android Studio run is implied by these automated scenarios.
+
+
+## Remote regression supplement
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Hold a remappable key, lose window focus, regain fullscreen and receive multiple repeat events without a fresh DOWN | Reject every repeat and corresponding UP, including after the first event is consumed; next fresh press works | RemotePressState unit tests; physical remote/window focus delivery deferred |
+| Hold a key across two guide/player zones and return to the original zone before UP | Once a repeat is rejected, suppress the rest of that hold; do not activate any newly focused control | All region pairs in policy tests; native focus/long OK on device deferred |
