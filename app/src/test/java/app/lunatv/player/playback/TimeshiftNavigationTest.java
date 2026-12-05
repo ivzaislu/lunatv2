@@ -81,6 +81,26 @@ public class TimeshiftNavigationTest {
         navigation.setPaused(false);TimeshiftNavigation.Request next=navigation.continuation(8000,false);assertEquals(4000,next.positionMs);
         assertEquals(2000,navigation.accept(next,2000,8000).positionMs);
     }
+    @Test public void failedReplacementAfterOldPlayerEndedRestoresBoundaryAndPauseIntent(){
+        TimeshiftNavigation navigation=playing();TimeshiftNavigation.Request seek=navigation.request(3000,true);
+        navigation.ended();assertFalse(navigation.waiting());navigation.setPaused(true);navigation.failed(seek);
+        assertTrue(navigation.waiting());assertEquals(4000,navigation.absolutePosition(0));assertFalse(navigation.wantsPlayback());
+        assertNull(navigation.continuation(6000,false));navigation.setPaused(false);
+        assertEquals(4000,navigation.continuation(6000,false).positionMs);
+    }
+    @Test public void oldEndSurvivesSupersededFailedSeekButNotSuccessfulReplacement(){
+        TimeshiftNavigation navigation=playing();TimeshiftNavigation.Request old=navigation.request(3000,true);navigation.ended();
+        TimeshiftNavigation.Request latest=navigation.request(2000,false);navigation.failed(old);assertTrue(navigation.current(latest));
+        navigation.failed(latest);assertTrue(navigation.waiting());assertEquals(4000,navigation.absolutePosition(0));
+        TimeshiftNavigation.Request newRange=navigation.request(2000,false);assertTrue(navigation.accept(newRange,0,5000).startPlayer);
+        navigation.failed(navigation.request(3000,false));assertFalse(navigation.waiting());
+    }
+    @Test public void seekRequestsEarlierOrLaterRetainedSliceOnlyWhenAvailable(){
+        TimeshiftNavigation navigation=new TimeshiftNavigation();navigation.accept(navigation.request(4000,false),2000,6000);
+        assertTrue(navigation.needsRange(-1000,0,6000));assertFalse(navigation.needsRange(-1000,2000,6000));
+        assertFalse(navigation.needsRange(500,0,8000));assertTrue(navigation.needsRange(4000,0,8000));assertFalse(navigation.needsRange(4000,0,6000));
+        assertFalse(navigation.wantsPlayback());navigation.ended();assertTrue(navigation.needsRange(100,2000,6000));
+    }
     @Test public void manualRefreshAtBoundaryAlsoWaitsWithoutReplaying(){
         TimeshiftNavigation navigation=playing();navigation.ended();TimeshiftNavigation.Request refresh=navigation.refresh(3999);
         assertTrue(refresh.boundary);assertEquals(4000,refresh.positionMs);assertFalse(navigation.accept(refresh,2000,4000).startPlayer);

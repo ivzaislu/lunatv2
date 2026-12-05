@@ -38,8 +38,8 @@ public final class TimeshiftService implements Closeable {
     public Status status(){return status;}
     private void publish(long token,Phase phase){
         Buffer active=buffer;
-        List<TimeshiftRing.Segment> segments=active==null||active.token!=token?Collections.emptyList():active.ring.snapshot();
-        synchronized(this){if(token==generation.get())status=new Status(token,phase,segments.isEmpty()?0:segments.get(0).startMs,segments.isEmpty()?0:segments.get(segments.size()-1).endMs);}
+        long[] range=active==null||active.token!=token?new long[]{0,0}:active.ring.bounds();
+        synchronized(this){if(token==generation.get())status=new Status(token,phase,range[0],range[1]);}
     }
     private boolean current(long token){return !closed&&token==generation.get();}
     private synchronized long invalidate(Phase phase){

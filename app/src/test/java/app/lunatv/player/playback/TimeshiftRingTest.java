@@ -25,6 +25,16 @@ public class TimeshiftRingTest {
             ring.append(next,data(),4,0,1000);assertEquals(8,ring.bytes());assertEquals(1,reader.read());reader.close();assertEquals(4,ring.bytes());
         }
     }
+    @Test public void boundsMatchPublishedSegmentsAfterEvictionResetAndClose()throws Exception{
+        try(TimeshiftRing ring=ring()){
+            assertArrayEquals(new long[]{0,0},ring.bounds());long g=ring.generation();
+            ring.append(g,data(),4,1000,2000);ring.append(g,data(),4,2000,3000);
+            assertArrayEquals(new long[]{1000,3000},ring.bounds());
+            ring.append(g,data(),4,3000,4000);assertArrayEquals(new long[]{2000,4000},ring.bounds());
+            g=ring.reset();assertArrayEquals(new long[]{0,0},ring.bounds());ring.append(g,data(),4,5000,6000);
+            assertArrayEquals(new long[]{5000,6000},ring.bounds());ring.close();assertArrayEquals(new long[]{0,0},ring.bounds());
+        }
+    }
     @Test public void failedCopyNeverPublishesPartialSegment()throws Exception{
         try(TimeshiftRing ring=ring()){
             long g=ring.generation();assertThrows(EOFException.class,()->ring.append(g,new ByteArrayInputStream(new byte[]{1}),4,0,1000));assertTrue(ring.snapshot().isEmpty());assertEquals(0,ring.bytes());

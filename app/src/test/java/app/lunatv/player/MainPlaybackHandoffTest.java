@@ -53,6 +53,24 @@ public class MainPlaybackHandoffTest {
     @Test public void pendingTimeshiftIntentIsCapturedBeforeRequestInvalidation()throws Exception{new FinitePlaybackFixtures(controller(),5000,10000,true);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request pending=nav.request(500,false);vod().performClick();assertFalse(nav.current(pending));assertFalse(nav.pending());assertFalse(nav.local());assertFalse((Boolean)get(activity,"resumeAutoplay"));assertNull(controller());screen.pause().stop();screen.start().resume().visible();drain();assertFalse(controller().wantsPlayback());assertNull(get(activity,"timeshiftPlayback"));}
     @Test public void activeTimeshiftLeaseIsReleasedBeforeReturningToLive()throws Exception{try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,0,3))){long generation=ring.generation();ring.append(generation,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,0,1000);TimeshiftPlayback range=new TimeshiftPlayback(ring,generation);ring.reset();assertEquals(4,ring.bytes());set(activity,"timeshiftPlayback",range);TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");TimeshiftNavigation.Request request=nav.request(500,true);assertTrue(nav.accept(request,0,1000).accepted);new FinitePlaybackFixtures(controller(),500,1000,true);vod().performClick();assertNull(controller());assertNull(get(activity,"timeshiftPlayback"));assertFalse(nav.local());TimeshiftService service=(TimeshiftService)get(activity,"timeshift");((ExecutorService)get(service,"controls")).submit(()->{}).get(5,TimeUnit.SECONDS);assertEquals(0,ring.bytes());assertEquals(TimeshiftService.Phase.STOPPED,service.status().phase);assertTrue((Boolean)get(activity,"resumeAutoplay"));screen.pause().stop();screen.start().resume().visible();drain();assertNull(get(activity,"timeshiftPlayback"));assertTrue(controller().wantsPlayback());}}
 
+    @Test public void failedTimeshiftReplacementAtEndDoesNotReplayOldRangeOnResume()throws Exception{
+        try(TimeshiftRing ring=new TimeshiftRing(temp.newFolder(),new TimeshiftLimits(8,3000,4,0,3))){
+            long g=ring.generation();ring.append(g,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,0,1000);
+            TimeshiftPlayback range=new TimeshiftPlayback(ring,g);set(activity,"timeshiftPlayback",range);
+            TimeshiftNavigation nav=(TimeshiftNavigation)get(activity,"timeshiftNavigation");assertTrue(nav.accept(nav.request(500,true),0,1000).accepted);
+            FinitePlaybackFixtures fake=new FinitePlaybackFixtures(controller(),1000,1000,true);
+            TimeshiftNavigation.Request pending=nav.request(800,true);fake.playbackState=androidx.media3.common.Player.STATE_ENDED;FinitePlaybackFixtures.sync(controller());
+            assertFalse(nav.waiting());assertTrue(nav.current(pending));
+            call("pausePlayback",new Class<?>[]{boolean.class},true);assertEquals(PlaybackController.State.ENDED,controller().state());assertFalse(nav.wantsPlayback());
+            TimeshiftService service=(TimeshiftService)get(activity,"timeshift");set(activity,"timeshiftToken",service.status().token);
+            call("requestTimeshift",new Class<?>[]{TimeshiftNavigation.Request.class,TimeshiftService.Status.class},pending,service.status());
+            ((ExecutorService)get(service,"controls")).submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(nav.pending());assertTrue(nav.waiting());assertEquals(1000,nav.absolutePosition(0));assertFalse(nav.wantsPlayback());
+            call("pausePlayback",new Class<?>[]{boolean.class},false);assertTrue(nav.wantsPlayback());assertEquals(PlaybackController.State.ENDED,controller().state());assertEquals(0,fake.plays);
+            call("returnToLive",new Class<?>[]{});drain();assertFalse(nav.local());assertNull(get(activity,"timeshiftPlayback"));assertTrue(controller().wantsPlayback());
+            ((ExecutorService)get(service,"controls")).submit(()->{}).get(5,TimeUnit.SECONDS);
+        }
+    }
     private android.app.AlertDialog confirmTimeshiftChange(Runnable change)throws Exception{
         call("changeTimeshiftSettings",new Class<?>[]{Runnable.class},change);
         android.app.AlertDialog dialog=(android.app.AlertDialog)get(activity,"timeshiftSettingsDialog");assertNotNull(dialog);assertTrue(dialog.isShowing());return dialog;

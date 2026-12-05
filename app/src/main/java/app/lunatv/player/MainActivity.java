@@ -476,7 +476,11 @@ public final class MainActivity extends Activity {
         long keepFrom=Math.max(buffer.startMs,desired-(buffer.phase==TimeshiftService.Phase.FULL?1000:30000));
         timeshift.snapshot(timeshiftToken,keepFrom,range->{
             if(!started||playback==null||!timeshiftNavigation.current(request)){timeshift.release(range);return;}
-            if(range==null){timeshiftNavigation.failed(request);if(!request.boundary)guideToast(R.string.timeshift_wait);return;}
+            if(range==null){
+                timeshiftNavigation.failed(request);
+                if(timeshiftNavigation.waiting())onPlaybackState(playback.state(),0);
+                if(!request.boundary)guideToast(R.string.timeshift_wait);return;
+            }
             TimeshiftNavigation.Decision decision=timeshiftNavigation.accept(request,range.startMs,range.startMs+range.durationMs);
             if(!decision.accepted){timeshift.release(range);return;}
             TimeshiftPlayback old=timeshiftPlayback;timeshiftPlayback=range;playback.suspend();
@@ -502,7 +506,9 @@ public final class MainActivity extends Activity {
     private void pausePlayback(boolean pause){
         if(playback==null)return;
         if(timeshiftNavigation.pending()){
-            timeshiftNavigation.setPaused(pause);if(pause||playback.state()!=PlaybackController.State.ENDED)playback.setPaused(pause);return;
+            timeshiftNavigation.setPaused(pause);
+            // Do not turn ENDED into PAUSED or restart the old finite range while a replacement is pending.
+            if(!timeshiftNavigation.waiting()&&playback.state()!=PlaybackController.State.ENDED)playback.setPaused(pause);return;
         }
         if(timeshiftPlayback==null){
             if(pause&&timeshiftSettings.enabled())enterTimeshift(-1,true);else playback.setPaused(pause);
@@ -518,8 +524,11 @@ public final class MainActivity extends Activity {
         if(timeshiftNavigation.pending()){enterTimeshift(Math.max(0,timeshiftNavigation.requestedPosition()+delta),!timeshiftNavigation.wantsPlayback());return;}
         if(timeshiftPlayback==null){enterTimeshift(Math.max(0,timeshift.status().endMs+Math.min(-1000,delta)),false);return;}
         long next=timeshiftNavigation.relativePosition(playback.positionMs())+delta;
-        if(timeshiftNavigation.waiting()||timeshiftNavigation.pending()||(next>=timeshiftPlayback.durationMs&&timeshift.status().endMs>timeshiftPlayback.startMs+timeshiftPlayback.durationMs))
-            enterTimeshift(Math.max(0,timeshiftPlayback.startMs+next),!timeshiftNavigation.wantsPlayback());
+        TimeshiftService.Status buffer=timeshift.status();
+        boolean current=buffer.token==timeshiftToken&&buffer.available();
+        long from=current?buffer.startMs:timeshiftPlayback.startMs,until=current?buffer.endMs:timeshiftPlayback.startMs+timeshiftPlayback.durationMs;
+        if(timeshiftNavigation.needsRange(next,from,until))
+            enterTimeshift(Math.max(from,timeshiftPlayback.startMs+next),!timeshiftNavigation.wantsPlayback());
         else playback.seekTo(next);
         updateTimeshiftUi();
     }

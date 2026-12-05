@@ -34,6 +34,10 @@ public final class TimeshiftRing implements Closeable {
     public synchronized long generation(){return generation;}
     public synchronized long bytes(){return used+reserved;}
     public synchronized List<Segment> snapshot(){List<Segment> out=new ArrayList<>();if(closed)return Collections.unmodifiableList(out);for(Entry e:entries)out.add(e.segment);return Collections.unmodifiableList(out);}
+    /** Status reads need only the two endpoints, not a copy of every segment. */
+    synchronized long[] bounds(){
+        return closed||entries.isEmpty()?new long[]{0,0}:new long[]{entries.getFirst().segment.startMs,entries.getLast().segment.endMs};
+    }
     private void current(long expected)throws IOException{if(closed||expected!=generation)throw new IOException("Retired time-shift session");}
     private void delete(Entry entry)throws IOException{
         if(entry.file.exists()&&!entry.file.delete()){closed=true;throw new IOException("Cannot evict time-shift segment");}
