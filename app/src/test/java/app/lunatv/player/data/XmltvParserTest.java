@@ -42,4 +42,16 @@ public class XmltvParserTest {
         String xml="<!DOCTYPE tv [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><tv><channel id=\"x\"><display-name>&x;</display-name></channel></tv>";
         assertThrows(IOException.class,()->XmltvParser.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),new Collect()));
     }
+
+    @Test public void acceptsInertXmltvDoctypeWithoutLoadingExternalDtd()throws Exception{
+        for(String declaration:new String[]{"<!DOCTYPE tv SYSTEM \"https://example.invalid/xmltv.dtd\">","<!DOCTYPE tv SYSTEM 'xmltv.dtd'>","<!DOCTYPE tv>"}){
+            Collect c=new Collect();
+            XmltvParser.parse(new ByteArrayInputStream((declaration+XML).getBytes(StandardCharsets.UTF_8)),c);
+            assertEquals(1,c.programmes.size());
+        }
+    }
+    @Test public void rejectsInternalSubsetEvenWithoutEntityUse(){
+        String xml="<!DOCTYPE tv [<!ENTITY x 'synthetic'>]>"+XML;
+        assertThrows(IOException.class,()->XmltvParser.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),new Collect()));
+    }
 }

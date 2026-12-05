@@ -151,4 +151,17 @@ public class EpgSyncTest {
             assertEquals(NOW+1,store.source("b").updatedAt);clean();
         }
     }
+
+    @Test public void sameOriginRedirectToGzipWithStandardDoctypeImportsGuide()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.enqueue(new MockResponse().setResponseCode(302).addHeader("Location","/guide.xml.gz"));
+            server.enqueue(new MockResponse().setBody(new Buffer().write(gzip("<?xml version='1.0' encoding='UTF-8'?><!DOCTYPE tv SYSTEM 'xmltv.dtd'>"+xml("Redirected")))));
+            server.start();EpgSource source=feed(server,"feed",true);
+            assertEquals(1,sync(100000).refresh(source,NOW,1,7));assertEquals("Redirected",current("feed"));
+            assertEquals(2,server.getRequestCount());
+            assertEquals("/feed",server.takeRequest().getRequestUrl().encodedPath());
+            assertEquals("/guide.xml.gz",server.takeRequest().getPath());
+            clean();
+        }
+    }
 }

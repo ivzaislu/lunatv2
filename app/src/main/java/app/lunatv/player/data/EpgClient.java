@@ -31,19 +31,24 @@ public final class EpgClient {
         if(source==null||target==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         HttpUrl url=HttpUrl.parse(source.endpoint);
         if(url==null||!url.username().isEmpty()||!url.password().isEmpty())throw new SourceException(SourceException.Kind.INVALID_SOURCE);
+        final boolean originalHasQuery=url.encodedQuery()!=null;
+        String tag=Integer.toHexString(source.id.hashCode());
         for(int hops=0;hops<=5;hops++){
             if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
+            android.util.Log.i("LunaEPG","feed="+tag+" stage=http request hop="+hops+" scheme="+url.scheme());
             Request request=new Request.Builder().url(url).header("User-Agent","LunaTV").build();
             try(Response response=client.newCall(request).execute()){
                 int code=response.code();
                 if(code==301||code==302||code==303||code==307||code==308){
                     String location=response.header("Location");HttpUrl next=location==null?null:url.resolve(location);
-                    // EPG URLs may embed passwords. Do not follow redirects to a different origin.
-                    if(next==null||hops==5||!url.scheme().equals(next.scheme())||!url.host().equals(next.host())||
-                        url.port()!=next.port()||!next.username().isEmpty()||!next.password().isEmpty())
-                        throw new SourceException(SourceException.Kind.REDIRECT,code);
+                    boolean allowed=next!=null&&hops<5&&EpgCompatibility.redirectAllowed(url.scheme(),url.host(),url.port(),originalHasQuery,url.encodedQuery()!=null,
+                        next.scheme(),next.host(),next.port(),!next.username().isEmpty()||!next.password().isEmpty());
+                    android.util.Log.i("LunaEPG","feed="+tag+" stage=redirect http="+code+" hop="+hops+" allowed="+allowed+
+                        " sameHost="+(next!=null&&url.host().equals(next.host()))+" targetScheme="+(next==null?"unknown":next.scheme()));
+                    if(!allowed)throw new SourceException(SourceException.Kind.REDIRECT,code);
                     url=next;continue;
                 }
+                android.util.Log.i("LunaEPG","feed="+tag+" stage=http response="+code);
                 if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
                 ResponseBody body=response.body();
                 if(code!=200||body==null)throw new SourceException(SourceException.Kind.HTTP,code);
@@ -59,12 +64,19 @@ public final class EpgClient {
                         }
                         if(count==0)throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
                         try{file.flush();}catch(IOException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
+                        android.util.Log.i("LunaEPG","feed="+tag+" stage=downloaded bytes="+count);
                     }
                 }
                 return;
             }catch(SourceException failure){throw failure;}
-            catch(IOException network){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK);}
-            catch(RuntimeException invalid){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
+            catch(IOException network){
+                android.util.Log.w("LunaEPG","feed="+tag+" stage=http errorClass="+network.getClass().getSimpleName());
+                throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.NETWORK);
+            }
+            catch(RuntimeException invalid){
+                android.util.Log.w("LunaEPG","feed="+tag+" stage=http errorClass="+invalid.getClass().getSimpleName());
+                throw new SourceException(SourceException.Kind.INVALID_RESPONSE);
+            }
         }
         throw new SourceException(SourceException.Kind.REDIRECT);
     }

@@ -115,8 +115,10 @@ public final class XmltvParser {
     }
     private static int next(XmlPullParser p)throws IOException,XmlPullParserException{
         int e=p.nextToken();
-        // Reject internal and external DTDs: guide files are untrusted.
-        if(e==XmlPullParser.DOCDECL)throw new IOException("XMLTV DTDs are not allowed");
+        // XMLTV commonly declares xmltv.dtd. Accept only the inert declaration;
+        // PROCESS_DOCDECL remains disabled and internal subsets are prohibited.
+        if(e==XmlPullParser.DOCDECL&&(p.getDepth()!=0||!EpgCompatibility.harmlessDoctype(p.getText())))
+            throw new IOException("XMLTV DTDs are not allowed");
         return e;
     }
     private static void skip(XmlPullParser p)throws IOException,XmlPullParserException{

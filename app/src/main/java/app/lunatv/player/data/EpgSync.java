@@ -63,12 +63,28 @@ public final class EpgSync {
                 }
             }
             if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
-            try(FileInputStream input=new FileInputStream(temp)){
+            String tag=Integer.toHexString(source.id.hashCode());
+            try(java.io.BufferedInputStream input=new java.io.BufferedInputStream(new FileInputStream(temp))){
+                input.mark(2);int a=input.read(),b=input.read();input.reset();
+                String format=a==0x1f&&b==0x8b?"gzip":a=='P'&&b=='K'?"zip":"xml-or-other";
+                android.util.Log.i("LunaEPG","feed="+tag+" stage=parse format="+format+" bytes="+temp.length());
                 // Include up to two days of padding for additive feed/channel time shifts.
                 long from=Math.subtractExact(now,(pastDays+2)*DAY),until=Math.addExact(now,(futureDays+2)*DAY);
                 return editOld==null?store.replaceIfActive(source,input,from,until,now):store.replaceEdited(editOld,source.endpoint,input,from,until,now);
             }catch(SourceException ex){throw ex;}
-            catch(IOException ex){throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.INVALID_RESPONSE);}
+            catch(IOException ex){
+                String reason="XML_OR_IO";
+                String message=ex.getMessage();
+                if("XMLTV DTDs are not allowed".equals(message))reason="DTD_REJECTED";
+                else if("Not XMLTV".equals(message))reason="NOT_XMLTV";
+                else if("Empty EPG import window".equals(message))reason="EMPTY_WINDOW";
+                else if("EPG channel limit".equals(message)||"EPG programme limit".equals(message))reason="IMPORT_LIMIT";
+                else if(ex instanceof java.util.zip.ZipException)reason="COMPRESSED_DATA";
+                else if(ex instanceof java.io.EOFException)reason="TRUNCATED";
+                else if(ex.getCause() instanceof org.xmlpull.v1.XmlPullParserException)reason="XML_SYNTAX";
+                android.util.Log.w("LunaEPG","feed="+tag+" stage=parse reason="+reason+" errorClass="+ex.getClass().getSimpleName());
+                throw new SourceException(Thread.currentThread().isInterrupted()?SourceException.Kind.CANCELLED:SourceException.Kind.INVALID_RESPONSE);
+            }
             catch(RuntimeException ex){throw new SourceException(SourceException.Kind.LOCAL_STORAGE);}
         }finally{temp.delete();}
     }
