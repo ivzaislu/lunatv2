@@ -160,4 +160,43 @@ public class StalkerClientTest {
             assertEquals(2,server.getRequestCount());
         }
     }
+
+    @Test public void wildcardRejectedOrEmptyFallsBackToCompleteCategoryPaging()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");
+            server.enqueue(new MockResponse().setResponseCode(400));
+            server.enqueue(page(2,"{\"id\":1,\"name\":\"Film 1\",\"cmd\":\"ffmpeg /1\"}"));
+            server.enqueue(page(2,"{\"id\":2,\"name\":\"Film 2\",\"cmd\":\"ffmpeg /2\"}"));
+            server.enqueue(page(1,"{\"id\":3,\"name\":\"Film 3\",\"cmd\":\"ffmpeg /3\"}"));
+            server.enqueue(page(0,""));
+            server.enqueue(page(1,"{\"id\":\"show1\",\"name\":\"Show 1\"}"));
+            server.enqueue(page(1,"{\"id\":\"show2\",\"name\":\"Show 2\"}"));
+            server.start();IptvSource s=source(server,"/");StalkerClient c=client(s);
+            java.util.List<app.lunatv.player.model.ProviderCategory> categories=java.util.Arrays.asList(
+                new app.lunatv.player.model.ProviderCategory("a","A",""),new app.lunatv.player.model.ProviderCategory("b","B",""));
+            java.util.List<app.lunatv.player.model.MediaEntry> films=c.movies(s,categories);
+            assertEquals(3,films.size());assertEquals("a",films.get(1).categoryId);assertEquals("b",films.get(2).categoryId);
+            assertEquals(2,c.series(s,categories).size());
+            action(server,"handshake");action(server,"get_profile");
+            assertEquals("*",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+            assertEquals("a",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+            assertEquals("2",action(server,"get_ordered_list").getRequestUrl().queryParameter("p"));
+            assertEquals("b",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+            assertEquals("*",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+            assertEquals("a",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+            assertEquals("b",action(server,"get_ordered_list").getRequestUrl().queryParameter("category"));
+        }
+    }
+    @Test public void failedCategoryNeverReturnsPartialMediaCatalogue()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            login(server,"synthetic");server.enqueue(page(0,""));
+            server.enqueue(page(1,"{\"id\":1,\"name\":\"One\",\"cmd\":\"ffmpeg /1\"}"));
+            server.enqueue(new MockResponse().setResponseCode(503));
+            server.start();IptvSource s=source(server,"/");StalkerClient c=client(s);
+            java.util.List<app.lunatv.player.model.ProviderCategory> categories=java.util.Arrays.asList(
+                new app.lunatv.player.model.ProviderCategory("a","A",""),new app.lunatv.player.model.ProviderCategory("b","B",""));
+            assertEquals(SourceException.Kind.HTTP,assertThrows(SourceException.class,()->c.movies(s,categories)).kind);
+            assertEquals(5,server.getRequestCount());
+        }
+    }
 }

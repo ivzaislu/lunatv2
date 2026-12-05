@@ -63,7 +63,7 @@ public final class VodService {
         if(config.source.type!=IptvSource.Type.XTREAM){
             List<MediaEntry> entries;List<ProviderCategory> categories;
             if(config.source.type==IptvSource.Type.M3U){Playlist playlist=new PlaylistClient().fetch(config.source);entries=kind==MediaEntry.Kind.MOVIE?M3uVod.movies(playlist):M3uVod.series(playlist);categories=M3uVod.categories(entries);}
-            else {StalkerClient portal=sources.portal(config);categories=kind==MediaEntry.Kind.MOVIE?portal.movieCategories(config.source):portal.seriesCategories(config.source);entries=kind==MediaEntry.Kind.MOVIE?portal.movies(config.source):portal.series(config.source);}
+            else return refreshStalker(config,kind);
             commit(config,kind,"",categories,entries);return entries.size();
         }
         XtreamClient client=client(config);
@@ -71,6 +71,32 @@ public final class VodService {
         interrupted();
         List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?client.movies(config.source):client.series(config.source);
         commit(config,kind,"",categories,entries);return entries.size();
+    }
+    int refreshStalker(SourceConfiguration config,MediaEntry.Kind kind)throws SourceException{
+        if(config.source.type!=IptvSource.Type.STALKER||(kind!=MediaEntry.Kind.MOVIE&&kind!=MediaEntry.Kind.SERIES)||
+            !SourceService.sameConnection(config,configuration(config.source.id)))throw new SourceException(SourceException.Kind.CANCELLED);
+        String tag=Integer.toHexString(config.source.id.hashCode());
+        long start=System.nanoTime();StalkerClient.diagnostic(false,"source="+tag+" kind="+kind+" stage=refresh start");
+        try{
+            StalkerClient portal=sources.portal(config);List<ProviderCategory> categories;
+            try{categories=kind==MediaEntry.Kind.MOVIE?portal.movieCategories(config.source):portal.seriesCategories(config.source);}
+            catch(SourceException failure){
+                if(!StalkerCataloguePolicy.categoryFallback(failure))throw failure;
+                // A valid wildcard catalogue can still be used when the category endpoint is unavailable.
+                StalkerClient.diagnostic(true,"source="+tag+" kind="+kind+" categories="+failure.kind+" http="+failure.status);
+                categories=store.categories(config.source.id,kind);
+            }
+            List<MediaEntry> entries=kind==MediaEntry.Kind.MOVIE?portal.movies(config.source,categories):portal.series(config.source,categories);
+            commit(config,kind,"",categories,entries);
+            StalkerClient.diagnostic(false,"source="+tag+" kind="+kind+" result=ok categories="+categories.size()+" saved="+entries.size()+" ms="+((System.nanoTime()-start)/1000000));
+            return entries.size();
+        }catch(SourceException failure){
+            StalkerClient.diagnostic(true,"source="+tag+" kind="+kind+" result="+failure.kind+" http="+failure.status+" ms="+((System.nanoTime()-start)/1000000));
+            throw failure;
+        }catch(RuntimeException failure){
+            StalkerClient.diagnostic(true,"source="+tag+" kind="+kind+" result=LOCAL_STORAGE ms="+((System.nanoTime()-start)/1000000));
+            throw failure;
+        }
     }
     public List<VPortalClient.Section> portalSections(String source)throws SourceException{
         SourceConfiguration config=configuration(source);

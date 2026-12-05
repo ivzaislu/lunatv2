@@ -111,6 +111,10 @@ public final class StalkerClient implements SourceClient {
         catch(JSONException|RuntimeException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
         finally{watcher.cancel(false);}
     }
+    static void diagnostic(boolean warning,String message){
+        try{if(warning)android.util.Log.w("LunaStalker",message);else android.util.Log.i("LunaStalker",message);}
+        catch(RuntimeException unavailable){/* Plain JVM unit tests have no Android logger. */}
+    }
     private void authenticate()throws SourceException{
         token=null;
         String next;
@@ -187,16 +191,49 @@ public final class StalkerClient implements SourceClient {
         catch(JSONException ex){throw new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     }
     public synchronized List<app.lunatv.player.model.MediaEntry> movies(IptvSource source)throws SourceException{
-        return mediaCatalogue(source,false);
+        return movies(source,Collections.emptyList());
     }
-    public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source)throws SourceException{return mediaCatalogue(source,true);}
-    private List<app.lunatv.player.model.MediaEntry> mediaCatalogue(IptvSource source,boolean series)throws SourceException{
+    public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source)throws SourceException{return series(source,Collections.emptyList());}
+    public synchronized List<app.lunatv.player.model.MediaEntry> movies(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,false,categories);}
+    public synchronized List<app.lunatv.player.model.MediaEntry> series(IptvSource source,List<ProviderCategory> categories)throws SourceException{return mediaCatalogue(source,true,categories);}
+    private List<app.lunatv.player.model.MediaEntry> mediaCatalogue(IptvSource source,boolean series,List<ProviderCategory> categories)throws SourceException{
         check(source);
+        String tag=Integer.toHexString(source.id.hashCode()),kind=series?"SERIES":"MOVIE";
+        try{
+            List<app.lunatv.player.model.MediaEntry> all=mediaPages(series,"*",new int[]{MAX_PAGES});
+            if(!all.isEmpty()||categories.isEmpty())return all;
+            diagnostic(false,"source="+tag+" kind="+kind+" wildcard empty; category fallback");
+        }catch(SourceException failure){
+            if(categories.isEmpty()||!StalkerCataloguePolicy.categoryFallback(failure))throw failure;
+            diagnostic(true,"source="+tag+" kind="+kind+" wildcard="+failure.kind+" http="+failure.status+"; category fallback");
+        }
+        // Some authorized portals do not implement category="*". Require a complete scan of every listed category.
+        Map<String,app.lunatv.player.model.MediaEntry> combined=new LinkedHashMap<>();
+        java.util.Set<String> seen=new java.util.HashSet<>();int[] budget={MAX_PAGES};
+        if(categories.size()>10000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        for(ProviderCategory category:categories){
+            if(!seen.add(category.id))continue;
+            for(app.lunatv.player.model.MediaEntry item:mediaPages(series,category.id,budget)){
+                app.lunatv.player.model.MediaEntry previous=combined.get(item.id);
+                if(previous!=null){
+                    if(!previous.command.equals(item.command)||!previous.name.equals(item.name))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                    continue;
+                }
+                if(combined.size()>=MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                if(item.categoryId.isEmpty())item=new app.lunatv.player.model.MediaEntry(item.kind,item.id,item.name,category.id,item.poster,item.plot,item.extension,item.url,item.seriesId,item.season,item.episode,item.command,item.headers,item.metadata);
+                combined.put(item.id,item);
+            }
+            diagnostic(false,"source="+tag+" kind="+kind+" categoriesDone="+seen.size()+"/"+categories.size()+" items="+combined.size());
+        }
+        return new ArrayList<>(combined.values());
+    }
+    private List<app.lunatv.player.model.MediaEntry> mediaPages(boolean series,String category,int[] budget)throws SourceException{
         Map<String,app.lunatv.player.model.MediaEntry> out=new LinkedHashMap<>();int expected=-1,count=0;
         try{
             for(int page=1;page<=MAX_PAGES;page++){
                 if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
-                Map<String,String> params=new LinkedHashMap<>();params.put("category","*");params.put("p",Integer.toString(page));
+                if(budget[0]--<=0)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                Map<String,String> params=new LinkedHashMap<>();params.put("category",category);params.put("p",Integer.toString(page));
                 StalkerParser.Page<app.lunatv.player.model.MediaEntry> rows=StalkerParser.media(authorized(series?"series":"vod","get_ordered_list",params),series?app.lunatv.player.model.MediaEntry.Kind.SERIES:app.lunatv.player.model.MediaEntry.Kind.MOVIE);
                 if(expected<0)expected=rows.totalItems;
                 if(expected<0||expected>MAX_CHANNELS)throw new SourceException(SourceException.Kind.TOO_LARGE);
@@ -205,6 +242,7 @@ public final class StalkerClient implements SourceClient {
                     if((!series&&e.command.trim().isEmpty())||out.put(e.id,e)!=null)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                 }
                 count+=rows.rawCount;if(count>expected)throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
+                if(page==1||page%50==0||count==expected)diagnostic(false,"source="+Integer.toHexString(configured.id.hashCode())+" kind="+(series?"SERIES":"MOVIE")+" scope="+("*".equals(category)?"all":"category")+" page="+page+" rows="+count+"/"+expected);
                 if(count==expected)return new ArrayList<>(out.values());
             }
             throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);

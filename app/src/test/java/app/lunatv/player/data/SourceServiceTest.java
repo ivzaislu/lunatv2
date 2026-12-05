@@ -65,16 +65,22 @@ public class SourceServiceTest {
             s.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));s.enqueue(reply("{\"js\":{\"id\":1}}"));
             s.enqueue(reply("{\"js\":[{\"id\":\"2\",\"title\":\"News\"}]}"));
             s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":1,\"name\":\"One\",\"cmd\":\"ffmpeg http://localhost/ch/1\",\"tv_genre_id\":\"2\"}]}}"));
+            s.enqueue(reply("{\"js\":[{\"id\":\"films\",\"title\":\"Films\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"film\",\"name\":\"Film\",\"cmd\":\"ffmpeg /film\"}]}}"));
+            s.enqueue(reply("{\"js\":[{\"id\":\"shows\",\"title\":\"Shows\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"show\",\"name\":\"Show\"}]}}"));
             s.enqueue(reply("{\"js\":{\"cmd\":\"ffmpeg https://example.test/one.ts?t=1\"}}"));
             s.enqueue(reply("{\"js\":{\"cmd\":\"ffmpeg https://example.test/one.ts?t=2\"}}"));s.start();
-            SourceConfiguration c=config(s,"portal",IptvSource.Type.STALKER);service.add(c);
+            SourceConfiguration c=config(s,"portal",IptvSource.Type.STALKER);assertFalse(service.add(c));
+            assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film"));
+            assertNotNull(db.vod().item("portal",MediaEntry.Kind.SERIES,"","show"));
             StoredChannel row=service.channels().get(0);assertEquals(IptvSource.Type.STALKER,row.sourceType);
             assertEquals("",row.channel.url);
             assertTrue(service.resolvePlayback(row.sourceId,row.key).stream.url.endsWith("t=1"));
             assertTrue(service.resolvePlayback(row.sourceId,row.key).stream.url.endsWith("t=2"));
             assertEquals("",service.channels().get(0).channel.url);
             db.setSourceEnabled(row.sourceId,false);assertThrows(SourceException.class,()->service.resolve(row.sourceId,row.key));
-            assertEquals(6,s.getRequestCount());
+            assertEquals(10,s.getRequestCount());
         }
     }
     @Test public void verifiedEditIsAtomicAndPreservesSourceIdentity()throws Exception{
@@ -175,5 +181,31 @@ public class SourceServiceTest {
         SourceService.PlaybackBinding binding=service.resolvePlayback("a",metadata.key);assertTrue(binding.row.protectedLoaded);assertEquals(next.url,binding.stream.url);assertEquals(next.headers,binding.stream.headers);assertEquals(next.catchupSource,binding.row.channel.catchupSource);assertNull(service.channelLogo(oldLogo));String newLogo=service.navigationChannels().get(0).channel.logo;assertEquals(next.logo,service.channelLogo(newLogo));
         db.hideChannel("a",metadata.key,true);assertNull(service.channelLogo(newLogo));assertEquals(SourceException.Kind.CANCELLED,assertThrows(SourceException.class,()->service.resolvePlayback("a",metadata.key)).kind);
         db.hideChannel("a",metadata.key,false);db.setSourceEnabled("a",false);assertNull(service.channelLogo(newLogo));assertThrows(SourceException.class,()->service.resolvePlayback("a",metadata.key));
+    }
+
+    @Test public void stalkerRefreshAttemptsIndependentCataloguesAndKeepsFailedCaches()throws Exception{
+        try(MockWebServer s=new MockWebServer()){
+            s.enqueue(reply("{\"js\":{\"token\":\"test\"}}"));s.enqueue(reply("{\"js\":{\"id\":1}}"));
+            s.enqueue(reply("{\"js\":[{\"id\":\"2\",\"title\":\"News\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":1,\"name\":\"One\",\"cmd\":\"ffmpeg /ch/1\",\"tv_genre_id\":\"2\"}]}}"));
+            s.enqueue(reply("{\"js\":[{\"id\":\"films\",\"title\":\"Films\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"film\",\"name\":\"Old film\",\"cmd\":\"ffmpeg /film\"}]}}"));
+            s.enqueue(reply("{\"js\":[{\"id\":\"shows\",\"title\":\"Shows\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"show\",\"name\":\"Old show\"}]}}"));
+            s.start();assertFalse(service.add(config(s,"portal",IptvSource.Type.STALKER)));
+            s.enqueue(new MockResponse().setResponseCode(503));
+            s.enqueue(reply("{\"js\":[{\"id\":\"films\",\"title\":\"Films\"}]}"));
+            s.enqueue(new MockResponse().setResponseCode(503));
+            s.enqueue(reply("{\"js\":[{\"id\":\"shows\",\"title\":\"Shows\"}]}"));
+            s.enqueue(reply("{\"js\":{\"total_items\":1,\"data\":[{\"id\":\"show\",\"name\":\"New show\"}]}}"));
+            assertTrue(service.refresh("portal"));
+            assertEquals("One",service.channels().get(0).channel.name);
+            assertEquals("Old film",db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film").entry.name);
+            assertEquals("New show",db.vod().item("portal",MediaEntry.Kind.SERIES,"","show").entry.name);
+            assertEquals(13,s.getRequestCount());
+            db.close();db=new ChannelDb(context,NAME,SecretCipherTest.testCipher());
+            assertNotNull(db.vod().item("portal",MediaEntry.Kind.MOVIE,"","film"));
+            assertEquals("New show",db.vod().item("portal",MediaEntry.Kind.SERIES,"","show").entry.name);
+        }
     }
 }

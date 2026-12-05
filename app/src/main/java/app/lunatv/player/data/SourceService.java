@@ -51,13 +51,16 @@ public final class SourceService {
         if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);
     }
     /** Fetch first, then insert configuration and catalogue in a single transaction. */
-    public void add(SourceConfiguration config)throws SourceException{
+    /** Returns true if Live was saved but at least one optional Stalker media catalogue failed. */
+    public boolean add(SourceConfiguration config)throws SourceException{
         if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
         if(config.source.type==IptvSource.Type.VPORTAL){
-            new VPortalClient(config).validateAccess();interrupted();registerLibrary(config);return;
+            new VPortalClient(config).validateAccess();interrupted();registerLibrary(config);return false;
         }
-        interrupted();Playlist playlist=client(config).fetch(config.source);interrupted();
+        interrupted();Playlist playlist=fetchLive(config);interrupted();
         db.install(config,playlist);
+        if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(config.source.id.hashCode())+" kind=LIVE saved");
+        return config.source.type==IptvSource.Type.STALKER&&refreshStalkerMedia(config);
     }
     /** Offline VOD-only registration. Does not claim network/catalogue validation. */
     public void registerLibrary(SourceConfiguration config)throws SourceException{
@@ -70,12 +73,50 @@ public final class SourceService {
     public void importM3u(String url)throws SourceException{
         interrupted();Playlist p=m3u.fetch(IptvSource.m3u(url));interrupted();db.replace(url,p);
     }
-    public void refresh(String id)throws SourceException{
+    public boolean refresh(String id)throws SourceException{
         interrupted();SourceConfiguration config=db.configuration(id);
         if(config==null)throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        if(config.source.type==IptvSource.Type.VPORTAL){new VodService(db,this).refreshLibrary(id);return;}
-        Playlist playlist=client(config).fetch(config.source);interrupted();
-        db.replaceIfCurrent(config,playlist);
+        if(config.source.type==IptvSource.Type.VPORTAL){new VodService(db,this).refreshLibrary(id);return false;}
+        boolean liveFailed=false;
+        try{
+            Playlist playlist=fetchLive(config);interrupted();
+            db.replaceIfCurrent(config,playlist);
+            if(config.source.type==IptvSource.Type.STALKER)StalkerClient.diagnostic(false,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE saved");
+        }catch(SourceException failure){
+            if(config.source.type!=IptvSource.Type.STALKER||Thread.currentThread().isInterrupted())throw failure;
+            liveFailed=true;StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE result="+failure.kind+" http="+failure.status);
+        }catch(RuntimeException failure){
+            if(config.source.type!=IptvSource.Type.STALKER)throw failure;
+            liveFailed=true;StalkerClient.diagnostic(true,"source="+Integer.toHexString(id.hashCode())+" kind=LIVE result=LOCAL_STORAGE");
+        }
+        if(config.source.type==IptvSource.Type.STALKER){
+            boolean mediaFailed=refreshStalkerMedia(config);
+            return liveFailed||mediaFailed;
+        }
+        return false;
+    }
+    private Playlist fetchLive(SourceConfiguration config)throws SourceException{
+        if(config.source.type!=IptvSource.Type.STALKER)return client(config).fetch(config.source);
+        String tag=Integer.toHexString(config.source.id.hashCode());long start=System.nanoTime();
+        StalkerClient.diagnostic(false,"source="+tag+" kind=LIVE stage=fetch start");
+        try{
+            Playlist playlist=client(config).fetch(config.source);
+            StalkerClient.diagnostic(false,"source="+tag+" kind=LIVE stage=fetched rows="+playlist.channels.size()+" ms="+((System.nanoTime()-start)/1000000));
+            return playlist;
+        }catch(SourceException failure){
+            StalkerClient.diagnostic(true,"source="+tag+" kind=LIVE result="+failure.kind+" http="+failure.status+" ms="+((System.nanoTime()-start)/1000000));
+            throw failure;
+        }
+    }
+    private boolean refreshStalkerMedia(SourceConfiguration config){
+        VodService vod=new VodService(db,this);boolean failed=false;
+        for(app.lunatv.player.model.MediaEntry.Kind kind:new app.lunatv.player.model.MediaEntry.Kind[]{app.lunatv.player.model.MediaEntry.Kind.MOVIE,app.lunatv.player.model.MediaEntry.Kind.SERIES}){
+            if(Thread.currentThread().isInterrupted())return true;
+            try{vod.refreshStalker(config,kind);}
+            catch(SourceException|RuntimeException failure){failed=true;}
+        }
+        StalkerClient.diagnostic(failed,"source="+Integer.toHexString(config.source.id.hashCode())+" mediaPass="+(failed?"partial":"ok"));
+        return failed;
     }
     public StoredSource source(String id){
         for(StoredSource source:db.sources())if(source.id.equals(id))return source;
@@ -91,12 +132,13 @@ public final class SourceService {
         source(id);db.deleteSource(id);
         synchronized(this){sessions.remove(id);}
     }
-    public void edit(StoredSource expected,SourceConfiguration old,SourceConfiguration next)throws SourceException{
+    public boolean edit(StoredSource expected,SourceConfiguration old,SourceConfiguration next)throws SourceException{
         if(expected==null||next==null||!expected.id.equals(next.source.id)||expected.type!=next.source.type)
             throw new SourceException(SourceException.Kind.INVALID_SOURCE);
-        if(next.source.type==IptvSource.Type.VPORTAL){new VPortalClient(next).validateAccess();interrupted();editLibrary(expected,old,next);return;}
-        interrupted();Playlist playlist=client(next).fetch(next.source);interrupted();
+        if(next.source.type==IptvSource.Type.VPORTAL){new VPortalClient(next).validateAccess();interrupted();editLibrary(expected,old,next);return false;}
+        interrupted();Playlist playlist=fetchLive(next);interrupted();
         db.editVerified(expected,old,next,playlist);
+        return expected.enabled&&next.source.type==IptvSource.Type.STALKER&&refreshStalkerMedia(next);
     }
     public void setFavorite(String source,String key,boolean favorite){db.setFavorite(source,key,favorite);}
     public List<StoredChannel> editableChannels(String source){return db.channels(source,true,false);}

@@ -933,7 +933,7 @@ public final class MainActivity extends Activity {
                 setting(R.string.channel_manage,null,()->openChannelEditor(s.id)),
                 setting(R.string.source_refresh_one,last,()->{
                     if(!s.enabled){guideToast(R.string.source_disabled);return;}
-                    sourceJob(()->{sources.refresh(id);return false;},null);
+                    sourceJob(()->sources.refresh(id),null);
                 }),
                 setting(R.string.source_delete,null,()->deletePlaylist(s)));
         });
@@ -1851,8 +1851,8 @@ public final class MainActivity extends Activity {
                 password==null?"":password.getText().toString(),mac==null?"":mac.getText().toString().trim(),
                 format==null?"AUTO":formats[format.getSelectedItemPosition()],mode==null?"PAGED":modes[mode.getSelectedItemPosition()]);
             dialog.dismiss();
-            if(existing==null)sourceJob(()->{sources.add(credentials);return false;},null);
-            else sourceJob(()->{sources.edit(existing,old,credentials);return false;},existing.id);
+            if(existing==null)sourceJob(()->sources.add(credentials),null);
+            else sourceJob(()->sources.edit(existing,old,credentials),existing.id);
         });});
         dialog.setOnDismissListener(d->{if(password!=null)password.setText("");endpoint.setText("");if(user!=null)user.setText("");if(mac!=null)mac.setText("");});
         dialog.show();
@@ -1887,7 +1887,7 @@ public final class MainActivity extends Activity {
         catalogueJob(()->{
             boolean failed=false;
             for(StoredSource source:sources.sources())if(source.enabled){
-                try{sources.refresh(source.id);}catch(Exception ex){failed=true;}
+                try{if(sources.refresh(source.id))failed=true;}catch(Exception ex){failed=true;}
             }
             return failed;
         });
