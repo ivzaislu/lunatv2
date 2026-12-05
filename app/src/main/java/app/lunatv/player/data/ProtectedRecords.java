@@ -43,10 +43,14 @@ final class ProtectedRecords {
         }catch(JSONException ex){throw new SecretStorageException();}
     }
     Channel channel(String id,String key,Channel visible,byte[] blob){
+        try(SecretCipher.Reader reader=cipher.reader()){
+            return channel(id,key,visible.name,visible.group,visible.tvgId,visible.providerId,visible.number,visible.catchup,visible.catchupDays,blob,reader);
+        }
+    }
+    Channel channel(String id,String key,String name,String group,String tvgId,String providerId,String number,String catchup,int days,byte[] blob,SecretCipher.Reader reader){
         try{
-            JSONObject o=new JSONObject(cipher.open(SecretCipher.scope("channel",id,key),blob));
-            return new Channel(visible.name,o.getString("url"),visible.group,visible.tvgId,o.getString("logo"),
-                visible.providerId,visible.number,visible.catchup,o.getString("catchup_source"),visible.catchupDays,
+            JSONObject o=new JSONObject(reader.open(SecretCipher.scope("channel",id,key),blob));
+            return new Channel(name,o.getString("url"),group,tvgId,o.getString("logo"),providerId,number,catchup,o.getString("catchup_source"),days,
                 map(o.getJSONObject("headers")),map(o.getJSONObject("attributes")));
         }catch(JSONException ex){throw new SecretStorageException();}
     }

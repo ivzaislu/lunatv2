@@ -426,7 +426,8 @@ public final class ChannelDb extends SQLiteOpenHelper {
     }
     public List<StoredChannel> channelPage(int limit,int offset){if(limit<1||limit>100||offset<0)throw new IllegalArgumentException();return channels(null,null,false,false,true," LIMIT "+limit+" OFFSET "+offset);}
     private List<StoredChannel> channels(String sourceId,String key,boolean includeHidden,boolean favoritesOnly,boolean enabledOnly,String page){
-        String sql="SELECT c.id,c.source,c.channel_key,c.name,c.url,c.group_name,c.tvg_id,c.logo,c.provider_id,c.channel_number,c.catchup,c.catchup_source,c.catchup_days,c.headers,c.attributes,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,c.protected_payload,s.type FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE 1=1";
+        if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+        String sql="SELECT c.id,c.source,c.channel_key,c.name,c.group_name,c.tvg_id,c.provider_id,c.channel_number,c.catchup,c.catchup_days,p.favorite,p.hidden,p.custom_name,p.custom_group,p.sort_order,c.protected_payload,s.type FROM channels c JOIN sources s ON s.id=c.source LEFT JOIN channel_preferences p ON p.source=c.source AND p.channel_key=c.channel_key WHERE 1=1";
         List<String> args=new ArrayList<>();
         if(sourceId!=null){sql+=" AND c.source=?";args.add(sourceId);}
         if(sourceId==null||enabledOnly)sql+=" AND s.enabled=1";
@@ -436,12 +437,13 @@ public final class ChannelDb extends SQLiteOpenHelper {
         sql+=" ORDER BY s.rowid,COALESCE(p.sort_order,c.provider_order),c.provider_order,c.id";
         if(page!=null)sql+=page;
         List<StoredChannel> out=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery(sql,args.toArray(new String[0]))){
+        try(Cursor c=getReadableDatabase().rawQuery(sql,args.toArray(new String[0]));SecretCipher.Reader reader=cipher.reader()){
             while(c.moveToNext()){
-                ChannelPreferences prefs=new ChannelPreferences(c.getInt(15)!=0,c.getInt(16)!=0,c.getString(17),c.getString(18),c.isNull(19)?null:c.getInt(19));
+                if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+                ChannelPreferences prefs=new ChannelPreferences(c.getInt(10)!=0,c.getInt(11)!=0,c.getString(12),c.getString(13),c.isNull(14)?null:c.getInt(14));
                 String id=c.getString(1),channelKey=c.getString(2);
-                Channel channel=records.channel(id,channelKey,readChannel(c,3),c.getBlob(20));
-                out.add(new StoredChannel(c.getLong(0),id,channelKey,channel,prefs,IptvSource.Type.valueOf(c.getString(21))));
+                Channel channel=records.channel(id,channelKey,c.getString(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getInt(9),c.getBlob(15),reader);
+                out.add(new StoredChannel(c.getLong(0),id,channelKey,channel,prefs,IptvSource.Type.valueOf(c.getString(16))));
             }
         }
         return out;
