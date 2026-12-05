@@ -85,4 +85,35 @@ public class MainPlaybackHandoffTest {
         CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);((ExecutorService)get(activity,"io")).execute(()->{blocked.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}});assertTrue(blocked.await(5,TimeUnit.SECONDS));
         try{call("showChannels",new Class<?>[]{List.class},fixture.db.navigationChannels());call("showChannels",new Class<?>[]{List.class},java.util.Collections.emptyList());}finally{release.countDown();}drain();assertTrue(((List<?>)get(activity,"shown")).isEmpty());assertNull(get(activity,"selectedRow"));assertNull(controller());
     }
+
+    @Test public void recreatedMainRetriesFailedCatalogueOnHomeReturn()throws Exception{
+        set(AppServices.get(activity),"sources",new SourceService(fixture.db));
+        fixture.db.getWritableDatabase().execSQL("ALTER TABLE channels RENAME TO channels_temporarily_unavailable");
+        try{
+            screen.recreate();activity=screen.get();drain();
+            assertFalse((Boolean)get(activity,"registryLoaded"));
+            assertTrue(((List<?>)get(activity,"shown")).isEmpty());
+            assertEquals(View.VISIBLE,((View)get(activity,"retryCatalogue")).getVisibility());
+            screen.pause().stop();
+        }finally{fixture.db.getWritableDatabase().execSQL("ALTER TABLE channels_temporarily_unavailable RENAME TO channels");}
+        screen.start().resume().visible();drain();
+        assertTrue((Boolean)get(activity,"registryLoaded"));
+        assertFalse(((List<?>)get(activity,"shown")).isEmpty());
+        assertEquals(View.GONE,((View)get(activity,"retryCatalogue")).getVisibility());
+        assertNull(controller());
+    }
+    @Test public void failedRecreatedCatalogueCanBeRetriedWithoutAnotherHomeCycle()throws Exception{
+        set(AppServices.get(activity),"sources",new SourceService(fixture.db));
+        fixture.db.getWritableDatabase().execSQL("ALTER TABLE channels RENAME TO channels_temporarily_unavailable");
+        try{
+            screen.recreate();activity=screen.get();drain();
+            assertFalse((Boolean)get(activity,"registryLoaded"));
+            assertEquals(View.VISIBLE,((View)get(activity,"retryCatalogue")).getVisibility());
+        }finally{fixture.db.getWritableDatabase().execSQL("ALTER TABLE channels_temporarily_unavailable RENAME TO channels");}
+        ((View)get(activity,"retryCatalogue")).performClick();drain();
+        assertTrue((Boolean)get(activity,"registryLoaded"));
+        assertFalse(((List<?>)get(activity,"shown")).isEmpty());
+        assertEquals(View.GONE,((View)get(activity,"retryCatalogue")).getVisibility());
+        assertNull(controller());
+    }
 }

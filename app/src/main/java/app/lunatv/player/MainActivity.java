@@ -111,6 +111,8 @@ public final class MainActivity extends Activity {
     private final HistoryGate historyGate=new HistoryGate();
     private List<StoredSource> sourceRegistry=Collections.emptyList();
     private boolean registryLoaded,sourceEditLoading;
+    private final app.lunatv.player.ui.CatalogueRecovery catalogueRecovery=new app.lunatv.player.ui.CatalogueRecovery();
+    private Button retryCatalogue;
     private android.content.SharedPreferences liveNavigationPrefs;
     private boolean startupNavigationPending=true;
     private String lastLiveIdentity;
@@ -231,16 +233,32 @@ public final class MainActivity extends Activity {
         pictureMode=playbackSettings.pictureMode();
         refreshController=new DisplayRefreshController(this);
         makeUi();applyAppearance();title.setText(R.string.loading);status.setText(R.string.loading);
-        io.execute(() -> {
-            try {
-                List<StoredChannel> channels = sources.navigationChannels();
+        readInitialCatalogue();
+        if(reminderLaunch.pending())requestReminderCatalogue();
+    }
+    private void readInitialCatalogue(){
+        if(isDestroyed()||isFinishing())return;
+        long ticket=catalogueRecovery.begin(registryLoaded);
+        if(ticket==0)return;
+        if(!registryLoaded){title.setText(R.string.loading);status.setText(R.string.loading);}
+        io.execute(()->{
+            try{
+                List<StoredChannel> channels=sources.navigationChannels();
                 List<StoredSource> registry=sources.sources();
-                runOnUiThread(() -> { if (!isDestroyed()){sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();} });
-            } catch (Exception e) {
-                runOnUiThread(() -> { if (!isDestroyed()) status.setText(R.string.load_failed); });
+                runOnUiThread(()->{
+                    if(isDestroyed()||!catalogueRecovery.complete(ticket,true)||registryLoaded)return;
+                    sourceRegistry=registry;registryLoaded=true;showChannels(channels);settingsPanel.refresh();
+                });
+            }catch(RuntimeException failure){
+                runOnUiThread(()->{
+                    if(isDestroyed()||!catalogueRecovery.complete(ticket,false)||registryLoaded)return;
+                    title.setText(R.string.load_failed);status.setText(R.string.load_failed);
+                    retryCatalogue.setVisibility(View.VISIBLE);
+                    if(started&&!full&&!settingsPanel.isOpen()&&!channelDrawer.isOpen())retryCatalogue.requestFocus();
+                    android.util.Log.w("LunaCatalogue","navigation read failed; retry available");
+                });
             }
         });
-        if(reminderLaunch.pending())requestReminderCatalogue();
     }
     private LinearLayout column() {
         LinearLayout l = new LinearLayout(this);
@@ -327,6 +345,10 @@ public final class MainActivity extends Activity {
         previewActions.addView(channelContextButton,new LinearLayout.LayoutParams(0,-2,1));
         previewDetails.addView(previewActions);
         status=label("",14,color(R.color.text_secondary));previewDetails.addView(status);
+        retryCatalogue=new Button(this);retryCatalogue.setText(R.string.player_retry);
+        retryCatalogue.setVisibility(View.GONE);
+        retryCatalogue.setOnClickListener(v->{if(started&&!registryLoaded)readInitialCatalogue();});
+        previewDetails.addView(retryCatalogue);
         LinearLayout.LayoutParams detailParams=new LinearLayout.LayoutParams(0,-1,6);detailParams.leftMargin=dp(8);
         preview.addView(previewDetails,detailParams);
         rightPanel.addView(preview,new LinearLayout.LayoutParams(-1,0,4));
@@ -787,7 +809,7 @@ public final class MainActivity extends Activity {
     private void applyReminderLive(boolean loaded){if(!started)return;app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.ready();if(target==null)return;if(openExternalLive(target.source,target.key))return;if(loaded){reminderLaunch.cancel();guideToast(R.string.load_failed);}}
     private void requestReminderCatalogue(){long ticket=reminderLaunch.beginRead();io.execute(()->{try{List<StoredChannel> channels=sources.navigationChannels();List<StoredSource> registry=sources.sources();runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.loaded(ticket)){sourceRegistry=registry;registryLoaded=true;showChannels(channels);}});}catch(RuntimeException unavailable){runOnUiThread(()->{if(!isDestroyed()&&reminderLaunch.failed(ticket))guideToast(R.string.load_failed);});}});}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);readReminderIntent(intent);if(reminderLaunch.pending())requestReminderCatalogue();}
-    @Override protected void onSaveInstanceState(Bundle state){app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.saved();if(target!=null){state.putString("reminder_source",target.source);state.putString("reminder_key",target.key);}super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){saveBrowsing();app.lunatv.player.playback.ReminderLaunch.Target target=reminderLaunch.saved();if(target!=null){state.putString("reminder_source",target.source);state.putString("reminder_key",target.key);}super.onSaveInstanceState(state);}
     private void chooseMultiviewSettings(){if(multiviewSettingsUi!=null)multiviewSettingsUi.close();multiviewSettingsUi=new app.lunatv.player.ui.MultiviewSettingsPanel(this,settingsPanel,AppServices.get(this).multiviewSettings,()->{},this::openMultiview);multiviewSettingsUi.open();}
     private void openMultiview(){
         if(!AppServices.get(this).multiviewSettings.enabled()){guideToast(R.string.mv_enable_needed);return;}
@@ -1857,6 +1879,8 @@ public final class MainActivity extends Activity {
             }
         }
 
+        boolean retryFocused=retryCatalogue.hasFocus();
+        catalogueRecovery.invalidate();retryCatalogue.setVisibility(View.GONE);
         long applyStart=SystemClock.elapsedRealtime();StoredChannel previous=selectedRow;Channel replacement=null;
         String oldGroup=navigation.browsingGroup();
         navigation.replace(channels,sourceRegistry);
@@ -1893,6 +1917,11 @@ public final class MainActivity extends Activity {
         if(channelDrawer.isOpen())channelDrawer.refresh();
         android.util.Log.i("LunaCatalogue","navigation applied rows="+channels.size()+" groups="+groups.size()+" uiMs="+(SystemClock.elapsedRealtime()-applyStart));
         if(selected==null)title.setText(R.string.empty_guide);
+        if(retryFocused&&started&&!full&&!settingsPanel.isOpen()&&!channelDrawer.isOpen()){
+            if(!shown.isEmpty())guideGrid.requestFocus();
+            else if(!navigation.inGroup(ChannelNavigation.ALL).isEmpty())focusGroups();
+            else load.requestFocus();
+        }
         applyReminderLive(true);
     }
     private void clearLostLiveChannel(){
@@ -2155,6 +2184,7 @@ public final class MainActivity extends Activity {
         AppServices.get(this).dvrScheduler.refresh();
         AppServices.get(this).reminderScheduler.refresh();
         started=true;playbackForeground=false;android.util.Log.i("LunaCatalogue","Main start retainedRows="+shown.size()+" registryReady="+registryLoaded);
+        if(!registryLoaded)readInitialCatalogue();
         focusedProgramme.setArtworkActive(!full);guideGrid.setLogosActive(!full);
         history.load(this::applyHistory);
         if(!full)guideGrid.reload();
@@ -2171,12 +2201,15 @@ public final class MainActivity extends Activity {
         if(!reminderLaunch.pending()&&selected!=null&&playback==null)tune(selected,resumeAutoplay);
         updateAfrSession();
     }
-    @Override protected void onStop() {
+    private void saveBrowsing(){
         // Do not overwrite the saved selection if the initial catalogue read failed or is unfinished.
         if(registryLoaded&&!startupNavigationPending){
             liveNavigationPrefs.edit().putString("group",navigation.browsingGroup())
                 .putString("focus",navigation.focusedIdentity()).apply();
         }
+    }
+    @Override protected void onStop() {
+        saveBrowsing();
         started=false;playbackForeground=false;programmeDialogTicket++;focusedProgramme.setArtworkActive(false);guideGrid.setLogosActive(false);guideSelection++;guidePending=false;updateAfrSession();
         guideGrid.deactivate();if(viewportTask!=null)viewportTask.cancel(true);
         uiHandler.removeCallbacks(guideAutoTick);uiHandler.removeCallbacks(guideLookupTick);
@@ -2200,6 +2233,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        catalogueRecovery.invalidate();
         if(channelDrawer!=null)channelDrawer.destroy();
         guideIo.shutdownNow();guideReadIo.shutdownNow();viewportIo.shutdownNow();io.shutdownNow();
         // Process-owned services remain valid for in-flight work and the next Activity.
