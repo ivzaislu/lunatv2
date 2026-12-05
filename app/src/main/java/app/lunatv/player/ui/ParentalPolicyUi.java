@@ -10,6 +10,7 @@ import java.util.function.UnaryOperator;
 public final class ParentalPolicyUi {
     private final Activity activity;private final ParentalService service;private final ParentalAccess access;private final Runnable changed;private final Object owner=new Object();private AlertDialog dialog;private volatile boolean active=true;private boolean busy;
     public ParentalPolicyUi(Activity activity,ParentalService service,ParentalAccess access,Runnable changed){this.activity=activity;this.service=service;this.access=access;this.changed=changed;}
+    public boolean hasOpenDialog(){return active&&dialog!=null&&dialog.isShowing();}
     private boolean canOpen(){return active&&!busy&&!activity.isFinishing()&&!activity.isDestroyed()&&(dialog==null||!dialog.isShowing());}
     private boolean owns(android.content.DialogInterface candidate){return active&&!activity.isFinishing()&&!activity.isDestroyed()&&dialog==candidate&&dialog!=null&&dialog.isShowing();}
     public static int modeLabel(ParentalPolicy.Mode mode){return mode==ParentalPolicy.Mode.ALL?R.string.pc_all_video:R.string.pc_selected;}

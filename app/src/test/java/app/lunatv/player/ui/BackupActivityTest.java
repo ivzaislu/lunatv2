@@ -29,12 +29,13 @@ public class BackupActivityTest {
     private void result(int request,int result,Intent intent)throws Exception{Method method=BackupActivity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);method.setAccessible(true);method.invoke(activity,request,result,intent);Shadows.shadowOf(Looper.getMainLooper()).idle();}
     @Test public void exportUsesCreateDocumentWithoutStoragePermission(){click(R.string.bk_export);Intent intent=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;assertEquals(Intent.ACTION_CREATE_DOCUMENT,intent.getAction());assertEquals("application/octet-stream",intent.getType());assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));assertEquals("LunaTV-sources.lunabkp",intent.getStringExtra(Intent.EXTRA_TITLE));}
     @Test public void restoreUsesOpenDocumentAndCancellationDoesNotImport()throws Exception{click(R.string.bk_restore);Intent intent=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;assertEquals(Intent.ACTION_OPEN_DOCUMENT,intent.getAction());assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));result(2,Activity.RESULT_CANCELED,null);assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
-    @Test public void passwordFormMasksDoesNotSaveAndRejectsShortPassword()throws Exception{result(1,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/export")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(2,fields.size());for(EditText field:fields){assertFalse(field.isSaveEnabled());field.setText("short");}assertTrue((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue(dialog.isShowing());for(EditText field:fields)assertEquals(0,field.length());dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
-    @Test public void importPasswordCanBeCancelledWithoutReadingDocument()throws Exception{result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/import")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(1,fields.size());fields.get(0).setText("Backup-12345-pass");dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,fields.get(0).length());assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
+    @Test public void passwordFormMasksDoesNotSaveAndRejectsShortPassword()throws Exception{click(R.string.bk_export);result(1,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/export")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(2,fields.size());for(EditText field:fields){assertFalse(field.isSaveEnabled());field.setText("short");}assertTrue((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0);dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue(dialog.isShowing());for(EditText field:fields)assertEquals(0,field.length());dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
+    @Test public void importPasswordCanBeCancelledWithoutReadingDocument()throws Exception{click(R.string.bk_restore);result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/import")));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();List<EditText> fields=new ArrayList<>();fields(dialog.getWindow().getDecorView(),fields);assertEquals(1,fields.size());fields.get(0).setText("Backup-12345-pass");dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,fields.get(0).length());assertTrue(AppServices.get(activity).sources.sources().isEmpty());}
     @Test public void settingsExportAndImportUseSeparateDocumentRequests()throws Exception{
         click(R.string.bk_settings_export);
         Intent create=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_CREATE_DOCUMENT,create.getAction());assertEquals("LunaTV-settings.lunabkp",create.getStringExtra(Intent.EXTRA_TITLE));
+        result(3,Activity.RESULT_CANCELED,null);
         click(R.string.bk_settings_restore);
         Intent open=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_OPEN_DOCUMENT,open.getAction());
@@ -48,6 +49,7 @@ public class BackupActivityTest {
         click(R.string.bk_preferences_export);
         Intent create=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_CREATE_DOCUMENT,create.getAction());assertEquals("LunaTV-preferences.lunabkp",create.getStringExtra(Intent.EXTRA_TITLE));
+        result(5,Activity.RESULT_CANCELED,null);
         click(R.string.bk_preferences_restore);
         Intent open=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_OPEN_DOCUMENT,open.getAction());
@@ -60,6 +62,7 @@ public class BackupActivityTest {
         click(R.string.bk_epg_export);
         Intent create=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_CREATE_DOCUMENT,create.getAction());assertEquals("LunaTV-epg.lunabkp",create.getStringExtra(Intent.EXTRA_TITLE));
+        result(7,Activity.RESULT_CANCELED,null);
         click(R.string.bk_epg_restore);
         Intent open=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
         assertEquals(Intent.ACTION_OPEN_DOCUMENT,open.getAction());
@@ -73,4 +76,36 @@ public class BackupActivityTest {
         assertNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
     }
 
+
+    @Test public void unsolicitedAndWrongScopeResultsCannotOpenPasswordForm()throws Exception{
+        Intent file=new Intent().setData(Uri.parse("content://synthetic-backups/import"));
+        result(2,Activity.RESULT_OK,file);assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        click(R.string.bk_restore);assertNotNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
+        click(R.string.bk_settings_restore);assertNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
+        result(4,Activity.RESULT_OK,file);assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        result(2,Activity.RESULT_OK,file);AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(current);assertTrue(current.isShowing());
+        current.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        result(2,Activity.RESULT_OK,file);assertSame(current,ShadowAlertDialog.getLatestAlertDialog());assertFalse(current.isShowing());
+    }
+    @Test public void recreatedScreenAcceptsOutstandingPickerOnce()throws Exception{
+        click(R.string.bk_settings_restore);assertNotNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
+        screen.recreate();activity=screen.get();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Intent file=new Intent().setData(Uri.parse("content://synthetic-backups/settings"));
+        result(2,Activity.RESULT_OK,file);assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        result(4,Activity.RESULT_OK,file);AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(current);assertTrue(current.isShowing());
+        current.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        result(4,Activity.RESULT_OK,file);assertSame(current,ShadowAlertDialog.getLatestAlertDialog());assertFalse(current.isShowing());
+    }
+    @Test public void dismissedPasswordButtonCannotStartReadOrReplaceNewDialog()throws Exception{
+        click(R.string.bk_restore);result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/old")));
+        AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();Button button=old.getButton(AlertDialog.BUTTON_POSITIVE);
+        List<EditText> oldFields=new ArrayList<>();fields(old.getWindow().getDecorView(),oldFields);
+        old.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        click(R.string.bk_restore);result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/new")));
+        AlertDialog fresh=ShadowAlertDialog.getLatestAlertDialog();assertNotSame(old,fresh);
+        oldFields.get(0).setText("Backup-12345-pass");button.performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Field task=BackupActivity.class.getDeclaredField("task");task.setAccessible(true);assertNull(task.get(activity));
+        assertTrue(fresh.isShowing());assertSame(fresh,ShadowAlertDialog.getLatestAlertDialog());
+        fresh.cancel();
+    }
 }

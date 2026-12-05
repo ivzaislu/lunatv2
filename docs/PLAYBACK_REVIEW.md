@@ -72,3 +72,11 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | --- | --- | --- |
 | Refresh settings, enter child, return or close while an old row click is queued | Only the current rendered row may execute; parent focus is retained | SettingsStack unit and SettingsPanel Robolectric test; physical remote deferred |
 | Dismiss PIN/choice dialog and receive an old click, or request another management action while one confirmation is showing | No stale authorization or replacement of current dialog; the new/current confirmation still works | ParentalAccessLifecycleTest; real system focus and input deferred |
+
+
+## Backup lifecycle supplement
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Launch a backup picker, receive wrong-scope or unsolicited result, recreate screen while picker is pending | One outstanding request, matching result accepted once, no passwords or document URI in saved state | BackupPickerState and BackupActivityTest; physical SAF deferred |
+| Cancel password dialog then deliver old click; open new backup dialog | No obsolete read or restore, new confirmation remains usable | BackupActivityTest; storage provider and Keystore deferred |
