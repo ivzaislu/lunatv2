@@ -96,3 +96,8 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | --- | --- | --- |
 | Write valid packets, then hit quota, malformed TS or output write failure | Writer cannot accept more data or publish the earlier tail; partial stays accounted | DvrFilesTest, independent Java filesystem checks |
 | Truncate staging file before publication | Refuse rename and keep recording partial | DvrFilesTest; actual device disk exhaustion/crash recovery deferred |
+
+
+## Final regression index
+
+[FUNCTIONAL_READINESS.md](FUNCTIONAL_READINESS.md) maps all issue #3 requirements to available code/tests and records the remaining device and UX checks. ChannelDrawer now delegates non-player keys to Android instead of blanket interception; two MainPlaybackHandoffTest scenarios exercise drawer ownership of media/CH and pass-through of system keys (not OS dispatch). The approved mapping of Live OK/long OK and the fullscreen channel context route remain open.

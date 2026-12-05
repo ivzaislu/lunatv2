@@ -116,4 +116,37 @@ public class MainPlaybackHandoffTest {
         assertEquals(View.GONE,((View)get(activity,"retryCatalogue")).getVisibility());
         assertNull(controller());
     }
+
+    private app.lunatv.player.ui.ChannelDrawer openDrawerForKeys()throws Exception{
+        call("setFull",new Class<?>[]{boolean.class},true);
+        call("openChannelDrawer",new Class<?>[]{});
+        app.lunatv.player.ui.ChannelDrawer drawer=(app.lunatv.player.ui.ChannelDrawer)get(activity,"channelDrawer");
+        assertTrue(drawer.isOpen());return drawer;
+    }
+    @Test public void drawerLeavesSystemAndUnrecognizedKeysToAndroid()throws Exception{
+        app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
+        for(int key:new int[]{KeyEvent.KEYCODE_HOME,KeyEvent.KEYCODE_POWER,KeyEvent.KEYCODE_SLEEP,
+            KeyEvent.KEYCODE_WAKEUP,KeyEvent.KEYCODE_TV_INPUT,KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,KeyEvent.KEYCODE_VOLUME_MUTE,KeyEvent.KEYCODE_MUTE,
+            KeyEvent.KEYCODE_ASSIST,KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_UNKNOWN}){
+            assertFalse("drawer down "+key,drawer.handleKey(key,new KeyEvent(KeyEvent.ACTION_DOWN,key)));
+            assertFalse("drawer up "+key,drawer.handleKey(key,new KeyEvent(KeyEvent.ACTION_UP,key)));
+        }
+        assertTrue(drawer.isOpen());
+    }
+    @Test public void drawerConsumesPlayerShortcutsWithoutRetuningOrPausing()throws Exception{
+        app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
+        PlaybackController current=controller();boolean play=current.wantsPlayback();
+        String keyBefore=((StoredChannel)get(activity,"selectedRow")).key;
+        for(int key:new int[]{KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN,KeyEvent.KEYCODE_INFO,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_STEP_FORWARD,KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD}){
+            assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key)));
+            assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key)));
+        }
+        assertSame(current,controller());assertEquals(play,current.wantsPlayback());
+        assertEquals(keyBefore,((StoredChannel)get(activity,"selectedRow")).key);assertTrue(drawer.isOpen());
+    }
 }

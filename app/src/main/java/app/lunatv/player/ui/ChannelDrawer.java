@@ -197,8 +197,8 @@ public final class ChannelDrawer {
             }
             return true;
         }
-        // Block other player/media shortcuts while the modal drawer owns focus.
-        return key!=KeyEvent.KEYCODE_MENU&&key!=KeyEvent.KEYCODE_VOLUME_UP&&key!=KeyEvent.KEYCODE_VOLUME_DOWN&&key!=KeyEvent.KEYCODE_VOLUME_MUTE;
+        // Block only explicit player shortcuts. System and unrecognized keys stay with Android.
+        return DrawerKeyPolicy.blocksPlayerShortcut(key);
     }
     private int move(ListView target,int delta){
         if(target.getCount()==0)return -1;
