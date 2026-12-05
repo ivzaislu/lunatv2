@@ -158,7 +158,12 @@ public final class ChannelDrawer {
         if(!logos)visibleLogos.clear();
         if(open)render();
     }
-    public void refresh(){if(open){state.reconcile();render();}}
+    public void refresh(){
+        if(!open)return;
+        // Never leave programme/details focus on a different channel after a catalogue change.
+        if(state.reconcile())zone=0;
+        render();
+    }
     public void refreshGuide(){if(open&&!state.showingGroups())focusGuide(true);}
     public void destroy(){close();cancelGuide();guideWorker.shutdownNow();}
     public void back(){if(zone==2){zone=1;programmes.requestFocus();}else if(zone==1){zone=0;list.requestFocus();}else close();}

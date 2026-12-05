@@ -27,6 +27,21 @@ public class ChannelDrawerStateTest {
         n.replace(Arrays.asList(b,a,c),Collections.emptyList());d.reconcile();assertEquals(0,d.focusedIndex());
         n.replace(Collections.singletonList(c),Collections.emptyList());d.reconcile();assertEquals(ChannelNavigation.ALL,d.group());assertSame(c,d.rows().get(0));
     }
+    @Test public void refreshReportsLostFocusButNotReordering(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","1"),b=row("a","2");
+        n.replace(Arrays.asList(a,b),Collections.emptyList());n.select(a);
+        ChannelDrawerState d=new ChannelDrawerState(n);d.open();d.remember(1);
+        n.replace(Arrays.asList(b,a),Collections.emptyList());assertFalse(d.reconcile());assertEquals(0,d.focusedIndex());
+        n.replace(Collections.singletonList(a),Collections.emptyList());assertTrue(d.reconcile());assertEquals(0,d.focusedIndex());assertSame(a,n.playing());
+        assertFalse(d.reconcile());
+    }
+    @Test public void refreshReportsEmptyAndRemovedGroup(){
+        ChannelNavigation n=new ChannelNavigation();StoredChannel a=row("a","1"),b=row("b","2");
+        n.replace(Arrays.asList(a,b),Collections.emptyList());n.select(a);
+        ChannelDrawerState d=new ChannelDrawerState(n);d.open();d.chooseGroup(ChannelNavigation.sourceGroup("b"));
+        n.replace(Collections.singletonList(a),Collections.emptyList());assertTrue(d.reconcile());assertEquals(ChannelNavigation.ALL,d.group());
+        n.replace(Collections.emptyList(),Collections.emptyList());assertTrue(d.reconcile());assertEquals(-1,d.focusedIndex());assertFalse(d.reconcile());
+    }
     @Test public void groupPageAndEmptyRowsCannotTune(){
         ChannelNavigation n=new ChannelNavigation();ChannelDrawerState d=new ChannelDrawerState(n);d.open();assertNull(d.choose(0));
         d.showGroups();assertNull(d.choose(0));assertTrue(d.showingGroups());

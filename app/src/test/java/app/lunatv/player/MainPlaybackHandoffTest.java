@@ -185,6 +185,31 @@ public class MainPlaybackHandoffTest {
         assertSame(original,controller());assertEquals(selectedKey,((StoredChannel)get(activity,"selectedRow")).key);
         activity.onBackPressed();assertFalse(settings.isOpen());assertTrue((Boolean)get(activity,"full"));assertSame(original,controller());
     }
+    @Test public void drawerRefreshReturnsFromDetailsWhenFocusedChannelDisappears()throws Exception{
+        Channel second=new Channel("Other channel","https://example.test/other",row.channel.group,"other","",
+            "other","2","","",0,java.util.Collections.emptyMap(),java.util.Collections.emptyMap());
+        fixture.db.replace(fixture.config.source,new Playlist(java.util.Arrays.asList(row.channel,second),java.util.Collections.emptyList(),java.util.Collections.emptyMap()));
+        call("showChannels",new Class<?>[]{List.class},fixture.db.channels(null,false,false));drain();
+        PlaybackController original=controller();String selectedKey=((StoredChannel)get(activity,"selectedRow")).key;
+        app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
+        android.widget.ListView list=(android.widget.ListView)get(drawer,"list");
+        List<StoredChannel> rows=(List<StoredChannel>)get(drawer,"channels");
+        assertEquals(2,rows.size());int other=rows.get(0).key.equals(selectedKey)?1:0;
+        list.setSelection(1-other);
+        int move=other==0?KeyEvent.KEYCODE_DPAD_UP:KeyEvent.KEYCODE_DPAD_DOWN;
+        assertTrue(drawer.handleKey(move,new KeyEvent(KeyEvent.ACTION_DOWN,move)));
+        assertEquals(other,list.getSelectedItemPosition());
+        int right=KeyEvent.KEYCODE_DPAD_RIGHT;
+        assertTrue(drawer.handleKey(right,new KeyEvent(KeyEvent.ACTION_DOWN,right)));
+        assertTrue(drawer.handleKey(right,new KeyEvent(KeyEvent.ACTION_DOWN,right)));
+        assertEquals(2,((Integer)get(drawer,"zone")).intValue());
+        drawer.refresh();assertEquals(2,((Integer)get(drawer,"zone")).intValue());
+        fixture.db.replace(fixture.config.source,new Playlist(java.util.Collections.singletonList(row.channel),java.util.Collections.emptyList(),java.util.Collections.emptyMap()));
+        call("showChannels",new Class<?>[]{List.class},fixture.db.channels(null,false,false));drain();
+        assertTrue(drawer.isOpen());assertEquals(0,((Integer)get(drawer,"zone")).intValue());assertTrue(list.hasFocus());
+        assertSame(original,controller());assertEquals(selectedKey,((StoredChannel)get(activity,"selectedRow")).key);
+        drawer.back();assertFalse(drawer.isOpen());
+    }
     @Test public void drawerInfoInGroupsAndProgrammeZoneDoesNotOpenChannelContext()throws Exception{
         app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
         app.lunatv.player.ui.SettingsPanel settings=(app.lunatv.player.ui.SettingsPanel)get(activity,"settingsPanel");

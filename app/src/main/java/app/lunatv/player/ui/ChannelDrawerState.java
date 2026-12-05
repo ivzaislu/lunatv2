@@ -31,9 +31,12 @@ final class ChannelDrawerState {
         for(int i=0;i<options.size();i++)if(options.get(i).id.equals(group))return i;
         return 0;
     }
-    void reconcile(){
+    /** True when a refresh invalidates the previously focused channel or browsing group. */
+    boolean reconcile(){
+        String previousGroup=group,previousFocus=focus;
         if(!navigation.hasGroup(group)){group=ChannelNavigation.ALL;focus=ChannelNavigation.identity(navigation.playing());}
         int index=focusedIndex();focus=index<0?null:ChannelNavigation.identity(rows().get(index));
+        return !previousGroup.equals(group)||!java.util.Objects.equals(previousFocus,focus);
     }
     StoredChannel choose(int index){
         List<StoredChannel> rows=rows();
