@@ -13,6 +13,7 @@ import java.util.*;
 /** Local, finite HLS view. The owner closes this after detaching it from the player. */
 @UnstableApi
 public final class TimeshiftPlayback implements Closeable {
+    private final TimeshiftRing ring;
     private final TimeshiftRing.Snapshot snapshot;
     private final List<TimeshiftRing.Segment> segments;
     private final String base="timeshift://"+UUID.randomUUID()+"/";
@@ -23,7 +24,7 @@ public final class TimeshiftPlayback implements Closeable {
         this(ring,generation,0);
     }
     public TimeshiftPlayback(TimeshiftRing ring,long generation,long fromMs)throws IOException{
-        snapshot=ring.retain(generation,fromMs);segments=snapshot.segments();
+        this.ring=ring;snapshot=ring.retain(generation,fromMs);segments=snapshot.segments();
         startMs=segments.get(0).startMs;long end=startMs,target=1;
         StringBuilder rows=new StringBuilder();
         try{
@@ -40,6 +41,7 @@ public final class TimeshiftPlayback implements Closeable {
                 "\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"+rows+"#EXT-X-ENDLIST\n").getBytes(StandardCharsets.UTF_8);
         }catch(IOException|RuntimeException ex){snapshot.close();throw ex;}
     }
+    boolean owns(TimeshiftRing candidate){return ring==candidate;}
     public Uri uri(){return Uri.parse(base+"index.m3u8");}
     public DataSource.Factory factory(){return LocalSource::new;}
     @Override public synchronized void close()throws IOException{closed=true;snapshot.close();}

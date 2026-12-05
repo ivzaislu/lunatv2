@@ -25,14 +25,20 @@ public final class TimeshiftService implements Closeable {
     private final AtomicLong generation=new AtomicLong();
     private volatile Status status=new Status(0,Phase.STOPPED,0,0);
     private volatile HlsTimeshiftCapture capture;
-    private volatile TimeshiftRing ring;
+    private static final class Buffer {
+        final long token;
+        final TimeshiftRing ring;
+        Buffer(long token,TimeshiftRing ring){this.token=token;this.ring=ring;}
+    }
+    private volatile Buffer buffer;
     private boolean cleaned;
     private int failures;
     private volatile boolean closed;
     public TimeshiftService(File root,Executor callbacks){this.root=root;this.callbacks=callbacks;}
     public Status status(){return status;}
     private void publish(long token,Phase phase){
-        TimeshiftRing activeRing=ring;List<TimeshiftRing.Segment> segments=activeRing==null?Collections.emptyList():activeRing.snapshot();
+        Buffer active=buffer;
+        List<TimeshiftRing.Segment> segments=active==null||active.token!=token?Collections.emptyList():active.ring.snapshot();
         synchronized(this){if(token==generation.get())status=new Status(token,phase,segments.isEmpty()?0:segments.get(0).startMs,segments.isEmpty()?0:segments.get(segments.size()-1).endMs);}
     }
     private boolean current(long token){return !closed&&token==generation.get();}
@@ -48,9 +54,10 @@ public final class TimeshiftService implements Closeable {
         if(!current(token))return;
         try{
             if(capture!=null){capture.close();capture=null;}
-            if(ring!=null){ring.close();if(ring.bytes()>0){worker.schedule(()->begin(token,stream,limits),250,TimeUnit.MILLISECONDS);return;}ring=null;}
+            Buffer old=buffer;
+            if(old!=null){old.ring.close();if(old.ring.bytes()>0){worker.schedule(()->begin(token,stream,limits),250,TimeUnit.MILLISECONDS);return;}buffer=null;}
             if(!cleaned){TimeshiftStorage.clearAbandoned(root);cleaned=true;}
-            ring=new TimeshiftRing(root,limits);
+            TimeshiftRing ring=new TimeshiftRing(root,limits);buffer=new Buffer(token,ring);
             failures=0;
             HlsTimeshiftCapture next=new HlsTimeshiftCapture(ring,limits,stream.url,stream.headers);
             synchronized(this){if(!current(token)){next.close();return;}capture=next;}
@@ -74,21 +81,31 @@ public final class TimeshiftService implements Closeable {
     public void snapshot(long token,long fromMs,Consumer<TimeshiftPlayback> callback){
         controls.execute(()->{
             TimeshiftPlayback result=null;
-            TimeshiftRing activeRing=ring;
-            try{if(current(token)&&activeRing!=null)result=new TimeshiftPlayback(activeRing,activeRing.generation(),Math.max(0,fromMs));}catch(IOException ignored){}
+            Buffer active=buffer;
+            try{
+                if(current(token)&&active!=null&&active.token==token)
+                    result=new TimeshiftPlayback(active.ring,active.ring.generation(),Math.max(0,fromMs));
+            }catch(IOException ignored){}
             final TimeshiftPlayback ready=result;
             callbacks.execute(()->{if(!current(token)){release(ready);callback.accept(null);}else callback.accept(ready);});
         });
     }
     public void release(TimeshiftPlayback playback){
         if(playback==null)return;
-        Runnable cleanup=()->{try{playback.close();}catch(IOException ex){publish(generation.get(),Phase.ERROR);}};
+        Runnable cleanup=()->{
+            try{playback.close();}
+            catch(IOException ex){
+                Buffer active=buffer;
+                if(active!=null&&playback.owns(active.ring))publish(active.token,Phase.ERROR);
+            }
+        };
         try{controls.execute(cleanup);}catch(RejectedExecutionException shutdown){cleanup.run();}
     }
     public synchronized void stop(){
         long token=invalidate(Phase.STOPPED);worker.execute(()->{
             if(token!=generation.get())return;
-            try{if(ring!=null){ring.close();if(ring.bytes()==0)ring=null;}}catch(IOException ex){publish(token,Phase.ERROR);}
+            try{Buffer old=buffer;if(old!=null){old.ring.close();if(old.ring.bytes()==0)buffer=null;}}
+            catch(IOException ex){publish(token,Phase.ERROR);}
         });
     }
     /** App lifetime/testing shutdown; normal screens use stop, keeping this shared worker reusable. */

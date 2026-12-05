@@ -99,4 +99,47 @@ public class TimeshiftServiceTest {
             await(()->service.status().phase==TimeshiftService.Phase.ERROR);assertEquals(1,server.getRequestCount());assertFalse(service.status().available());
         }
     }
+
+    private static ExecutorService executor(TimeshiftService service,String name)throws Exception{
+        java.lang.reflect.Field field=TimeshiftService.class.getDeclaredField(name);field.setAccessible(true);
+        return (ExecutorService)field.get(service);
+    }
+    @Test public void newTokenCannotReadOldBufferBeforeReplacementWorkerRuns()throws Exception{
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setBody(list("old.ts")));server.enqueue(segment());
+            long old=service.start(channel(server,"/old"),limits());await(()->service.status().available());
+            CountDownLatch blocked=new CountDownLatch(1),unblock=new CountDownLatch(1);
+            executor(service,"worker").execute(()->{blocked.countDown();try{unblock.await(5,TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+            try{
+                assertTrue(blocked.await(5,TimeUnit.SECONDS));
+                server.enqueue(new MockResponse().setBody(list("new.ts")));server.enqueue(segment());
+                long next=service.start(channel(server,"/new"),limits());
+                assertNotEquals(old,next);assertFalse(service.status().available());
+                AtomicReference<TimeshiftPlayback> delivered=new AtomicReference<>();CountDownLatch done=new CountDownLatch(1);
+                service.snapshot(next,0,range->{delivered.set(range);done.countDown();});
+                assertTrue(done.await(5,TimeUnit.SECONDS));
+                TimeshiftPlayback unexpected=delivered.get();if(unexpected!=null)service.release(unexpected);
+                assertNull(unexpected);
+                unblock.countDown();
+                await(()->service.status().token==next&&service.status().available());
+                TimeshiftPlayback fresh=snapshot(service,next,0);assertEquals(2000,fresh.durationMs);service.release(fresh);
+            }finally{unblock.countDown();}
+        }
+    }
+    @Test public void cleanupFailureFromUnrelatedRetiredBufferCannotPoisonCurrentSession()throws Exception{
+        File retiredRoot=temp.newFolder();
+        TimeshiftRing retired=new TimeshiftRing(retiredRoot,limits());
+        byte[] bytes=new byte[376];retired.append(retired.generation(),new ByteArrayInputStream(bytes),376,0,2000);
+        TimeshiftPlayback stale=new TimeshiftPlayback(retired,retired.generation());retired.close();
+        File segment=new File(retiredRoot.listFiles()[0],"1.seg");
+        assertTrue(segment.delete());assertTrue(segment.mkdir());File blocker=new File(segment,"block");assertTrue(blocker.createNewFile());
+        try(MockWebServer server=new MockWebServer();TimeshiftService service=new TimeshiftService(temp.newFolder(),Runnable::run)){
+            server.start();server.enqueue(new MockResponse().setBody(list("current.ts")));server.enqueue(segment());
+            long token=service.start(channel(server,"/current"),limits());await(()->service.status().available());
+            service.release(stale);executor(service,"controls").submit(()->{}).get(5,TimeUnit.SECONDS);
+            assertEquals(token,service.status().token);assertEquals(TimeshiftService.Phase.RECORDING,service.status().phase);
+            assertTrue(service.status().available());
+            TimeshiftPlayback current=snapshot(service,token,0);service.release(current);
+        }finally{assertTrue(blocker.delete());stale.close();retired.close();}
+    }
 }

@@ -80,3 +80,11 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | --- | --- | --- |
 | Launch a backup picker, receive wrong-scope or unsolicited result, recreate screen while picker is pending | One outstanding request, matching result accepted once, no passwords or document URI in saved state | BackupPickerState and BackupActivityTest; physical SAF deferred |
 | Cancel password dialog then deliver old click; open new backup dialog | No obsolete read or restore, new confirmation remains usable | BackupActivityTest; storage provider and Keystore deferred |
+
+
+## TimeShift session ownership regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Switch Live channel while the TimeShift worker is delayed and request a range with the new token | No old-channel segments returned; only the new buffer becomes readable after it is created | TimeshiftServiceTest with a gated worker and MockWebServer |
+| Release a retired range whose segment cannot be deleted while a different session is recording | Retired cleanup error does not change current session state or range; its own cleanup remains retryable | TimeshiftServiceTest with injected filesystem failure; actual disk failure on TV deferred |
