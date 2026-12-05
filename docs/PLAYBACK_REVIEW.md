@@ -115,3 +115,13 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Action | Required result | Coverage |
 | --- | --- | --- |
 | Change TimeShift settings, replace or dismiss confirmation, leave screen or retune before confirming | Only a current visible confirmation may reset the session once; old confirmation cannot change settings or reset the new session | MainPlaybackHandoffTest, real dialog callbacks and Activity lifecycle; device buffer/remote behavior deferred |
+
+
+## Shared recovery regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Pause during fifth scheduled retry and explicitly Play again | No retry while paused; fresh bounded recovery budget after explicit resume, same finite position | PlaybackParentalTransitionsTest, synthetic network errors |
+| Deliver cancelled retry after manual retry or suspension | Reject stale runnable, retain current retry ownership, no duplicate resolution | PlaybackParentalTransitionsTest |
+| Manual Retry at a current finite position, then Restart | Retry captures current position; Restart selects zero | Fake Media3 and resolver observations |
+| Pause while resolver is blocked, then network failure | No automatic retry while paused; explicit Play may recover | Gated resolver test; actual provider and decoder recovery remain device checks |

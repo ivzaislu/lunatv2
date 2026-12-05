@@ -154,7 +154,7 @@ public final class PlaybackController {
         expectedMediaId="";this.parentalTarget=target;
         this.localSource=localSource;heldSource=hold;
         this.finite=finite;this.clipDuration=clipDuration;resumePosition=clipDuration>0?Math.max(0,Math.min(position,clipDuration)):Math.max(0,position);finiteDuration=clipDuration;
-        cancelRetry();generation++;this.channel=channel;this.resolver=resolver;
+        cancelRetry();cancelResolution();generation++;this.channel=channel;this.resolver=resolver;
         this.adaptiveKey=stableKey!=null?stableKey:channel==null?"":channel.url;attempts=0;wantPlay=autoplay;
         tuneStarted=SystemClock.elapsedRealtime();tuneFirstFrameMs=-1;
         if(heldSource){cancelResolution();disposePlayer();if(canPlay())emit(State.PAUSED);else lockVideo();}else start(true);
@@ -390,10 +390,12 @@ public final class PlaybackController {
             adaptive.incident(adaptiveKey);
         }
         final long scheduledGeneration=generation;
-        pendingRetry=()->{
+        pendingRetry=new Runnable(){@Override public void run(){
+            // A cancelled or superseded callback must not consume a newer scheduled retry.
+            if(pendingRetry!=this)return;
             pendingRetry=null;
             if(!released&&wantPlay&&generation==scheduledGeneration)start(false);
-        };
+        }};
         Runnable retry=pendingRetry;
         stopSource();emit(State.RETRYING);
         if(pendingRetry==retry)handler.postDelayed(retry,delay);
@@ -419,7 +421,9 @@ public final class PlaybackController {
         state=next;listener.changed(next,attempts);
     }
     public void retry(){
-        if(channel!=null&&!released&&(!heldSource||state==State.LOCKED)){cancelRetry();generation++;attempts=0;wantPlay=true;start(false);}
+        if(channel!=null&&!released&&(!heldSource||state==State.LOCKED)){
+            capturePosition();cancelRetry();generation++;attempts=0;wantPlay=true;start(false);
+        }
     }
     /** Explicit finite restart, including ERROR/LOCKED where the current timeline cannot seek. */
     public void restart(){
@@ -446,7 +450,10 @@ public final class PlaybackController {
             if(resolving!=null){emit(State.CONNECTING);return;}
             if(player!=null&&isCurrentSource(player)&&player.getPlaybackState()!=Player.STATE_IDLE){
                 player.play();syncState(player);
-            }else start(false);
+            }else{
+                // Explicit resume after cancelling recovery starts a fresh retry budget.
+                attempts=0;start(false);
+            }
         }
     }
     public static final class Snapshot {

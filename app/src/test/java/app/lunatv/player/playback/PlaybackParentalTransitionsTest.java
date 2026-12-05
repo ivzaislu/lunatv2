@@ -40,6 +40,41 @@ public class PlaybackParentalTransitionsTest {
     @Test public void manualLockRetainsCurrentVodPositionAndDisposesProtectedPlayer()throws Exception{PlaybackController c=controller();Object owner=access.token(activity);assertTrue(service.grant(owner,service.verify("1234".toCharArray(),owner)));AtomicInteger released=new AtomicInteger();playing(c,film("current",18),released);service.lock();idle();assertEquals(PlaybackController.State.LOCKED,c.state());assertEquals(9000,c.positionMs());assertEquals(10000,c.durationMs());assertEquals(1,released.get());assertNull(get(c,"player"));}
     @Test public void revocationLocksProtectedPaneAndKeepsUnprotectedPane()throws Exception{PlaybackController protectedPane=controller(),freePane=controller();Object owner=access.token(activity);assertTrue(service.grant(owner,service.verify("1234".toCharArray(),owner)));AtomicInteger protectedReleases=new AtomicInteger(),freeReleases=new AtomicInteger();playing(protectedPane,film("adult",18),protectedReleases);playing(freePane,film("child",6),freeReleases);service.lock();idle();assertEquals(PlaybackController.State.LOCKED,protectedPane.state());assertEquals(1,protectedReleases.get());assertEquals(PlaybackController.State.PLAYING,freePane.state());assertEquals(0,freeReleases.get());assertNotNull(get(freePane,"player"));}
     @Test public void releasingOneLockedPaneKeepsOtherAndLastReleaseDismissesPin(){PlaybackController a=controller(),b=controller();a.playVod(resolved(18),0,null,film("a",18));AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();b.playVod(resolved(18),0,null,film("b",18));assertSame(dialog,ShadowAlertDialog.getLatestAlertDialog());a.release();assertTrue(dialog.isShowing());b.release();idle();assertFalse(dialog.isShowing());assertFalse(access.allowed(activity));}
+    @Test public void resumeAfterCancellingLastRetryGetsFreshRecoveryBudget()throws Exception{
+        PlaybackController c=controller();AtomicInteger calls=new AtomicInteger();
+        c.playVod(resolved(0),4500,()->{calls.incrementAndGet();throw new SourceException(SourceException.Kind.NETWORK);},film("retry",0));
+        waitResolver(c);assertEquals(PlaybackController.State.RETRYING,c.state());
+        for(int i=1;i<5;i++){Runnable retry=(Runnable)get(c,"pendingRetry");assertNotNull(retry);retry.run();waitResolver(c);}
+        assertEquals(5,calls.get());assertEquals(5,((Integer)get(c,"attempts")).intValue());
+        Runnable cancelled=(Runnable)get(c,"pendingRetry");c.setPaused(true);assertEquals(PlaybackController.State.PAUSED,c.state());assertNull(get(c,"pendingRetry"));
+        cancelled.run();assertEquals(5,calls.get());assertFalse(c.wantsPlayback());
+        c.setPaused(false);waitResolver(c);assertEquals(6,calls.get());assertEquals(PlaybackController.State.RETRYING,c.state());
+        assertEquals(1,((Integer)get(c,"attempts")).intValue());assertEquals(4500,c.positionMs());assertTrue(c.wantsPlayback());
+    }
+    @Test public void cancelledRetryCannotConsumeNewerRetryOrResolveAgain()throws Exception{
+        PlaybackController c=controller();AtomicInteger calls=new AtomicInteger();
+        c.playVod(resolved(0),2000,()->{calls.incrementAndGet();throw new SourceException(SourceException.Kind.NETWORK);},film("retry",0));waitResolver(c);
+        Runnable old=(Runnable)get(c,"pendingRetry");c.retry();waitResolver(c);Runnable current=(Runnable)get(c,"pendingRetry");
+        assertNotNull(current);assertNotSame(old,current);old.run();assertSame(current,get(c,"pendingRetry"));assertEquals(2,calls.get());
+        current.run();waitResolver(c);assertEquals(3,calls.get());assertEquals(2,((Integer)get(c,"attempts")).intValue());
+        Runnable later=(Runnable)get(c,"pendingRetry");c.suspend();later.run();assertNull(get(c,"pendingRetry"));assertEquals(3,calls.get());assertFalse(c.wantsPlayback());
+    }
+    @Test public void manualRetryCapturesCurrentFinitePositionBeforeReplacingSource()throws Exception{
+        PlaybackController c=controller();FinitePlaybackFixtures fake=new FinitePlaybackFixtures(c,7250,10000,true);
+        set(c,"resumePosition",1000L);set(c,"parentalTarget",film("retry",0));
+        java.util.List<Long> positions=new java.util.concurrent.CopyOnWriteArrayList<>();
+        set(c,"resolver",(PlaybackController.StreamResolver)()->{positions.add(c.positionMs());return resolved(0);});
+        c.retry();waitResolver(c);assertEquals(java.util.Collections.singletonList(7250L),positions);assertEquals(7250,c.positionMs());assertEquals(PlaybackController.State.ERROR,c.state());
+        c.restart();waitResolver(c);assertEquals(java.util.Arrays.asList(7250L,0L),positions);assertEquals(0,c.positionMs());
+    }
+    @Test public void pausedResolverFailureNeverSchedulesBackgroundRetry()throws Exception{
+        PlaybackController c=controller();AtomicInteger calls=new AtomicInteger();CountDownLatch entered=new CountDownLatch(1),unblock=new CountDownLatch(1);
+        try{c.playVod(resolved(0),3000,()->{calls.incrementAndGet();entered.countDown();try{unblock.await(5,TimeUnit.SECONDS);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}throw new SourceException(SourceException.Kind.NETWORK);},film("paused",0));
+            assertTrue(entered.await(5,TimeUnit.SECONDS));c.setPaused(true);unblock.countDown();waitResolver(c);
+            assertFalse(c.wantsPlayback());assertNull(get(c,"pendingRetry"));assertEquals(PlaybackController.State.ERROR,c.state());assertEquals(3000,c.positionMs());
+            c.setPaused(false);waitResolver(c);assertEquals(2,calls.get());assertEquals(PlaybackController.State.RETRYING,c.state());assertTrue(c.wantsPlayback());
+        }finally{unblock.countDown();}
+    }
     @Test public void normalRetryKeepsFinitePositionWhileExplicitRestartRequestsZero()throws Exception{PlaybackController c=controller();java.util.List<Long> positions=new java.util.concurrent.CopyOnWriteArrayList<>();PlaybackController.StreamResolver resolver=()->{positions.add(c.positionMs());return resolved(0);};c.playVod(resolved(0),9000,resolver,film("movie",0));waitResolver(c);assertEquals(PlaybackController.State.ERROR,c.state());c.retry();waitResolver(c);c.restart();waitResolver(c);assertEquals(java.util.Arrays.asList(9000L,9000L,0L),positions);assertEquals(0,c.positionMs());assertNull(get(c,"player"));}
     @Test public void explicitRestartWithRevokedAccessDoesNotRecaptureOldPosition()throws Exception{PlaybackController c=controller();Object owner=access.token(activity);assertTrue(service.grant(owner,service.verify("1234".toCharArray(),owner)));AtomicInteger released=new AtomicInteger();playing(c,film("current",18),released);set(c,"channel",resolved(18));service.lock();c.restart();idle();assertEquals(PlaybackController.State.LOCKED,c.state());assertEquals(0,c.positionMs());assertEquals(10000,c.durationMs());assertEquals(1,released.get());assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());}
     @Test public void restartAfterReleaseDoesNotStartResolverAgain()throws Exception{PlaybackController c=controller();AtomicInteger attempts=new AtomicInteger();c.playVod(resolved(0),5000,()->{attempts.incrementAndGet();return resolved(0);},film("movie",0));waitResolver(c);c.release();c.restart();idle();assertEquals(1,attempts.get());assertEquals(5000,c.positionMs());assertNull(get(c,"player"));}

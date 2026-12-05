@@ -24,6 +24,8 @@ public final class FinitePlaybackFixtures {
                 case "getVideoFormat":return null;
                 case "getVideoSize":return VideoSize.UNKNOWN;
                 case "getTotalBufferedDuration":return 0L;
+                case "stop":playWhenReady=false;playbackState=Player.STATE_IDLE;return null;
+                case "clearMediaItems":mediaId="cleared-fake";return null;
                 case "release":return null;
                 default:throw new AssertionError("Unexpected finite fake call: "+method.getName());
             }
