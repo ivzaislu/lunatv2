@@ -106,7 +106,7 @@ public class VodActivityReturnTest {
     @Test public void portalRootRefreshActuallyImportsBothKindsAndKeepsCacheOnFailure()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             server.start();db.register(VPortalLink.parse("portal::[key:synthetic]"+server.url("/api/v1/")).configuration("v","Portal"));
-            String root="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Library\",\"request\":{\"cmd\":\"list\"}}]}";
+            String root="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Library\",\"request\":{\"cmd\":\"list\",\"limit\":1000}}]}";
             server.enqueue(new MockResponse().setBody(root));state().source("v");start();assertNull(selected());assertEquals(1,server.getRequestCount());
             server.enqueue(new MockResponse().setBody(root));server.enqueue(new MockResponse().setBody("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"Film\",\"request\":{\"cmd\":\"play\",\"fid\":1}},{\"type\":\"multistream\",\"fid\":2,\"title\":\"Show\",\"request\":{\"cmd\":\"show\",\"fid\":2}}]}"));server.enqueue(new MockResponse().setBody(root));
             click("refresh");drain();assertNotNull(selected());assertEquals("Film",selected().entry.name);assertEquals(1,db.vod().list("v",MediaEntry.Kind.SERIES,"",null,"",false,false,10,0).size());assertEquals(4,server.getRequestCount());

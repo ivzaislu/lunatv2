@@ -65,6 +65,24 @@ public class VPortalClientTest {
             server.start();server.enqueue(reply("<html>synthetic-private-body</html>"));SourceException ex=assertThrows(SourceException.class,()->new VPortalClient(config(server)).validateAccess());assertEquals(SourceException.Kind.INVALID_RESPONSE,ex.kind);assertEquals(200,ex.status);assertFalse(ex.toString().contains("synthetic-private-body"));
         }
     }
+    @Test public void largeProviderPageLimitDoesNotAbortCatalogueBeforeFetchingSection()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"list\",\"fid\":7,\"limit\":1000}}]}"));
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"Film 1\",\"request\":{\"cmd\":\"play\"}},{\"type\":\"next\",\"request\":{\"limit\":1000}}]}"));
+            server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":2,\"title\":\"Film 2\",\"request\":{\"cmd\":\"play\"}}]}"));
+            assertEquals(2,new VPortalClient(config(server)).catalogue().movies.size());server.takeRequest();
+            JSONObject first=new JSONObject(server.takeRequest().getBody().readUtf8()),next=new JSONObject(server.takeRequest().getBody().readUtf8());
+            assertEquals(300,first.getInt("limit"));assertEquals(300,next.getInt("limit"));assertEquals(7,next.getInt("fid"));assertEquals(1,next.getInt("offset"));
+        }
+    }
+    @Test public void zeroAndUnboundedProviderLimitsAreNormalizedForSectionCursor()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(reply("{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"list\",\"limit\":0}},{\"type\":\"category\",\"title\":\"Shows\",\"request\":{\"cmd\":\"shows\",\"limit\":-1}}]}"));
+            VPortalClient c=new VPortalClient(config(server));java.util.List<VPortalClient.Section> sections=c.sections();
+            for(VPortalClient.Section section:sections){server.enqueue(reply("{\"type\":\"category\",\"items\":[{\"type\":\"stream\",\"fid\":1,\"title\":\"Film\",\"request\":{\"cmd\":\"play\"}}]}"));assertEquals(1,c.sectionCursor(section).next().movies.size());}
+            server.takeRequest();for(int i=0;i<2;i++)assertEquals(300,new JSONObject(server.takeRequest().getBody().readUtf8()).getInt("limit"));
+        }
+    }
     @Test public void paginationPreservesRouteAndRequiresProgress()throws Exception{
         JSONObject current=new JSONObject("{\"cmd\":\"list\",\"id\":7,\"offset\":10}");
         JSONObject next=VPortalClient.nextRequest(current,new JSONObject("{\"offset\":12}"),2);

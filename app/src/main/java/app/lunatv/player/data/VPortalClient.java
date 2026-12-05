@@ -13,6 +13,8 @@ public final class VPortalClient {
     private static final ScheduledExecutorService CANCEL=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"vportal-cancel");t.setDaemon(true);return t;});
     private final SourceConfiguration config;
     private final OkHttpClient http;
+    private static final int MAX_REQUESTS=12000, MAX_ROWS=100000, PAGE_LIMIT=300;
+    private static final long MAX_CHARACTERS=256L*1024*1024;
     private int pages,rows;private long characters;
     public VPortalClient(SourceConfiguration config)throws SourceException{this(config,new OkHttpClient());}
     VPortalClient(SourceConfiguration config,OkHttpClient http)throws SourceException{
@@ -29,7 +31,7 @@ public final class VPortalClient {
     private static SourceException invalid(){return new SourceException(SourceException.Kind.INVALID_RESPONSE);}
     private static void interrupted()throws SourceException{if(Thread.currentThread().isInterrupted())throw new SourceException(SourceException.Kind.CANCELLED);}
     private JSONObject request(JSONObject params)throws SourceException{
-        interrupted();if(++pages>1000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+        interrupted();if(++pages>MAX_REQUESTS){diagnostic(true,tag()+" stage=budget limit=requests count="+pages);throw new SourceException(SourceException.Kind.TOO_LARGE);}
         int code=0;long start=System.nanoTime();
         String scope=params.length()==0?"root":params.has("cursor")||params.has("offset")||params.has("page")?"page":"content";
         diagnostic(false,tag()+" stage=request scope="+scope+" request="+pages);
@@ -45,7 +47,7 @@ public final class VPortalClient {
                 if(code==401||code==403)throw new SourceException(SourceException.Kind.AUTHENTICATION,code);
                 if(!response.isSuccessful()||response.body()==null)throw new SourceException(SourceException.Kind.HTTP,code);
                 Reader reader=new BoundedReader(response.body().charStream(),8L*1024*1024);StringBuilder text=new StringBuilder();char[] buffer=new char[8192];int n;
-                while((n=reader.read(buffer))!=-1){interrupted();characters+=n;if(characters>32L*1024*1024)throw new SourceException(SourceException.Kind.TOO_LARGE);text.append(buffer,0,n);}
+                while((n=reader.read(buffer))!=-1){interrupted();characters+=n;if(characters>MAX_CHARACTERS){diagnostic(true,tag()+" stage=budget limit=characters count="+characters);throw new SourceException(SourceException.Kind.TOO_LARGE);}text.append(buffer,0,n);}
                 JSONObject result=new JSONObject(text.toString());String type=safeType(result.optString("type"));JSONArray items=result.optJSONArray("items");
                 diagnostic(false,tag()+" stage=response http="+code+" type="+type+" rows="+(items==null?-1:items.length())+" truncated="+result.optBoolean("truncated")+" ms="+((System.nanoTime()-start)/1000000));
                 if("error".equals(type))throw new SourceException(SourceException.Kind.INVALID_RESPONSE,code);return result;
@@ -173,6 +175,17 @@ public final class VPortalClient {
         while(cursor.hasMore()){Catalogue batch=cursor.next();all.movies.addAll(batch.movies);all.series.addAll(batch.series);all.episodes.addAll(batch.episodes);all.categories.addAll(batch.categories);}
         return all;
     }
+    private void normalizePageLimit(JSONObject request)throws JSONException,SourceException{
+        if(!request.has("limit")||request.isNull("limit")){request.put("limit",PAGE_LIMIT);return;}
+        String value=request.get("limit").toString();
+        if(!value.matches("-?[0-9]{1,18}")){diagnostic(true,tag()+" stage=page_limit result=INVALID_RESPONSE");throw invalid();}
+        long n=Long.parseLong(value);
+        if(n< -1){diagnostic(true,tag()+" stage=page_limit result=INVALID_RESPONSE");throw invalid();}
+        if(n<=0||n>PAGE_LIMIT){
+            diagnostic(false,tag()+" stage=page_limit normalized="+PAGE_LIMIT+" reason="+(n<=0?"unspecified":"above_cap"));
+            request.put("limit",PAGE_LIMIT);
+        }
+    }
     public final class SectionCursor {
         private final Deque<Task> queue=new ArrayDeque<>();
         private final Set<String> visited=new HashSet<>(),identities=new HashSet<>();
@@ -185,16 +198,17 @@ public final class VPortalClient {
             Catalogue out=new Catalogue();if(first&&!rootCategory.isEmpty())out.categories.add(new ProviderCategory(rootCategory,rootPath,""));first=false;
             try{
                 if(!queue.isEmpty()){
-                interrupted();Task task=queue.removeFirst();if(task.depth>32)throw new SourceException(SourceException.Kind.TOO_LARGE);
-                // Preserve a smaller provider-supplied page limit; normalize before cycle detection.
-                if(!task.request.has("limit"))task.request.put("limit",300);
-                else {String limit=task.request.get("limit").toString();if(!limit.matches("[0-9]{1,9}"))throw invalid();int n=Integer.parseInt(limit);if(n<1||n>300)throw new SourceException(SourceException.Kind.TOO_LARGE);}
+                interrupted();Task task=queue.removeFirst();if(task.depth>32){diagnostic(true,tag()+" stage=budget limit=depth");throw new SourceException(SourceException.Kind.TOO_LARGE);}
+                // A provider can advertise a large page size or zero (= unspecified/all).
+                // Bound the outgoing request rather than rejecting the entire section.
+                // Smaller positive limits stay unchanged, as do route and cursor fields.
+                normalizePageLimit(task.request);
                 if(!visited.add(canonical(task.request)))throw new SourceException(SourceException.Kind.INCOMPLETE_CATALOGUE);
                 JSONObject data=request(task.request);String type=data.optString("type");
                 if(!(type.equals("videoportal")||type.equals("category")||type.equals("multistream"))||data.optBoolean("truncated"))throw invalid();
                 int pageSeason=VodEpisodeMetadata.season(data.optInt("season",data.optInt("season_number",-1)),data.optString("title",""),task.season);
                 Map<String,String> pageMetadata=metadata(data,task.metadata);
-                JSONArray items=data.getJSONArray("items");rows+=items.length();if(rows>100000)throw new SourceException(SourceException.Kind.TOO_LARGE);
+                JSONArray items=data.getJSONArray("items");rows+=items.length();if(rows>MAX_ROWS){diagnostic(true,tag()+" stage=budget limit=rows count="+rows);throw new SourceException(SourceException.Kind.TOO_LARGE);}
                 boolean next=false;
                 for(int i=0;i<items.length();i++){
                     JSONObject item=items.getJSONObject(i);String kind=item.getString("type");
