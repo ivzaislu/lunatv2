@@ -62,6 +62,8 @@ public final class ChannelDrawer {
     private final ChannelNavigation navigation;
     private final ChannelDrawerState state;
     private final Listener listener;
+    private final ChannelOkPress channelOk=new ChannelOkPress();
+    public void cancelChannelOk(){channelOk.cancel();}
     private List<ChannelNavigation.Group> groups=Collections.emptyList();
     private List<StoredChannel> channels=Collections.emptyList();
     private View oldFocus;
@@ -148,7 +150,7 @@ public final class ChannelDrawer {
     }
     public void close(){
         if(!open)return;
-        open=false;zone=0;visibleLogos.clear();details.setArtworkActive(false);details.show("",null,true);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
+        channelOk.cancel();open=false;zone=0;visibleLogos.clear();details.setArtworkActive(false);details.show("",null,true);cancelGuide();guideState.clear();panel.animate().cancel();panel.setTranslationX(0);overlay.setVisibility(View.GONE);
         content.setDescendantFocusability(oldFocusMode);content.setImportantForAccessibility(oldAccessibility);
         if(oldFocus!=null&&oldFocus.isShown()&&oldFocus.isEnabled())oldFocus.requestFocus();else content.requestFocus();
         oldFocus=null;listener.closed();
@@ -166,15 +168,27 @@ public final class ChannelDrawer {
     }
     public void refreshGuide(){if(open&&!state.showingGroups())focusGuide(true);}
     public void destroy(){close();cancelGuide();guideWorker.shutdownNow();}
-    public void back(){if(zone==2){zone=1;programmes.requestFocus();}else if(zone==1){zone=0;list.requestFocus();}else close();}
+    public void back(){channelOk.cancel();if(zone==2){zone=1;programmes.requestFocus();}else if(zone==1){zone=0;list.requestFocus();}else close();}
     /** The Activity owns key dispatch so no underlying OSD or zap action sees these keys. */
     public boolean handleKey(int key,KeyEvent event){
         if(!open)return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN&&!ChannelOkPress.isOk(key))channelOk.cancel();
         if(key==KeyEvent.KEYCODE_BACK)return false;
+        if(ChannelOkPress.isOk(key)&&zone==0&&!state.showingGroups()){
+            if(event.getAction()==KeyEvent.ACTION_DOWN){
+                if(event.getRepeatCount()==0){
+                    channelOk.cancel();int pos=focusedChannelPosition();
+                    if(pos>=0&&pos<channels.size()){
+                        final StoredChannel target=channels.get(pos);final int index=pos;
+                        channelOk.begin(event,()->{if(currentChannel(index,target))activate(index);},()->{if(currentChannel(index,target))listener.context(target);});
+                    }
+                }else channelOk.repeat(event);
+            }else if(event.getAction()==KeyEvent.ACTION_UP)channelOk.release(event);
+            return true;
+        }
         if(key==KeyEvent.KEYCODE_INFO){
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0&&zone==0&&!state.showingGroups()){
-                int pos=list.getSelectedItemPosition();
-                if(pos<0)pos=state.focusedIndex();
+                int pos=focusedChannelPosition();
                 // Use the rendered row, never choose() (which changes the playback group).
                 if(pos>=0&&pos<channels.size())listener.context(channels.get(pos));
             }
@@ -214,6 +228,8 @@ public final class ChannelDrawer {
         // Block only explicit player shortcuts. System and unrecognized keys stay with Android.
         return DrawerKeyPolicy.blocksPlayerShortcut(key);
     }
+    private int focusedChannelPosition(){int pos=list.getSelectedItemPosition();return pos<0?state.focusedIndex():pos;}
+    private boolean currentChannel(int index,StoredChannel target){return open&&zone==0&&!state.showingGroups()&&index==focusedChannelPosition()&&index>=0&&index<channels.size()&&channels.get(index)==target;}
     private int move(ListView target,int delta){
         if(target.getCount()==0)return -1;
         int pos=target.getSelectedItemPosition();
@@ -341,7 +357,7 @@ public final class ChannelDrawer {
         }
     }
     private void render(){
-        rendering=true;
+        channelOk.cancel();rendering=true;
         boolean groupPage=state.showingGroups();groups=navigation.groups();channels=state.rows();
         List<String> urls=new java.util.ArrayList<>();if(!groupPage)for(StoredChannel row:channels)urls.add(row.channel.logo);channelLogos=urls;
         if(groupPage)visibleLogos.clear();

@@ -152,3 +152,12 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Deliver positive or negative callback from a completed playback PIN dialog | No second verification, no revoked grant or cancellation of the new prompt | ParentalAccessLifecycleTest |
 | Finish backup while password dialog is visible | Invalidate before onStop; no stale read or document picker, clear input | BackupActivityTest |
 | Recreate backup after setting reload-required result | Reissue reload flag; no document URI or password in added saved fields | BackupActivityTest; physical SAF deferred |
+
+
+## Approved Live OK variant A
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Short OK in Live grid, then short OK on selected channel | Preview then fullscreen; no tune on down | GuideGridViewTest, MainPlaybackHandoffTest |
+| Hold OK in Live grid or drawer | One shared context action without tune; repeats/up cannot activate row or settings | GuideGridViewTest, MainPlaybackHandoffTest |
+| Long press without repeat, catalogue change during pending press | Duration fallback on release; replaced selection cannot activate | GuideGridViewTest; physical remote deferred |

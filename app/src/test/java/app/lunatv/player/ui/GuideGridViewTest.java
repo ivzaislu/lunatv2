@@ -66,11 +66,24 @@ public class GuideGridViewTest {
         public void activated(int row,EpgProgramme p,boolean live){assertEquals(0,row);activations++;programme=p;this.live=live;}
         public void groups(){}
         void answer(List<EpgProgramme> rows){grid.accept(ticket,first,rows==null?null:Collections.singletonList(rows));}
-        void ok(int repeat){int key=android.view.KeyEvent.KEYCODE_DPAD_CENTER;screen.get().dispatchKeyEvent(new android.view.KeyEvent(10,11,android.view.KeyEvent.ACTION_DOWN,key,repeat));}
+        int contexts;
+        public void channelContext(int row){assertEquals(0,row);contexts++;}
+        void down(int repeat,long when){int key=android.view.KeyEvent.KEYCODE_DPAD_CENTER;screen.get().dispatchKeyEvent(new android.view.KeyEvent(10,when,android.view.KeyEvent.ACTION_DOWN,key,repeat));}
+        void up(long when){int key=android.view.KeyEvent.KEYCODE_DPAD_CENTER;screen.get().dispatchKeyEvent(new android.view.KeyEvent(10,when,android.view.KeyEvent.ACTION_UP,key,0));}
+        void ok(int repeat){down(repeat,11);if(repeat==0)up(12);}
         public void close(){screen.pause().stop().destroy();}
     }
     @Test public void emptyScheduleOutsideNowStillActivatesLiveChannel(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()+30*86400000L)){s.answer(Collections.emptyList());s.ok(0);assertEquals(1,s.activations);assertTrue(s.live);assertNull(s.programme);s.ok(3);assertEquals(1,s.activations);}}
     @Test public void loadingAndFailedSchedulesDoNotBlockChannelActivation(){for(boolean failed:new boolean[]{false,true})try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()-30*86400000L)){if(failed){s.answer(null);assertTrue(s.grid.loadFailed());}s.ok(0);assertEquals(1,s.activations);assertTrue(s.live);assertNull(s.programme);}}
     @Test public void knownPastCurrentAndFutureProgrammesKeepTheirActions(){for(int offset:new int[]{-30,0,30})try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis()+offset*86400000L)){EpgProgramme programme=new EpgProgramme("channel",s.from,s.until,"Programme","","","");s.answer(Collections.singletonList(programme));s.ok(0);assertEquals(1,s.activations);assertSame(programme,s.programme);assertEquals(offset==0,s.live);}}
+    @Test public void liveLongOkDoesNotTuneOnDownRepeatOrRelease(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis())){
+        s.answer(Collections.emptyList());s.down(0,11);assertEquals(0,s.activations);assertEquals(0,s.contexts);
+        long held=10+android.view.ViewConfiguration.getLongPressTimeout();s.down(1,held);assertEquals(1,s.contexts);s.down(2,held+10);s.up(held+20);assertEquals(1,s.contexts);assertEquals(0,s.activations);
+        s.ok(0);assertEquals(1,s.activations);
+    }}
+    @Test public void longOkWithoutRepeatAndCatalogueCancellation(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis())){
+        s.down(0,11);s.up(10+android.view.ViewConfiguration.getLongPressTimeout());assertEquals(1,s.contexts);assertEquals(0,s.activations);
+        s.down(0,11);s.grid.setChannels(Collections.singletonList("Replacement"),0);s.up(12);assertEquals(0,s.activations);assertEquals(1,s.contexts);
+    }}
     @Test public void emptyCatalogueCannotActivateOldChannel(){try(ActivationScreen s=new ActivationScreen(System.currentTimeMillis())){s.grid.setChannels(Collections.emptyList(),0);s.ok(0);assertEquals(0,s.activations);}}
 }

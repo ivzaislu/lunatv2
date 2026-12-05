@@ -56,6 +56,7 @@ import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
 import app.lunatv.player.ui.ChannelContextTarget;
 import app.lunatv.player.ui.ChannelDrawer;
+import app.lunatv.player.ui.ChannelOkPress;
 import app.lunatv.player.ui.DrawerKeyPolicy;
 import app.lunatv.player.ui.ProgrammeDetailsView;
 import java.util.concurrent.Future;
@@ -363,6 +364,7 @@ public final class MainActivity extends Activity {
             public void request(long ticket,long from,long until,int first,int count){requestViewport(ticket,from,until,first,count);}
             public void focused(int row,EpgProgramme programme,boolean loaded){showFocusedProgramme(row,programme,loaded);}
             public void activated(int row,EpgProgramme programme,boolean live){activateGuideRow(row,programme,live);}
+            public void channelContext(int row){openGuideChannelContext(row);}
             public void groups(){focusGroups();}
             public void details(){showGuideDetails();}
             public void focusDetails(){focusedProgramme.requestFocus();}
@@ -1420,6 +1422,8 @@ public final class MainActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
+        boolean ok=ChannelOkPress.isOk(key);
+        if(event.getAction()==KeyEvent.ACTION_DOWN&&!ok)cancelChannelOk();
         boolean remappable=remappableKey(key)!=null;
         boolean playerShortcut=DrawerKeyPolicy.blocksPlayerShortcut(key);
         boolean tracked=remappable||playerShortcut;
@@ -1449,6 +1453,7 @@ public final class MainActivity extends Activity {
                 if(event.getAction()==KeyEvent.ACTION_DOWN){
                     // Suppress a held OK/Right after the drawer closes.
                     if(!channelDrawer.isOpen())remotePress.blockRepeats(key);
+                    else if(ok)return true; // Channel OK needs the matching release in the drawer.
                     return consume(key);
                 }
                 return true;
@@ -2116,8 +2121,10 @@ public final class MainActivity extends Activity {
     }
     private void openFocusedChannelContext(){
         if(!started||!sourceActionReady())return;
-        int index=navigation.focusedIndex();
-        if(index<0||index>=shown.size())return;
+        openGuideChannelContext(navigation.focusedIndex());
+    }
+    private void openGuideChannelContext(int index){
+        if(!started||full||settingsPanel.isOpen()||!sourceActionReady()||index<0||index>=shown.size())return;
         StoredChannel row=channelRows.get(shown.get(index));
         if(row==null||row.preferences.hidden)return;
         openChannelContext(new ChannelContextTarget(row));
@@ -2227,14 +2234,15 @@ public final class MainActivity extends Activity {
         updateAfrSession();
         if(value){videoFrame.requestFocus();if(playbackSettings.osdOnTune())showOsd(false);}else{hideOsd();guideGrid.reload();guideGrid.requestFocus();}
     }
+    private void cancelChannelOk(){if(guideGrid!=null)guideGrid.cancelChannelOk();if(channelDrawer!=null)channelDrawer.cancelChannelOk();}
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused)scheduleOsdHide();else{
-            uiHandler.removeCallbacks(hideControls);remotePress.clear();
+            uiHandler.removeCallbacks(hideControls);remotePress.clear();cancelChannelOk();
         }
     }
     @Override public void onBackPressed() {
-        programmeDialogTicket++;
+        cancelChannelOk();programmeDialogTicket++;
         if(settingsPanel!=null&&settingsPanel.isOpen()){settingsPanel.back();return;}
         if(channelDrawer!=null&&channelDrawer.isOpen()){channelDrawer.back();return;}
         if(full&&osd.getVisibility()==View.VISIBLE)hideOsd();

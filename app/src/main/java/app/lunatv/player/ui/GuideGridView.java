@@ -27,12 +27,15 @@ public final class GuideGridView extends View {
         void groups();
         default void details(){}
         default void focusDetails(){}
+        default void channelContext(int row){}
     }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final DateFormat clock,day;
     private final int panel,card,accent,primary,secondary,background;
     private final Listener listener;
+    private final ChannelOkPress channelOk=new ChannelOkPress();
+    public void cancelChannelOk(){channelOk.cancel();}
     private List<String> names=Collections.emptyList();
     private final Map<Integer,List<GuideTimeline.Cell>> data=new HashMap<>();
     private long from,anchor,minFrom,maxFrom;
@@ -79,7 +82,7 @@ public final class GuideGridView extends View {
     public void setChannels(List<String> labels,int selectedRow){setChannels(labels,selectedRow,false);}
     public void setChannels(List<String> labels,int selectedRow,boolean preserveScroll){setChannels(labels,Collections.emptyList(),selectedRow,preserveScroll);}
     public void setChannels(List<String> labels,List<String> artwork,int selectedRow,boolean preserveScroll){
-        names=new ArrayList<>(labels);logos=new ArrayList<>(artwork);
+        channelOk.cancel();names=new ArrayList<>(labels);logos=new ArrayList<>(artwork);
         row=Math.max(0,Math.min(names.size()-1,selectedRow));playing=-1;
         if(!preserveScroll)first=Math.min(row,Math.max(0,names.size()-fullRows()));
         ensureVisible();ready=true;
@@ -91,15 +94,16 @@ public final class GuideGridView extends View {
         if(logosEnabled&&logosActive&&isShown()&&getWidth()>0&&getHeight()>0)visibleLogos.update(logos,first,visible());
         else visibleLogos.clear();
     }
-    @Override protected void onDetachedFromWindow(){visibleLogos.clear();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){channelOk.cancel();visibleLogos.clear();super.onDetachedFromWindow();}
     public void setPlaying(int index){playing=index;invalidate();}
     public void focusRow(int index){
         if(index<0||index>=names.size())return;
+        if(index!=row)channelOk.cancel();
         int previous=first;row=index;ensureVisible();
         if(previous!=first)reload();else{invalidate();notifyFocus();}
     }
     public void showNow(){
-        long now=System.currentTimeMillis();
+        channelOk.cancel();long now=System.currentTimeMillis();
         from=Math.max(minFrom,Math.min(maxFrom,GuideTimeline.aligned(now)));anchor=Math.max(from,Math.min(from+GuideTimeline.WINDOW-1,now));
         if(playing>=0&&playing<names.size())row=playing;
         ensureVisible();reload();
@@ -124,7 +128,7 @@ public final class GuideGridView extends View {
     }
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);ensureVisible();reload();}
     public boolean loadFailed(){return viewport.failed();}
-    public void deactivate(){viewport.deactivate();data.clear();visibleLogos.clear();invalidate();}
+    public void deactivate(){channelOk.cancel();viewport.deactivate();data.clear();visibleLogos.clear();invalidate();}
     private List<GuideTimeline.Cell> rowCells(int index){
         List<GuideTimeline.Cell> cells=data.get(index);
         return cells==null?GuideTimeline.cells(from,from+GuideTimeline.WINDOW,Collections.emptyList()):cells;
@@ -159,18 +163,24 @@ public final class GuideGridView extends View {
         reload();
     }
     @Override public boolean onKeyDown(int key,KeyEvent e){
+        if(!ChannelOkPress.isOk(key))channelOk.cancel();
         switch(key){
             case KeyEvent.KEYCODE_DPAD_UP:if(row==0)return super.onKeyDown(key,e);vertical(-1);return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:vertical(1);return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:horizontal(-1);return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:horizontal(1);return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:
-                if(e.getRepeatCount()==0&&!names.isEmpty()){
-                    EpgProgramme p=focusedProgramme();long now=System.currentTimeMillis();
-                    // A missing schedule must never prevent tuning the selected channel.
-                    boolean live=p==null||p.startMillis<=now&&now<p.endMillis;
-                    listener.activated(row,p,live);
-                }
+                if(e.getRepeatCount()==0){
+                    channelOk.cancel();
+                    if(!names.isEmpty()&&!e.isCanceled()){
+                        EpgProgramme p=focusedProgramme();long now=System.currentTimeMillis();
+                        // A missing schedule must never prevent tuning the selected channel.
+                        boolean live=p==null||p.startMillis<=now&&now<p.endMillis;
+                        int target=row;
+                        if(live)channelOk.begin(e,()->listener.activated(target,p,true),()->listener.channelContext(target));
+                        else listener.activated(target,p,false);
+                    }
+                }else channelOk.repeat(e);
                 return true;
             case KeyEvent.KEYCODE_PAGE_UP:listener.groups();return true;
             case KeyEvent.KEYCODE_PAGE_DOWN:if(e.getRepeatCount()==0)listener.focusDetails();return true;
@@ -179,12 +189,13 @@ public final class GuideGridView extends View {
         }
     }
     @Override public boolean onKeyUp(int key,KeyEvent e){
-        if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER)return true;
+        if(ChannelOkPress.isOk(key)){channelOk.release(e);return true;}
         return super.onKeyUp(key,e);
     }
     @Override protected void onFocusChanged(boolean gain,int direction,android.graphics.Rect old){
-        super.onFocusChanged(gain,direction,old);invalidate();if(gain)notifyFocus();
+        super.onFocusChanged(gain,direction,old);if(!gain)channelOk.cancel();invalidate();if(gain)notifyFocus();
     }
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)channelOk.cancel();}
     private void fill(Canvas c,float l,float t,float r,float b,int color){
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);if(r>l&&b>t)c.drawRect(l,t,r,b,paint);
     }
