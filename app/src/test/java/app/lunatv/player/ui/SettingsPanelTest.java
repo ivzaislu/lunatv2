@@ -20,6 +20,24 @@ public class SettingsPanelTest {
         java.lang.reflect.Field field=SettingsPanel.class.getDeclaredField("buttons");field.setAccessible(true);
         return (View)((java.util.List<?>)field.get(panel)).get(0);
     }
+    @Test public void asyncPageTokenDoesNotReviveAfterBackButRefreshKeepsIt()throws Exception{
+        ActivityController<Activity> screen=Robolectric.buildActivity(Activity.class).setup();
+        try{Activity a=screen.get();FrameLayout host=new FrameLayout(a),content=new FrameLayout(a);host.addView(content);a.setContentView(host);
+            SettingsPanel panel=new SettingsPanel(a,host,content,()->{});
+            panel.open("Root",()->Collections.singletonList(new SettingsPanel.Row("Action",null,()->{})));Object first=panel.pageToken();panel.refresh();assertTrue(panel.isCurrent(first));
+            panel.push("Child",Collections::emptyList);assertFalse(panel.isCurrent(first));panel.back();assertFalse(panel.isCurrent(first));assertTrue(panel.isCurrent(panel.pageToken()));
+            Object returned=panel.pageToken();panel.close();assertFalse(panel.isCurrent(returned));assertNull(panel.pageToken());
+        }finally{screen.pause().stop().destroy();}
+    }
+    @Test public void emptyPageOwnsFocusAndCloseRestoresBackingFocus()throws Exception{
+        ActivityController<Activity> screen=Robolectric.buildActivity(Activity.class).setup();
+        try{Activity a=screen.get();FrameLayout host=new FrameLayout(a),content=new FrameLayout(a);host.addView(content);View backing=new View(a);backing.setFocusable(true);content.addView(backing);a.setContentView(host);assertTrue(backing.requestFocus());
+            SettingsPanel panel=new SettingsPanel(a,host,content,()->{});java.util.List<SettingsPanel.Row> rows=new java.util.ArrayList<>();
+            panel.open("Empty",()->rows);java.lang.reflect.Field f=SettingsPanel.class.getDeclaredField("panel");f.setAccessible(true);View empty=(View)f.get(panel);assertTrue(empty.hasFocus());assertFalse(backing.hasFocus());panel.move(1);assertTrue(empty.hasFocus());
+            rows.add(new SettingsPanel.Row("Ready",null,()->{}));panel.refresh();assertTrue(row(panel).hasFocus());rows.clear();panel.refresh();assertTrue(empty.hasFocus());
+            panel.close();panel.move(1);assertTrue(backing.hasFocus());assertFalse(panel.isOpen());
+        }finally{screen.pause().stop().destroy();}
+    }
     @Test public void detachedRowsCannotExecuteAfterRefreshBackOrClose()throws Exception{
         ActivityController<Activity> screen=Robolectric.buildActivity(Activity.class).setup();
         try{

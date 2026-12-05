@@ -56,6 +56,7 @@ import app.lunatv.player.ui.GuideGridView;
 import app.lunatv.player.ui.ChannelNavigation;
 import app.lunatv.player.ui.ChannelContextTarget;
 import app.lunatv.player.ui.ChannelDrawer;
+import app.lunatv.player.ui.DrawerKeyPolicy;
 import app.lunatv.player.ui.ProgrammeDetailsView;
 import java.util.concurrent.Future;
 import java.util.Arrays;
@@ -1420,21 +1421,23 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
         boolean remappable=remappableKey(key)!=null;
-        RemotePressState.Owner owner=remappable?remoteOwner():null;
+        boolean playerShortcut=DrawerKeyPolicy.blocksPlayerShortcut(key);
+        boolean tracked=remappable||playerShortcut;
+        RemotePressState.Owner owner=tracked?remoteOwner():null;
         if(event.getAction()==KeyEvent.ACTION_UP&&remotePress.release(key,owner))return true;
         if(event.getAction()==KeyEvent.ACTION_DOWN){
             remotePress.beginDown(key,event.getRepeatCount(),owner);
-            if(remotePress.suppressDown(key,event.getRepeatCount(),owner,full&&remappable))return consume(key);
+            if(remotePress.suppressDown(key,event.getRepeatCount(),owner,full&&tracked))return consume(key);
         }
         if(settingsPanel!=null&&settingsPanel.isOpen()){
             if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
                 if(event.getAction()==KeyEvent.ACTION_DOWN){settingsPanel.move(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);return consume(key);}
                 return true;
             }
-            if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||
-                key==KeyEvent.KEYCODE_CHANNEL_UP||key==KeyEvent.KEYCODE_CHANNEL_DOWN||
-                key==KeyEvent.KEYCODE_MEDIA_REWIND||key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD||
-                key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||key==KeyEvent.KEYCODE_MEDIA_PLAY||key==KeyEvent.KEYCODE_MEDIA_PAUSE)return true;
+            if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||playerShortcut){
+                if(event.getAction()==KeyEvent.ACTION_DOWN)return consume(key);
+                return true;
+            }
             return super.dispatchKeyEvent(event);
         }
         if(channelDrawer!=null&&channelDrawer.isOpen()){

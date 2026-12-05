@@ -125,3 +125,12 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Deliver cancelled retry after manual retry or suspension | Reject stale runnable, retain current retry ownership, no duplicate resolution | PlaybackParentalTransitionsTest |
 | Manual Retry at a current finite position, then Restart | Retry captures current position; Restart selects zero | Fake Media3 and resolver observations |
 | Pause while resolver is blocked, then network failure | No automatic retry while paused; explicit Play may recover | Gated resolver test; actual provider and decoder recovery remain device checks |
+
+
+## Settings page and overlay input regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Start asynchronous settings read, enter child page, return before callback | A prior page visit cannot be revived; ordinary refresh retains current visit | SettingsStackTest, SettingsPanelTest |
+| Empty settings page, then rows load or disappear, then close | Focus stays in overlay, transfers to available row, restores backing focus on close | SettingsPanelTest |
+| Hold media key in settings, close overlay, deliver repeat/up | No playback change or OSD until fresh press; all player shortcuts share modal blocking | MainPlaybackHandoffTest; physical keys deferred |

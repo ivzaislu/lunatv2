@@ -171,6 +171,18 @@ public class MainPlaybackHandoffTest {
         app.lunatv.player.ui.ChannelDrawer drawer=(app.lunatv.player.ui.ChannelDrawer)get(activity,"channelDrawer");
         assertTrue(drawer.isOpen());return drawer;
     }
+    @Test public void settingsBlockPlayerShortcutsAndHeldMediaCannotReachVideo()throws Exception{
+        call("setFull",new Class<?>[]{boolean.class},true);call("hideOsd",new Class<?>[]{});
+        PlaybackController original=controller();boolean play=original.wantsPlayback();
+        call("openSettings",new Class<?>[]{});app.lunatv.player.ui.SettingsPanel settings=(app.lunatv.player.ui.SettingsPanel)get(activity,"settingsPanel");assertTrue(settings.isOpen());
+        for(int key:new int[]{KeyEvent.KEYCODE_MEDIA_STOP,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_STEP_FORWARD,KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD,KeyEvent.KEYCODE_INFO}){
+            assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key)));assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key)));
+        }
+        int key=KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,2,KeyEvent.ACTION_DOWN,key,0)));settings.close();call("hideOsd",new Class<?>[]{});
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,3,KeyEvent.ACTION_DOWN,key,1)));assertEquals(View.GONE,((View)get(activity,"osd")).getVisibility());
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(1,4,KeyEvent.ACTION_UP,key,0)));assertSame(original,controller());assertEquals(play,original.wantsPlayback());
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(5,6,KeyEvent.ACTION_DOWN,key,0)));assertEquals(View.VISIBLE,((View)get(activity,"osd")).getVisibility());activity.dispatchKeyEvent(new KeyEvent(5,7,KeyEvent.ACTION_UP,key,0));
+    }
     @Test public void drawerLeavesSystemAndUnrecognizedKeysToAndroid()throws Exception{
         app.lunatv.player.ui.ChannelDrawer drawer=openDrawerForKeys();
         for(int key:new int[]{KeyEvent.KEYCODE_HOME,KeyEvent.KEYCODE_POWER,KeyEvent.KEYCODE_SLEEP,

@@ -69,8 +69,8 @@ public final class SettingsPanel {
         TextView t=new TextView(context);t.setText(value);t.setTextSize(sp);t.setTextColor(tint);return t;
     }
     public boolean isOpen(){return stack.isOpen();}
-    public Object pageToken(){return stack.current();}
-    public boolean isCurrent(Object token){return token!=null&&token==stack.current();}
+    public Object pageToken(){return stack.pageToken();}
+    public boolean isCurrent(Object token){return stack.isCurrentPage(token);}
     public void open(String title,Supplier<List<Row>> rows){
         if(!isOpen()){
             oldFocus=host.findFocus();oldFocusMode=content.getDescendantFocusability();
@@ -94,7 +94,8 @@ public final class SettingsPanel {
     }
     public void close(){if(!isOpen())return;stack.close();hide();}
     private void hide(){
-        overlay.setVisibility(View.GONE);content.setDescendantFocusability(oldFocusMode);
+        overlay.setVisibility(View.GONE);items.removeAllViews();buttons.clear();panel.setFocusable(false);
+        content.setDescendantFocusability(oldFocusMode);
         content.setImportantForAccessibility(oldAccessibility);
         if(oldFocus!=null&&oldFocus.isShown()&&oldFocus.isEnabled())oldFocus.requestFocus();
         else content.requestFocus();
@@ -105,7 +106,7 @@ public final class SettingsPanel {
         if(index>=0)stack.remember(index);
     }
     public void move(int direction){
-        if(buttons.isEmpty())return;
+        if(!isOpen()||buttons.isEmpty())return;
         int index=buttons.indexOf(host.findFocus());
         int next=SettingsStack.clamp(index<0?stack.current().focus:index+direction,buttons.size());
         buttons.get(next).requestFocus();
@@ -140,6 +141,10 @@ public final class SettingsPanel {
             items.addView(button,params);buttons.add(button);
         }
         int focus=SettingsStack.clamp(current.focus,buttons.size());
-        if(focus>=0){View target=buttons.get(focus);target.requestFocus();target.post(()->{if(stack.isCurrentRender(renderToken)&&target.hasFocus())scroll.smoothScrollTo(0,target.getTop());});}
+        panel.setFocusable(focus<0);
+        if(focus>=0){
+            stack.remember(focus);View target=buttons.get(focus);target.requestFocus();
+            target.post(()->{if(stack.isCurrentRender(renderToken)&&target.hasFocus())scroll.smoothScrollTo(0,target.getTop());});
+        }else{panel.requestFocus();scroll.scrollTo(0,0);}
     }
 }

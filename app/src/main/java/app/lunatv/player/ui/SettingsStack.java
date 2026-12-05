@@ -10,9 +10,12 @@ final class SettingsStack<T> {
         Entry(T page,int focus){this.page=page;this.focus=focus;}
     }
     private final List<Entry<T>> entries=new ArrayList<>();
-    private Object renderToken;
+    private Object renderToken,pageToken;
+    /** A visible-page visit, stable across refresh but never revived by Back. */
+    Object pageToken(){return pageToken;}
+    boolean isCurrentPage(Object token){return token!=null&&token==pageToken&&isOpen();}
     void open(T page){entries.clear();push(page,0);}
-    void push(T page,int focus){renderToken=null;entries.add(new Entry<>(page,Math.max(0,focus)));}
+    void push(T page,int focus){renderToken=null;pageToken=new Object();entries.add(new Entry<>(page,Math.max(0,focus)));}
     boolean isOpen(){return !entries.isEmpty();}
     Entry<T> current(){return isOpen()?entries.get(entries.size()-1):null;}
     Object beginRender(){renderToken=isOpen()?new Object():null;return renderToken;}
@@ -21,8 +24,9 @@ final class SettingsStack<T> {
     boolean back(){
         renderToken=null;
         if(isOpen())entries.remove(entries.size()-1);
+        pageToken=isOpen()?new Object():null;
         return isOpen();
     }
-    void close(){renderToken=null;entries.clear();}
+    void close(){renderToken=null;pageToken=null;entries.clear();}
     static int clamp(int focus,int count){return count<=0?-1:Math.max(0,Math.min(focus,count-1));}
 }

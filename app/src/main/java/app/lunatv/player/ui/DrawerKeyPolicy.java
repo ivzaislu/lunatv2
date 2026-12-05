@@ -2,10 +2,10 @@ package app.lunatv.player.ui;
 
 import android.view.KeyEvent;
 
-/** Only player shortcuts belong to the modal drawer; leave other keys to Android. */
-final class DrawerKeyPolicy {
+/** Shared modal overlay player shortcuts; leave system and unrelated keys to Android. */
+public final class DrawerKeyPolicy {
     private DrawerKeyPolicy(){}
-    static boolean blocksPlayerShortcut(int key){
+    public static boolean blocksPlayerShortcut(int key){
         switch(key){
             case KeyEvent.KEYCODE_CHANNEL_UP:case KeyEvent.KEYCODE_CHANNEL_DOWN:
             case KeyEvent.KEYCODE_INFO:

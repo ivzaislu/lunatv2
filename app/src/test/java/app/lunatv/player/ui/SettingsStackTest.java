@@ -18,6 +18,14 @@ public class SettingsStackTest {
         assertEquals(-1,SettingsStack.clamp(2,0));assertEquals(0,SettingsStack.clamp(-2,3));assertEquals(2,SettingsStack.clamp(9,3));
     }
 
+    @Test public void pageVisitSurvivesRefreshButNotLeavingAndReturning(){
+        SettingsStack<String> s=new SettingsStack<>();assertNull(s.pageToken());s.open("root");Object root=s.pageToken();
+        s.beginRender();s.remember(2);s.beginRender();assertTrue(s.isCurrentPage(root));
+        s.push("child",0);Object child=s.pageToken();assertFalse(s.isCurrentPage(root));assertTrue(s.isCurrentPage(child));
+        assertTrue(s.back());assertEquals("root",s.current().page);assertEquals(2,s.current().focus);
+        assertFalse(s.isCurrentPage(root));assertFalse(s.isCurrentPage(child));Object returned=s.pageToken();assertTrue(s.isCurrentPage(returned));
+        s.open("root");assertFalse(s.isCurrentPage(returned));s.close();assertNull(s.pageToken());assertFalse(s.isCurrentPage(null));
+    }
     @Test public void refreshAndPageTransitionsInvalidateOldRows(){
         SettingsStack<String> s=new SettingsStack<>();
         assertNull(s.beginRender());s.open("root");
