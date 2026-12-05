@@ -62,5 +62,25 @@ public class VodActivityReturnTest {
     @Test public void clearingEmptySearchOffersRefreshWithoutAutomaticNetworkOrPlayer()throws Exception{db.getWritableDatabase().delete("vod_items","source=? AND kind=?",new String[]{"a","MOVIE"});state().source("a");state().search("missing");start();click("search");ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();drain();assertEquals("",state().query().search);assertNull(selected());assertTrue(control("refresh").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void noSourcesFocusesLiveReturnAndRemoteOkExitsCatalogue()throws Exception{db.setSourceEnabled("a",false);db.setSourceEnabled("b",false);start();assertNull(selected());assertTrue(control("live").hasFocus());assertFalse(control("retry").getVisibility()==View.VISIBLE);ok();assertTrue(activity.isFinishing());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}
     @Test public void stoppingClosesSearchAndLateConfirmationCannotChangeQuery()throws Exception{state().source("a");state().search("Movie");start();click("search");AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertTrue(dialog.isShowing());screen.pause().stop();assertFalse(dialog.isShowing());dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("Movie",state().query().search);assertFalse((Boolean)get(activity,"busy"));assertNull(Shadows.shadowOf(activity).getNextStartedActivity());screen.start().resume().visible();drain();dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("Movie",state().query().search);assertFalse((Boolean)get(activity,"busy"));}
+    @Test public void failedPortalReturnPreservesPageAndBookmarkForRetry()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            server.start();db.register(VPortalLink.parse("portal::[key:synthetic]"+server.url("/api/v1/")).configuration("v","Portal"));
+            String sections="{\"type\":\"videoportal\",\"items\":[{\"type\":\"category\",\"title\":\"Films\",\"request\":{\"cmd\":\"flicks\",\"fid\":1}}]}";
+            server.enqueue(new MockResponse().setHeader("Content-Type","application/json").setBody(sections));
+            VodUiFixtures.movies(db,"v",null);state().source("v");state().page(30);start();choose(5);String id=selected().entry.id;
+            screen.pause().stop();db.getWritableDatabase().delete("vod_items","source=? AND kind=?",new String[]{"v","MOVIE"});
+            server.enqueue(new MockResponse().setResponseCode(503));
+            server.enqueue(new MockResponse().setHeader("Content-Type","application/json").setBody(sections));
+            start();assertNull(selected());assertEquals(30,state().query().offset);assertEquals(id,state().focusedId());
+            assertEquals(2,server.getRequestCount());assertTrue(control("retry").hasFocus());assertFalse(control("open").isEnabled());
+            VodUiFixtures.movies(db,"v",null);click("retry");drain();
+            assertEquals(3,server.getRequestCount());assertEquals(30,state().query().offset);assertEquals(id,selected().entry.id);
+            assertEquals(View.GONE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        }
+    }
+    @Test public void confirmedEmptyPageStillFallsBackToPreviousAvailablePage()throws Exception{
+        state().source("a");state().page(60);start();assertEquals(30,state().query().offset);assertNotNull(selected());
+        assertEquals(View.GONE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+    }
     @Test public void portalFailureKeepsCachedCardsAndExposesRetry()throws Exception{try(MockWebServer server=new MockWebServer()){server.start();db.register(VPortalLink.parse("portal::[key:synthetic]"+server.url("/api/v1/")).configuration("v","Portal"));VodUiFixtures.movies(db,"v",null);server.enqueue(new MockResponse().setResponseCode(503));state().source("v");start();assertNotNull(selected());assertEquals("v",selected().sourceId);assertEquals(View.VISIBLE,control("retry").getVisibility());assertTrue(control("grid").hasFocus());assertTrue(control("open").isEnabled());assertEquals(activity.getString(R.string.vod_cached_error),((android.widget.TextView)control("status")).getText().toString());assertNull(Shadows.shadowOf(activity).getNextStartedActivity());}}
 }

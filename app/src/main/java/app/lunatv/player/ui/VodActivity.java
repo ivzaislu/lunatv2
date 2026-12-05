@@ -283,9 +283,11 @@ public final class VodActivity extends Activity {
                 q.kind==MediaEntry.Kind.EPISODE?service.seasons(q.source,q.parent):Collections.emptyList(),failed,portal,sections,streaming,remoteMore);
         },result->{
             failedPage=result.failed;categories=result.categories;seasons=result.seasons;portal=result.portal;portalSections=result.sections;streaming=result.streaming;
-            if(result.rows.isEmpty()&&q.offset>0&&!result.remoteMore){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
+            // A failed read is not proof that the requested page no longer exists.
+            // Keep its offset and bookmark so Retry can restore the same card.
+            if(!result.failed&&result.rows.isEmpty()&&q.offset>0&&!result.remoteMore){state.page(q.offset-VodBrowseState.PAGE);loadPage(false,false,null);return;}
             boolean hasMore=result.remoteMore||result.rows.size()>VodBrowseState.PAGE;
-            if(result.rows.isEmpty())state.focus(null);
+            if(!result.failed&&result.rows.isEmpty())state.focus(null);
             showRows(result.rows.subList(0,Math.min(result.rows.size(),VodBrowseState.PAGE)),hasMore,restore);
             status.setText(result.failed?R.string.vod_cached_error:portal&&q.kind!=MediaEntry.Kind.EPISODE&&q.category==null?R.string.vod_choose_section:streaming&&result.remoteMore?R.string.vod_partial:portal&&q.kind==MediaEntry.Kind.EPISODE&&!streaming?R.string.vod_cached_episodes:rows.isEmpty()?R.string.vod_empty:R.string.vod_ready);
             if(portal&&q.kind!=MediaEntry.Kind.EPISODE&&!q.search.isEmpty()&&q.filter==VodBrowseState.Filter.ALL&&!result.failed)status.setText(result.remoteMore?R.string.vod_search_partial:R.string.vod_search_done);
