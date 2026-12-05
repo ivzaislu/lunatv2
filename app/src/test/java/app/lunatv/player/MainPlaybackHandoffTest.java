@@ -149,4 +149,16 @@ public class MainPlaybackHandoffTest {
         assertSame(current,controller());assertEquals(play,current.wantsPlayback());
         assertEquals(keyBefore,((StoredChannel)get(activity,"selectedRow")).key);assertTrue(drawer.isOpen());
     }
+
+    @Test public void automaticEpgWaitsUntilInitialCatalogueIsApplied()throws Exception{
+        drain();Runnable tick=(Runnable)get(activity,"guideAutoTick");
+        android.os.Handler handler=(android.os.Handler)get(activity,"uiHandler");handler.removeCallbacks(tick);
+        set(activity,"registryLoaded",false);set(activity,"startupNavigationPending",true);
+        tick.run();assertFalse((Boolean)get(activity,"guideBusy"));handler.removeCallbacks(tick);
+        set(activity,"registryLoaded",true);
+        tick.run();assertFalse((Boolean)get(activity,"guideBusy"));handler.removeCallbacks(tick);
+        set(activity,"startupNavigationPending",false);
+        tick.run();assertTrue((Boolean)get(activity,"guideBusy"));handler.removeCallbacks(tick);
+        drain();assertFalse((Boolean)get(activity,"guideBusy"));
+    }
 }

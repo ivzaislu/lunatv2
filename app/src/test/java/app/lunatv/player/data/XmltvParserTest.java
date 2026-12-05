@@ -54,4 +54,14 @@ public class XmltvParserTest {
         String xml="<!DOCTYPE tv [<!ENTITY x 'synthetic'>]>"+XML;
         assertThrows(IOException.class,()->XmltvParser.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),new Collect()));
     }
+
+    @Test public void reusedDateFormatterPreservesMixedOffsetsAndStrictValidation()throws Exception{
+        String xml="<tv><programme channel='one' start='20261203200000 +0100' stop='20261203210000 +0100'><title>East</title></programme>"
+            +"<programme channel='one' start='20260230200000 +0100' stop='20260230210000 +0100'><title>Invalid</title></programme>"
+            +"<programme channel='one' start='20261203140000 -0500' stop='20261203150000 -0500'><title>West</title></programme>"
+            +"<programme channel='one' start='20261203190000' stop='20261203200000 UTC'><title>UTC</title></programme></tv>";
+        Collect c=new Collect();XmltvParser.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),c);
+        assertEquals(3,c.programmes.size());long expected=XmltvParser.dateMillis("20261203190000 +0000");
+        for(EpgProgramme p:c.programmes){assertEquals(expected,p.startMillis);assertEquals(3600000L,p.endMillis-p.startMillis);}
+    }
 }

@@ -199,7 +199,11 @@ public final class EpgStore {
     }
     private int replaceInternal(String feed,EpgSource expected,String editedEndpoint,InputStream input,long from,long until,long updatedAt)throws IOException{
         if(input==null||from>=until||updatedAt<=0)throw new IllegalArgumentException("Invalid guide import");
-        SQLiteDatabase db=owner.getWritableDatabase();db.beginTransaction();
+        SQLiteDatabase db=owner.getWritableDatabase();
+        String tag=Integer.toHexString(feed.hashCode());long importStart=System.nanoTime();
+        android.util.Log.i("LunaEPG","feed="+tag+" stage=import waiting wal="+db.isWriteAheadLoggingEnabled());
+        db.beginTransactionNonExclusive();
+        android.util.Log.i("LunaEPG","feed="+tag+" stage=import transaction waitMs="+((System.nanoTime()-importStart)/1000000));
         try{
             owner.requireExistingKey(db);
             if(expected==null)exists(db,feed);
@@ -219,6 +223,7 @@ public final class EpgStore {
             db.delete("epg_programmes","feed=?",new String[]{feed});
             db.delete("epg_channels","feed=?",new String[]{feed});
             final int[] counts={0,0,0};
+            final long[] lastProgress={System.nanoTime()};
             try(SQLiteStatement programme=db.compileStatement("INSERT OR REPLACE INTO epg_programmes(feed,channel_id,start_ms,end_ms,title,description,category,icon) VALUES(?,?,?,?,?,?,?,?)")){
                 XmltvParser.parse(input,new XmltvParser.Sink(){
                     @Override public void channel(EpgChannel ch)throws IOException{
@@ -232,11 +237,12 @@ public final class EpgStore {
                             ContentValues alias=new ContentValues();alias.put("feed",feed);alias.put("channel_id",ch.id);alias.put("normalized",n);
                             db.insertWithOnConflict("epg_names",null,alias,SQLiteDatabase.CONFLICT_IGNORE);
                         }
+                        importProgress(tag,counts,lastProgress,importStart);
                     }
                     @Override public void programme(EpgProgramme p)throws IOException{
                         if(Thread.currentThread().isInterrupted())throw new IOException("EPG import interrupted");
                         if(++counts[1]>MAX_PROGRAMMES)throw new IOException("EPG programme limit");
-                        if(p.endMillis<=from||p.startMillis>=until)return;
+                        if(p.endMillis<=from||p.startMillis>=until){importProgress(tag,counts,lastProgress,importStart);return;}
                         counts[2]++;
                         programme.clearBindings();programme.bindString(1,feed);programme.bindString(2,p.channelId);
                         programme.bindLong(3,p.startMillis);programme.bindLong(4,p.endMillis);programme.bindString(5,p.title);
@@ -244,6 +250,7 @@ public final class EpgStore {
                         byte[] blob=icon("programme-icon",feed,programmeKey(p.channelId,p.startMillis,p.endMillis,p.title),p.icon);
                         if(blob==null)programme.bindNull(8);else programme.bindBlob(8,blob);
                         programme.executeInsert();
+                        importProgress(tag,counts,lastProgress,importStart);
                     }
                 });
             }
@@ -253,9 +260,16 @@ public final class EpgStore {
             db.execSQL("INSERT OR IGNORE INTO epg_channels(feed,channel_id,names) SELECT DISTINCT feed,channel_id,'[]' FROM epg_programmes WHERE feed=?",new Object[]{feed});
             ContentValues stamp=new ContentValues();stamp.put("updated_at",updatedAt);
             if(editedEndpoint!=null)stamp.put("endpoint",cipher.seal(scope("endpoint",feed,""),editedEndpoint));
-            db.update("epg_sources",stamp,"id=?",new String[]{feed});db.setTransactionSuccessful();
-            return counts[2];
+            db.update("epg_sources",stamp,"id=?",new String[]{feed});
+            android.util.Log.i("LunaEPG","feed="+tag+" stage=import committing channels="+counts[0]+" parsed="+counts[1]+" retained="+counts[2]);
+            db.setTransactionSuccessful();return counts[2];
         }finally{db.endTransaction();}
+    }
+    private static void importProgress(String tag,int[] counts,long[] last,long start){
+        long now=System.nanoTime();
+        if(now-last[0]<5_000_000_000L)return;
+        last[0]=now;
+        android.util.Log.i("LunaEPG","feed="+tag+" stage=import progress channels="+counts[0]+" parsed="+counts[1]+" retained="+counts[2]+" ms="+((now-start)/1000000));
     }
     public void bind(String source,String channelKey,String feed,String epgId,int shiftMinutes){
         if(blank(epgId)||shiftMinutes < -1440||shiftMinutes > 1440)throw new IllegalArgumentException("Invalid binding");

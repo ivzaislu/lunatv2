@@ -120,4 +120,44 @@ public class EpgStoreTest {
         assertEquals(key,db.channels("iptv",true,false).get(0).key);
         feed("feed",0,0);load("feed",guide("one","News","New"));assertEquals("New",epg.current(epg.match("iptv",key),START).title);
     }
+
+    private void concurrentImportKeepsCatalogueAndCommittedGuide(boolean malformed)throws Exception{
+        String key=channel("News","one");feed("feed",0,0);load("feed",guide("one","News","Old"));
+        assertTrue(db.getWritableDatabase().isWriteAheadLoggingEnabled());
+        try(Cursor c=db.getReadableDatabase().rawQuery("PRAGMA journal_mode",null)){assertTrue(c.moveToFirst());assertEquals("wal",c.getString(0));}
+        java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService writer=java.util.concurrent.Executors.newSingleThreadExecutor(),reader=java.util.concurrent.Executors.newSingleThreadExecutor();
+        String xml=malformed?"<tv>"+ch("one","News")+programme("one","New","20261204080000","20261204090000")+"<programme":guide("one","News","New");
+        java.io.InputStream input=new java.io.FilterInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))){
+            boolean first=true;
+            private void gate()throws IOException{
+                if(!first)return;first=false;entered.countDown();
+                try{if(!release.await(15,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("test gate timeout");}
+                catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IOException(ex);}
+            }
+            @Override public int read()throws IOException{gate();return super.read();}
+            @Override public int read(byte[] b,int off,int len)throws IOException{gate();return super.read(b,off,len);}
+        };
+        java.util.concurrent.Future<Integer> pending=writer.submit(()->epg.replace("feed",input,START-HOUR,START+HOUR,200));
+        try{
+            assertTrue("writer entered XML parser with transaction held",entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            reader.submit(()->{
+                assertEquals(1,db.navigationChannels().size());
+                assertEquals(key,db.navigationChannels().get(0).key);
+                assertEquals(1,db.sources().size());
+                assertEquals("Old",epg.current(new EpgMatch("feed","one",0,false),START).title);
+                assertEquals(100,epg.sources().get(0).updatedAt);
+            }).get(5,java.util.concurrent.TimeUnit.SECONDS);
+            assertFalse(pending.isDone());
+            release.countDown();
+            if(malformed){
+                java.util.concurrent.ExecutionException failure=assertThrows(java.util.concurrent.ExecutionException.class,()->pending.get(5,java.util.concurrent.TimeUnit.SECONDS));
+                assertTrue(failure.getCause() instanceof IOException);
+            }else assertEquals(1,(int)pending.get(5,java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(malformed?"Old":"New",epg.current(new EpgMatch("feed","one",0,false),START).title);
+            assertEquals(malformed?100:200,epg.sources().get(0).updatedAt);
+        }finally{release.countDown();writer.shutdown();reader.shutdown();assertTrue(writer.awaitTermination(15,java.util.concurrent.TimeUnit.SECONDS));assertTrue(reader.awaitTermination(15,java.util.concurrent.TimeUnit.SECONDS));}
+    }
+    @Test public void epgImportDoesNotBlockCatalogueOrPreviouslyCommittedGuide()throws Exception{concurrentImportKeepsCatalogueAndCommittedGuide(false);}
+    @Test public void malformedConcurrentImportKeepsOldGuideAndCatalogueReadable()throws Exception{concurrentImportKeepsCatalogueAndCommittedGuide(true);}
 }

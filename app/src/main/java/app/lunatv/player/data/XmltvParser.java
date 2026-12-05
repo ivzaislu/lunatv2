@@ -64,6 +64,8 @@ public final class XmltvParser {
                 throw new IOException("Cannot disable XML DTD processing");
             }
             p.setInput(decoded,null);
+            // Reuse a formatter only within this parser invocation, not between worker threads.
+            SimpleDateFormat dates=newDateFormat();
             boolean root=false,closed=false;
             for(int event=next(p);event!=XmlPullParser.END_DOCUMENT;event=next(p)){
                 if(event==XmlPullParser.END_TAG&&p.getDepth()==1){closed=true;continue;}
@@ -75,7 +77,7 @@ public final class XmltvParser {
                 }
                 if(p.getDepth()!=2)continue;
                 if("channel".equals(p.getName()))readChannel(p,sink);
-                else if("programme".equals(p.getName()))readProgramme(p,sink);
+                else if("programme".equals(p.getName()))readProgramme(p,sink,dates);
                 else skip(p);
             }
             if(!root||!closed)throw new IOException("Incomplete XMLTV");
@@ -95,9 +97,9 @@ public final class XmltvParser {
         }
         if(!id.isEmpty())sink.channel(new EpgChannel(id,icon,names));
     }
-    private static void readProgramme(XmlPullParser p,Sink sink)throws IOException,XmlPullParserException{
+    private static void readProgramme(XmlPullParser p,Sink sink,SimpleDateFormat dates)throws IOException,XmlPullParserException{
         String channel=attr(p,"channel"),title="",desc="",category="",icon="";
-        long start=dateMillis(attr(p,"start")),end=dateMillis(attr(p,"stop"));
+        long start=dateMillis(attr(p,"start"),dates),end=dateMillis(attr(p,"stop"),dates);
         int depth=p.getDepth();
         for(int e=next(p);!(e==XmlPullParser.END_TAG&&p.getDepth()==depth);e=next(p)){
             if(e==XmlPullParser.END_DOCUMENT)throw new IOException("Truncated programme");
@@ -137,13 +139,16 @@ public final class XmltvParser {
         return b.toString().trim();
     }
     private static String attr(XmlPullParser p,String key){String v=p.getAttributeValue(null,key);return v==null?"":v;}
-    static long dateMillis(String value){
+    static long dateMillis(String value){return dateMillis(value,newDateFormat());}
+    private static SimpleDateFormat newDateFormat(){
+        SimpleDateFormat f=new SimpleDateFormat("yyyyMMddHHmmss Z",Locale.ROOT);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));f.setLenient(false);return f;
+    }
+    private static long dateMillis(String value,SimpleDateFormat f){
         Matcher m=DATE.matcher(value.trim());if(!m.matches())return Long.MIN_VALUE;
         String digits=m.group(1),zone=m.group(2);
         if(digits.length()==12)digits+="00";
         if(zone==null||zone.equalsIgnoreCase("Z")||zone.equalsIgnoreCase("UTC")||zone.equalsIgnoreCase("GMT"))zone="+0000";
-        SimpleDateFormat f=new SimpleDateFormat("yyyyMMddHHmmss Z",Locale.ROOT);
-        f.setTimeZone(TimeZone.getTimeZone("UTC"));f.setLenient(false);
         try{return f.parse(digits+" "+zone).getTime();}catch(ParseException e){return Long.MIN_VALUE;}
     }
 }

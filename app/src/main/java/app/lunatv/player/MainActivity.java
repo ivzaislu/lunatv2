@@ -129,7 +129,12 @@ public final class MainActivity extends Activity {
     private boolean guideRegistryLoaded;
     private long guideSelection;
     private final Runnable guideAutoTick=new Runnable(){
-        @Override public void run(){if(!started)return;requestGuideUpdate(false,false);uiHandler.postDelayed(this,15*60*1000L);}
+        @Override public void run(){
+            if(!started)return;
+            // Publish the initial Live catalogue before starting a potentially large automatic EPG import.
+            if(!registryLoaded||startupNavigationPending){uiHandler.postDelayed(this,1000L);return;}
+            requestGuideUpdate(false,false);uiHandler.postDelayed(this,15*60*1000L);
+        }
     };
     private final Runnable guideLookupTick=new Runnable(){
         @Override public void run(){if(!started)return;lookupProgramme();if(!full)guideGrid.invalidate();uiHandler.postDelayed(this,30000L);}

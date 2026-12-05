@@ -34,6 +34,9 @@ public final class ChannelDb extends SQLiteOpenHelper {
     public ChannelDb(Context context){this(context,"lunatv.db",new SecretCipher(new AndroidSecretKeys()));}
     ChannelDb(Context context,String name,SecretCipher cipher){
         super(context,name,null,12);this.cipher=cipher;this.records=new ProtectedRecords(cipher);
+        // Long, atomic EPG imports must not monopolize the connection pool used by Live readers.
+        // Named app-private databases support WAL; leave in-memory databases on their native journal.
+        if(name!=null&&!name.equals(":memory:"))setWriteAheadLoggingEnabled(true);
     }
     @Override public void onConfigure(SQLiteDatabase db){
         db.setForeignKeyConstraintsEnabled(true);
