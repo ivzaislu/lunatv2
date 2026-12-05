@@ -143,3 +143,12 @@ Media3, physical remote sequences, source credentials/availability, HDMI/AFR and
 | Replace confirmation or leave settings page before callback | Only current visible dialog in current visit may apply once | AdvancedSettingsDialogTest |
 | Disable DVR or reminders, or toggle Multiview after cancellation/close | Stale callback cannot modify shared preferences or restart pane; fresh confirmation works | AdvancedSettingsDialogTest |
 | Player shortcut in advanced settings overlay | Shared modal shortcut policy; actual remote and notification delivery remain device checks | Shared DrawerKeyPolicy and Activity dispatch review |
+
+
+## PIN prompt and backup exit regression
+
+| Action | Required result | Coverage |
+| --- | --- | --- |
+| Deliver positive or negative callback from a completed playback PIN dialog | No second verification, no revoked grant or cancellation of the new prompt | ParentalAccessLifecycleTest |
+| Finish backup while password dialog is visible | Invalidate before onStop; no stale read or document picker, clear input | BackupActivityTest |
+| Recreate backup after setting reload-required result | Reissue reload flag; no document URI or password in added saved fields | BackupActivityTest; physical SAF deferred |

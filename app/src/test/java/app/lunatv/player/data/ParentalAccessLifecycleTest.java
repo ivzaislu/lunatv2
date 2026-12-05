@@ -45,6 +45,22 @@ public class ParentalAccessLifecycleTest {
         access.request(activity,yes::incrementAndGet,no::incrementAndGet);assertSame(dialog,ShadowAlertDialog.getLatestAlertDialog());submit(dialog);deliver();assertEquals(2,yes.get());assertEquals(0,no.get());assertTrue(access.allowed(activity));assertFalse(dialog.isShowing());
         service.lock();assertFalse(access.allowed(activity));access.request(activity,yes::incrementAndGet,no::incrementAndGet);assertNotSame(dialog,ShadowAlertDialog.getLatestAlertDialog());assertEquals(2,yes.get());
     }
+    @Test public void completedPlaybackPinCannotVerifyAgainOrRevokeGrant()throws Exception{
+        AtomicInteger yes=new AtomicInteger(),no=new AtomicInteger();access.request(activity,yes::incrementAndGet,no::incrementAndGet);
+        AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();submit(old);deliver();assertTrue(access.allowed(activity));
+        submit(old);deliver();assertTrue(access.allowed(activity));assertEquals(1,yes.get());assertEquals(0,no.get());
+        service.lock();access.request(activity,yes::incrementAndGet,no::incrementAndGet);AlertDialog fresh=ShadowAlertDialog.getLatestAlertDialog();assertNotSame(old,fresh);
+        submit(old);deliver();assertTrue(fresh.isShowing());assertFalse(access.allowed(activity));assertEquals(1,yes.get());
+        submit(fresh);deliver();assertTrue(access.allowed(activity));assertEquals(2,yes.get());assertEquals(0,no.get());
+    }
+    @Test public void dismissedPlaybackPinCannotCancelNewPromptWithSameOwner()throws Exception{
+        AtomicInteger yes=new AtomicInteger(),no=new AtomicInteger();access.request(activity,yes::incrementAndGet,no::incrementAndGet);
+        AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();submit(old);deliver();service.lock();
+        access.request(activity,yes::incrementAndGet,no::incrementAndGet);AlertDialog fresh=ShadowAlertDialog.getLatestAlertDialog();
+        // Deliver the old negative-button callback even though the original prompt has already finished.
+        old.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(fresh.isShowing());assertEquals(0,no.get());submit(fresh);deliver();assertTrue(access.allowed(activity));assertEquals(2,yes.get());
+    }
     @Test public void cancellingUnsubmittedPinClearsFieldAndRejectsAction(){
         AtomicInteger yes=new AtomicInteger(),no=new AtomicInteger();access.request(activity,yes::incrementAndGet,no::incrementAndGet);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();EditText input=field(dialog);input.setText("1234");dialog.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,input.length());assertEquals(0,yes.get());assertEquals(1,no.get());assertFalse(access.allowed(activity));
     }

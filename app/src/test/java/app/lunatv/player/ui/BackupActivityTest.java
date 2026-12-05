@@ -96,6 +96,22 @@ public class BackupActivityTest {
         current.cancel();Shadows.shadowOf(Looper.getMainLooper()).idle();
         result(4,Activity.RESULT_OK,file);assertSame(current,ShadowAlertDialog.getLatestAlertDialog());assertFalse(current.isShowing());
     }
+    @Test public void finishInvalidatesPasswordDialogBeforeAndroidStopsActivity()throws Exception{
+        click(R.string.bk_restore);assertNotNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/import")));
+        AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();List<EditText> inputs=new ArrayList<>();fields(old.getWindow().getDecorView(),inputs);inputs.get(0).setText("Backup-12345-pass");
+        activity.finish();assertFalse(old.isShowing());Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,inputs.get(0).length());
+        inputs.get(0).setText("Backup-12345-pass");old.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        Field task=BackupActivity.class.getDeclaredField("task");task.setAccessible(true);assertNull(task.get(activity));
+        click(R.string.bk_restore);assertNull(Shadows.shadowOf(activity).getNextStartedActivityForResult());
+    }
+    @Test public void reloadResultSurvivesRecreationWithoutPersistingDocumentOrPassword()throws Exception{
+        Field flag=BackupActivity.class.getDeclaredField("settingsRestored");flag.setAccessible(true);flag.setBoolean(activity,true);
+        Method report=BackupActivity.class.getDeclaredMethod("reportResult");report.setAccessible(true);report.invoke(activity);
+        screen.recreate();activity=screen.get();assertTrue(flag.getBoolean(activity));
+        assertEquals(Activity.RESULT_OK,Shadows.shadowOf(activity).getResultCode());assertTrue(Shadows.shadowOf(activity).getResultIntent().getBooleanExtra("settings_restored",false));
+        android.os.Bundle saved=new android.os.Bundle();Method save=BackupActivity.class.getDeclaredMethod("onSaveInstanceState",android.os.Bundle.class);save.setAccessible(true);save.invoke(activity,saved);
+        assertTrue(saved.getBoolean("settings_restored"));assertEquals(0,saved.getInt("picker_request"));
+    }
     @Test public void dismissedPasswordButtonCannotStartReadOrReplaceNewDialog()throws Exception{
         click(R.string.bk_restore);result(2,Activity.RESULT_OK,new Intent().setData(Uri.parse("content://synthetic-backups/old")));
         AlertDialog old=ShadowAlertDialog.getLatestAlertDialog();Button button=old.getButton(AlertDialog.BUTTON_POSITIVE);
