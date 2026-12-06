@@ -1,7 +1,7 @@
 package app.lunatv.player.navigation
 
 enum class Section { TV, MOVIES, SERIES, SETTINGS }
-enum class SourceKind { M3U, XTREAM, STALKER, VPORTAL }
+typealias SourceKind = app.lunatv.core.SourceKind
 
 data class Navigation(
     val section: Section = Section.TV,

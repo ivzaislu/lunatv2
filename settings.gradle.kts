@@ -7,3 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "LunaTV"
 include(":app")
+
+include(":core")

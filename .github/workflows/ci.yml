@@ -24,4 +24,4 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile and run tests (no APK)
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+        run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
