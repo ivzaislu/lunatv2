@@ -13,6 +13,7 @@ internal data class CatalogBrowseState(
     val groups: List<PlaylistGroup> = emptyList(),
     val groupId: String? = null,
     val rows: List<PlaylistListing> = emptyList(),
+    val allRows: List<PlaylistListing> = emptyList(),
     val page: Int = 0,
     val pages: Int = 0,
     val loading: Boolean = false,
@@ -78,7 +79,7 @@ internal class CatalogBrowser(
         epoch++; job?.cancel(); index = null; invalidateFilter()
         val source = mutable.value.sources.firstOrNull { it.sourceId == mutable.value.sourceId } ?: return
         val ticket = epoch
-        mutable.value = mutable.value.copy(rows = emptyList(), groups = emptyList(), loading = active, failed = false, filtering = false, resultCount = 0, pages = 0)
+        mutable.value = mutable.value.copy(rows = emptyList(), allRows = emptyList(), groups = emptyList(), loading = active, failed = false, filtering = false, resultCount = 0, pages = 0)
         if (!active) return
         job = scope.launch {
             try {
@@ -93,7 +94,7 @@ internal class CatalogBrowser(
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) {
                 if (epoch == ticket && active)
-                    mutable.value = mutable.value.copy(rows = emptyList(), groups = emptyList(), loading = false, failed = true)
+                    mutable.value = mutable.value.copy(rows = emptyList(), allRows = emptyList(), groups = emptyList(), loading = false, failed = true)
             }
         }
     }
@@ -109,7 +110,7 @@ internal class CatalogBrowser(
             render(page)
             return
         }
-        mutable.value = snapshot.copy(rows = emptyList(), filtering = true, resultCount = 0, pages = 0)
+        mutable.value = snapshot.copy(rows = emptyList(), allRows = emptyList(), filtering = true, resultCount = 0, pages = 0)
         if (!active) return
         filterJob = scope.launch {
             val rows = withContext(filterDispatcher) { current.filtered(snapshot.groupId, snapshot.query) }
@@ -129,7 +130,7 @@ internal class CatalogBrowser(
         val page = requested.coerceIn(0, (pages - 1).coerceAtLeast(0))
         val start = page * 50
         val rows = current.subList(start, minOf(current.size, start + 50)).toList()
-        mutable.value = old.copy(rows = rows, page = page, pages = pages, filtering = false, resultCount = current.size,
+        mutable.value = old.copy(rows = rows, allRows = current, page = page, pages = pages, filtering = false, resultCount = current.size,
             focusedId = old.focusedId?.takeIf { id -> rows.any { it.ref.stableId == id } })
     }
     fun group(id: String?) {
@@ -148,8 +149,16 @@ internal class CatalogBrowser(
         render(page)
     }
     fun focus(id: String) {
-        if (mutable.value.rows.any { it.ref.stableId == id })
-            mutable.value = mutable.value.copy(focusedId = id)
+        val current = mutable.value
+        if (current.rows.any { it.ref.stableId == id }) {
+            mutable.value = current.copy(focusedId = id)
+        } else {
+            val position = filtered?.indexOfFirst { it.ref.stableId == id } ?: -1
+            if (position >= 0) {
+                mutable.value = current.copy(focusedId = id)
+                render(position / 50)
+            }
+        }
     }
     fun failed() { mutable.value = mutable.value.copy(failed = true) }
 }

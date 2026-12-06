@@ -12,6 +12,8 @@ import androidx.compose.ui.input.key.*
 import android.view.KeyEvent as NativeKey
 import androidx.compose.ui.text.style.TextOverflow
 import app.lunatv.player.ui.components.MainMenu
+import app.lunatv.player.ui.components.LeftDrawerState
+import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.SidePanel
 import app.lunatv.player.ui.components.browseRemote
 import app.lunatv.player.ui.components.LocalOpenMainMenu
@@ -110,7 +112,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
-    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val drawer = remember { LeftDrawerState() }
+    val menuOpen = drawer.level != null
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
     val context = LocalContext.current
@@ -137,7 +140,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val prefs by graph.settings.playback.collectAsStateWithLifecycle(initialValue = null)
     fun openSettings(page: SettingsPage = SettingsPage.ROOT) {
         if (busy) return
-        menuOpen = false
+        drawer.close()
         sourcePicker = null
         settingsPage = page
         settingsOpen = true
@@ -162,7 +165,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
 
     val menuButton = remember { FocusRequester() }
     val content = remember { FocusRequester() }
-    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ menuOpen = true })
+    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ drawer.main() })
     LaunchedEffect(nav.section, fullscreen) {
         if (fullscreen || settingsOpen || busy) return@LaunchedEffect
         val target = menuButton
@@ -174,7 +177,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val remote = browseRemote(prefs, !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
     if (fullscreen && currentPlayback != null) {
         FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onExit = owner::stop)
-    } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu) {
+    } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer) {
         Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
             .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -206,10 +209,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             }
         }
     }
-    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(nav.section, sources.size,
-        label = { stringResource(it.label()) }, onDismiss = { menuOpen = false },
+    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section, sources.size,
+        label = { stringResource(it.label()) },
         onSelect = { section ->
-            menuOpen = false
+            drawer.close()
             if (section == Section.SETTINGS) openSettings()
             else if (section != nav.section) {
                 owner.closePreview()

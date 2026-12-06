@@ -190,3 +190,6 @@ SidePanel modal Dialog slides from right/left, bounded width, focus isolation. S
 
 ## Continuous VOD
 VodFeed accumulates validated cursor pages, deduplicates stable keys, rejects oversized pages, terminates repeated cursor/no progress. Query/category changes reset feed; IO load cancellation propagates; failures retain prior pages. Grid state hoisted above details; focus target captured on grid entry, not page append. Appearance persists fixed columns 5–8 in DataStore. Hero backdrop dark gradient and metadata, horizontal episode cards; demo playback remains disabled. Currently accumulated entries retained in memory for active query, no disk persistence; very large provider catalogs need further bounded paging strategy. No Room changes.
+
+## Unified left drawer revision
+Single LeftDrawerState and modal SidePanel for main navigation and active catalog categories/groups. Only one level is composed at a time; right/back from main returns to categories if available. Category provider registration uses latest active screen model and unregisters on disposal. TV exposes same filtered list reference to LazyColumn, retains 50-entry slices internally for EPG, and selects bounded 50-entry zap queue around actual selected channel. Episodes append cursor pages horizontally via VodFeed. No database or provider changes. Focus behavior requires device validation.

@@ -33,6 +33,5 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
             } }, Modifier.fillMaxWidth(), selected = columns == n)
         }
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
-        TvButton(stringResource(R.string.back), onBack)
     }
 }

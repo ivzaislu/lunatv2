@@ -35,7 +35,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (error) {
             Text(stringResource(R.string.ui_library_error), color = C.Secondary)
-            TvButton(stringResource(R.string.back), vm::dismissError)
+            TvButton(stringResource(R.string.ui_clear), vm::dismissError)
         }
         when (val load = state) {
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
@@ -46,7 +46,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 if (!favorite && rows.isNotEmpty()) {
                     if (confirm) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TvButton(stringResource(R.string.ui_confirm_clear_history), { vm.clearHistory(); confirm = false })
-                        TvButton(stringResource(R.string.back), { confirm = false })
+                        TvButton(stringResource(R.string.ui_clear), { confirm = false })
                     } else TvButton(stringResource(R.string.ui_clear_history), { confirm = true })
                 }
                 if (rows.isEmpty()) Text(stringResource(R.string.ui_library_empty), color = C.Secondary)

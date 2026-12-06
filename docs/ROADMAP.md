@@ -375,3 +375,9 @@
 - Settings Appearance: persisted 5–8 posters per row, default 8 per current preference. Poster metadata and hero backdrop, horizontal season/episode cards, original title/cast when available. No fake playback or TMDB integration.
 - Restore catalog grid state and focused stable key when leaving details; don't request focus on append. Dialog and across-section restoration require further hardware validation. New CI pending.
 - Next: Live group drawer, additional focus persistence, compact actions, actual resume/favorite wiring after provider integration.
+
+## Unified left navigation and continuous episodes / TV
+- Baseline 4439a98 CI success. One fixed-width left drawer, categories replaced by main menu on second Left; Right/Back returns one level, no separate dialog or two visible columns. Live groups use same drawer.
+- Removed visible catalog/episode page controls and Back buttons from VOD details, search, guide. Episode cursor feed auto-appends horizontally. TV exposes full local filtered list lazily, retains internal 50-row slices for EPG and bounded zap snapshot around selected item. Settings forms retain explicit cancel/back for now.
+- New CI and hardware focus/scroll testing pending.
+- Settings root subpage Back controls and appearance Back removed; hardware Back handled by settings panel. Hero accepts focus after removing VOD detail Back; series hero reduced to 84dp poster to leave space for episode rail.

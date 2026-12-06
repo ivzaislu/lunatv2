@@ -3,6 +3,7 @@ package app.lunatv.player.ui.vod
 import android.content.pm.ApplicationInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,7 +34,10 @@ import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
 import app.lunatv.player.ui.components.CatalogSearch
-import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.LocalLeftDrawer
+import app.lunatv.player.ui.components.DrawerCategories
+import app.lunatv.player.ui.components.DrawerCategory
+import app.lunatv.player.ui.components.RegisterDrawerCategories
 import app.lunatv.player.ui.components.SidePanel
 import androidx.compose.foundation.lazy.rememberLazyListState
 import app.lunatv.player.ui.components.openMenuOnLeft
@@ -79,8 +83,9 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
 @Composable
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
                         onPlay: ((VodKey) -> Unit)? = null) {
-    val openMenu = LocalOpenMainMenu.current
-    var categoriesOpen by remember(repository, kind) { mutableStateOf(false) }
+    val drawer = LocalLeftDrawer.current
+    val categoriesOpen = drawer?.level != null
+    fun openCategories() { drawer?.groups() }
     var category by remember(repository, kind) { mutableStateOf<String?>(null) }
     var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
     var searching by remember(repository, kind) { mutableStateOf(false) }
@@ -113,8 +118,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     fun back() {
-        if (categoriesOpen) categoriesOpen = false
-        else if (selected != null) { restore = selected; selected = null }
+        if (selected != null) { restore = selected; selected = null }
         else if (searching) searching = false
         else if (yearPicker) yearPicker = false
         else if (query != VodQuery()) { query = VodQuery(); restore = null }
@@ -123,8 +127,18 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
     BackHandler { back() }
     val key = selected
+    val categoryRows = when (categoryLoad) {
+        is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
+        else -> emptyList()
+    }
+    RegisterDrawerCategories(if (key == null && !searching && !yearPicker) DrawerCategories(
+        stringResource(R.string.ui_categories),
+        listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
+        category, { id -> if (category != id) { category = id; restore = null } },
+        loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed, retry = { revision++ })
+        else null)
     if (key != null) {
-        VodDetails(repository, key, onPlay, back = ::back)
+        VodDetails(repository, key, onPlay)
         return
     }
 
@@ -144,7 +158,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         else -> null
                     } ?: stringResource(R.string.ui_all)
                     TvButton(stringResource(R.string.ui_categories) + " · " + label.take(32),
-                        { categoriesOpen = true }, Modifier.openMenuOnLeft { categoriesOpen = true })
+                        { openCategories() }, Modifier.openMenuOnLeft { openCategories() })
                 }
                 feed.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
                 if (repository.supportsSearch) item {
@@ -180,7 +194,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             } else Column(Modifier.fillMaxSize()) {
                 VodGrid(feed.items, focused ?: restore, grid, columns, Modifier.weight(1f),
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
-                    onCategories = { categoriesOpen = true })
+                    onCategories = { openCategories() })
                 if (failed) RetryVod { request++ }
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
                 LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen) {
@@ -190,46 +204,6 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         request++
                     }
                 }
-            }
-        }
-    }
-    if (categoriesOpen) {
-        var nextMenu by remember { mutableStateOf(false) }
-        SidePanel(right = false, width = 236.dp, dismissOnRightKey = true, onClosed = {
-            categoriesOpen = false
-            if (nextMenu) openMenu?.invoke()
-        }) { close ->
-            val rows = when (categoryLoad) {
-                is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
-                else -> emptyList()
-            }
-            val focus = remember { FocusRequester() }
-            val list = rememberLazyListState()
-            val active = rows.indexOfFirst { it.id == category } + 1
-            fun main() { if (openMenu != null) { nextMenu = true; close() } }
-            Text(stringResource(R.string.ui_categories), color = C.Text, fontSize = 21.sp)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                item {
-                    TvButton(stringResource(R.string.ui_all), {
-                        if (category != null) { category = null; restore = null }; close()
-                    }, Modifier.fillMaxWidth().then(if (active == 0) Modifier.focusRequester(focus) else Modifier)
-                        .openMenuOnLeft(::main), selected = category == null)
-                }
-                items(rows, key = { it.id }) { row ->
-                    TvButton(row.title.take(100), {
-                        if (category != row.id) { category = row.id; restore = null }; close()
-                    }, Modifier.fillMaxWidth().then(if (row.id == category) Modifier.focusRequester(focus) else Modifier)
-                        .openMenuOnLeft(::main), selected = category == row.id)
-                }
-                if (categoryLoad == VodLoad.Loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
-                if (categoryLoad == VodLoad.Failed) item { TvButton(stringResource(R.string.catalog_reload), { revision++ }) }
-                item { TvButton(stringResource(R.string.back), close, Modifier.fillMaxWidth().openMenuOnLeft(::main)) }
-            }
-            LaunchedEffect(active) {
-                list.scrollToItem(active)
-                repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
             }
         }
     }
@@ -304,25 +278,23 @@ private fun VodPoster(item: VodItem, modifier: Modifier) {
 }
 
 @Composable
-private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?, back: () -> Unit) {
+private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?) {
     var revision by remember(repository, key) { mutableIntStateOf(0) }
     val load = loadVod(repository, key, revision) { VodPagePolicy.details(key, repository.details(key)) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(key) {
-        repeat(10) {
-            withFrameNanos { }
-            if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
-        }
-    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TvButton(stringResource(R.string.back), back, Modifier.focusRequester(first))
         when (load) {
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
             VodLoad.Failed -> RetryVod { revision++ }
             is VodLoad.Ready -> {
                 val item = load.data
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item { VodHero(item, onPlay) }
+                    item {
+                        VodHero(item, onPlay, Modifier.focusRequester(first))
+                        LaunchedEffect(key) {
+                            repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
+                        }
+                    }
                     if (key.kind == MediaKind.SERIES) item { EpisodeBrowser(repository, key, onPlay) }
                     val cast = item.enrichment?.cast?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.cast
                     if (cast.isNotEmpty()) item {
@@ -338,9 +310,12 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
 }
 
 @Composable
-private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?) {
+private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifier = Modifier) {
     val movie = item.key.kind == MediaKind.MOVIE
-    Box(Modifier.fillMaxWidth().background(C.Background, RoundedCornerShape(6.dp))) {
+    var focused by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
+        .border(1.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape)
+        .background(C.Background, RoundedCornerShape(6.dp))) {
         if (item.backdrop != null) {
             RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.backdrop, item.providerMetadata.backdrop),
                 768, Modifier.matchParentSize(), ContentScale.Crop)
@@ -348,7 +323,7 @@ private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?) {
                 listOf(C.Background, C.Background.copy(alpha = 0.94f), C.Background.copy(alpha = 0.72f)))))
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            VodPoster(item, Modifier.width(if (movie) 150.dp else 100.dp).aspectRatio(2f / 3f))
+            VodPoster(item, Modifier.width(if (movie) 150.dp else 84.dp).aspectRatio(2f / 3f))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(item.title, color = C.Text, fontSize = 26.sp)
                 val original = item.enrichment?.originalTitle ?: item.providerMetadata.originalTitle
@@ -396,26 +371,35 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
 
 @Composable
 private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season: Int, onPlay: ((VodKey) -> Unit)?) {
-    var cursors by remember(repository, series, season) { mutableStateOf(listOf<PageCursor?>(null)) }
+    var feed by remember(repository, series, season) { mutableStateOf(VodFeed()) }
+    var loading by remember(repository, series, season) { mutableStateOf(false) }
+    var failed by remember(repository, series, season) { mutableStateOf(false) }
     var revision by remember(repository, series, season) { mutableIntStateOf(0) }
-    val cursor = cursors.last()
-    val load = loadVod(repository, series, season, cursor, revision) {
-        VodPagePolicy.episodes(series, season, repository.episodes(series, season, cursor))
-    }
-    when (load) {
-        VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
-        VodLoad.Failed -> RetryVod { revision++ }
-        is VodLoad.Ready -> {
-            val next = load.data.next?.takeUnless { n -> cursors.any { it?.opaque == n.opaque } }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton("‹", { cursors = cursors.dropLast(1) }, enabled = cursors.size > 1)
-                Text(stringResource(R.string.ui_page_number, cursors.size), color = C.Secondary, fontSize = 13.sp)
-                TvButton("›", { if (next != null) cursors = cursors + next }, enabled = next != null)
+    val list = rememberLazyListState()
+    LaunchedEffect(repository, series, season, revision) {
+        if (!feed.hasMore) return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            val cursor = feed.next
+            val page = withContext(Dispatchers.IO) {
+                VodPagePolicy.episodes(series, season, repository.episodes(series, season, cursor))
             }
-            if (load.data.items.isEmpty()) Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
-            var selectedEpisode by remember(series, season, cursor) { mutableStateOf<VodKey?>(null) }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
-                items(load.data.items, key = { it.key.mediaId }) { episode ->
+            feed = feed.append(cursor, page)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { failed = true }
+        finally { loading = false }
+    }
+    if (feed.items.isEmpty()) {
+        when {
+            failed -> RetryVod { revision++ }
+            loading || !feed.started -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
+            else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
+        }
+    } else {
+            var selectedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
+            LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
+                items(feed.items, key = { it.key.mediaId }) { episode ->
                     Button(onClick = { selectedEpisode = episode.key },
                         modifier = Modifier.width(150.dp), shape = ButtonDefaults.shape(shape = D.PosterShape),
                         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
@@ -430,12 +414,20 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                     }
                 }
             }
-            load.data.items.firstOrNull { it.key == selectedEpisode }?.let { episode ->
+            feed.items.firstOrNull { it.key == selectedEpisode }?.let { episode ->
                 Text(episode.title, color = C.Text)
                 episode.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp) }
                 TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) }, enabled = onPlay != null)
             }
-        }
+            if (failed) RetryVod { revision++ }
+            else if (loading) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
+            LaunchedEffect(feed.items.size, feed.hasMore, loading, failed) {
+                if (feed.hasMore && !loading && !failed) {
+                    snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .first { it >= 0 && it >= feed.items.lastIndex - 2 }
+                    revision++
+                }
+            }
     }
 }
 
@@ -453,7 +445,6 @@ private fun YearFilter(initial: Int?, onApply: (Int?) -> Unit, onCancel: () -> U
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvButton(stringResource(R.string.ui_apply), { onApply(draft) })
             TvButton(stringResource(R.string.ui_all), { onApply(null) })
-            TvButton(stringResource(R.string.back), onCancel)
         }
     }
 }

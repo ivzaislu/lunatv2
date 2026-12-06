@@ -52,7 +52,6 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             }
         }
         SettingsPage.PLAYLISTS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TvButton(stringResource(R.string.back), { onPage(SettingsPage.ROOT) }, enabled = !busy)
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
@@ -61,12 +60,10 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("LunaTV", color = C.Text, fontSize = 24.sp)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, fontSize = 15.sp)
-            TvButton(stringResource(R.string.back), { onPage(SettingsPage.ROOT) })
         }
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(page.label), color = C.Text, fontSize = 23.sp)
             Text(stringResource(R.string.settings_not_ready), color = C.Secondary, fontSize = 15.sp)
-            TvButton(stringResource(R.string.back), { onPage(SettingsPage.ROOT) })
         }
     }
 }

@@ -97,6 +97,5 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
             })
         } else Text(stringResource(R.string.settings_loading), color = C.Secondary)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
-        TvButton(stringResource(R.string.back), onBack)
     }
 }

@@ -45,7 +45,7 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
     BackHandler { if (test) test = false else onBack() }
     val p = saved
     if (p == null) {
-        Column { Text(stringResource(R.string.settings_loading), color = C.Secondary); TvButton(stringResource(R.string.back), onBack) }
+        Column { Text(stringResource(R.string.settings_loading), color = C.Secondary) }
         return
     }
     if (test) {
@@ -116,6 +116,5 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
         TvButton(stringResource(R.string.test_playback), { test = true })
         TvButton(stringResource(R.string.reset_playback), { change { PlaybackPreferences() } })
-        TvButton(stringResource(R.string.back), onBack)
     }
 }

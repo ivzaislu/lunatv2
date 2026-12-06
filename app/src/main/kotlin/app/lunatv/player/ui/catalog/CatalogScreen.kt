@@ -27,7 +27,10 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
-import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.LocalLeftDrawer
+import app.lunatv.player.ui.components.DrawerCategories
+import app.lunatv.player.ui.components.DrawerCategory
+import app.lunatv.player.ui.components.RegisterDrawerCategories
 import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.core.CatalogOrder
@@ -49,7 +52,8 @@ import app.lunatv.player.ui.theme.LunaColors as C
 internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
                            vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val openMenu = LocalOpenMainMenu.current
+    val drawer = LocalLeftDrawer.current
+    fun openGroups() { drawer?.groups() }
     val favoritesFlow = remember(libraryVm) { libraryVm.entries.map { rows ->
         rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
     }.catch { emit(emptySet()) } }
@@ -59,20 +63,26 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     DisposableEffect(vm, owner) { vm.activate(); onDispose { owner.closePreview(); vm.deactivate() } }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
     var guide by remember(state.sourceId, state.revision, state.page, state.groupId, state.query) { mutableStateOf(false) }
-    DisposableEffect(state.sourceId, state.revision, state.page, state.groupId, state.query, searching, guide) {
+    DisposableEffect(state.sourceId, state.revision, state.groupId, state.query, searching, guide) {
         onDispose { vm.cancelLaunch(); owner.closePreview() }
     }
     val preview = owner.mode == PlaybackMode.PREVIEW
+    val groupRows = state.groups.map { group -> DrawerCategory(group.id,
+        group.name.ifBlank { stringResource(R.string.catalog_ungrouped) } + " (" + group.count + ")") }
+    RegisterDrawerCategories(if (!guide && !searching && state.sources.isNotEmpty()) DrawerCategories(
+        stringResource(R.string.ui_groups),
+        listOf(DrawerCategory(null, stringResource(R.string.catalog_all))) + groupRows,
+        state.groupId, { id -> if (id != state.groupId) vm.group(id) },
+        loading = state.loading, failed = state.failed, retry = vm::refresh) else null)
     if (guide && state.rows.isNotEmpty() && !state.loading && !state.filtering) {
         GuideScreen(state.rows, state.focusedId, onClose = { guide = false },
             onWatch = { row -> vm.focus(row.ref.stableId); vm.play(row, onPlayback) })
         return
     }
-    BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null || state.page > 0) {
+    BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null) {
         when {
             preview -> owner.closePreview()
             searching -> searching = false
-            state.page > 0 -> vm.page(0)
             state.query.text.isNotEmpty() -> vm.query(state.query.copy(text = ""))
             else -> vm.group(null)
         }
@@ -94,6 +104,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                     onCancel = { searching = false })
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvButton(state.groups.firstOrNull { it.id == state.groupId }?.name?.take(32) ?: stringResource(R.string.catalog_all), { openGroups() }, Modifier.openMenuOnLeft { openGroups() })
                     TvButton(stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty())
                     TvButton(stringResource(when (state.query.order) {
                         CatalogOrder.SOURCE -> R.string.ui_order_source
@@ -117,7 +128,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 }
                 if (libraryError) {
                     Text(stringResource(R.string.ui_library_error), color = C.Secondary)
-                    TvButton(stringResource(R.string.back), libraryVm::dismissError)
+                    TvButton(stringResource(R.string.ui_clear), libraryVm::dismissError)
                 }
                 if (state.query.text.isNotEmpty()) Text(state.query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -135,36 +146,15 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 val wideLayout = maxWidth >= 620.dp
                 val showInfo = wideLayout || preview
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                    if (!preview || wideLayout) LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
-                        item {
-                            TvButton(stringResource(R.string.catalog_all), { vm.group(null) },
-                                Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = state.groupId == null)
-                        }
-                        items(state.groups, key = { it.id }) { group ->
-                            val name = group.name.ifBlank { stringResource(R.string.catalog_ungrouped) }
-                            TvButton(name.take(80) + " (" + group.count + ")", { vm.group(group.id) },
-                                Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = state.groupId == group.id)
-                        }
-                    }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvButton("‹", { vm.page(state.page - 1) },
-                                enabled = state.page > 0)
-                            Text(stringResource(R.string.catalog_page, state.page + 1, state.pages),
-                                color = C.Secondary, modifier = Modifier.padding(vertical = 12.dp))
-                            TvButton("›", { vm.page(state.page + 1) },
-                                enabled = state.page + 1 < state.pages)
-                        }
                         val list = rememberLazyListState()
                         val focus = remember { FocusRequester() }
                         // A remembered target avoids moving focus while D-pad updates focusedId.
-                        val target = remember(state.sourceId, state.revision, state.groupId, state.page, state.loading, state.query) {
+                        val target = remember(state.sourceId, state.revision, state.groupId, state.loading, state.query) {
                             state.focusedId ?: state.rows.firstOrNull()?.ref?.stableId
                         }
-                        LaunchedEffect(state.sourceId, state.revision, state.groupId, state.page, state.loading, state.query) {
-                            val position = state.rows.indexOfFirst { it.ref.stableId == target }
+                        LaunchedEffect(state.sourceId, state.revision, state.groupId, state.loading, state.query) {
+                            val position = state.allRows.indexOfFirst { it.ref.stableId == target }
                             if (position >= 0) {
                                 list.scrollToItem(position)
                                 repeat(10) {
@@ -175,7 +165,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(state.rows, key = { it.ref.stableId }) { channel ->
+                            items(state.allRows, key = { it.ref.stableId }) { channel ->
                                 val title = channel.title.ifBlank {
                                     stringResource(R.string.catalog_channel, channel.ref.ordinal + 1)
                                 }.take(160)
@@ -183,6 +173,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 ChannelButton(label, channel, vm, { vm.play(channel, onPlayback) },
                                     Modifier.fillMaxWidth().then(if (channel.ref.stableId == target)
                                         Modifier.focusRequester(focus) else Modifier)
+                                        .openMenuOnLeft { openGroups() }
                                         .onFocusChanged { if (it.isFocused) vm.focus(channel.ref.stableId) }
                                         .testTag("channel_" + channel.ref.stableId))
                             }

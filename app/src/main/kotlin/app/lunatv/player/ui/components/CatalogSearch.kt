@@ -39,7 +39,6 @@ internal fun CatalogSearch(initial: String, onApply: (String) -> Unit, onCancel:
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvButton(stringResource(R.string.ui_apply), { onApply(draft.trim()) })
             TvButton(stringResource(R.string.ui_clear), { draft = "" })
-            TvButton(stringResource(R.string.back), onCancel)
         }
     }
 }

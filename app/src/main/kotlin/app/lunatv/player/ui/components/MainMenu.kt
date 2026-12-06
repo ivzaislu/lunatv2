@@ -1,37 +1,61 @@
 package app.lunatv.player.ui.components
 
 import android.view.KeyEvent as NativeKey
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
-import app.lunatv.player.ui.theme.LunaDimensions as D
 
-/** Explicit left-edge action. Do not intercept ordinary horizontal movement in grids or players. */
 internal val LocalOpenMainMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalLeftDrawer = staticCompositionLocalOf<LeftDrawerState?> { null }
+internal enum class LeftLevel { GROUPS, MAIN }
+internal data class DrawerCategory(val id: String?, val title: String)
+internal data class DrawerCategories(val title: String, val rows: List<DrawerCategory>,
+    val selected: String?, val onSelect: (String?) -> Unit,
+    val loading: Boolean = false, val failed: Boolean = false, val retry: () -> Unit = {})
+
+internal class LeftDrawerState {
+    var level by mutableStateOf<LeftLevel?>(null)
+        private set
+    var provider by mutableStateOf<(() -> DrawerCategories?)?>(null)
+        private set
+    fun main() { level = LeftLevel.MAIN }
+    fun groups() { level = if (provider?.invoke() != null) LeftLevel.GROUPS else LeftLevel.MAIN }
+    fun close() { level = null }
+    fun register(value: () -> DrawerCategories?) { provider = value }
+    fun unregister(value: () -> DrawerCategories?) {
+        if (provider === value) {
+            provider = null
+            if (level == LeftLevel.GROUPS) close()
+        }
+    }
+}
+
+@Composable
+internal fun RegisterDrawerCategories(model: DrawerCategories?) {
+    val drawer = LocalLeftDrawer.current
+    val current by rememberUpdatedState(model)
+    DisposableEffect(drawer, model != null) {
+        val provider: () -> DrawerCategories? = { current }
+        if (model != null) drawer?.register(provider)
+        onDispose { drawer?.unregister(provider) }
+    }
+}
 
 internal fun Modifier.openMenuOnLeft(open: (() -> Unit)?): Modifier = if (open == null) this else
     onPreviewKeyEvent { event ->
@@ -42,39 +66,50 @@ internal fun Modifier.openMenuOnLeft(open: (() -> Unit)?): Modifier = if (open =
         }
     }
 
-/** A modal window isolates focus from the underlying catalog without removing its composition. */
+/** A single modal panel; changing level replaces its contents, not its window. */
 @Composable
-internal fun MainMenu(section: Section, sourceCount: Int, label: @Composable (Section) -> String,
-                      onDismiss: () -> Unit, onSelect: (Section) -> Unit) {
-    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: Int,
+                      label: @Composable (Section) -> String, onSelect: (Section) -> Unit) {
+    val model = drawer.provider?.invoke()
+    val main = drawer.level == LeftLevel.MAIN || model == null
     var pending by remember { mutableStateOf<Section?>(null) }
-    val focus = remember { FocusRequester() }
-    fun close(selection: Section? = null) {
-        if (!visibility.targetState) return
-        pending = selection
-        visibility.targetState = false
-    }
-    LaunchedEffect(visibility.isIdle, visibility.currentState, visibility.targetState) {
-        if (visibility.isIdle && !visibility.currentState && !visibility.targetState) {
-            val selected = pending
-            if (selected == null) onDismiss() else onSelect(selected)
+    var closing by remember { mutableStateOf(false) }
+    SidePanel(right = false, width = 236.dp, onClosed = {
+        val selection = pending
+        drawer.close()
+        if (selection != null) onSelect(selection)
+    }, onBack = if (main && model != null && !closing) drawer::groups else null) { close ->
+        fun dismiss(selection: Section? = null) {
+            if (closing) return
+            pending = selection
+            closing = true
+            close()
         }
-    }
-    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false,
-        dismissOnClickOutside = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.48f)).onPreviewKeyEvent { event ->
-            val closeKey = event.key == Key.DirectionRight || event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_MENU
-            if (closeKey && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) close()
-            closeKey
+        Box(Modifier.fillMaxSize().testTag("main_drawer").onPreviewKeyEvent { event ->
+            val left = event.key == Key.DirectionLeft
+            val right = event.key == Key.DirectionRight
+            val menu = event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_MENU
+            if (!left && !right && !menu) false
+            else {
+                if (!closing && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                    when {
+                        menu -> dismiss()
+                        left && !main -> drawer.main()
+                        right && main && model != null -> drawer.groups()
+                        right -> dismiss()
+                    }
+                }
+                true
+            }
         }) {
-            AnimatedVisibility(visibleState = visibility, enter = slideInHorizontally(tween(160)) { -it },
-                exit = slideOutHorizontally(tween(140)) { -it }) {
-                Column(Modifier.width(D.RailWidth).fillMaxHeight().background(C.Navigation).padding(14.dp)
-                    .testTag("main_drawer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Only the active level exists in the focus tree.
+            if (main) {
+                val focus = remember { FocusRequester() }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.brand), color = C.Accent, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(Section.entries, key = { it.name }) { item ->
-                            TvButton(label(item), { close(item) },
+                            TvButton(label(item), { dismiss(item) },
                                 Modifier.fillMaxWidth().then(if (item == section) Modifier.focusRequester(focus) else Modifier)
                                     .testTag("nav_" + item.name.lowercase()), selected = item == section)
                         }
@@ -83,9 +118,30 @@ internal fun MainMenu(section: Section, sourceCount: Int, label: @Composable (Se
                         color = C.Secondary, fontSize = 12.sp)
                 }
                 LaunchedEffect(section) {
-                    repeat(10) {
-                        withFrameNanos { }
-                        if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
+                    repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
+                }
+            } else if (model != null) {
+                val focus = remember { FocusRequester() }
+                val list = rememberLazyListState()
+                val active = model.rows.indexOfFirst { it.id == model.selected }.coerceAtLeast(0)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(model.title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        items(model.rows, key = { it.id?.let { id -> "id:$id" } ?: "all" }) { row ->
+                            TvButton(row.title.take(100), { if (!closing) { model.onSelect(row.id); dismiss() } },
+                                Modifier.fillMaxWidth().then(if (row.id == model.rows.getOrNull(active)?.id)
+                                    Modifier.focusRequester(focus) else Modifier),
+                                selected = row.id == model.selected)
+                        }
+                        if (model.loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
+                        if (model.failed) item { TvButton(stringResource(R.string.catalog_reload), model.retry) }
+                    }
+                }
+                LaunchedEffect(active) {
+                    if (model.rows.isNotEmpty()) {
+                        list.scrollToItem(active)
+                        repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
                     }
                 }
             }

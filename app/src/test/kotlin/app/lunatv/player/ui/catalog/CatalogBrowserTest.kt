@@ -32,6 +32,17 @@ class CatalogBrowserTest {
         assertTrue(browser.state.value.rows.all { it.ref.ordinal % 2 == 0 })
     }
 
+    @Test fun continuousRowsCrossInternalPageAndKeepFocus() = runTest {
+        val browser = CatalogBrowser(this) { index(it) }
+        browser.sources(listOf(source())); browser.activate(); runCurrent()
+        assertEquals(101, browser.state.value.allRows.size)
+        val last = browser.state.value.allRows.last()
+        browser.focus(last.ref.stableId)
+        assertEquals(2, browser.state.value.page)
+        assertEquals(last.ref.stableId, browser.state.value.focusedId)
+        assertEquals(101, browser.state.value.allRows.size)
+    }
+
     @Test fun lateLoadCannotReplaceNewSourceAndDisabledSelectionFallsBack() = runTest {
         val old = CompletableDeferred<PlaylistIndex>()
         val first = source()

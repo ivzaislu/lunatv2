@@ -102,11 +102,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val time = { value: Long -> DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton(stringResource(R.string.back), onClose, Modifier.focusRequester(first))
             TvButton("−1", { day--; slot = 0 }, enabled = day > -7)
             Text(date, color = C.Text, fontSize = 14.sp)
             TvButton("+1", { day++; slot = 0 }, enabled = day < 7)
-            TvButton(stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) })
+            TvButton(stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) }, Modifier.focusRequester(first))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             TvButton("‹", { slot-- }, enabled = slot > 0)
