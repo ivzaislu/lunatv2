@@ -321,6 +321,25 @@ class PlaybackSessionTest {
         } finally { session.release() }
     }
 
+    @Test fun originallyAmbiguousTrackIsNotRememberedEvenIfOnlyOneRemainsLater() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val identity = TrackIdentity.from(null, null, "audio/aac", 2, 48000, 0)
+        val one = TrackChoice(1, 0, 0, TrackKind.AUDIO, "#1", null, false, identity)
+        val two = one.copy(index = 1, label = "#2")
+        try {
+            engine.tracksOnPlay = listOf(one, two)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, one))
+            val count = engine.trackSelections.size
+            engine.tracksOnPlay = listOf(two.copy(epoch = 2))
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1600); runCurrent()
+            assertEquals(count, engine.trackSelections.size)
+        } finally { session.release() }
+    }
+
     @Test fun seekUsesActualWindowAndRejectsUnsupportedStream() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

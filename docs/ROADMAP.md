@@ -210,3 +210,5 @@
 - Unit tests семантики/неоднозначности, свежего epoch/reorder, late tracks, отсутствия override loop, subtitle OFF, Audio Auto, reject/stale и нового контента. Исходный 981d31e: CI 47645517256 success; CI этого этапа ожидается, реальные многодорожечные потоки ещё не проверены.
 - Сравнение Luna Java PlaybackController, Tiviate Media3Engine, Tuneline PlayerController: overrides и языковые preferences; новая Kotlin-логика консервативной идентификации своя, GPL не переносился. Media3 API 1.5.1 TrackSelectionParameters.
 - Глобальные языки не переписываются выбором конкретной дорожки. Полное live-изменение языковых preferences из OSD — отдельное продолжение.
+
+- Дополнительная защита: неоднозначная identity в момент ручного выбора не запоминается вообще, даже если после reconnect останется один похожий вариант. Сам текущий ручной выбор разрешён; отдельный regression test.

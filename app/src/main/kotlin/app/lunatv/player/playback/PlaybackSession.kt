@@ -138,7 +138,8 @@ class PlaybackSession(
             if (kind == TrackKind.AUDIO) rememberedTracks.remove(kind) else rememberedTracks[kind] = null
         } else {
             val identity = choice.identity
-            if (identity == null) rememberedTracks.remove(kind) else rememberedTracks[kind] = identity
+            if (identity == null || identity.uniqueChoice(kind, engine.state.value.tracks) == null) rememberedTracks.remove(kind)
+            else rememberedTracks[kind] = identity
         }
         mutable.value = mutable.value.copy(playback = engine.state.value)
         return true
