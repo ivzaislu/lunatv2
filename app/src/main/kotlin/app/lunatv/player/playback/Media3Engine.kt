@@ -153,23 +153,24 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         })
         refreshState()
     }
-    override fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
+    override fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean {
         main()
-        val p = player ?: return
+        val p = player ?: return false
         val type = if (kind == TrackKind.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
         val builder = p.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
         if (choice == null) {
             builder.setTrackTypeDisabled(type, kind == TrackKind.SUBTITLE)
         } else {
-            if (choice.kind != kind || choice.epoch != trackEpoch) return
-            val group = p.currentTracks.groups.getOrNull(choice.group) ?: return
-            if (group.type != type || choice.index !in 0 until group.length || !group.isTrackSupported(choice.index)) return
+            if (choice.kind != kind || choice.epoch != trackEpoch) return false
+            val group = p.currentTracks.groups.getOrNull(choice.group) ?: return false
+            if (group.type != type || choice.index !in 0 until group.length || !group.isTrackSupported(choice.index)) return false
             builder.setTrackTypeDisabled(type, false)
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(choice.index)))
         }
         p.trackSelectionParameters = builder.build()
         if (kind == TrackKind.SUBTITLE && choice == null) captionState.value = emptyList()
         refreshState()
+        return true
     }
     override fun setPlaybackSpeed(speed: Float) {
         main()
@@ -188,6 +189,11 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         refreshState()
     }
 
+    private fun manualKinds(p: ExoPlayer): Set<TrackKind> = TrackKind.entries.filter { kind ->
+        val type = if (kind == TrackKind.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+        p.currentTracks.groups.any { it.type == type && p.trackSelectionParameters.overrides.containsKey(it.mediaTrackGroup) }
+    }.toSet()
+
     private fun choices(p: ExoPlayer): List<TrackChoice> = buildList {
         p.currentTracks.groups.forEachIndexed { g, group ->
             val kind = when (group.type) {
@@ -202,7 +208,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
                     format.language?.takeIf { it.isNotBlank() && it != "und" },
                     format.sampleMimeType?.substringAfter('/')).distinct().joinToString(" · ")
                     .ifBlank { "#"+ (i + 1) }
-                add(TrackChoice(trackEpoch, g, i, kind, label, format.language, group.isTrackSelected(i)))
+                add(TrackChoice(trackEpoch, g, i, kind, label, format.language, group.isTrackSelected(i),
+                    TrackIdentity.from(format.language, format.label, format.sampleMimeType, format.channelCount, format.sampleRate, format.roleFlags)))
             }
         }
     }
@@ -224,6 +231,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
             size.width, size.height, size.pixelWidthHeightRatio,
             tracks = choices(p),
+            manualTracks = manualKinds(p),
+            subtitlesDisabled = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes,
             frameRate = p.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 },
             audioCodec = p.audioFormat?.sampleMimeType,
             videoCodec = p.videoFormat?.sampleMimeType,

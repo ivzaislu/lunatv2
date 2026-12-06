@@ -32,11 +32,13 @@ class PlaybackSession(
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
     private var quality: VideoQuality? = null
+    private val rememberedTracks = mutableMapOf<TrackKind, TrackIdentity?>()
     private var requestedSpeed = 1f
     private var watchdog: StreamWatchdog? = null
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
+        rememberedTracks.clear()
         this.launch = launch
         lastPosition = null
         quality = launch.preferences.quality
@@ -65,6 +67,7 @@ class PlaybackSession(
                     var observed = engine.state.value
                     while (isActive && ticket == generation) {
                         engine.refreshState()
+                        restoreTracks()
                         applySpeed()
                         val playback = engine.state.value
                         if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
@@ -127,8 +130,30 @@ class PlaybackSession(
         mutable.value = mutable.value.copy(playback = engine.state.value)
     }
 
-    fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
-        if (mutable.value.stage == ConnectionStage.ACTIVE) engine.selectTrack(kind, choice)
+    fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean {
+        if (mutable.value.stage != ConnectionStage.ACTIVE) return false
+        if (choice != null && (choice.kind != kind || choice !in engine.state.value.tracks)) return false
+        if (!engine.selectTrack(kind, choice)) return false
+        if (choice == null) {
+            if (kind == TrackKind.AUDIO) rememberedTracks.remove(kind) else rememberedTracks[kind] = null
+        } else {
+            val identity = choice.identity
+            if (identity == null) rememberedTracks.remove(kind) else rememberedTracks[kind] = identity
+        }
+        mutable.value = mutable.value.copy(playback = engine.state.value)
+        return true
+    }
+    private fun restoreTracks() {
+        for ((kind, identity) in rememberedTracks) {
+            val playback = engine.state.value
+            if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) continue
+            if (identity == null) {
+                if (kind == TrackKind.SUBTITLE && !playback.subtitlesDisabled) engine.selectTrack(kind, null)
+            } else {
+                val match = identity.uniqueChoice(kind, playback.tracks) ?: continue
+                if (!match.selected || kind !in playback.manualTracks) engine.selectTrack(kind, match)
+            }
+        }
     }
     private fun applySpeed() {
         val playback = engine.state.value
@@ -155,6 +180,7 @@ class PlaybackSession(
         job?.cancel()
         job = null
         launch = null
+        rememberedTracks.clear()
         lastPosition = null
         quality = null
         requestedSpeed = 1f

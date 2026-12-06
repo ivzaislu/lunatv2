@@ -10,7 +10,7 @@ enum class PlayPhase { IDLE, BUFFERING, PLAYING, PAUSED, ENDED, ERROR }
 enum class PlayError { INVALID_STREAM, NETWORK, AUTHENTICATION, DECODER, OTHER }
 enum class TrackKind { AUDIO, SUBTITLE }
 data class TrackChoice(val epoch: Long, val group: Int, val index: Int, val kind: TrackKind,
-                       val label: String, val language: String?, val selected: Boolean)
+                       val label: String, val language: String?, val selected: Boolean, val identity: TrackIdentity? = null)
 data class PlaybackState(
     val phase: PlayPhase = PlayPhase.IDLE,
     val kind: PlaybackKind = PlaybackKind.LIVE,
@@ -35,6 +35,8 @@ data class PlaybackState(
     val audioChannels: Int? = null,
     val speed: Float = 1f,
     val canSetSpeed: Boolean = false,
+    val manualTracks: Set<TrackKind> = emptySet(),
+    val subtitlesDisabled: Boolean = true,
 )
 
 /** Main-thread interface, one instance per playback session/pane.
@@ -47,7 +49,7 @@ interface PlaybackEngine {
     fun pause()
     fun resume()
     fun seekTo(positionMs: Long)
-    fun selectTrack(kind: TrackKind, choice: TrackChoice?) {}
+    fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean = false
     fun setPlaybackSpeed(speed: Float) {}
     fun setQuality(quality: app.lunatv.core.VideoQuality) {}
     fun refreshState()

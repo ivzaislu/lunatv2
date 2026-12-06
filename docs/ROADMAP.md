@@ -202,3 +202,11 @@
 - Unit tests политики, AFR gate, позднего capability, паузы, reconnect и нового live-сеанса. CI исходного 09e13cd: 47644688775 success (после повтора загрузки KSP); CI этого этапа ожидается.
 - Сравнение: Tiviate VodPlayerScreen и Tuneline PlaybackDialogs имеют picker скорости; в просмотренном Luna Java VodPlayerActivity speed control не найден. Собственный Kotlin, GPL-код не переносился. API проверено по androidx/media tag 1.5.1 Player.
 - [ ] Реальные MP4/HLS/DASH, звук/субтитры, PCM/passthrough и возврат AFR на Android TV 11/API 30 и API 36. Периодические проверки пользователя на эмуляторе не подтверждают ещё этот этап.
+
+## Дорожки после reconnect — 2026-12-06
+- [x] Ручной выбор Audio/Subtitles и subtitle OFF сохраняется только в текущем PlaybackSession при retry. Новый start/stop сбрасывает выбор, Audio Auto возвращает языковые предпочтения.
+- [x] Восстановление по уникальному семантическому TrackIdentity (язык, label, MIME, channels/sampleRate/roleFlags), без повторного использования group/index/epoch. Нет/несколько совпадений — выбор не угадывается; позднее появление списка обрабатывается.
+- [x] selectTrack подтверждает принятие движком; stale/rejected choice не меняет remembered intent. OSD отмечает Audio Auto и subtitle OFF по реальным режимам, а не отсутствию выделенной дорожки.
+- Unit tests семантики/неоднозначности, свежего epoch/reorder, late tracks, отсутствия override loop, subtitle OFF, Audio Auto, reject/stale и нового контента. Исходный 981d31e: CI 47645517256 success; CI этого этапа ожидается, реальные многодорожечные потоки ещё не проверены.
+- Сравнение Luna Java PlaybackController, Tiviate Media3Engine, Tuneline PlayerController: overrides и языковые preferences; новая Kotlin-логика консервативной идентификации своя, GPL не переносился. Media3 API 1.5.1 TrackSelectionParameters.
+- Глобальные языки не переписываются выбором конкретной дорожки. Полное live-изменение языковых preferences из OSD — отдельное продолжение.

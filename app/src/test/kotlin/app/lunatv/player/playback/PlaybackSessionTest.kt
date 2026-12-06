@@ -15,6 +15,9 @@ class PlaybackSessionTest {
         val starts = mutableListOf<Long>()
         val preferencesUsed = mutableListOf<PlaybackPreferences>()
         val speedChanges = mutableListOf<Float>()
+        val trackSelections = mutableListOf<Pair<TrackKind, TrackChoice?>>()
+        var tracksOnPlay: List<TrackChoice> = emptyList()
+        var rejectSelection = false
         var releases = 0
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
@@ -22,12 +25,24 @@ class PlaybackSessionTest {
             preferencesUsed.add(preferences)
             state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true,
                 durationMs = if (kind == PlaybackKind.LIVE) null else 120000L,
-                canSetSpeed = kind == PlaybackKind.VOD || kind == PlaybackKind.RECORDING)
+                canSetSpeed = kind == PlaybackKind.VOD || kind == PlaybackKind.RECORDING,
+                tracks = tracksOnPlay)
         }
         override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED, playbackExpected = false) }
         override fun resume() { state.value = state.value.copy(phase = PlayPhase.PLAYING, playbackExpected = true) }
         override fun seekTo(positionMs: Long) { state.value = state.value.copy(positionMs = positionMs) }
         override fun setPlaybackSpeed(speed: Float) { speedChanges.add(speed); state.value = state.value.copy(speed = speed) }
+        override fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean {
+            if (rejectSelection || (choice != null && choice !in state.value.tracks)) return false
+            trackSelections.add(kind to choice)
+            val manual = if (choice == null) state.value.manualTracks - kind else state.value.manualTracks + kind
+            state.value = state.value.copy(
+                manualTracks = manual,
+                subtitlesDisabled = if (kind == TrackKind.SUBTITLE) choice == null else state.value.subtitlesDisabled,
+                tracks = state.value.tracks.map { if (it.kind == kind) it.copy(selected = it == choice) else it }
+            )
+            return true
+        }
         override fun refreshState() = Unit
         override fun stop() { state.value = PlaybackState() }
         override fun release() { releases++; stop() }
@@ -225,6 +240,84 @@ class PlaybackSessionTest {
                 session.setPlaybackSpeed(2f)
                 assertEquals(1f, session.state.value.playback.speed, 0f)
             }
+        } finally { session.release() }
+    }
+
+    @Test fun trackChoiceRestoresAfterReconnectWithReorderedTracksAndNewEpoch() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val identity = TrackIdentity.from("ru", "Main", "audio/ac3", 6, 48000, 0)
+        val original = TrackChoice(1, 0, 0, TrackKind.AUDIO, "RU", "ru", false, identity)
+        try {
+            engine.tracksOnPlay = listOf(original)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, original))
+            val restored = original.copy(epoch = 99, group = 2, index = 3)
+            engine.tracksOnPlay = listOf(original.copy(epoch = 99, identity = identity.copy(language = "de")), restored)
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            assertEquals(restored, engine.trackSelections.last().second)
+            val count = engine.trackSelections.size
+            advanceTimeBy(1200); runCurrent()
+            assertEquals(count, engine.trackSelections.size) // no override loop
+            assertFalse(session.selectTrack(TrackKind.AUDIO, original)) // stale picker
+            session.start(launch()); runCurrent()
+            advanceTimeBy(600); runCurrent()
+            assertEquals(count, engine.trackSelections.size) // another video does not inherit manual choice
+        } finally { session.release() }
+    }
+
+    @Test fun subtitleOffSurvivesReconnectAndAudioAutoClearsManualIntent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val identity = TrackIdentity.from("ru", null, "audio/aac", 2, 48000, 0)
+        val track = TrackChoice(1, 0, 0, TrackKind.AUDIO, "RU", "ru", false, identity)
+        try {
+            engine.tracksOnPlay = listOf(track)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, track))
+            assertTrue(session.selectTrack(TrackKind.AUDIO, null))
+            assertTrue(session.selectTrack(TrackKind.SUBTITLE, null))
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            val count = engine.trackSelections.size
+            engine.state.value = engine.state.value.copy(subtitlesDisabled = false)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(count + 1, engine.trackSelections.size)
+            assertEquals(TrackKind.SUBTITLE to null, engine.trackSelections.last())
+            assertTrue(engine.state.value.subtitlesDisabled)
+            assertTrue(TrackKind.AUDIO !in engine.state.value.manualTracks)
+        } finally { session.release() }
+    }
+
+    @Test fun rejectedChoiceDoesNotReplaceRememberedTrackAndLateTracksCanRestore() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val identity = TrackIdentity.from("en", "Main", "audio/aac", 2, 48000, 0)
+        val first = TrackChoice(1, 0, 0, TrackKind.AUDIO, "EN", "en", false, identity)
+        val second = first.copy(index = 1, identity = identity.copy(language = "de"))
+        try {
+            engine.tracksOnPlay = listOf(first, second)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, first))
+            engine.rejectSelection = true
+            val currentSecond = engine.state.value.tracks.first { it.index == 1 }
+            assertFalse(session.selectTrack(TrackKind.AUDIO, currentSecond))
+            engine.rejectSelection = false
+            engine.tracksOnPlay = emptyList()
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            val count = engine.trackSelections.size
+            engine.state.value = engine.state.value.copy(tracks = listOf(first.copy(epoch = 2), first.copy(epoch = 2, index = 2)))
+            advanceTimeBy(300); runCurrent()
+            assertEquals(count, engine.trackSelections.size) // ambiguous: no guess
+            engine.state.value = engine.state.value.copy(tracks = listOf(second.copy(epoch = 3), first.copy(epoch = 3, index = 7)))
+            advanceTimeBy(300); runCurrent()
+            assertEquals(identity, engine.trackSelections.last().second?.identity)
+            assertEquals(7, engine.trackSelections.last().second?.index)
         } finally { session.release() }
     }
 

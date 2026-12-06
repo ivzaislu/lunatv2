@@ -302,8 +302,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     val type = if (activePicker == Picker.AUDIO) TrackKind.AUDIO else TrackKind.SUBTITLE
                     val tracks = state.tracks.filter { it.kind == type }
                     listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
-                        type == TrackKind.SUBTITLE && tracks.none { it.selected }) { session.selectTrack(type, null) }) +
-                        tracks.map { track -> OsdChoice(track.label, track.selected) { session.selectTrack(type, track) } }
+                        if (type == TrackKind.AUDIO) TrackKind.AUDIO !in state.manualTracks else state.subtitlesDisabled) { session.selectTrack(type, null) }) +
+                        tracks.map { track -> OsdChoice(track.label, track.selected && (type != TrackKind.AUDIO || type in state.manualTracks)) { session.selectTrack(type, track) } }
                 }
                 Picker.PICTURE -> PictureMode.entries.map { mode ->
                     val label = when (mode) {
