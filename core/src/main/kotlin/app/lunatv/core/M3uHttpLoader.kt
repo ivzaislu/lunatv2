@@ -20,7 +20,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-enum class M3uLoadFailure { INVALID_SOURCE, HTTP, EMPTY_PLAYLIST, REDIRECT, WIRE_LIMIT, DECODED_LIMIT, INVALID_PLAYLIST, UNSUPPORTED_ENCODING, NETWORK }
+enum class M3uLoadFailure { INVALID_SOURCE, HTTP, PARTIAL_RESPONSE, EMPTY_PLAYLIST, REDIRECT, WIRE_LIMIT, DECODED_LIMIT, INVALID_PLAYLIST, UNSUPPORTED_ENCODING, NETWORK }
 class M3uLoadException(val reason: M3uLoadFailure, val httpCode: Int? = null, val parseReason: M3uFailure? = null) : IOException(reason.name)
 
 data class M3uHttpLimits(
@@ -94,7 +94,7 @@ class M3uHttpLoad internal constructor(
             checkBudget()
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw M3uLoadException(M3uLoadFailure.NETWORK)
-            val request = Request.Builder().url(url).header("User-Agent", "LunaTV").header("Accept-Encoding", "gzip").apply {
+            val request = Request.Builder().url(url).header("User-Agent", "LunaTV").header("Accept-Encoding", "gzip").header("Cache-Control", "no-cache").apply {
                 if (forwardHeaders) headers.forEach { (key, value) -> header(key, value) }
             }.build()
             val call = http.newCall(request)
@@ -117,7 +117,9 @@ class M3uHttpLoad internal constructor(
                             forwardHeaders = forwardHeaders && sameOrigin // never restore secrets on redirect back
                             url = next
                         } else {
-                            if (!response.isSuccessful) throw M3uLoadException(M3uLoadFailure.HTTP, response.code)
+                            if (response.code == 206 || response.header("Content-Range") != null)
+                                throw M3uLoadException(M3uLoadFailure.PARTIAL_RESPONSE, response.code)
+                            if (response.code != 200) throw M3uLoadException(M3uLoadFailure.HTTP, response.code)
                             readingBody = true
                             val body = response.body ?: throw M3uLoadException(M3uLoadFailure.INVALID_PLAYLIST)
                             if (body.contentLength() > limits.maxWireBytes) throw M3uLoadException(M3uLoadFailure.WIRE_LIMIT)

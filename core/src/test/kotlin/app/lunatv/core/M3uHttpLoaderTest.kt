@@ -116,6 +116,21 @@ class M3uHttpLoaderTest {
         }
     }
 
+    @Test fun partialResponseCannotBePublishedEvenWhenItsFragmentParses() {
+        MockWebServer().use { server ->
+            for (status in listOf(206, 200)) {
+                server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Range", "bytes 0-39/5000").setBody(playlist))
+                var callbacks = 0
+                val error = failure(M3uLoadFailure.PARTIAL_RESPONSE) {
+                    M3uHttpLoader().newLoad(server.url("/partial").toString()).execute { callbacks++ }
+                }
+                assertEquals(status, error.httpCode)
+                assertEquals(0, callbacks)
+                assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
+            }
+        }
+    }
+
     @Test fun redirectLimitAndUnsafeSourcesFailWithoutLeakingUrls() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/loop"))

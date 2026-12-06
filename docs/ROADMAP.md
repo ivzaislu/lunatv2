@@ -251,3 +251,5 @@
 - Исходный HEAD 244f264: CI 47658723890 success; CI этого этапа ожидается. APK не собирается. Реальные серверы/Android TV не проверены агентом.
 - Сравнение Luna Java PlaylistClient (ручные redirect/ограничение/read-timeouts), Tiviate PlaylistSyncer (stream→writer), Tuneline M3uClient (await/gzip/generations). Собственная Kotlin-реализация; GPL не переносился. Runtime зависимостей не добавлено; MockWebServer добавлен только для unit tests.
 - [ ] Подключить coroutine/UI источник, SAF, проверку доступа/прогресс/поколения Room и публикацию staging после полного успеха. Сейчас загрузчик не изменяет каталог приложения, catch-up/DVR не реализуются.
+
+- Дополнительная защита полной синхронизации: только HTTP 200 без Content-Range; HTTP 206/Content-Range отклоняется как PARTIAL_RESPONSE до callback, запрос использует Cache-Control:no-cache. Отдельный integration unit test валидного, но частичного M3U фрагмента.
