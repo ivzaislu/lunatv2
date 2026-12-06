@@ -82,7 +82,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             // Restore focus to the rail on return; new picker/detail gets its own focus.
             val target = if (nav.choosingSource) content else rail
             repeat(10) {
-                if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                // Compose UI 1.7 requestFocus returns Unit, not Boolean.
+                if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
                 kotlinx.coroutines.delay(16)
             }
         }
