@@ -248,4 +248,10 @@
     <string name="settings_show_rating">Bewertung auf Postern anzeigen</string>
     <string name="settings_show_logos">Senderlogos anzeigen</string>
     <string name="settings_confirm_reset">Zurücksetzen bestätigen</string>
+    <string name="ui_context_actions">Aktionen</string>
+    <string name="ui_context_year">Nach Jahr filtern: %1$d</string>
+    <string name="settings_preview_enabled">Sendervorschau</string>
+    <string name="settings_preview_hint">Aus: Senderliste nutzt die gesamte Breite.</string>
+    <string name="ui_library_watched">Angesehen</string>
+    <string name="ui_library_progress">Fortschritt: %1$d%%</string>
 </resources>

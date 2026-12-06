@@ -21,6 +21,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.ContextTarget
+import app.lunatv.player.ui.components.ContextAction
+import app.lunatv.player.ui.components.ItemContextPanel
+import app.lunatv.player.ui.components.contextPress
 import app.lunatv.player.ui.components.returnFocus
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,6 +114,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
     var selected by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
+    var contextTarget by remember(repository, kind, category, query) { mutableStateOf<ContextTarget<VodItem>?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
     LaunchedEffect(repository, kind, category, query, request) {
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
@@ -203,11 +208,11 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             } else Column(Modifier.fillMaxSize()) {
                 VodGrid(feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
-                    onCategories = { openCategories() })
+                    onCategories = { openCategories() }, onContext = { contextTarget = it })
                 if (failed) RetryVod { request++ }
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
-                LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen) {
-                    if (feed.hasMore && !fetching && !failed && !categoriesOpen) {
+                LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen, contextTarget != null) {
+                    if (feed.hasMore && !fetching && !failed && !categoriesOpen && contextTarget == null) {
                         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
                             .first { last -> last >= 0 && last >= feed.items.lastIndex - columns * 2 }
                         request++
@@ -216,6 +221,20 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             }
         }
     }
+    val target = contextTarget
+    val item = target?.item
+    ItemContextPanel(item?.title, target?.focus, if (item == null) emptyList() else buildList {
+        add(ContextAction(stringResource(R.string.remote_information), {
+            selected = item.key; restore = item.key
+        }, false))
+        if (item.key.kind == MediaKind.MOVIE && onPlay != null)
+            add(ContextAction(stringResource(R.string.ui_watch), { onPlay.invoke(item.key) }, false))
+        item.year?.takeIf { repository.supportsYearFilter && query.year != it }?.let { year ->
+            add(ContextAction(stringResource(R.string.ui_context_year, year), {
+                query = query.copy(year = year); restore = null
+            }, false))
+        }
+    }, onClosed = { contextTarget = null })
 }
 
 @Composable
@@ -229,7 +248,7 @@ private fun RetryVod(retry: () -> Unit) {
 @Composable
 private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
                     appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
-                    onSelect: (VodKey) -> Unit, onCategories: () -> Unit) {
+                    onSelect: (VodKey) -> Unit, onCategories: () -> Unit, onContext: (ContextTarget<VodItem>) -> Unit) {
     val focus = remember { FocusRequester() }
     val target = remember(grid) { rows.firstOrNull { it.key == restore }?.key ?: rows.first().key }
     LazyVerticalGrid(columns = GridCells.Fixed(appearance.posterColumns), modifier = modifier.fillMaxWidth(),
@@ -243,7 +262,7 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
                         grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key.mediaId }?.column == 0
                     if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
                     leftEdge
-                }, appearance) { onSelect(item.key) }
+                }, appearance, onContext) { onSelect(item.key) }
         }
     }
     LaunchedEffect(grid) {
@@ -257,9 +276,11 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
 }
 
 @Composable
-private fun PosterCard(item: VodItem, modifier: Modifier, appearance: AppearancePreferences, onClick: () -> Unit) {
+private fun PosterCard(item: VodItem, modifier: Modifier, appearance: AppearancePreferences, onContext: (ContextTarget<VodItem>) -> Unit, onClick: () -> Unit) {
+    val contextFocus = remember(item.key) { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    Button(onClick = onClick, modifier = modifier.returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus).contextPress(onClick) { onContext(ContextTarget(item, contextFocus)) }
+        .returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }
         .border(2.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape).testTag("vod_" + item.key.mediaId),
         shape = ButtonDefaults.shape(shape = D.PosterShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,

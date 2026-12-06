@@ -50,6 +50,10 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
         SettingRow(stringResource(R.string.settings_show_logos), { change { it.copy(showChannelLogos = !it.showChannelLogos) } },
             value = stringResource(if (p.showChannelLogos) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showChannelLogos) "●" else "○")
+        SettingRow(stringResource(R.string.settings_preview_enabled), { change { it.copy(previewEnabled = !it.previewEnabled) } },
+            value = stringResource(if (p.previewEnabled) R.string.source_enabled else R.string.source_disabled),
+            hint = stringResource(R.string.settings_preview_hint),
+            symbol = if (p.previewEnabled) "●" else "○")
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

@@ -248,4 +248,10 @@
     <string name="settings_show_rating">Рейтинг на постерах</string>
     <string name="settings_show_logos">Логотипы телеканалов</string>
     <string name="settings_confirm_reset">Подтвердить сброс</string>
+    <string name="ui_context_actions">Действия</string>
+    <string name="ui_context_year">Фильтр по году: %1$d</string>
+    <string name="settings_preview_enabled">Предпросмотр телеканалов</string>
+    <string name="settings_preview_hint">Выкл.: список каналов на всю ширину.</string>
+    <string name="ui_library_watched">Просмотрено</string>
+    <string name="ui_library_progress">Просмотрено: %1$d%%</string>
 </resources>

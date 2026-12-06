@@ -16,8 +16,9 @@ class SettingsRepository(context: Context) {
     private val yearKey = booleanPreferencesKey("appearance_year")
     private val ratingKey = booleanPreferencesKey("appearance_rating")
     private val logosKey = booleanPreferencesKey("appearance_logos")
+    private val previewKey = booleanPreferencesKey("appearance_preview")
     private fun decodeAppearance(p: Preferences) = AppearancePreferences(
-        p[columnsKey] ?: 8, p[yearKey] ?: true, p[ratingKey] ?: true, p[logosKey] ?: true).normalized()
+        p[columnsKey] ?: 8, p[yearKey] ?: true, p[ratingKey] ?: true, p[logosKey] ?: true, p[previewKey] ?: true).normalized()
     val appearance = store.data.map(::decodeAppearance)
     val vodColumns = appearance.map { it.posterColumns }
     suspend fun setVodColumns(value: Int) = updateAppearance { it.copy(posterColumns = value) }
@@ -28,6 +29,7 @@ class SettingsRepository(context: Context) {
             p[yearKey] = next.showYear
             p[ratingKey] = next.showRating
             p[logosKey] = next.showChannelLogos
+            p[previewKey] = next.previewEnabled
         }
     }
     private val start = stringPreferencesKey("start_section")

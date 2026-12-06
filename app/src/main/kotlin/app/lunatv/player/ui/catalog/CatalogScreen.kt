@@ -28,6 +28,11 @@ import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
 import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.ContextTarget
+import app.lunatv.player.ui.components.ContextAction
+import app.lunatv.player.ui.components.ItemContextPanel
+import app.lunatv.player.ui.components.contextPress
+import app.lunatv.core.PlaylistListing
 import app.lunatv.player.ui.components.returnFocus
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
@@ -71,6 +76,18 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         onDispose { vm.cancelLaunch(); owner.closePreview() }
     }
     val preview = owner.mode == PlaybackMode.PREVIEW
+    var contextTarget by remember(state.sourceId, state.revision, state.groupId, state.query) {
+        mutableStateOf<ContextTarget<PlaylistListing>?>(null)
+    }
+    LaunchedEffect(appearance.previewEnabled) {
+        if (!appearance.previewEnabled) {
+            vm.cancelLaunch()
+            owner.closePreview()
+        }
+    }
+    fun startPreview(row: PlaylistListing) {
+        if (appearance.previewEnabled) vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) }
+    }
     val groupRows = state.groups.map { group -> DrawerCategory(group.id,
         group.name.ifBlank { stringResource(R.string.catalog_ungrouped) } + " (" + group.count + ")") }
     RegisterDrawerCategories(if (!guide && !searching && state.sources.isNotEmpty()) DrawerCategories(
@@ -124,9 +141,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         item { TvButton(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                             { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites) }
                         item { TvButton(stringResource(R.string.guide_title), { guide = true }) }
-                        item { TvButton(stringResource(R.string.ui_start_preview), {
-                            vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) }
-                        }) }
+                        if (appearance.previewEnabled) item {
+                            TvButton(stringResource(R.string.ui_start_preview), { startPreview(row) })
+                        }
                         if (preview) item { TvButton(stringResource(R.string.ui_close_preview), owner::closePreview) }
                     }
                 }
@@ -148,7 +165,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             if (!searching && !state.loading && !state.filtering && state.rows.isNotEmpty()) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wideLayout = maxWidth >= 620.dp
-                val showInfo = wideLayout || preview
+                val showInfo = appearance.previewEnabled && (wideLayout || preview)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val list = rememberLazyListState()
@@ -175,6 +192,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 }.take(160)
                                 val label = channel.number?.takeIf { it.isNotBlank() }?.take(12)?.let { "$it  $title" } ?: title
                                 ChannelButton(label, channel, vm, appearance.showChannelLogos, { vm.play(channel, onPlayback) },
+                                    onContext = { node -> contextTarget = ContextTarget(channel, node) }, modifier =
                                     Modifier.fillMaxWidth().then(if (channel.ref.stableId == target)
                                         Modifier.focusRequester(focus) else Modifier)
                                         .openMenuOnLeft { openGroups() }
@@ -208,12 +226,26 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             }
         }
     }
+    val target = contextTarget
+    val row = target?.item?.let { candidate -> state.allRows.firstOrNull { it.ref == candidate.ref } }
+    ItemContextPanel(row?.let { channel -> channel.title.ifBlank { stringResource(R.string.catalog_channel, channel.ref.ordinal + 1) } },
+        target?.focus, if (row == null) emptyList() else buildList {
+            add(ContextAction(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }, false))
+            if (appearance.previewEnabled) add(ContextAction(stringResource(R.string.ui_start_preview), { startPreview(row) }))
+            if (preview) add(ContextAction(stringResource(R.string.ui_close_preview), owner::closePreview))
+            val key = LibraryKey.live(row)
+            add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                { libraryVm.toggle(LibraryItem(key, row.title)) }))
+            add(ContextAction(stringResource(R.string.guide_title), { vm.focus(row.ref.stableId); guide = true }, false))
+        }, onClosed = { contextTarget = null })
 }
 
 @Composable
 private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel, showLogo: Boolean,
-                          onClick: () -> Unit, modifier: Modifier) {
-    Button(onClick = onClick, modifier = modifier.returnFocus().heightIn(min = 40.dp),
+                          onClick: () -> Unit, onContext: (FocusRequester) -> Unit, modifier: Modifier) {
+    val contextFocus = remember(channel.ref) { FocusRequester() }
+    Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus)
+        .contextPress(onClick) { onContext(contextFocus) }.returnFocus().heightIn(min = 40.dp),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
             focusedContainerColor = C.Accent, focusedContentColor = C.Background),

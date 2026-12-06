@@ -248,4 +248,10 @@
     <string name="settings_show_rating">Show rating on posters</string>
     <string name="settings_show_logos">Show channel logos</string>
     <string name="settings_confirm_reset">Confirm reset</string>
+    <string name="ui_context_actions">Actions</string>
+    <string name="ui_context_year">Filter by year: %1$d</string>
+    <string name="settings_preview_enabled">Channel preview</string>
+    <string name="settings_preview_hint">Off: channel list uses the full width.</string>
+    <string name="ui_library_watched">Watched</string>
+    <string name="ui_library_progress">Progress: %1$d%%</string>
 </resources>
