@@ -17,8 +17,12 @@ data class SessionState(
 
 /** One main-thread owner per player. Stop invalidates the resolver before releasing its resources.
  * Automatic retries are bounded for the entire request, not reset by brief playback. */
-class PlaybackSession(val engine: PlaybackEngine) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+class PlaybackSession(
+    val engine: PlaybackEngine,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val resolveDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val mutable = MutableStateFlow(SessionState())
     val state = mutable.asStateFlow()
     private var job: Job? = null
@@ -45,7 +49,7 @@ class PlaybackSession(val engine: PlaybackEngine) {
             while (isActive && ticket == generation) {
                 mutable.value = SessionState(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind), attempts)
                 val result = try {
-                    val stream = withContext(Dispatchers.IO) { request.resolve() }
+                    val stream = withContext(resolveDispatcher) { request.resolve() }
                     ensureActive()
                     if (ticket != generation) return@launch
                     engine.play(stream, request.kind, launch.preferences,
