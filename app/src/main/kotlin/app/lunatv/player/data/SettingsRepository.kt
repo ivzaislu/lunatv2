@@ -37,6 +37,22 @@ class SettingsRepository(context: Context) {
             p.remove(oldGuideFeedsKey)
         }
     }
+    private val guideMappingsKey = stringPreferencesKey("guide_channel_mappings_v1")
+    private fun decodeMappings(p: Preferences): Map<String, String> {
+        val json = JSONObject(p[guideMappingsKey] ?: "{}")
+        return json.keys().asSequence().associateWith { json.getString(it) }
+    }
+    internal val guideMappings = store.data.map(::decodeMappings).distinctUntilChanged()
+    internal suspend fun setGuideMapping(mediaId: String, channelId: String?) {
+        require(mediaId.length == 64 && mediaId.all { it in '0'..'9' || it in 'a'..'f' })
+        require(channelId == null || channelId.isNotBlank() && channelId.length <= 8192)
+        store.edit { p ->
+            val next = decodeMappings(p).toMutableMap()
+            if (channelId == null) next.remove(mediaId) else next[mediaId] = channelId
+            require(next.size <= 10_000)
+            p[guideMappingsKey] = JSONObject(next as Map<*, *>).toString()
+        }
+    }
     private val guideAutoKey = booleanPreferencesKey("guide_auto_refresh")
     private val guideHoursKey = intPreferencesKey("guide_refresh_hours")
     private val guideNowNextKey = booleanPreferencesKey("guide_show_now_next")

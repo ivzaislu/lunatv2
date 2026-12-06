@@ -48,6 +48,7 @@ class XmltvHttpLoad internal constructor(
 
     fun execute(
         wantedIds: Set<String>?, fromMs: Long, toMs: Long, shiftMinutes: Int = 0,
+        onChannel: (XmltvChannel) -> Unit = {},
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
         check(used.compareAndSet(false, true)) { "XMLTV load already used" }
@@ -105,7 +106,7 @@ class XmltvHttpLoad internal constructor(
                         val decoded = if (gzipped) GZIPInputStream(stream) else stream
                         decoded.use {
                             return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
-                                limits.xml, ::checkActive, onProgramme)
+                                limits.xml, ::checkActive, onChannel, onProgramme)
                         }
                     }
                 }

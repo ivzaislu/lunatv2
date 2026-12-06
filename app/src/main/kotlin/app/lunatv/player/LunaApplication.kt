@@ -27,9 +27,9 @@ class AppGraph(app: Application) {
             .fallbackToDestructiveMigration().build()
     }
     internal val epgCache by lazy { EpgCacheStore(epgDatabase) }
-    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds) }
+    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
-        XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() })
+        XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
     internal val artwork by lazy { ArtworkLoader() }
     internal val library by lazy { LibraryRepository(database) }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)

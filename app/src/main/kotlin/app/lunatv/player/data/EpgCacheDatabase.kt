@@ -1,6 +1,7 @@
 package app.lunatv.player.data
 
 import androidx.room.*
+import app.lunatv.core.GuideChannelNames
 import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.sync.Mutex
@@ -27,8 +28,39 @@ internal class EpgProgrammeRow(
     val title: String, val description: String?
 )
 
+@Entity(tableName = "epg_channel_names",
+    primaryKeys = ["sourceId", "generation", "channelId", "normalized"],
+    indices = [Index(value = ["sourceId", "generation", "normalized"])])
+internal class EpgChannelNameRow(val sourceId: String, val generation: String,
+    val channelId: String, val normalized: String, val label: String)
+
+internal class EpgChannelChoice(val channelId: String, val label: String) {
+    override fun toString() = "EpgChannelChoice(redacted)"
+}
+
+internal class EpgChannelSearchRow(val channelId: String, val name: String?, val fallback: String)
+
 @Dao
 internal interface EpgCacheDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun appendNames(rows: List<EpgChannelNameRow>)
+    @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation != :keep")
+    fun deleteOtherNames(source: String, keep: String)
+    @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    fun deleteGenerationNames(source: String, generation: String)
+    @Query("DELETE FROM epg_channel_names WHERE sourceId = :source")
+    fun deleteNames(source: String)
+    @Query("""SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source
+        AND generation = :generation AND channelId = :id)""")
+    fun hasChannel(source: String, generation: String, id: String): Boolean
+    @Query("""SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
+        AND normalized IN (:names) LIMIT 2""")
+    fun matchNames(source: String, generation: String, names: List<String>): List<String>
+    @Query("""SELECT channelId, MIN(CASE WHEN normalized = '' THEN NULL ELSE label END) AS name,
+        MIN(label) AS fallback FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
+        AND (:query = '' OR instr(normalized, :query) > 0 OR instr(lower(channelId), :query) > 0)
+        GROUP BY channelId ORDER BY COALESCE(name, fallback) COLLATE NOCASE, channelId LIMIT 100""")
+    fun searchNames(source: String, generation: String, query: String): List<EpgChannelSearchRow>
     @Query("SELECT * FROM epg_snapshots WHERE sourceId = :source")
     fun snapshot(source: String): EpgSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -47,12 +79,12 @@ internal interface EpgCacheDao {
     fun deleteProgrammes(source: String)
     @Query("DELETE FROM epg_snapshots WHERE sourceId = :source")
     fun deleteSnapshot(source: String)
-    @Query("SELECT sourceId FROM epg_snapshots UNION SELECT DISTINCT sourceId FROM epg_programmes")
+    @Query("SELECT sourceId FROM epg_snapshots UNION SELECT DISTINCT sourceId FROM epg_programmes UNION SELECT DISTINCT sourceId FROM epg_channel_names")
     fun sourceIds(): List<String>
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class], version = 1, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 2, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
 }
@@ -74,18 +106,24 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     fun snapshot(source: String) = dao.snapshot(source)
     fun begin(source: String): String = transaction {
         val old = dao.snapshot(source)
-        if (old == null) dao.deleteProgrammes(source) else dao.deleteOthers(source, old.generation)
+        if (old == null) { dao.deleteProgrammes(source); dao.deleteNames(source) }
+        else { dao.deleteOthers(source, old.generation); dao.deleteOtherNames(source, old.generation) }
         UUID.randomUUID().toString()
     }
     fun append(rows: List<EpgProgrammeRow>) = dao.append(rows)
+    fun appendNames(rows: List<EpgChannelNameRow>) = dao.appendNames(rows)
     fun publish(snapshot: EpgSnapshot, checkActive: () -> Unit) = transaction {
         checkActive()
         dao.putSnapshot(snapshot)
         dao.deleteOthers(snapshot.sourceId, snapshot.generation)
+        dao.deleteOtherNames(snapshot.sourceId, snapshot.generation)
         checkActive()
     }
     fun discard(source: String, generation: String) = transaction {
-        if (dao.snapshot(source)?.generation != generation) dao.deleteGeneration(source, generation)
+        if (dao.snapshot(source)?.generation != generation) {
+            dao.deleteGeneration(source, generation)
+            dao.deleteGenerationNames(source, generation)
+        }
     }
     fun programmes(snapshot: EpgSnapshot, channel: String, from: Long, to: Long) =
         dao.programmes(snapshot.sourceId, snapshot.generation, channel, from, to)
@@ -97,11 +135,32 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
             dao.programmes(source, snapshot.generation, channel, from, to)
         }
 
+    fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? {
+        fun exists(id: String) = dao.hasChannel(snapshot.sourceId, snapshot.generation, id)
+        if (manual != null) return manual.takeIf(::exists)
+        if (exact != null && exists(exact)) return exact
+        val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
+        if (normalized.isEmpty()) return null
+        return dao.matchNames(snapshot.sourceId, snapshot.generation, normalized).singleOrNull()?.takeIf(::exists)
+    }
+    fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
+        val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
+        dao.searchNames(scope, snapshot.generation, GuideChannelNames.normalize(query))
+            .map { EpgChannelChoice(it.channelId, it.name ?: it.fallback) }
+    }
+    fun readResolved(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,
+                     from: Long, to: Long): List<EpgProgrammeRow> = transaction {
+        val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) } ?: return@transaction emptyList()
+        val id = resolveChannel(snapshot, exact, names, manual) ?: return@transaction emptyList()
+        dao.programmes(scope, snapshot.generation, id, from, to)
+    }
+
     fun clear(source: String? = null) = transaction {
         val ids = if (source == null) dao.sourceIds() else listOf(source)
         if (source == null) failures.clear() else failures.remove(source)
         ids.forEach {
             dao.deleteProgrammes(it)
+            dao.deleteNames(it)
             dao.deleteSnapshot(it)
         }
     }
@@ -110,6 +169,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
         failures.keys.retainAll(keep)
         dao.sourceIds().filterNot { it in keep }.forEach {
             dao.deleteProgrammes(it)
+            dao.deleteNames(it)
             dao.deleteSnapshot(it)
         }
     }

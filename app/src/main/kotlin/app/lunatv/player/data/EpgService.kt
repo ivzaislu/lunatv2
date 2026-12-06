@@ -27,9 +27,15 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
 internal class EpgService(
     private val reader: CatalogReader, private val cache: EpgCacheStore,
     private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences()),
-    private val feeds: Flow<List<String>> = flowOf(emptyList())
+    private val feeds: Flow<List<String>> = flowOf(emptyList()),
+    private val mappings: Flow<Map<String, String>> = flowOf(emptyMap())
 ) {
     val sources = reader.sources
+
+    suspend fun searchChannels(query: String): List<EpgChannelChoice> = withContext(Dispatchers.IO) {
+        val input = reader.globalGuideInput() ?: return@withContext emptyList()
+        cache.searchChannels(GLOBAL_EPG_SCOPE, input.fingerprint(null), query)
+    }
 
     suspend fun refresh(source: CatalogSource): GuideCacheStatus =
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
@@ -68,7 +74,9 @@ internal class EpgService(
             val input = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { null } ?: return@withContext null
             val key = GuideChannelKey(ref.sourceId, ref.stableId)
-            val id = input.ids[key] ?: return@withContext null
+            val id = input.ids[key]
+            val manual = if (input.shared) mappings.first()[key.mediaId] else null
+            if (!input.shared && id == null) return@withContext null
             val fingerprint = input.fingerprint(ref)
             // Bound lookahead, and permit a near-end snapshot to return its current show.
             val rawNow = now - input.offsetMs
@@ -77,7 +85,8 @@ internal class EpgService(
                 it.fingerprint == fingerprint && rawNow >= it.startMs && rawNow < it.endMs
             } ?: return@withContext null
             val end = minOf(rawNow + 24 * 3600000L, snapshot.endMs)
-            val rows = cache.readPublished(scope, fingerprint, id, rawNow, end)
+            val rows = if (input.shared) cache.readResolved(scope, fingerprint, id, input.names[key].orEmpty(), manual, rawNow, end)
+                else cache.readPublished(scope, fingerprint, requireNotNull(id), rawNow, end)
             val schedule = GuideSchedule(key, rows.map {
                 GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
             })

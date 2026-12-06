@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 internal const val GLOBAL_EPG_SCOPE = "global-xmltv"
 
 internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>,
-                          val shared: Boolean = false) {
+                          val shared: Boolean = false, val names: Map<GuideChannelKey, List<String>> = emptyMap()) {
     val offsetMs get() = if (shared) shiftMinutes * 60_000L else 0L
     fun scope(ref: PlaylistRef?): String = if (shared) GLOBAL_EPG_SCOPE else requireNotNull(ref).sourceId
     fun fingerprint(ref: PlaylistRef?): String =
@@ -38,6 +38,7 @@ internal class XmltvGuideRepository(
     private val channels: List<PlaylistListing>,
     private val cache: EpgCacheStore,
     private val preferences: suspend () -> GuidePreferences = { GuidePreferences() },
+    private val mappings: suspend () -> Map<String, String> = { emptyMap() },
     private val clock: () -> Long = System::currentTimeMillis
 ) : GuideRepository {
     private val refs by lazy { channels.associate { GuideChannelKey.live(it) to it.ref } }
@@ -60,8 +61,9 @@ internal class XmltvGuideRepository(
                 }
                 val raw = input.rawWindow(window)
                 val snapshot = ensureSnapshot(first, requested, input, raw, refresh.getAndSet(false))
+                val overrides = mappings()
                 channels.map { channel ->
-                    val id = input.ids[channel]
+                    val id = if (input.shared) cache.resolveChannel(snapshot, input.ids[channel], input.names[channel].orEmpty(), overrides[channel.mediaId]) else input.ids[channel]
                     val rows = if (id == null) emptyList() else cache.programmes(snapshot, id, raw.startMs, raw.endMs)
                     GuideSchedule(channel, rows.map {
                         GuideProgramme(channel, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
@@ -178,8 +180,10 @@ internal class XmltvGuideRepository(
                         active.set(load)
                         if (!continuation.isActive) load.cancel()
                         val matched = hashSetOf<String>()
+                        val declared = linkedMapOf<String, List<String>>()
                         try {
-                            val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes) { p ->
+                            val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes,
+                                onChannel = { c -> if (input.shared && c.id !in covered) declared[c.id] = c.names }) { p ->
                                 if (p.channelId in covered) return@execute
                                 matched.add(p.channelId)
                                 val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
@@ -192,6 +196,21 @@ internal class XmltvGuideRepository(
                             remainingIds?.removeAll(matched)
                             covered.addAll(matched)
                             flush()
+                            if (input.shared) {
+                                val names = ArrayList<EpgChannelNameRow>(500)
+                                for (id in matched) {
+                                    if (!continuation.isActive) throw CancellationException("EPG canceled")
+                                    // Every channel with programmes is searchable by raw ID, even without a declaration.
+                                    val aliases = declared[id].orEmpty()
+                                    names.add(EpgChannelNameRow(scope, generation, id, "", id))
+                                    aliases.forEach { label ->
+                                        val normalized = GuideChannelNames.normalize(label)
+                                        if (normalized.isNotEmpty()) names.add(EpgChannelNameRow(scope, generation, id, normalized, label))
+                                    }
+                                    if (names.size >= 500) { cache.appendNames(names); names.clear() }
+                                }
+                                if (names.isNotEmpty()) cache.appendNames(names)
+                            }
                         } finally {
                             active.compareAndSet(load, null)
                             load.cancel()

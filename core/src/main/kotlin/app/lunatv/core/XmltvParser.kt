@@ -104,6 +104,7 @@ object XmltvParser {
         shiftMinutes: Int = 0,
         limits: XmltvLimits = XmltvLimits(),
         checkCanceled: () -> Unit = {},
+        onChannel: (XmltvChannel) -> Unit = {},
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
         require(fromMs >= 0 && toMs > fromMs && shiftMinutes in -1440..1440)
@@ -126,6 +127,9 @@ object XmltvParser {
         var emitted = 0
         var skipped = 0
         var channel: String? = null
+        var declaredId: String? = null
+        val displayNames = ArrayList<String>(8)
+        var declaredCount = 0
         var start: Long? = null
         var end: Long? = null
         var missingStop = false
@@ -157,6 +161,16 @@ object XmltvParser {
                 if (depth == 1) {
                     if (qName != "tv") throw SAXException("Invalid XMLTV root")
                     rootSeen = true
+                }
+                if (depth == 2 && qName == "channel") {
+                    if (++declaredCount > 100_000) throw SAXException("XMLTV channel limit")
+                    declaredId = attrs.getValue("id")?.takeIf { it.isNotBlank() && it.length <= 8192 &&
+                        (wantedIds == null || it in wantedIds) }
+                    displayNames.clear()
+                }
+                if (depth == 3 && qName == "display-name" && declaredId != null && displayNames.size < 8) {
+                    capture = qName
+                    buffer.setLength(0)
                 }
                 if (depth == 2 && qName == "programme") {
                     if (++scanned > limits.maxProgrammes) throw SAXException("XMLTV programme limit")
@@ -194,8 +208,17 @@ object XmltvParser {
                 checkCanceled()
                 if (depth == 3 && capture == qName) {
                     val value = buffer.toString().trim().takeIf { it.isNotEmpty() }
-                    if (qName == "title") title = value else description = value
+                    when (qName) {
+                        "title" -> title = value
+                        "desc" -> description = value
+                        "display-name" -> value?.take(512)?.let { if (it !in displayNames) displayNames.add(it) }
+                    }
                     capture = null; buffer.setLength(0)
+                }
+                if (depth == 2 && qName == "channel") {
+                    declaredId?.let { onChannel(XmltvChannel(it, displayNames.toList())) }
+                    declaredId = null
+                    displayNames.clear()
                 }
                 if (depth == 2 && qName == "programme") {
                     val id = channel; val a = start; val b = end; val name = title
