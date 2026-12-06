@@ -11,5 +11,7 @@ class LunaViewModel : ViewModel() {
     fun select(section: Section) { _navigation.value = _navigation.value.select(section) }
     fun addSource() { _navigation.value = _navigation.value.addSource() }
     fun choose(kind: SourceKind) { _navigation.value = _navigation.value.choose(kind) }
+    fun manageSources() { _navigation.value = Navigation(Section.SETTINGS) }
+    fun editSource(kind: SourceKind) { _navigation.value = Navigation(Section.SETTINGS).addSource().choose(kind) }
     fun back() { _navigation.value.back()?.let { _navigation.value = it } }
 }

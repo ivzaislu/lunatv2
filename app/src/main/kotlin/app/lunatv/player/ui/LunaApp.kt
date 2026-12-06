@@ -27,12 +27,14 @@ import app.lunatv.player.navigation.LunaViewModel
 import app.lunatv.player.navigation.Navigation
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.navigation.SourceKind
+import app.lunatv.player.ui.sources.*
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
-private fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false, enabled: Boolean = true) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.heightIn(min = 46.dp),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) C.Focus else C.Surface,
@@ -52,7 +54,7 @@ private fun Section.label() = when (this) {
     Section.SERIES -> R.string.nav_series
     Section.SETTINGS -> R.string.nav_settings
 }
-private fun SourceKind.label() = when (this) {
+internal fun SourceKind.label() = when (this) {
     SourceKind.M3U -> R.string.source_m3u
     SourceKind.XTREAM -> R.string.source_xtream
     SourceKind.STALKER -> R.string.source_stalker
@@ -60,9 +62,14 @@ private fun SourceKind.label() = when (this) {
 }
 
 @Composable
-fun LunaApp(vm: LunaViewModel = viewModel()) {
+fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
-    BackHandler(enabled = nav.back() != null) { vm.back() }
+    val sources by sourceVm.sources.collectAsStateWithLifecycle()
+    val editing by sourceVm.editing.collectAsStateWithLifecycle()
+    val busy by sourceVm.busy.collectAsStateWithLifecycle()
+    val error by sourceVm.error.collectAsStateWithLifecycle()
+    fun goBack() { if (!busy) { sourceVm.clear(); vm.back() } }
+    BackHandler(enabled = busy || nav.back() != null) { goBack() }
 
     Row(
         Modifier.fillMaxSize().background(C.Background).padding(24.dp).testTag("luna_shell"),
@@ -70,9 +77,9 @@ fun LunaApp(vm: LunaViewModel = viewModel()) {
     ) {
         val rail = remember { FocusRequester() }
         val content = remember { FocusRequester() }
-        LaunchedEffect(nav.choosingSource, nav.source) {
+        LaunchedEffect(nav.choosingSource, nav.source, nav.section) {
             // Restore focus to the rail on return; new picker/detail gets its own focus.
-            if (nav.choosingSource) content.requestFocus() else rail.requestFocus()
+            if (nav.choosingSource) runCatching { content.requestFocus() } else runCatching { rail.requestFocus() }
         }
         Column(
             Modifier.width(170.dp).fillMaxHeight().background(C.Navigation, RoundedCornerShape(14.dp)).padding(14.dp),
@@ -84,15 +91,16 @@ fun LunaApp(vm: LunaViewModel = viewModel()) {
             Section.entries.forEach { section ->
                 TvButton(
                     stringResource(section.label()),
-                    { vm.select(section) },
+                    { sourceVm.clear(); vm.select(section) },
                     Modifier.fillMaxWidth()
                         .then(if (section == nav.section) Modifier.focusRequester(rail) else Modifier)
                         .testTag("nav_" + section.name.lowercase()),
                     selected = section == nav.section && !nav.choosingSource,
+                    enabled = !busy,
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text(stringResource(R.string.no_source), color = C.Secondary, fontSize = 12.sp)
+            Text(if (sources.isEmpty()) stringResource(R.string.no_source) else stringResource(R.string.saved_count, sources.size), color = C.Secondary, fontSize = 12.sp)
         }
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
@@ -102,10 +110,21 @@ fun LunaApp(vm: LunaViewModel = viewModel()) {
             Box(
                 Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(16.dp)).padding(26.dp),
             ) {
-                if (nav.choosingSource) {
-                    SourcePicker(nav, content, vm::choose, vm::back)
-                } else {
-                    EmptySection(nav.section, vm::addSource)
+                val kind = nav.source
+                when {
+                    nav.choosingSource && kind != null -> SourceForm(
+                        kind, editing, busy, error, content,
+                        onSave = { name, connection, live, movies, series ->
+                            sourceVm.save(kind, name, connection, live, movies, series, vm::manageSources)
+                        }, onBack = ::goBack,
+                    )
+                    nav.choosingSource -> SourcePicker(nav, content, vm::choose, ::goBack)
+                    nav.section == Section.SETTINGS -> SourceList(sources, busy, error,
+                        onAdd = { sourceVm.clear(); vm.addSource() },
+                        onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
+                        onToggle = sourceVm::toggle,
+                        onDelete = sourceVm::delete)
+                    else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })
                 }
             }
             Text(stringResource(R.string.remote_hint), color = C.Secondary, fontSize = 12.sp)

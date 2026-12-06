@@ -1,0 +1,191 @@
+package app.lunatv.player.ui.sources
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import app.lunatv.core.Connection
+import app.lunatv.core.ConnectionLinks
+import app.lunatv.core.Source
+import app.lunatv.core.SourceKind
+import app.lunatv.player.R
+import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.label
+import app.lunatv.player.ui.theme.LunaColors as C
+
+@Composable
+private fun ErrorLine(error: SourceError?) {
+    if (error != null) Text(stringResource(if (error == SourceError.INVALID) R.string.source_invalid else R.string.source_storage_error),
+        color = C.Text, fontSize = 14.sp)
+}
+
+@Composable
+internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
+                        onAdd: () -> Unit, onEdit: (Source) -> Unit, onToggle: (Source) -> Unit,
+                        onDelete: (Source, () -> Unit) -> Unit) {
+    var selected by remember { mutableStateOf<String?>(null) }
+    var confirming by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text(stringResource(R.string.playlists), color = C.Text, fontSize = 23.sp)
+            Text(stringResource(R.string.sources_unverified), color = C.Secondary, fontSize = 14.sp)
+            Spacer(Modifier.height(12.dp))
+            TvButton(stringResource(R.string.add_source), onAdd, enabled = !busy)
+            ErrorLine(error)
+        }
+        items(sources, key = { it.id }) { source ->
+            Column(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(10.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvButton(source.name, { selected = if (selected == source.id) null else source.id; confirming = null },
+                    Modifier.fillMaxWidth(), selected = selected == source.id, enabled = !busy)
+                Text(stringResource(source.kind.label()) + " · " +
+                    stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
+                    " · " + stringResource(R.string.unverified), color = C.Secondary, fontSize = 13.sp)
+                if (selected == source.id) {
+                    TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)
+                    TvButton(stringResource(if (source.enabled) R.string.disable_source else R.string.enable_source), { onToggle(source) }, enabled = !busy)
+                    TvButton(stringResource(R.string.delete_source), { confirming = source.id }, enabled = !busy)
+                    if (confirming == source.id) {
+                        Text(stringResource(R.string.confirm_delete, source.name), color = C.Text)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TvButton(stringResource(R.string.delete_source), { onDelete(source) { confirming = null; selected = null } }, enabled = !busy)
+                            TvButton(stringResource(R.string.cancel), { confirming = null }, enabled = !busy)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
+                  secret: Boolean = false, enabled: Boolean = true) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, color = C.Secondary, fontSize = 13.sp)
+        BasicTextField(
+            value = value, onValueChange = { if (it.length <= 8192) onChange(it) },
+            enabled = enabled, singleLine = true,
+            textStyle = TextStyle(color = C.Text, fontSize = 16.sp),
+            cursorBrush = SolidColor(C.Accent),
+            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .border(1.dp, if (focused) C.Accent else C.Divider, RoundedCornerShape(7.dp))
+                .background(C.Surface, RoundedCornerShape(7.dp)).padding(12.dp),
+        )
+    }
+}
+
+@Composable
+internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, error: SourceError?,
+                        first: FocusRequester,
+                        onSave: (String, Connection, Boolean, Boolean, Boolean) -> Unit, onBack: () -> Unit) {
+    val old = editing?.connection
+    val source = editing?.source
+    var name by remember(source?.id, kind) { mutableStateOf(source?.name.orEmpty()) }
+    var endpoint by remember(source?.id, kind) { mutableStateOf(old?.endpoint.orEmpty()) }
+    var username by remember(source?.id, kind) { mutableStateOf(old?.username.orEmpty()) }
+    var password by remember(source?.id, kind) { mutableStateOf(old?.password.orEmpty()) }
+    var mac by remember(source?.id, kind) { mutableStateOf(old?.mac.orEmpty()) }
+    var portalKey by remember(source?.id, kind) { mutableStateOf(old?.portalKey.orEmpty()) }
+    var agent by remember(source?.id, kind) { mutableStateOf(old?.userAgent.orEmpty()) }
+    var epg by remember(source?.id, kind) { mutableStateOf(old?.epgUrl.orEmpty()) }
+    var serial by remember(source?.id, kind) { mutableStateOf(old?.serial.orEmpty()) }
+    var device1 by remember(source?.id, kind) { mutableStateOf(old?.deviceId.orEmpty()) }
+    var device2 by remember(source?.id, kind) { mutableStateOf(old?.deviceId2.orEmpty()) }
+    var signature by remember(source?.id, kind) { mutableStateOf(old?.signature.orEmpty()) }
+    var format by remember(source?.id, kind) { mutableStateOf(old?.liveFormat ?: "AUTO") }
+    var shift by remember(source?.id, kind) { mutableStateOf((old?.epgShiftMinutes ?: 0).toString()) }
+    var live by remember(source?.id, kind) { mutableStateOf(source?.loadLive ?: (kind != SourceKind.VPORTAL)) }
+    var movies by remember(source?.id, kind) { mutableStateOf(source?.loadMovies ?: true) }
+    var series by remember(source?.id, kind) { mutableStateOf(source?.loadSeries ?: true) }
+    var advanced by remember(source?.id, kind) { mutableStateOf(false) }
+    var link by remember(source?.id, kind) { mutableStateOf("") }
+    var invalid by remember(source?.id, kind) { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(kind.label()), color = C.Text, fontSize = 24.sp)
+        Text(stringResource(R.string.sources_unverified), color = C.Secondary, fontSize = 13.sp)
+        Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first), enabled = !busy)
+        if (kind == SourceKind.VPORTAL || kind == SourceKind.XTREAM) {
+            Field(stringResource(R.string.full_link), link, { link = it }, secret = true, enabled = !busy)
+            TvButton(stringResource(R.string.import_link), {
+                try {
+                    val parsed = if (kind == SourceKind.VPORTAL) ConnectionLinks.vportal(link) else ConnectionLinks.xtream(link)
+                    endpoint = parsed.endpoint; username = parsed.username; password = parsed.password
+                    portalKey = parsed.portalKey; link = ""; invalid = false
+                } catch (_: IllegalArgumentException) { invalid = true }
+            }, enabled = !busy && link.isNotBlank())
+        }
+        Field(stringResource(R.string.source_address), endpoint, { endpoint = it }, secret = true, enabled = !busy)
+        if (kind == SourceKind.XTREAM) {
+            Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
+            Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)
+        }
+        if (kind == SourceKind.STALKER) Field("MAC", mac, { mac = it.uppercase() }, enabled = !busy)
+        if (kind == SourceKind.VPORTAL) Field(stringResource(R.string.portal_key), portalKey, { portalKey = it }, secret = true, enabled = !busy)
+        if (kind != SourceKind.VPORTAL) {
+            TvButton(stringResource(R.string.advanced_options), { advanced = !advanced }, selected = advanced, enabled = !busy)
+            if (advanced) {
+                Field("User-Agent", agent, { agent = it }, enabled = !busy)
+                Field(stringResource(R.string.epg_address), epg, { epg = it }, secret = true, enabled = !busy)
+                Field(stringResource(R.string.epg_shift), shift, { shift = it }, enabled = !busy)
+                if (kind == SourceKind.XTREAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("AUTO", "TS", "HLS").forEach { value ->
+                        TvButton(value, { format = value }, selected = format == value, enabled = !busy)
+                    }
+                }
+                if (kind == SourceKind.STALKER) {
+                    Field("Serial Number", serial, { serial = it }, enabled = !busy)
+                    Field("Device ID 1", device1, { device1 = it }, enabled = !busy)
+                    Field("Device ID 2", device2, { device2 = it }, enabled = !busy)
+                    Field("Signature", signature, { signature = it }, secret = true, enabled = !busy)
+                    Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
+                    Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)
+                }
+            }
+        }
+        Text(stringResource(R.string.content_selection), color = C.Secondary)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (kind != SourceKind.VPORTAL) TvButton(stringResource(R.string.nav_tv), { live = !live }, selected = live, enabled = !busy)
+            TvButton(stringResource(R.string.nav_movies), { movies = !movies }, selected = movies, enabled = !busy)
+            TvButton(stringResource(R.string.nav_series), { series = !series }, selected = series, enabled = !busy)
+        }
+        if (invalid) ErrorLine(SourceError.INVALID)
+        ErrorLine(error)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvButton(stringResource(if (busy) R.string.saving_source else R.string.save_source), {
+                val minutes = shift.trim().toIntOrNull()
+                if (minutes == null) invalid = true else {
+                    invalid = false
+                    onSave(name, Connection(endpoint, username, password, mac, portalKey, agent, epg,
+                        serial, device1, device2, signature, format, minutes), live, movies, series)
+                }
+            }, enabled = !busy)
+            TvButton(stringResource(R.string.cancel), onBack, enabled = !busy)
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
