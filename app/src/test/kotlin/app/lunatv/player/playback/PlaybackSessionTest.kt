@@ -18,6 +18,8 @@ class PlaybackSessionTest {
         val trackSelections = mutableListOf<Pair<TrackKind, TrackChoice?>>()
         var tracksOnPlay: List<TrackChoice> = emptyList()
         var rejectSelection = false
+        val languageChanges = mutableListOf<TrackKind>()
+        var rejectLanguages = false
         var releases = 0
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
@@ -26,11 +28,25 @@ class PlaybackSessionTest {
             state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true,
                 durationMs = if (kind == PlaybackKind.LIVE) null else 120000L,
                 canSetSpeed = kind == PlaybackKind.VOD || kind == PlaybackKind.RECORDING,
-                tracks = tracksOnPlay)
+                tracks = tracksOnPlay, audioPreference = preferences.audioLanguage,
+                subtitlePreference = preferences.subtitleLanguage, subtitlesDisabled = preferences.subtitleLanguage == SubtitleLanguage.OFF)
         }
         override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED, playbackExpected = false) }
         override fun resume() { state.value = state.value.copy(phase = PlayPhase.PLAYING, playbackExpected = true) }
         override fun seekTo(positionMs: Long) { state.value = state.value.copy(positionMs = positionMs) }
+        override fun setAudioLanguage(value: AudioLanguage): Boolean {
+            if (rejectLanguages) return false
+            languageChanges.add(TrackKind.AUDIO)
+            state.value = state.value.copy(audioPreference = value, manualTracks = state.value.manualTracks - TrackKind.AUDIO)
+            return true
+        }
+        override fun setSubtitleLanguage(value: SubtitleLanguage): Boolean {
+            if (rejectLanguages) return false
+            languageChanges.add(TrackKind.SUBTITLE)
+            state.value = state.value.copy(subtitlePreference = value, subtitlesDisabled = value == SubtitleLanguage.OFF,
+                manualTracks = state.value.manualTracks - TrackKind.SUBTITLE)
+            return true
+        }
         override fun setPlaybackSpeed(speed: Float) { speedChanges.add(speed); state.value = state.value.copy(speed = speed) }
         override fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean {
             if (rejectSelection || (choice != null && choice !in state.value.tracks)) return false
@@ -337,6 +353,88 @@ class PlaybackSessionTest {
             engine.fail(PlayError.NETWORK)
             advanceTimeBy(1600); runCurrent()
             assertEquals(count, engine.trackSelections.size)
+        } finally { session.release() }
+    }
+
+    @Test fun languageChangesPreserveOtherManualTrackAndReconnectUsesCurrentPreferences() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val audio = TrackChoice(1, 0, 0, TrackKind.AUDIO, "RU", "ru", false, TrackIdentity.from("ru", "Main", "audio/aac", 2, 48000, 0))
+        val subtitle = TrackChoice(1, 1, 0, TrackKind.SUBTITLE, "EN", "en", false, TrackIdentity.from("en", "Text", "text/vtt", -1, -1, 0))
+        try {
+            engine.tracksOnPlay = listOf(audio, subtitle)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, audio))
+            assertTrue(session.selectTrack(TrackKind.SUBTITLE, subtitle))
+            session.setAudioLanguage(AudioLanguage.GERMAN)
+            assertFalse(TrackKind.AUDIO in engine.state.value.manualTracks)
+            assertTrue(TrackKind.SUBTITLE in engine.state.value.manualTracks)
+            session.pause()
+            session.setAudioLanguage(AudioLanguage.AUTO)
+            assertEquals(AudioLanguage.AUTO, session.state.value.playback.audioPreference)
+            assertEquals(PlayPhase.PAUSED, session.state.value.playback.phase)
+            session.resume()
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            assertEquals(AudioLanguage.AUTO, engine.preferencesUsed.last().audioLanguage)
+            assertTrue(TrackKind.SUBTITLE in engine.state.value.manualTracks)
+            assertFalse(TrackKind.AUDIO in engine.state.value.manualTracks)
+            session.setSubtitleLanguage(SubtitleLanguage.GERMAN)
+            assertFalse(TrackKind.SUBTITLE in engine.state.value.manualTracks)
+            session.setSubtitleLanguage(SubtitleLanguage.OFF)
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(2300); runCurrent()
+            assertEquals(SubtitleLanguage.OFF, engine.preferencesUsed.last().subtitleLanguage)
+            assertTrue(engine.state.value.subtitlesDisabled)
+        } finally { session.release() }
+    }
+
+    @Test fun unchangedLanguageDoesNotClearManualButExplicitSameLanguageDoes() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val audio = TrackChoice(1, 0, 0, TrackKind.AUDIO, "RU", "ru", false, TrackIdentity.from("ru", "Main", "audio/aac", 2, 48000, 0))
+        try {
+            engine.tracksOnPlay = listOf(audio)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, audio))
+            session.setAudioLanguage(AudioLanguage.AUTO)
+            advanceTimeBy(300); runCurrent()
+            assertTrue(TrackKind.AUDIO in engine.state.value.manualTracks)
+            assertTrue(engine.languageChanges.isEmpty())
+            session.setAudioLanguage(AudioLanguage.AUTO, resetManual = true)
+            assertFalse(TrackKind.AUDIO in engine.state.value.manualTracks)
+            assertEquals(listOf(TrackKind.AUDIO), engine.languageChanges)
+            val count = engine.trackSelections.size
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            assertEquals(count, engine.trackSelections.size)
+        } finally { session.release() }
+    }
+
+    @Test fun languageSetDuringResolveOrTemporaryRejectionEventuallyApplies() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            session.start(launch())
+            session.setAudioLanguage(AudioLanguage.ENGLISH)
+            session.setSubtitleLanguage(SubtitleLanguage.GERMAN)
+            runCurrent()
+            assertEquals(AudioLanguage.ENGLISH, engine.preferencesUsed.last().audioLanguage)
+            assertEquals(SubtitleLanguage.GERMAN, engine.preferencesUsed.last().subtitleLanguage)
+            engine.rejectLanguages = true
+            session.setSubtitleLanguage(SubtitleLanguage.OFF)
+            assertFalse(engine.state.value.subtitlesDisabled)
+            engine.rejectLanguages = false
+            advanceTimeBy(300); runCurrent()
+            assertTrue(session.state.value.playback.subtitlesDisabled)
+            session.setSubtitleLanguage(SubtitleLanguage.AUTO)
+            assertFalse(session.state.value.playback.subtitlesDisabled)
+            session.start(launch()); runCurrent()
+            assertEquals(AudioLanguage.AUTO, engine.preferencesUsed.last().audioLanguage)
+            assertEquals(SubtitleLanguage.OFF, engine.preferencesUsed.last().subtitleLanguage)
         } finally { session.release() }
     }
 

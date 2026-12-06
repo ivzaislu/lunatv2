@@ -26,7 +26,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 
 private enum class Overlay { NONE, INFO, OPTIONS }
-private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED }
+private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE }
 
 @Composable
 internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onExit: () -> Unit) {
@@ -295,15 +295,45 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 Picker.PICTURE -> R.string.picture_mode
                 Picker.QUALITY -> R.string.osd_quality
                 Picker.SPEED -> R.string.vod_speed
+                Picker.AUDIO_LANGUAGE -> R.string.audio_language
+                Picker.SUBTITLE_LANGUAGE -> R.string.subtitle_language
             })
             LaunchedEffect(activePicker, state.canSetSpeed) { if (activePicker == Picker.SPEED && !state.canSetSpeed) picker = null }
             val choices = when (activePicker) {
                 Picker.AUDIO, Picker.SUBTITLE -> {
                     val type = if (activePicker == Picker.AUDIO) TrackKind.AUDIO else TrackKind.SUBTITLE
                     val tracks = state.tracks.filter { it.kind == type }
-                    listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
+                    listOf(OsdChoice(stringResource(R.string.osd_default_language), false, closeAfterChoose = false) {
+                        picker = if (type == TrackKind.AUDIO) Picker.AUDIO_LANGUAGE else Picker.SUBTITLE_LANGUAGE
+                        interaction++
+                    }) + listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
                         if (type == TrackKind.AUDIO) TrackKind.AUDIO !in state.manualTracks else state.subtitlesDisabled) { session.selectTrack(type, null) }) +
                         tracks.map { track -> OsdChoice(track.label, track.selected && (type != TrackKind.AUDIO || type in state.manualTracks)) { session.selectTrack(type, track) } }
+                }
+                Picker.AUDIO_LANGUAGE -> AudioLanguage.entries.map { language ->
+                    val label = when (language) {
+                        AudioLanguage.AUTO -> R.string.play_auto
+                        AudioLanguage.RUSSIAN -> R.string.lang_ru
+                        AudioLanguage.GERMAN -> R.string.lang_de
+                        AudioLanguage.ENGLISH -> R.string.lang_en
+                    }
+                    OsdChoice(stringResource(label), prefs.audioLanguage == language) {
+                        session.setAudioLanguage(language, resetManual = true)
+                        onSettings { it.copy(audioLanguage = language) }
+                    }
+                }
+                Picker.SUBTITLE_LANGUAGE -> SubtitleLanguage.entries.map { language ->
+                    val label = when (language) {
+                        SubtitleLanguage.OFF -> R.string.play_off
+                        SubtitleLanguage.AUTO -> R.string.play_auto
+                        SubtitleLanguage.RUSSIAN -> R.string.lang_ru
+                        SubtitleLanguage.GERMAN -> R.string.lang_de
+                        SubtitleLanguage.ENGLISH -> R.string.lang_en
+                    }
+                    OsdChoice(stringResource(label), prefs.subtitleLanguage == language) {
+                        session.setSubtitleLanguage(language, resetManual = true)
+                        onSettings { it.copy(subtitleLanguage = language) }
+                    }
                 }
                 Picker.PICTURE -> PictureMode.entries.map { mode ->
                     val label = when (mode) {
@@ -324,7 +354,16 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         prefs.quality == value) { onSettings { it.copy(quality = value) } }
                 }
             }
-            OsdPicker(title, choices) { picker = null; interaction++ }
+            key(activePicker) {
+                OsdPicker(title, choices) {
+                    picker = when (activePicker) {
+                        Picker.AUDIO_LANGUAGE -> Picker.AUDIO
+                        Picker.SUBTITLE_LANGUAGE -> Picker.SUBTITLE
+                        else -> null
+                    }
+                    interaction++
+                }
+            }
         }
         LaunchedEffect(waiting, terminal) { if (waiting || terminal) picker = null }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {

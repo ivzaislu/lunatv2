@@ -212,3 +212,11 @@
 - Глобальные языки не переписываются выбором конкретной дорожки. Полное live-изменение языковых preferences из OSD — отдельное продолжение.
 
 - Дополнительная защита: неоднозначная identity в момент ручного выбора не запоминается вообще, даже если после reconnect останется один похожий вариант. Сам текущий ручной выбор разрешён; отдельный regression test.
+
+## Языки: единые настройки и OSD — 2026-12-06
+- [x] Audio/Subtitles picker → «Язык по умолчанию (сохраняется)»: те же audioLanguage/subtitleLanguage DataStore, что в настройках. Вложенное окно с возвратом Back к списку дорожек; RU/DE/EN.
+- [x] Предпочтения применяются к текущему потоку и следующим reconnect без пересоздания плеера; AUTO очищает прежний language tag, subtitle OFF выключает тип и очищает cues.
+- [x] Изменение языка сбрасывает ручную память только своего типа. Повторный выбор того же языка в OSD явно возвращает автоматический режим; повторное получение неизменившихся preferences из DataStore ручной выбор не сбрасывает.
+- Unit tests pause/reconnect, сохранения другой manual track, AUTO/OFF, неизменившихся preferences, явного resetManual, изменения во время resolve и временного отказа engine. Исходный d08a3b6: CI 47655719533 success; CI этого этапа ожидается. Эмулятор/реальные дорожки ещё не проверены агентом.
+- Сравнение Luna Java PlaybackController, Tiviate Media3Engine, Tuneline PlayerController: clearOverrides/type и preferred languages; своя Kotlin-связка controller/OSD, GPL не переносился. Media3 1.5.1 API TrackSelectionParameters.
+- Предпочтение языка не гарантирует его наличие в потоке; fallback выполняет Media3. Полная унификация остальных playback-параметров остаётся отдельной задачей.

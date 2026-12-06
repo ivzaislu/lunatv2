@@ -35,6 +35,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var surface: SurfaceView? = null
     private var released = false
     private var kind = PlaybackKind.LIVE
+    private var audioPreference = AudioLanguage.AUTO
+    private var subtitlePreference = SubtitleLanguage.OFF
     private var failure: PlayError? = null
     private var trackEpoch = 0L
     private var videoDecoder: String? = null
@@ -56,6 +58,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         check(!released)
         disposePlayer()
         this.kind = kind
+        audioPreference = preferences.audioLanguage
+        subtitlePreference = preferences.subtitleLanguage
         failure = null
         val uri = Uri.parse(stream.url)
         if (uri.scheme !in listOf("https", "http") || uri.host.isNullOrBlank()) {
@@ -172,6 +176,29 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         refreshState()
         return true
     }
+    override fun setAudioLanguage(value: AudioLanguage): Boolean {
+        main()
+        val p = player ?: return false
+        if (!p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return false
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setPreferredAudioLanguage(value.tag).build()
+        audioPreference = value
+        refreshState()
+        return true
+    }
+    override fun setSubtitleLanguage(value: SubtitleLanguage): Boolean {
+        main()
+        val p = player ?: return false
+        if (!p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return false
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, value == SubtitleLanguage.OFF)
+            .setPreferredTextLanguage(value.tag).build()
+        subtitlePreference = value
+        if (value == SubtitleLanguage.OFF) captionState.value = emptyList()
+        refreshState()
+        return true
+    }
     override fun setPlaybackSpeed(speed: Float) {
         main()
         val p = player ?: return
@@ -231,6 +258,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
             size.width, size.height, size.pixelWidthHeightRatio,
             tracks = choices(p),
+            audioPreference = audioPreference,
+            subtitlePreference = subtitlePreference,
             manualTracks = manualKinds(p),
             subtitlesDisabled = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes,
             frameRate = p.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 },

@@ -142,4 +142,5 @@
     <string name="remote_blue">Blau</string>
     <string name="vod_speed">Videogeschwindigkeit</string>
     <string name="vod_speed_hint">Für spulbare Filme, Folgen und Aufnahmen mit bekannter Dauer. Live-TV bleibt bei 1×. AFR pausiert bei einer anderen Geschwindigkeit.</string>
+    <string name="osd_default_language">Standardsprache (gespeichert)</string>
 </resources>

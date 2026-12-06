@@ -33,6 +33,10 @@ class PlaybackSession(
     private var lastPosition: Long? = null
     private var quality: VideoQuality? = null
     private val rememberedTracks = mutableMapOf<TrackKind, TrackIdentity?>()
+    private var requestedAudio = AudioLanguage.AUTO
+    private var requestedSubtitles = SubtitleLanguage.OFF
+    private var pendingAudio = false
+    private var pendingSubtitles = false
     private var requestedSpeed = 1f
     private var watchdog: StreamWatchdog? = null
 
@@ -42,6 +46,9 @@ class PlaybackSession(
         this.launch = launch
         lastPosition = null
         quality = launch.preferences.quality
+        requestedAudio = launch.preferences.audioLanguage
+        requestedSubtitles = launch.preferences.subtitleLanguage
+        pendingAudio = false; pendingSubtitles = false
         requestedSpeed = PlaybackSpeedPolicy.normalize(launch.preferences.vodSpeed)
         connect(launch)
     }
@@ -60,13 +67,15 @@ class PlaybackSession(
                     val stream = withContext(resolveDispatcher) { request.resolve() }
                     ensureActive()
                     if (ticket != generation) return@launch
-                    engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality),
+                    engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality,
+                        audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
                         SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs))
                     val monitor = StreamWatchdog(maxOf(30_000L, launch.preferences.buffer.maxMs.toLong() + 15_000L))
                     watchdog = monitor
                     var observed = engine.state.value
                     while (isActive && ticket == generation) {
                         engine.refreshState()
+                        applyLanguages()
                         restoreTracks()
                         applySpeed()
                         val playback = engine.state.value
@@ -144,6 +153,32 @@ class PlaybackSession(
         mutable.value = mutable.value.copy(playback = engine.state.value)
         return true
     }
+    fun setAudioLanguage(value: AudioLanguage, resetManual: Boolean = false) {
+        if (value == requestedAudio && !resetManual) return
+        requestedAudio = value
+        rememberedTracks.remove(TrackKind.AUDIO)
+        pendingAudio = true
+        updateLanguages()
+    }
+    fun setSubtitleLanguage(value: SubtitleLanguage, resetManual: Boolean = false) {
+        if (value == requestedSubtitles && !resetManual) return
+        requestedSubtitles = value
+        rememberedTracks.remove(TrackKind.SUBTITLE)
+        pendingSubtitles = true
+        updateLanguages()
+    }
+    private fun updateLanguages() {
+        if (mutable.value.stage == ConnectionStage.ACTIVE) {
+            applyLanguages()
+            mutable.value = mutable.value.copy(playback = engine.state.value)
+        }
+    }
+    private fun applyLanguages() {
+        val playback = engine.state.value
+        if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) return
+        if ((pendingAudio || playback.audioPreference != requestedAudio) && engine.setAudioLanguage(requestedAudio)) pendingAudio = false
+        if ((pendingSubtitles || playback.subtitlePreference != requestedSubtitles) && engine.setSubtitleLanguage(requestedSubtitles)) pendingSubtitles = false
+    }
     private fun restoreTracks() {
         for ((kind, identity) in rememberedTracks) {
             val playback = engine.state.value
@@ -185,6 +220,8 @@ class PlaybackSession(
         lastPosition = null
         quality = null
         requestedSpeed = 1f
+        requestedAudio = AudioLanguage.AUTO; requestedSubtitles = SubtitleLanguage.OFF
+        pendingAudio = false; pendingSubtitles = false
         watchdog = null
         engine.stop()
         mutable.value = SessionState()

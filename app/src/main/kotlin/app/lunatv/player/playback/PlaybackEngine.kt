@@ -37,6 +37,8 @@ data class PlaybackState(
     val canSetSpeed: Boolean = false,
     val manualTracks: Set<TrackKind> = emptySet(),
     val subtitlesDisabled: Boolean = true,
+    val audioPreference: app.lunatv.core.AudioLanguage = app.lunatv.core.AudioLanguage.AUTO,
+    val subtitlePreference: app.lunatv.core.SubtitleLanguage = app.lunatv.core.SubtitleLanguage.OFF,
 )
 
 /** Main-thread interface, one instance per playback session/pane.
@@ -50,6 +52,8 @@ interface PlaybackEngine {
     fun resume()
     fun seekTo(positionMs: Long)
     fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean = false
+    fun setAudioLanguage(value: app.lunatv.core.AudioLanguage): Boolean = false
+    fun setSubtitleLanguage(value: app.lunatv.core.SubtitleLanguage): Boolean = false
     fun setPlaybackSpeed(speed: Float) {}
     fun setQuality(quality: app.lunatv.core.VideoQuality) {}
     fun refreshState()

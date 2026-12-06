@@ -49,8 +49,10 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
     }
     LaunchedEffect(session) { session.start(launch) }
     LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(PlaybackSpeedPolicy.allowAfr(prefs.autoFrameRate, state.playback.speed), state) }
-    LaunchedEffect(prefs.vodSpeed) { session.setPlaybackSpeed(prefs.vodSpeed) }
-    LaunchedEffect(prefs.quality) { session.setQuality(prefs.quality) }
+    LaunchedEffect(session, prefs.vodSpeed) { session.setPlaybackSpeed(prefs.vodSpeed) }
+    LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
+    LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
+    LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
     PlayerSurface(session, state, prefs, onSettings = { update ->
         scope.launch {
             try { settings.updatePlayback(update); saveFailed = false }

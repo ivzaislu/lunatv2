@@ -21,7 +21,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import app.lunatv.player.ui.theme.LunaColors as C
 
-internal class OsdChoice(val label: String, val selected: Boolean, val choose: () -> Unit)
+internal class OsdChoice(val label: String, val selected: Boolean, val closeAfterChoose: Boolean = true, val choose: () -> Unit)
 
 @Composable
 internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Unit) {
@@ -35,7 +35,7 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEachIndexed { index, choice ->
-                    Surface(onClick = { choice.choose(); close() },
+                    Surface(onClick = { choice.choose(); if (choice.closeAfterChoose) close() },
                         modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier),
                         shape = ClickableSurfaceDefaults.shape(shape),
                         colors = ClickableSurfaceDefaults.colors(containerColor = C.Raised, focusedContainerColor = C.Focus,
