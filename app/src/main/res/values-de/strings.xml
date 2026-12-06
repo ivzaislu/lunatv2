@@ -131,9 +131,13 @@
     <string name="remote_information">Information</string>
     <string name="remote_play_pause">Wiedergabe / Pause</string>
     <string name="remote_reset">Fernbedienung zurücksetzen</string>
-    <string name="remote_mapping_hint">Menu und Info gelten bei geschlossenen Einblendungen. Halten: 0,6 s; Doppeldruck: innerhalb von 0,3 s. Einzeldruck wartet nur bei zugewiesenem Doppeldruck. OK, Zurück, Pfeile und Medientasten behalten ihre Bedienung.</string>
+    <string name="remote_mapping_hint">Zuweisungen gelten bei geschlossenen Einblendungen. Halten: 0,6 s; Doppeldruck: innerhalb von 0,3 s. Einzeldruck wartet nur bei zugewiesenem Doppeldruck. Farben sind zunächst nicht zugewiesen; Audio und Untertitel öffnen die Spurlisten. OK, Zurück, Pfeile und Wiedergabetasten behalten ihre Bedienung.</string>
     <string name="remote_single">Einzeldruck</string>
     <string name="remote_double">Doppeldruck</string>
     <string name="remote_hold">Halten</string>
     <string name="remote_unassigned">Nicht zugewiesen</string>
+    <string name="remote_red">Rot</string>
+    <string name="remote_green">Grün</string>
+    <string name="remote_yellow">Gelb</string>
+    <string name="remote_blue">Blau</string>
 </resources>

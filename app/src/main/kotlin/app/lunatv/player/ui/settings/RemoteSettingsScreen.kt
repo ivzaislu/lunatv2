@@ -52,7 +52,16 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                         RemoteGesture.DOUBLE -> actions.double
                         RemoteGesture.HOLD -> actions.hold
                     }
-                    val label = stringResource(if (button == RemoteButton.MENU) R.string.remote_menu else R.string.remote_info)
+                    val label = stringResource(when (button) {
+                        RemoteButton.MENU -> R.string.remote_menu
+                        RemoteButton.INFO -> R.string.remote_info
+                        RemoteButton.RED -> R.string.remote_red
+                        RemoteButton.GREEN -> R.string.remote_green
+                        RemoteButton.YELLOW -> R.string.remote_yellow
+                        RemoteButton.BLUE -> R.string.remote_blue
+                        RemoteButton.AUDIO -> R.string.osd_audio
+                        RemoteButton.SUBTITLES -> R.string.osd_subtitles
+                    })
                     val pressLabel = stringResource(when (gesture) {
                         RemoteGesture.SINGLE -> R.string.remote_single
                         RemoteGesture.DOUBLE -> R.string.remote_double
@@ -63,7 +72,9 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                         RemoteBindingAction.INFO -> R.string.remote_information
                         RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
                         RemoteBindingAction.STATISTICS -> R.string.osd_stats
-                        null -> R.string.remote_unassigned
+                        RemoteBindingAction.AUDIO -> R.string.osd_audio
+                        RemoteBindingAction.SUBTITLES -> R.string.osd_subtitles
+                        RemoteBindingAction.NONE, null -> R.string.remote_unassigned
                     })
                     TvButton(label + " · " + pressLabel + ": " + actionLabel, {
                         change { current ->
@@ -74,15 +85,14 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                                 RemoteGesture.HOLD -> currentActions.hold
                             }
                             val choices = if (gesture == RemoteGesture.SINGLE) RemoteBindingAction.entries.toList()
-                                else listOf(null) + RemoteBindingAction.entries
+                                else listOf(null) + RemoteBindingAction.entries.filter { it != RemoteBindingAction.NONE }
                             current.withRemoteAction(button, gesture, choices[(choices.indexOf(actual) + 1) % choices.size])
                         }
                     }, Modifier.fillMaxWidth().then(if (button == RemoteButton.MENU && gesture == RemoteGesture.SINGLE) Modifier.focusRequester(first) else Modifier))
                 }
             }
             TvButton(stringResource(R.string.remote_reset), {
-                change { it.copy(menuAction = RemoteButton.MENU.defaultAction, infoAction = RemoteButton.INFO.defaultAction,
-                    menuDoubleAction = null, menuHoldAction = null, infoDoubleAction = null, infoHoldAction = null) }
+                change { it.resetRemoteActions() }
             })
         } else Text(stringResource(R.string.settings_loading), color = C.Secondary)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)

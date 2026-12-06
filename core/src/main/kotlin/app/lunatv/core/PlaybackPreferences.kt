@@ -31,6 +31,7 @@ data class PlaybackPreferences(
     val menuHoldAction: RemoteBindingAction? = null,
     val infoDoubleAction: RemoteBindingAction? = null,
     val infoHoldAction: RemoteBindingAction? = null,
+    val extraRemoteActions: Map<RemoteButton, RemotePressActions> = emptyMap(),
 ) {
     fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }

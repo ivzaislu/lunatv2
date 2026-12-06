@@ -38,6 +38,15 @@ class SettingsRepository(context: Context) {
     val playback = store.data.map { decode(it) }
     private inline fun <reified T : Enum<T>> enum(value: String?, fallback: T): T =
         enumValues<T>().firstOrNull { it.name == value } ?: fallback
+    private val extraButtons = RemoteButton.entries.filter { it != RemoteButton.MENU && it != RemoteButton.INFO }
+    private fun remoteKey(button: RemoteButton, gesture: RemoteGesture) = stringPreferencesKey("remote_extra_" + button.name + "_" + gesture.name)
+    private fun extraActions(p: Preferences) = extraButtons.associateWith { button ->
+        fun optional(gesture: RemoteGesture) = RemoteBindingAction.entries.firstOrNull {
+            it.name == p[remoteKey(button, gesture)] && it != RemoteBindingAction.NONE
+        }
+        RemotePressActions(RemoteBindings.decode(button, p[remoteKey(button, RemoteGesture.SINGLE)]),
+            optional(RemoteGesture.DOUBLE), optional(RemoteGesture.HOLD))
+    }
     private fun decode(p: Preferences) = PlaybackPreferences(
         buffer = enum(p[P.buffer], BufferProfile.BALANCED),
         picture = enum(p[P.picture], PictureMode.FIT),
@@ -55,11 +64,18 @@ class SettingsRepository(context: Context) {
         menuDoubleAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.menuDoubleAction] },
         menuHoldAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.menuHoldAction] },
         infoDoubleAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.infoDoubleAction] },
-        infoHoldAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.infoHoldAction] }
+        infoHoldAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.infoHoldAction] },
+        extraRemoteActions = extraActions(p)
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
         store.edit { p ->
             val next = change(decode(p)).normalized()
+            extraButtons.forEach { button ->
+                val actions = next.remoteActions(button)
+                p[remoteKey(button, RemoteGesture.SINGLE)] = actions.single.name
+                actions.double?.let { p[remoteKey(button, RemoteGesture.DOUBLE)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.DOUBLE))
+                actions.hold?.let { p[remoteKey(button, RemoteGesture.HOLD)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.HOLD))
+            }
             p[P.buffer] = next.buffer.name
             p[P.picture] = next.picture.name
             p[P.quality] = next.quality.name

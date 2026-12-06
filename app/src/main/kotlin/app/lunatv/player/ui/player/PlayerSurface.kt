@@ -88,10 +88,13 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             RemoteBindingAction.INFO -> show(Overlay.INFO)
             RemoteBindingAction.PLAY_PAUSE -> { toggle(); show(Overlay.INFO) }
             RemoteBindingAction.STATISTICS -> { stats = !stats; interaction++ }
+            RemoteBindingAction.AUDIO -> { show(Overlay.OPTIONS); picker = Picker.AUDIO }
+            RemoteBindingAction.SUBTITLES -> { show(Overlay.OPTIONS); picker = Picker.SUBTITLE }
+            RemoteBindingAction.NONE -> Unit
         }
     }
     val dispatchRemote by rememberUpdatedState<(RemoteBindingAction) -> Unit> { executeRemote(it) }
-    LaunchedEffect(allowGestures, prefs.menuAction, prefs.infoAction, prefs.menuDoubleAction, prefs.infoDoubleAction, prefs.menuHoldAction, prefs.infoHoldAction) {
+    LaunchedEffect(allowGestures, prefs.menuAction, prefs.infoAction, prefs.menuDoubleAction, prefs.infoDoubleAction, prefs.menuHoldAction, prefs.infoHoldAction, prefs.extraRemoteActions) {
         gestures.cancel()
         if (allowGestures) {
             while (true) {
@@ -106,7 +109,18 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         val gestureButton = when (event.nativeKeyEvent.keyCode) {
             NativeKey.KEYCODE_MENU -> RemoteButton.MENU
             NativeKey.KEYCODE_INFO -> RemoteButton.INFO
+            NativeKey.KEYCODE_PROG_RED -> RemoteButton.RED
+            NativeKey.KEYCODE_PROG_GREEN -> RemoteButton.GREEN
+            NativeKey.KEYCODE_PROG_YELLOW -> RemoteButton.YELLOW
+            NativeKey.KEYCODE_PROG_BLUE -> RemoteButton.BLUE
+            NativeKey.KEYCODE_MEDIA_AUDIO_TRACK -> RemoteButton.AUDIO
+            NativeKey.KEYCODE_CAPTIONS -> RemoteButton.SUBTITLES
             else -> null
+        }
+        // A fresh down after a lost up starts a new physical press instead of swallowing it.
+        if (event.key in gestureKeys && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            gestureKeys.remove(event.key)
+            gestures.cancel()
         }
         if (event.key in gestureKeys) {
             if (event.type == KeyEventType.KeyUp) {
@@ -174,11 +188,6 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val code = event.nativeKeyEvent.keyCode
-        val remoteButton = when (code) {
-            NativeKey.KEYCODE_MENU -> RemoteButton.MENU
-            NativeKey.KEYCODE_INFO -> RemoteButton.INFO
-            else -> null
-        }
         val action: (() -> Unit)? = when {
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })

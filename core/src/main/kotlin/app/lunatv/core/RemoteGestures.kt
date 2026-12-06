@@ -47,12 +47,31 @@ class RemoteGestures {
     }
 }
 
-fun PlaybackPreferences.remoteActions(button: RemoteButton) = if (button == RemoteButton.MENU)
-    RemotePressActions(menuAction, menuDoubleAction, menuHoldAction) else RemotePressActions(infoAction, infoDoubleAction, infoHoldAction)
+fun PlaybackPreferences.remoteActions(button: RemoteButton): RemotePressActions = when (button) {
+    RemoteButton.MENU -> RemotePressActions(menuAction, menuDoubleAction, menuHoldAction)
+    RemoteButton.INFO -> RemotePressActions(infoAction, infoDoubleAction, infoHoldAction)
+    else -> extraRemoteActions[button] ?: RemotePressActions(button.defaultAction, null, null)
+}
 
-fun PlaybackPreferences.withRemoteAction(button: RemoteButton, gesture: RemoteGesture, action: RemoteBindingAction?): PlaybackPreferences =
-    when (gesture) {
+fun PlaybackPreferences.withRemoteAction(button: RemoteButton, gesture: RemoteGesture, action: RemoteBindingAction?): PlaybackPreferences {
+    if (button != RemoteButton.MENU && button != RemoteButton.INFO) {
+        val current = remoteActions(button)
+        val next = when (gesture) {
+            RemoteGesture.SINGLE -> current.copy(single = action ?: button.defaultAction)
+            RemoteGesture.DOUBLE -> current.copy(double = action)
+            RemoteGesture.HOLD -> current.copy(hold = action)
+        }
+        return copy(extraRemoteActions = extraRemoteActions + (button to next))
+    }
+    return when (gesture) {
         RemoteGesture.SINGLE -> if (button == RemoteButton.MENU) copy(menuAction = action ?: button.defaultAction) else copy(infoAction = action ?: button.defaultAction)
         RemoteGesture.DOUBLE -> if (button == RemoteButton.MENU) copy(menuDoubleAction = action) else copy(infoDoubleAction = action)
         RemoteGesture.HOLD -> if (button == RemoteButton.MENU) copy(menuHoldAction = action) else copy(infoHoldAction = action)
     }
+}
+
+fun PlaybackPreferences.resetRemoteActions() = copy(
+    menuAction = RemoteButton.MENU.defaultAction, infoAction = RemoteButton.INFO.defaultAction,
+    menuDoubleAction = null, menuHoldAction = null, infoDoubleAction = null, infoHoldAction = null,
+    extraRemoteActions = emptyMap()
+)
