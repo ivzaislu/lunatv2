@@ -140,4 +140,6 @@
     <string name="remote_green">Green</string>
     <string name="remote_yellow">Yellow</string>
     <string name="remote_blue">Blue</string>
+    <string name="vod_speed">Video speed</string>
+    <string name="vod_speed_hint">For seekable films, episodes and recordings with a known duration. Live TV stays at 1×. AFR is suspended while speed differs from 1×.</string>
 </resources>

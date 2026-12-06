@@ -31,9 +31,10 @@ data class PlaybackPreferences(
     val menuHoldAction: RemoteBindingAction? = null,
     val infoDoubleAction: RemoteBindingAction? = null,
     val infoHoldAction: RemoteBindingAction? = null,
+    val vodSpeed: Float = 1f,
     val extraRemoteActions: Map<RemoteButton, RemotePressActions> = emptyMap(),
 ) {
-    fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
+    fun normalized() = copy(vodSpeed = PlaybackSpeedPolicy.normalize(vodSpeed), osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }
 
 /** Pure recovery policy. The controller must re-resolve provider locators before retries. */

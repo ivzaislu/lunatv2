@@ -9,6 +9,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.playback.*
+import app.lunatv.core.PlaybackSpeedPolicy
 import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -47,7 +48,8 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         }
     }
     LaunchedEffect(session) { session.start(launch) }
-    LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(prefs.autoFrameRate, state) }
+    LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(PlaybackSpeedPolicy.allowAfr(prefs.autoFrameRate, state.playback.speed), state) }
+    LaunchedEffect(prefs.vodSpeed) { session.setPlaybackSpeed(prefs.vodSpeed) }
     LaunchedEffect(prefs.quality) { session.setQuality(prefs.quality) }
     PlayerSurface(session, state, prefs, onSettings = { update ->
         scope.launch {

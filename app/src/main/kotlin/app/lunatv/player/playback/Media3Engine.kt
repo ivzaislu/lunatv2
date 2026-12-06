@@ -171,6 +171,15 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         if (kind == TrackKind.SUBTITLE && choice == null) captionState.value = emptyList()
         refreshState()
     }
+    override fun setPlaybackSpeed(speed: Float) {
+        main()
+        val p = player ?: return
+        if (!p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return
+        val supported = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
+            p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, true)
+        p.setPlaybackSpeed(PlaybackSpeedPolicy.effective(speed, supported))
+        refreshState()
+    }
     override fun setQuality(quality: VideoQuality) {
         main()
         val p = player ?: return
@@ -224,7 +233,10 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             droppedFrames = counters?.droppedBufferCount?.coerceAtLeast(0),
             videoDecoder = videoDecoder, audioDecoder = audioDecoder,
             audioSampleRate = p.audioFormat?.sampleRate?.takeIf { it > 0 },
-            audioChannels = p.audioFormat?.channelCount?.takeIf { it > 0 })
+            audioChannels = p.audioFormat?.channelCount?.takeIf { it > 0 },
+            speed = p.playbackParameters.speed,
+            canSetSpeed = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
+                p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
     }
     private fun disposePlayer() {
         val p = player

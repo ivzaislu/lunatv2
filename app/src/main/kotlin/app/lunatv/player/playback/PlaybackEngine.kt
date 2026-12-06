@@ -33,6 +33,8 @@ data class PlaybackState(
     val audioDecoder: String? = null,
     val audioSampleRate: Int? = null,
     val audioChannels: Int? = null,
+    val speed: Float = 1f,
+    val canSetSpeed: Boolean = false,
 )
 
 /** Main-thread interface, one instance per playback session/pane.
@@ -46,6 +48,7 @@ interface PlaybackEngine {
     fun resume()
     fun seekTo(positionMs: Long)
     fun selectTrack(kind: TrackKind, choice: TrackChoice?) {}
+    fun setPlaybackSpeed(speed: Float) {}
     fun setQuality(quality: app.lunatv.core.VideoQuality) {}
     fun refreshState()
     fun stop()

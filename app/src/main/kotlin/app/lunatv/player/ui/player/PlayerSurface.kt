@@ -26,7 +26,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 
 private enum class Overlay { NONE, INFO, OPTIONS }
-private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY }
+private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED }
 
 @Composable
 internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onExit: () -> Unit) {
@@ -239,6 +239,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     val audioLabel = stringResource(R.string.osd_audio)
                     val subtitleLabel = stringResource(R.string.osd_subtitles)
                     val qualityLabel = stringResource(R.string.osd_quality)
+                    val speedLabel = stringResource(R.string.vod_speed)
                     val statsLabel = stringResource(R.string.osd_stats)
                     val automatic = stringResource(R.string.play_auto)
                     val off = stringResource(R.string.play_off)
@@ -256,6 +257,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         add(OsdItem("picture", pictureTitle, pictureLabel, OsdIcon.PICTURE) { picker = Picker.PICTURE })
                         add(OsdItem("quality", qualityLabel, if (prefs.quality == VideoQuality.AUTO) automatic else prefs.quality.maxHeight.toString() + "p",
                             OsdIcon.QUALITY) { picker = Picker.QUALITY })
+                        if (state.canSetSpeed) add(OsdItem("speed", speedLabel,
+                            java.text.NumberFormat.getInstance().format(state.speed.toDouble()) + "×", OsdIcon.PLAY) { picker = Picker.SPEED })
                         add(OsdItem("stats", statsLabel, if (stats) on else off, OsdIcon.INFO) { stats = !stats; interaction++ })
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
@@ -291,7 +294,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 Picker.SUBTITLE -> R.string.osd_subtitles
                 Picker.PICTURE -> R.string.picture_mode
                 Picker.QUALITY -> R.string.osd_quality
+                Picker.SPEED -> R.string.vod_speed
             })
+            LaunchedEffect(activePicker, state.canSetSpeed) { if (activePicker == Picker.SPEED && !state.canSetSpeed) picker = null }
             val choices = when (activePicker) {
                 Picker.AUDIO, Picker.SUBTITLE -> {
                     val type = if (activePicker == Picker.AUDIO) TrackKind.AUDIO else TrackKind.SUBTITLE
@@ -307,6 +312,12 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         PictureMode.ZOOM -> R.string.picture_zoom
                     }
                     OsdChoice(stringResource(label), prefs.picture == mode) { onSettings { it.copy(picture = mode) } }
+                }
+                Picker.SPEED -> PlaybackSpeedPolicy.rates.map { rate ->
+                    OsdChoice(java.text.NumberFormat.getInstance().format(rate.toDouble()) + "×", state.speed == rate) {
+                        session.setPlaybackSpeed(rate)
+                        onSettings { it.copy(vodSpeed = rate) }
+                    }
                 }
                 Picker.QUALITY -> VideoQuality.entries.map { value ->
                     OsdChoice(if (value == VideoQuality.AUTO) auto else value.maxHeight.toString() + "p",

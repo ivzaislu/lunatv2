@@ -14,16 +14,20 @@ class PlaybackSessionTest {
         override val state = MutableStateFlow(PlaybackState())
         val starts = mutableListOf<Long>()
         val preferencesUsed = mutableListOf<PlaybackPreferences>()
+        val speedChanges = mutableListOf<Float>()
         var releases = 0
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
             starts.add(startMs)
             preferencesUsed.add(preferences)
-            state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true)
+            state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true,
+                durationMs = if (kind == PlaybackKind.LIVE) null else 120000L,
+                canSetSpeed = kind == PlaybackKind.VOD || kind == PlaybackKind.RECORDING)
         }
         override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED, playbackExpected = false) }
         override fun resume() { state.value = state.value.copy(phase = PlayPhase.PLAYING, playbackExpected = true) }
         override fun seekTo(positionMs: Long) { state.value = state.value.copy(positionMs = positionMs) }
+        override fun setPlaybackSpeed(speed: Float) { speedChanges.add(speed); state.value = state.value.copy(speed = speed) }
         override fun refreshState() = Unit
         override fun stop() { state.value = PlaybackState() }
         override fun release() { releases++; stop() }
@@ -173,6 +177,53 @@ class PlaybackSessionTest {
                 engine.state.value = engine.state.value.copy(seekable = false)
                 session.seekTo(60_000L)
                 assertEquals(45_000L, engine.state.value.positionMs)
+            }
+        } finally { session.release() }
+    }
+
+    @Test fun speedSurvivesPauseAndReconnectButNewLiveSessionStaysNormal() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            session.start(PlaybackLaunch(launch().request, PlaybackPreferences(vodSpeed = 1.5f)))
+            runCurrent()
+            assertEquals(1.5f, session.state.value.playback.speed, 0f)
+            session.pause()
+            session.setPlaybackSpeed(2f)
+            assertEquals(PlayPhase.PAUSED, session.state.value.playback.phase)
+            assertEquals(2f, session.state.value.playback.speed, 0f)
+            session.resume()
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            assertEquals(2, engine.starts.size)
+            assertEquals(2f, session.state.value.playback.speed, 0f)
+            session.start(PlaybackLaunch(launch(PlaybackKind.LIVE).request, PlaybackPreferences(vodSpeed = 2f)))
+            runCurrent()
+            session.setPlaybackSpeed(2f)
+            assertEquals(1f, session.state.value.playback.speed, 0f)
+        } finally { session.release() }
+    }
+
+    @Test fun speedWaitsForCapabilitiesAndRejectsUnsupportedKinds() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            session.start(launch()); runCurrent()
+            engine.state.value = engine.state.value.copy(canSetSpeed = false)
+            session.setPlaybackSpeed(1.25f)
+            assertEquals(1f, engine.state.value.speed, 0f)
+            engine.state.value = engine.state.value.copy(canSetSpeed = true)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(1.25f, session.state.value.playback.speed, 0f)
+            session.setPlaybackSpeed(Float.NaN)
+            assertEquals(1f, session.state.value.playback.speed, 0f)
+            for (kind in listOf(PlaybackKind.ARCHIVE, PlaybackKind.TIMESHIFT, PlaybackKind.LIVE)) {
+                session.start(launch(kind)); runCurrent()
+                engine.state.value = engine.state.value.copy(canSetSpeed = true, seekable = true, durationMs = 60000L)
+                session.setPlaybackSpeed(2f)
+                assertEquals(1f, session.state.value.playback.speed, 0f)
             }
         } finally { session.release() }
     }

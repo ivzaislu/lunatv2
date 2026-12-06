@@ -140,4 +140,6 @@
     <string name="remote_green">Зелёная</string>
     <string name="remote_yellow">Жёлтая</string>
     <string name="remote_blue">Синяя</string>
+    <string name="vod_speed">Скорость видео</string>
+    <string name="vod_speed_hint">Для фильмов, серий и записей с доступной перемоткой и известной длительностью. Прямой эфир остаётся на 1×. При другой скорости AFR временно отключается.</string>
 </resources>

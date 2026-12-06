@@ -32,6 +32,7 @@ class PlaybackSession(
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
     private var quality: VideoQuality? = null
+    private var requestedSpeed = 1f
     private var watchdog: StreamWatchdog? = null
 
     fun start(launch: PlaybackLaunch) {
@@ -39,6 +40,7 @@ class PlaybackSession(
         this.launch = launch
         lastPosition = null
         quality = launch.preferences.quality
+        requestedSpeed = PlaybackSpeedPolicy.normalize(launch.preferences.vodSpeed)
         connect(launch)
     }
 
@@ -63,6 +65,7 @@ class PlaybackSession(
                     var observed = engine.state.value
                     while (isActive && ticket == generation) {
                         engine.refreshState()
+                        applySpeed()
                         val playback = engine.state.value
                         if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
                             (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
@@ -127,6 +130,21 @@ class PlaybackSession(
     fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
         if (mutable.value.stage == ConnectionStage.ACTIVE) engine.selectTrack(kind, choice)
     }
+    private fun applySpeed() {
+        val playback = engine.state.value
+        if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) return
+        val supported = PlaybackSpeedPolicy.supported(playback.kind, playback.seekable, playback.durationMs, playback.canSetSpeed)
+        val target = PlaybackSpeedPolicy.effective(requestedSpeed, supported)
+        if (playback.speed != target) engine.setPlaybackSpeed(target)
+    }
+    fun setPlaybackSpeed(value: Float) {
+        requestedSpeed = PlaybackSpeedPolicy.normalize(value)
+        if (mutable.value.stage == ConnectionStage.ACTIVE) {
+            watchdog?.reset()
+            applySpeed()
+            mutable.value = mutable.value.copy(playback = engine.state.value)
+        }
+    }
     fun setQuality(value: VideoQuality) {
         quality = value
         if (mutable.value.stage == ConnectionStage.ACTIVE) engine.setQuality(value)
@@ -139,6 +157,7 @@ class PlaybackSession(
         launch = null
         lastPosition = null
         quality = null
+        requestedSpeed = 1f
         watchdog = null
         engine.stop()
         mutable.value = SessionState()

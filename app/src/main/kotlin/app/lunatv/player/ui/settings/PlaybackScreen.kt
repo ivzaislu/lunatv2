@@ -71,6 +71,10 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
         Choice(stringResource(R.string.video_quality), VideoQuality.entries, p.quality, { value ->
             if (value == VideoQuality.AUTO) stringResource(R.string.play_auto) else value.maxHeight.toString() + "p"
         }) { value -> change { it.copy(quality = value) } }
+        Choice(stringResource(R.string.vod_speed), PlaybackSpeedPolicy.rates, p.vodSpeed, { value ->
+            java.text.NumberFormat.getInstance().format(value.toDouble()) + "×"
+        }) { value -> change { it.copy(vodSpeed = value) } }
+        Text(stringResource(R.string.vod_speed_hint), color = C.Secondary, fontSize = 14.sp)
         Choice(stringResource(R.string.audio_output), AudioOutput.entries, p.audioOutput, { value ->
             stringResource(if (value == AudioOutput.AUTO) R.string.audio_output_auto else R.string.audio_output_pcm)
         }) { value -> change { it.copy(audioOutput = value) } }
