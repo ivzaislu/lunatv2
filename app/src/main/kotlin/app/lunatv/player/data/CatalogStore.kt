@@ -15,8 +15,7 @@ data class CatalogRunRow(
     val entries: Int,
     val skipped: Int,
     val unsupported: Int,
-    val headerNonce: ByteArray?,
-    val headerCiphertext: ByteArray?
+    val headerJson: String?
 )
 
 @Entity(tableName = "catalog_entries", primaryKeys = ["sourceId", "generation", "ordinal"],
@@ -24,10 +23,21 @@ data class CatalogRunRow(
         childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE)])
 class CatalogEntryRow(
     val sourceId: String, val generation: String, val ordinal: Int,
-    val nonce: ByteArray, val ciphertext: ByteArray
+    val title: String, val groupName: String?, val number: String?, val tvgId: String?,
+    val streamKey: String, val url: String, val logo: String?, val tvgName: String?,
+    val headersJson: String, val attributesJson: String,
+    val catchupType: String?, val catchupSource: String?, val catchupDays: Int?, val catchupCorrection: String?,
+    val authNonce: ByteArray?, val authCiphertext: ByteArray?
 ) {
+    fun sizeBytes(): Long = listOf(title, groupName, number, tvgId, streamKey, url, logo, tvgName,
+        headersJson, attributesJson, catchupType, catchupSource).sumOf { it?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L } +
+        (authNonce?.size ?: 0) + (authCiphertext?.size ?: 0)
+
     override fun toString() = "CatalogEntryRow(redacted)"
 }
+
+class CatalogSeedRow(val ordinal: Int, val title: String, val groupName: String?, val number: String?,
+    val tvgId: String?, val streamKey: String)
 
 data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: Int, val unsupported: Int)
 
@@ -69,6 +79,9 @@ interface CatalogDao {
     @Query("""SELECT * FROM catalog_entries WHERE sourceId = :id AND generation = :generation
         AND ordinal >= :start ORDER BY ordinal LIMIT :limit""")
     fun generationPage(id: String, generation: String, start: Int, limit: Int): List<CatalogEntryRow>
+    @Query("""SELECT ordinal, title, groupName, number, tvgId, streamKey FROM catalog_entries
+        WHERE sourceId = :id AND generation = :generation AND ordinal >= :start ORDER BY ordinal LIMIT :limit""")
+    fun seedPage(id: String, generation: String, start: Int, limit: Int): List<CatalogSeedRow>
 }
 
 internal class StaleCatalogImport : IllegalStateException("Catalog import superseded")
@@ -78,8 +91,7 @@ internal class CatalogImportLimit : IllegalStateException("Catalog import size l
 internal class CatalogTicket(val source: SourceRow, val connection: ConnectionRow, val generation: String) {
     internal var nextOrdinal = 0
     internal var bytes = 0L
-    fun headerAad() = "catalog.header.v1\u0000${source.id}\u0000$generation"
-    fun aad(ordinal: Int) = "catalog.v1\u0000${source.id}\u0000$generation\u0000$ordinal"
+    fun aad(ordinal: Int) = "catalog.auth.v4\u0000${source.id}\u0000$generation\u0000$ordinal"
     override fun toString() = "CatalogTicket(redacted)"
 }
 
@@ -98,7 +110,7 @@ internal class CatalogStore(private val db: LunaDatabase) {
         // Recover abandoned staging from a crash or an older operation, keeping the visible snapshot.
         if (old?.publishedGeneration == null) dao.deleteEntries(id)
         else dao.deleteOtherEntries(id, old.publishedGeneration)
-        if (old == null) dao.insertRun(CatalogRunRow(id, generation, null, 0, 0, 0, null, null))
+        if (old == null) dao.insertRun(CatalogRunRow(id, generation, null, 0, 0, 0, null))
         else check(dao.updateRun(old.copy(requestedGeneration = generation)) == 1)
         CatalogTicket(source, connection, generation)
     }
@@ -108,16 +120,16 @@ internal class CatalogStore(private val db: LunaDatabase) {
         val run = dao.run(id) ?: throw StaleCatalogImport()
         val connection = dao.connection(id) ?: throw StaleCatalogImport()
         if (run.requestedGeneration != ticket.generation || dao.source(id) != ticket.source ||
-            !connection.nonce.contentEquals(ticket.connection.nonce) ||
-            !connection.ciphertext.contentEquals(ticket.connection.ciphertext)) throw StaleCatalogImport()
+            connection.revision != ticket.connection.revision) throw StaleCatalogImport()
         return run
     }
 
     fun append(ticket: CatalogTicket, rows: List<CatalogEntryRow>) {
         require(rows.isNotEmpty() && rows.size <= 500)
-        val bytes = rows.sumOf { it.ciphertext.size.toLong() }
+        val sizes = rows.map { it.sizeBytes() }
+        val bytes = sizes.sum()
         if (ticket.nextOrdinal + rows.size > 100_000 || ticket.bytes + bytes > 128L * 1024 * 1024 ||
-            rows.any { it.ciphertext.size > 256 * 1024 }) throw CatalogImportLimit()
+            sizes.any { it > 256 * 1024 }) throw CatalogImportLimit()
         require(rows.withIndex().all { (i, row) -> row.sourceId == ticket.source.id &&
             row.generation == ticket.generation && row.ordinal == ticket.nextOrdinal + i })
         transaction { current(ticket); dao.insertEntries(rows) }
@@ -126,13 +138,13 @@ internal class CatalogStore(private val db: LunaDatabase) {
     }
 
     fun publish(ticket: CatalogTicket, entries: Int, skipped: Int, unsupported: Int,
-                header: EncryptedPayload? = null, checkCanceled: () -> Unit = {}): CatalogSummary = transaction {
+                header: String? = null, checkCanceled: () -> Unit = {}): CatalogSummary = transaction {
         require(entries > 0 && entries == ticket.nextOrdinal && skipped >= 0 && unsupported in 0..skipped)
         val run = current(ticket)
         checkCanceled()
         check(dao.updateRun(run.copy(requestedGeneration = null, publishedGeneration = ticket.generation,
             entries = entries, skipped = skipped, unsupported = unsupported,
-            headerNonce = header?.nonce, headerCiphertext = header?.ciphertext)) == 1)
+            headerJson = header)) == 1)
         dao.deleteOtherEntries(ticket.source.id, ticket.generation)
         checkCanceled() // Failure rolls back both pointer switch and deletion of the previous snapshot.
         CatalogSummary(ticket.source.id, entries, skipped, unsupported)

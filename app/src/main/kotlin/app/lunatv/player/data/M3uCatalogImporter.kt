@@ -17,7 +17,7 @@ internal enum class ImportStage { CONNECTING, PROCESSING, PUBLISHING, DONE, FAIL
 internal data class ImportProgress(val sourceId: String, val operation: Long, val stage: ImportStage,
     val bytes: Long, val entries: Int, val elapsedMs: Long, val encryptionMs: Long, val storageMs: Long)
 
-/** The callback writes bounded, encrypted batches; only EOF permits publication. */
+/** Bounded SQL batches. Only explicit authorization headers are encrypted. */
 internal class M3uCatalogImporter(
     private val store: CatalogStore, cipher: ConnectionCipher, private val scope: CoroutineScope,
     private val openConnection: (ConnectionRow) -> Connection = cipher::open,
@@ -37,15 +37,29 @@ internal class M3uCatalogImporter(
         var encryption = 0L
         var storage = 0L
         var lastUpdate = 0L
+        var lastLog = 0L
         fun snapshot(stage: ImportStage) = ImportProgress(sourceId, operation, stage, bytes, entries,
             (System.nanoTime() - started) / 1_000_000, encryption / 1_000_000, storage / 1_000_000)
         mutableProgress.value = snapshot(ImportStage.CONNECTING)
+        Diagnostics.event(DiagnosticEvent.IMPORT_START, DiagnosticField.OPERATION to operation)
         fun report(stage: ImportStage, force: Boolean = false) {
             val now = System.nanoTime()
             if (!force && now - lastUpdate < 250_000_000L) return
             lastUpdate = now
             val value = snapshot(stage)
             mutableProgress.update { old -> if (old?.operation == operation) value else old }
+            if (force || now - lastLog >= 1_000_000_000L) {
+                lastLog = now
+                Diagnostics.event(when (stage) {
+                    ImportStage.CONNECTING -> DiagnosticEvent.IMPORT_START
+                    ImportStage.PROCESSING -> DiagnosticEvent.IMPORT_PROGRESS
+                    ImportStage.PUBLISHING -> DiagnosticEvent.IMPORT_PUBLISH
+                    ImportStage.DONE -> DiagnosticEvent.IMPORT_DONE
+                    ImportStage.FAILED -> DiagnosticEvent.IMPORT_FAILED
+                }, DiagnosticField.OPERATION to operation, DiagnosticField.ENTRIES to entries.toLong(),
+                    DiagnosticField.BYTES to bytes, DiagnosticField.ELAPSED_MS to value.elapsedMs,
+                    DiagnosticField.CRYPTO_MS to value.encryptionMs, DiagnosticField.STORAGE_MS to value.storageMs)
+            }
         }
         val canceled = AtomicBoolean()
         val active = AtomicReference<M3uHttpLoad?>()
@@ -81,12 +95,12 @@ internal class M3uCatalogImporter(
                 }) { entry ->
                     checkCanceled()
                     val ordinal = current.nextOrdinal + batch.size
-                    val clear = CatalogPayload.entry(entry)
-                    val start = System.nanoTime()
-                    val encrypted = try { seal(current.aad(ordinal), clear) }
-                        finally { clear.fill(0); encryption += System.nanoTime() - start }
-                    batch.add(CatalogEntryRow(sourceId, current.generation, ordinal, encrypted.nonce, encrypted.ciphertext))
-                    batchBytes += encrypted.ciphertext.size
+                    val row = CatalogPayload.entry(current, ordinal, entry) { aad, clear ->
+                        val start = System.nanoTime()
+                        try { seal(aad, clear) } finally { encryption += System.nanoTime() - start }
+                    }
+                    batch.add(row)
+                    batchBytes += row.sizeBytes()
                     entries++
                     if (batch.size >= 500 || batchBytes >= 2L * 1024 * 1024) flush()
                     report(ImportStage.PROCESSING)
@@ -95,17 +109,20 @@ internal class M3uCatalogImporter(
                 checkCanceled()
                 report(ImportStage.PUBLISHING, true)
                 val header = CatalogPayload.header(parsed.header)
-                val encryptedHeader = try { seal(current.headerAad(), header) }
-                    finally { header.fill(0) }
-                if (encryptedHeader.ciphertext.size > 256 * 1024) throw CatalogImportLimit()
+                if (header.toByteArray(Charsets.UTF_8).size > 256 * 1024) throw CatalogImportLimit()
                 val start = System.nanoTime()
                 val published = store.publish(current, parsed.entries, parsed.skipped, parsed.unsupported,
-                    encryptedHeader, ::checkCanceled)
+                    header, ::checkCanceled)
                 storage += System.nanoTime() - start
                 report(ImportStage.DONE, true)
                 Result.success(published)
             } catch (e: Exception) {
-                if (!canceled.get()) report(ImportStage.FAILED, true)
+                if (!canceled.get()) {
+                    report(ImportStage.FAILED, true)
+                    if (e is M3uLoadException) Diagnostics.event(DiagnosticEvent.IMPORT_FAILED,
+                        DiagnosticField.OPERATION to operation, DiagnosticField.ERROR_CODE to e.reason.ordinal.toLong(),
+                        DiagnosticField.HTTP_CODE to (e.httpCode ?: 0).toLong())
+                } else Diagnostics.event(DiagnosticEvent.IMPORT_CANCELED, DiagnosticField.OPERATION to operation)
                 Result.failure(when (e) {
                     is CancellationException, is M3uLoadException, is CatalogImportLimit, is StaleCatalogImport -> e
                     else -> CatalogStorageFailure()
@@ -124,25 +141,29 @@ internal class M3uCatalogImporter(
     }
 }
 
-/** Versioned JSON stays inside AES-GCM; no stream/guide URL or request header is a SQL column. */
+/** SQL fields for catalog metadata; JSON only for variable-length header/attribute maps. */
 internal object CatalogPayload {
-    fun entry(entry: M3uChannel): ByteArray = JSONObject().apply {
-        put("version", 1)
-        put("name", entry.name); put("url", entry.url)
-        put("group", entry.group ?: JSONObject.NULL); put("tvgId", entry.tvgId ?: JSONObject.NULL)
-        put("tvgName", entry.tvgName ?: JSONObject.NULL); put("logo", entry.logo ?: JSONObject.NULL)
-        put("number", entry.number ?: JSONObject.NULL)
-        put("headers", JSONObject(entry.headers)); put("attributes", JSONObject(entry.attributes))
-        put("catchup", JSONObject().apply {
-            put("type", entry.catchup.type ?: JSONObject.NULL)
-            put("source", entry.catchup.sourceTemplate ?: JSONObject.NULL)
-            put("days", entry.catchup.days ?: JSONObject.NULL)
-            put("correction", entry.catchup.correction ?: JSONObject.NULL)
-        })
-    }.toString().toByteArray(Charsets.UTF_8)
-
-    fun header(header: M3uHeader): ByteArray = JSONObject().apply {
+    fun entry(ticket: CatalogTicket, ordinal: Int, entry: M3uChannel,
+              seal: (String, ByteArray) -> EncryptedPayload): CatalogEntryRow {
+        val secret = entry.headers.filterKeys { it.equals("Authorization", true) || it.equals("Cookie", true) }
+        val public = entry.headers.filterKeys { key -> key !in secret }
+        val encrypted = if (secret.isEmpty()) null else {
+            val bytes = JSONObject(secret).toString().toByteArray(Charsets.UTF_8)
+            try { seal(ticket.aad(ordinal), bytes) } finally { bytes.fill(0) }
+        }
+        // Extra attributes can repeat authorization values; never store those as extra metadata.
+        val attributes = entry.attributes.filterKeys {
+            !it.contains("authorization", true) && !it.contains("cookie", true) &&
+                !it.contains("password", true) && !it.contains("token", true)
+        }
+        return CatalogEntryRow(ticket.source.id, ticket.generation, ordinal,
+            entry.name, entry.group, entry.number, entry.tvgId, PlaylistIdentity.streamKey(entry.url, entry.headers),
+            entry.url, entry.logo, entry.tvgName, JSONObject(public).toString(), JSONObject(attributes).toString(),
+            entry.catchup.type, entry.catchup.sourceTemplate, entry.catchup.days, entry.catchup.correction,
+            encrypted?.nonce, encrypted?.ciphertext)
+    }
+    fun header(header: M3uHeader): String = JSONObject().apply {
         put("version", 1); put("epgUrls", org.json.JSONArray(header.epgUrls))
         put("attributes", JSONObject(header.attributes))
-    }.toString().toByteArray(Charsets.UTF_8)
+    }.toString()
 }

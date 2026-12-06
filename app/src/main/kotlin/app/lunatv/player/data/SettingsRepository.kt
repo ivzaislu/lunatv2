@@ -12,6 +12,12 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val diagnosticsKey = booleanPreferencesKey("diagnostics_enabled")
+    val diagnosticsEnabled = store.data.map { it[diagnosticsKey] ?: false }
+    suspend fun setDiagnosticsEnabled(enabled: Boolean) {
+        store.edit { it[diagnosticsKey] = enabled }
+        Diagnostics.enabled = enabled
+    }
     private val columnsKey = intPreferencesKey("vod_grid_columns")
     private val yearKey = booleanPreferencesKey("appearance_year")
     private val ratingKey = booleanPreferencesKey("appearance_rating")

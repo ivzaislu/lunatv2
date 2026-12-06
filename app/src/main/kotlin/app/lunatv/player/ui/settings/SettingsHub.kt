@@ -31,7 +31,8 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
     RECORDING(R.string.settings_recording),
     PARENTAL(R.string.settings_parental),
     BACKUP(R.string.settings_backup),
-    ABOUT(R.string.settings_about, true)
+    ABOUT(R.string.settings_about, true),
+    DIAGNOSTICS(R.string.settings_diagnostics, true)
 }
 
 @Composable
@@ -43,7 +44,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
 
     when (page) {
         SettingsPage.ROOT -> {
-            val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.PLAYBACK, SettingsPage.APPEARANCE, SettingsPage.REMOTE, SettingsPage.ABOUT)
+            val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.PLAYBACK, SettingsPage.APPEARANCE, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
             val planned = SettingsPage.entries.filter { !it.implemented }
             LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 item { SettingsHeading(stringResource(R.string.settings_group_general)) }
@@ -70,6 +71,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
         SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
+        SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("LunaTV", color = C.Text, fontSize = 24.sp)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, fontSize = 15.sp)

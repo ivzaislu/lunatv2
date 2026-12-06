@@ -16,15 +16,9 @@ data class CatalogSource(val sourceId: String, val name: String, val generation:
 }
 internal class CatalogChanged : IllegalStateException("Catalog unavailable")
 internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
-internal class CatalogDecodedEntry(val title: String, val group: String?, val number: String?,
-    val tvgId: String?, val url: String, val headers: Map<String, String>, val logo: String?) {
-    override fun toString() = "CatalogDecodedEntry(redacted)"
-}
-
 internal class CatalogReader(
     private val db: LunaDatabase, cipher: ConnectionCipher,
-    private val open: (String, ByteArray, ByteArray) -> ByteArray = cipher::openBytes,
-    private val openConnection: (ConnectionRow) -> Connection = cipher::open
+    private val open: (String, ByteArray, ByteArray) -> ByteArray = cipher::openBytes
 ) {
     private val dao = db.catalog()
     val sources = dao.available().distinctUntilChanged()
@@ -37,29 +31,32 @@ internal class CatalogReader(
             run.publishedGeneration != generation || run.entries !in 1..100_000) throw CatalogChanged()
         return run
     }
-    private fun decode(row: CatalogEntryRow): CatalogDecodedEntry {
-        val bytes = open("catalog.v1\u0000${row.sourceId}\u0000${row.generation}\u0000${row.ordinal}",
-            row.nonce, row.ciphertext)
-        try {
-            require(bytes.size <= 256 * 1024)
-            val json = JSONObject(bytes.toString(Charsets.UTF_8))
-            require(json.getInt("version") == 1)
-            fun optional(key: String) = if (json.isNull(key)) null else json.getString(key)
-            val headers = json.getJSONObject("headers")
-            val values = headers.keys().asSequence().associateWith { headers.getString(it) }
-            val allowed = setOf("user-agent", "referer", "origin", "cookie", "authorization")
-            require(values.size <= allowed.size && values.keys.map { it.lowercase(Locale.ROOT) }.distinct().size == values.size)
-            require(values.all { (key, value) -> key.lowercase(Locale.ROOT) in allowed &&
-                value.isNotEmpty() && value.length <= 16_384 && value.all { it.code in 32..126 } })
-            val url = json.getString("url")
-            require(PlaylistStreamPolicy.validUrl(url))
-            return CatalogDecodedEntry(json.getString("name"), optional("group"), optional("number"),
-                optional("tvgId"), url, values, optional("logo"))
-        } finally { bytes.fill(0) }
+    private fun headers(row: CatalogEntryRow): Map<String, String> {
+        fun read(json: JSONObject): Map<String, String> =
+            json.keys().asSequence().associateWith { json.getString(it) }
+        val values = read(JSONObject(row.headersJson)).toMutableMap()
+        require(values.keys.none { it.equals("Authorization", true) || it.equals("Cookie", true) })
+        require((row.authNonce == null) == (row.authCiphertext == null))
+        if (row.authNonce != null && row.authCiphertext != null) {
+            val bytes = open("catalog.auth.v4\u0000${row.sourceId}\u0000${row.generation}\u0000${row.ordinal}",
+                row.authNonce, row.authCiphertext)
+            try {
+                val secret = read(JSONObject(bytes.toString(Charsets.UTF_8)))
+                require(secret.keys.all { it.equals("Authorization", true) || it.equals("Cookie", true) })
+                values.putAll(secret)
+            } finally { bytes.fill(0) }
+        }
+        val allowed = setOf("user-agent", "referer", "origin", "cookie", "authorization")
+        require(values.size <= allowed.size && values.keys.map { it.lowercase(Locale.ROOT) }.distinct().size == values.size)
+        require(values.all { (key, value) -> key.lowercase(Locale.ROOT) in allowed &&
+            value.isNotEmpty() && value.length <= 16_384 && value.all { it.code in 32..126 } })
+        return values
     }
 
-    /** Streaming scan builds only lightweight metadata; ciphertext/plain stream URLs are not retained. */
+    /** Metadata-only SQL projection; no URL reads, JSON decoding or crypto on the index path. */
     suspend fun index(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {
+        val started = System.nanoTime()
+        Diagnostics.event(DiagnosticEvent.INDEX_START, DiagnosticField.ENTRIES to source.entries.toLong())
         try {
             val context = currentCoroutineContext()
             val seeds = ArrayList<PlaylistSeed>()
@@ -69,25 +66,25 @@ internal class CatalogReader(
                 context.ensureActive()
                 val rows = transaction {
                     validate(source.sourceId, source.generation)
-                    dao.generationPage(source.sourceId, source.generation, offset, minOf(100, total - offset))
+                    dao.seedPage(source.sourceId, source.generation, offset, minOf(1000, total - offset))
                 }
-                if (rows.size != minOf(100, total - offset)) throw CatalogUnreadable()
+                if (rows.size != minOf(1000, total - offset)) throw CatalogUnreadable()
                 rows.forEachIndexed { index, row ->
                     context.ensureActive()
-                    if (row.generation != source.generation || row.ordinal != offset + index) throw CatalogChanged()
-                    val entry = decode(row)
-                    seeds.add(PlaylistSeed(row.ordinal, entry.title, entry.group, entry.number, entry.tvgId,
-                        PlaylistIdentity.streamKey(entry.url, entry.headers)))
+                    if (row.ordinal != offset + index) throw CatalogChanged()
+                    seeds.add(PlaylistSeed(row.ordinal, row.title, row.groupName, row.number, row.tvgId, row.streamKey))
                 }
                 offset += rows.size
             }
             val index = PlaylistIndex.build(source.sourceId, source.generation, seeds) { context.ensureActive() }
             context.ensureActive()
             transaction { validate(source.sourceId, source.generation) }
+            Diagnostics.event(DiagnosticEvent.INDEX_DONE, DiagnosticField.ENTRIES to index.count.toLong(),
+                DiagnosticField.ELAPSED_MS to (System.nanoTime() - started) / 1_000_000)
             index
-        } catch (e: CancellationException) { throw e }
-          catch (e: CatalogChanged) { throw e }
-          catch (_: Exception) { throw CatalogUnreadable() }
+        } catch (e: CancellationException) { Diagnostics.event(DiagnosticEvent.INDEX_CANCELED); throw e }
+          catch (e: CatalogChanged) { Diagnostics.event(DiagnosticEvent.INDEX_FAILED); throw e }
+          catch (_: Exception) { Diagnostics.event(DiagnosticEvent.INDEX_FAILED); throw CatalogUnreadable() }
     }
 
     /** Read the logo on demand, never keep its URL in the channel index. */
@@ -99,7 +96,7 @@ internal class CatalogReader(
                 dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
             }
             currentCoroutineContext().ensureActive()
-            val logo = ArtworkPolicy.url(decode(row).logo)
+            val logo = ArtworkPolicy.url(row.logo)
             transaction { validate(ref.sourceId, ref.generation) }
             logo
         } catch (e: CancellationException) { throw e }
@@ -108,6 +105,7 @@ internal class CatalogReader(
 
     /** Re-resolves an opaque reference on every player attempt, never an old URL captured by UI. */
     suspend fun resolve(ref: PlaylistRef): PlayableStream = withContext(Dispatchers.IO) {
+        val started = System.nanoTime()
         try {
             val (row, connection) = transaction {
                 val run = validate(ref.sourceId, ref.generation)
@@ -116,10 +114,10 @@ internal class CatalogReader(
                     (dao.connection(ref.sourceId) ?: throw CatalogUnreadable())
             }
             currentCoroutineContext().ensureActive()
-            val entry = decode(row)
-            val headers = entry.headers.toMutableMap()
+            require(PlaylistStreamPolicy.validUrl(row.url))
+            val headers = headers(row).toMutableMap()
             if (headers.keys.none { it.equals("User-Agent", true) }) {
-                val agent = openConnection(connection).userAgent
+                val agent = connection.userAgent
                 if (agent.isNotBlank()) {
                     require(agent.all { it.code in 32..126 })
                     headers["User-Agent"] = agent
@@ -127,9 +125,10 @@ internal class CatalogReader(
             }
             currentCoroutineContext().ensureActive()
             transaction { validate(ref.sourceId, ref.generation) }
-            PlayableStream(entry.url, headers)
+            Diagnostics.event(DiagnosticEvent.RESOLVE_DONE, DiagnosticField.ELAPSED_MS to (System.nanoTime() - started) / 1_000_000)
+            PlayableStream(row.url, headers)
         } catch (e: CancellationException) { throw e }
-          catch (_: CatalogChanged) { throw ProviderException(ProviderFailure.UNSUPPORTED) }
-          catch (_: Exception) { throw ProviderException(ProviderFailure.STORAGE) }
+          catch (_: CatalogChanged) { Diagnostics.event(DiagnosticEvent.RESOLVE_FAILED); throw ProviderException(ProviderFailure.UNSUPPORTED) }
+          catch (_: Exception) { Diagnostics.event(DiagnosticEvent.RESOLVE_FAILED); throw ProviderException(ProviderFailure.STORAGE) }
     }
 }

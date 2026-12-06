@@ -34,25 +34,15 @@ internal class ConnectionCipher {
     }
 
     fun seal(id: String, connection: Connection): ConnectionRow {
-        val data = JSONObject().apply {
-            put("endpoint", connection.endpoint)
-            put("username", connection.username)
-            put("password", connection.password)
-            put("mac", connection.mac)
-            put("portalKey", connection.portalKey)
-            put("userAgent", connection.userAgent)
-            put("epgUrl", connection.epgUrl)
-            put("serial", connection.serial)
-            put("deviceId", connection.deviceId)
-            put("deviceId2", connection.deviceId2)
-            put("signature", connection.signature)
-            put("liveFormat", connection.liveFormat)
-            put("epgShiftMinutes", connection.epgShiftMinutes)
-        }.toString().toByteArray(Charsets.UTF_8)
-        try {
-            val encrypted = sealBytes(id, data)
-            return ConnectionRow(id, encrypted.nonce, encrypted.ciphertext)
-        } finally { data.fill(0) }
+        val fields = mapOf("username" to connection.username, "password" to connection.password,
+            "mac" to connection.mac, "portalKey" to connection.portalKey, "serial" to connection.serial,
+            "deviceId" to connection.deviceId, "deviceId2" to connection.deviceId2, "signature" to connection.signature)
+        val encrypted = if (fields.values.all { it.isEmpty() }) null else {
+            val bytes = JSONObject(fields).toString().toByteArray(Charsets.UTF_8)
+            try { sealBytes("credentials.v4\u0000$id", bytes) } finally { bytes.fill(0) }
+        }
+        return ConnectionRow(id, connection.endpoint, connection.userAgent, connection.epgUrl,
+            connection.liveFormat, connection.epgShiftMinutes, encrypted?.nonce, encrypted?.ciphertext)
     }
 
     fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
@@ -70,14 +60,15 @@ internal class ConnectionCipher {
     }
 
     fun open(row: ConnectionRow): Connection {
-        val data = openBytes(row.sourceId, row.nonce, row.ciphertext)
+        require((row.nonce == null) == (row.ciphertext == null))
+        val data = if (row.nonce != null && row.ciphertext != null)
+            openBytes("credentials.v4\u0000${row.sourceId}", row.nonce, row.ciphertext) else null
         try {
-            val json = JSONObject(data.toString(Charsets.UTF_8))
-            return Connection(json.getString("endpoint"), json.getString("username"), json.getString("password"),
-                json.getString("mac"), json.getString("portalKey"), json.getString("userAgent"),
-                json.optString("epgUrl"), json.optString("serial"), json.optString("deviceId"),
-                json.optString("deviceId2"), json.optString("signature"), json.optString("liveFormat", "AUTO"),
-                json.optInt("epgShiftMinutes", 0))
-        } finally { data.fill(0) }
+            val json = if (data == null) JSONObject() else JSONObject(data.toString(Charsets.UTF_8))
+            return Connection(row.endpoint, json.optString("username"), json.optString("password"),
+                json.optString("mac"), json.optString("portalKey"), row.userAgent, row.epgUrl,
+                json.optString("serial"), json.optString("deviceId"), json.optString("deviceId2"),
+                json.optString("signature"), row.liveFormat, row.epgShiftMinutes)
+        } finally { data?.fill(0) }
     }
 }

@@ -285,4 +285,7 @@
     <string name="import_progress">Channels: %1$d · Received: %2$.2f MiB</string>
     <string name="import_timings">Elapsed: %1$.1f s · Encryption: %2$.1f s · Storage: %3$.1f s</string>
     <string name="import_hls_manifest">This is an HLS stream manifest, not a channel catalog.</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="diagnostics_logging">Diagnostic logging</string>
+    <string name="diagnostics_hint">Logs import, catalog indexing and stream resolution to local Logcat. No credentials, full URLs or raw exception messages. Off stops new diagnostic events; existing system logs remain.</string>
 </resources>

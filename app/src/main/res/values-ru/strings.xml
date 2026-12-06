@@ -285,4 +285,7 @@
     <string name="import_progress">Каналов: %1$d · Получено: %2$.2f МиБ</string>
     <string name="import_timings">Время: %1$.1f с · Шифрование: %2$.1f с · Запись: %3$.1f с</string>
     <string name="import_hls_manifest">Это HLS-поток, а не каталог телеканалов.</string>
+    <string name="settings_diagnostics">Диагностика</string>
+    <string name="diagnostics_logging">Диагностическое логирование</string>
+    <string name="diagnostics_hint">Записывает импорт, построение каталога и разрешение потока в локальный Logcat. Без паролей, полных URL и текстов исключений. Выключение прекращает новые записи, но не удаляет уже записанные.</string>
 </resources>

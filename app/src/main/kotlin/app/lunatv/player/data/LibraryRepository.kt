@@ -6,13 +6,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 @Entity(tableName = "library_entries", primaryKeys = ["sourceId", "kind", "mediaKey"],
     foreignKeys = [ForeignKey(entity = SourceRow::class, parentColumns = ["id"],
         childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE)])
 class LibraryRow(val sourceId: String, val kind: String, val mediaKey: String,
-    val nonce: ByteArray, val ciphertext: ByteArray, val favoriteAt: Long?, val watchedAt: Long?) {
+    val mediaId: String, val title: String, val positionMs: Long, val durationMs: Long?, val completed: Boolean,
+    val favoriteAt: Long?, val watchedAt: Long?) {
     override fun toString() = "LibraryRow(redacted)"
 }
 @Dao
@@ -39,36 +39,21 @@ interface LibraryDao {
 internal data class LibraryEntry(val item: LibraryItem, val favoriteAt: Long?, val watchedAt: Long?, val progress: WatchProgress) {
     override fun toString() = "LibraryEntry(redacted)"
 }
-internal class LibraryRepository(private val db: LunaDatabase, cipher: ConnectionCipher,
-    private val seal: (String, ByteArray) -> EncryptedPayload = cipher::sealBytes,
-    private val open: (String, ByteArray, ByteArray) -> ByteArray = cipher::openBytes,
+internal class LibraryRepository(private val db: LunaDatabase,
     private val now: () -> Long = System::currentTimeMillis) {
     private val dao = db.library()
-    private fun aad(source: String, kind: String, key: String) = "library.v1\u0000$source\u0000$kind\u0000$key"
     private fun decode(row: LibraryRow): LibraryEntry {
-        val bytes = open(aad(row.sourceId, row.kind, row.mediaKey), row.nonce, row.ciphertext)
-        try {
-            require(bytes.size <= 64 * 1024)
-            val json = JSONObject(bytes.toString(Charsets.UTF_8))
-            val key = LibraryKey(row.sourceId, MediaKind.valueOf(row.kind), json.getString("id"))
-            require(key.digest == row.mediaKey)
-            val progress = if (row.watchedAt == null) WatchProgress() else WatchProgress(
-                json.optLong("position").coerceAtLeast(0),
-                json.optLong("duration").takeIf { it > 0 }, json.optBoolean("completed"))
-            return LibraryEntry(LibraryItem(key, json.getString("title")), row.favoriteAt, row.watchedAt, progress)
-        } finally { bytes.fill(0) }
+        val key = LibraryKey(row.sourceId, MediaKind.valueOf(row.kind), row.mediaId)
+        require(key.digest == row.mediaKey)
+        val progress = if (row.watchedAt == null) WatchProgress()
+            else WatchProgress(row.positionMs, row.durationMs, row.completed)
+        return LibraryEntry(LibraryItem(key, row.title), row.favoriteAt, row.watchedAt, progress)
     }
     private fun encode(item: LibraryItem, favoriteAt: Long?, watchedAt: Long?, progress: WatchProgress): LibraryRow {
         val key = item.key
-        val bytes = JSONObject().apply {
-            put("id", key.mediaId); put("title", item.title.take(512).filterNot { it.isISOControl() })
-            put("position", progress.positionMs); put("duration", progress.durationMs ?: JSONObject.NULL)
-            put("completed", progress.completed)
-        }.toString().toByteArray(Charsets.UTF_8)
-        try {
-            val encrypted = seal(aad(key.sourceId, key.kind.name, key.digest), bytes)
-            return LibraryRow(key.sourceId, key.kind.name, key.digest, encrypted.nonce, encrypted.ciphertext, favoriteAt, watchedAt)
-        } finally { bytes.fill(0) }
+        return LibraryRow(key.sourceId, key.kind.name, key.digest, key.mediaId,
+            item.title.take(512).filterNot { it.isISOControl() }, progress.positionMs, progress.durationMs,
+            progress.completed, favoriteAt, watchedAt)
     }
     val entries = dao.observe().map { rows -> rows.map(::decode) }.flowOn(Dispatchers.IO)
     private suspend fun allowed(key: LibraryKey): Boolean {

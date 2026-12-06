@@ -1,6 +1,9 @@
 package app.lunatv.player.ui.sources
 
 import app.lunatv.player.data.CatalogImportLimit
+import app.lunatv.player.data.Diagnostics
+import app.lunatv.player.data.DiagnosticEvent
+import app.lunatv.player.data.DiagnosticField
 import app.lunatv.player.data.CatalogStorageFailure
 import app.lunatv.player.data.StaleCatalogImport
 import app.lunatv.core.Connection
@@ -102,6 +105,8 @@ internal class SourceCheckController(
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
         job = scope.launch {
+            val started = System.nanoTime()
+            if (mode == CheckMode.CHECK) Diagnostics.event(DiagnosticEvent.CHECK_START)
             val result = try {
                 val saved = try { open(source.id) } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
@@ -113,7 +118,10 @@ internal class SourceCheckController(
                     SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
                         else CheckPhase.VERIFIED, counts)
                 }
-            } catch (e: CancellationException) { throw e }
+            } catch (e: CancellationException) {
+                if (mode == CheckMode.CHECK) Diagnostics.event(DiagnosticEvent.CHECK_CANCELED)
+                throw e
+            }
               catch (e: M3uLoadException) {
                 val failure = when (e.reason) {
                     M3uLoadFailure.HTTP -> if (e.httpCode == 401 || e.httpCode == 403)
@@ -128,6 +136,12 @@ internal class SourceCheckController(
               catch (_: CatalogStorageFailure) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
               catch (_: StaleCatalogImport) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
               catch (_: Exception) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.NETWORK) }
+            if (mode == CheckMode.CHECK) Diagnostics.event(
+                if (result.failure == null) DiagnosticEvent.CHECK_DONE else DiagnosticEvent.CHECK_FAILED,
+                DiagnosticField.ENTRIES to (result.counts?.entries ?: 0).toLong(),
+                DiagnosticField.HTTP_CODE to (result.httpCode ?: 0).toLong(),
+                DiagnosticField.ERROR_CODE to (result.failure?.ordinal ?: -1).toLong(),
+                DiagnosticField.ELAPSED_MS to (System.nanoTime() - started) / 1_000_000)
             if (generation == token) {
                 mutable.value = mutable.value + (source.id to result.copy(mode = mode))
                 activeId = null

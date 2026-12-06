@@ -35,14 +35,15 @@ class CatalogStoreTest {
     private fun open(name: String? = null): LunaDatabase {
         val builder = if (name == null) Room.inMemoryDatabaseBuilder(context, LunaDatabase::class.java)
             else Room.databaseBuilder(context, LunaDatabase::class.java, name)
-        return builder.addMigrations(LunaMigrations.FROM_1_TO_2, LunaMigrations.FROM_2_TO_3).allowMainThreadQueries().build()
+        return builder.fallbackToDestructiveMigrationFrom(1, 2, 3).allowMainThreadQueries().build()
     }
     private fun seed(target: LunaDatabase = db) = runBlocking {
         target.sources().insert(SourceRow.from(source))
-        target.sources().insertConnection(ConnectionRow(source.id, byteArrayOf(1, 2), byteArrayOf(3, 4)))
+        target.sources().insertConnection(ConnectionRow(source.id, "https://list.test/m3u"))
     }
     private fun row(ticket: CatalogTicket, ordinal: Int = ticket.nextOrdinal) =
-        CatalogEntryRow(source.id, ticket.generation, ordinal, byteArrayOf(7), byteArrayOf(8))
+        CatalogPayload.entry(ticket, ordinal, M3uChannel("Channel $ordinal", "https://stream.test/$ordinal",
+            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap())) { _, _ -> error("No credentials") }
     private fun publish(entries: Int = 1): CatalogTicket {
         val ticket = store.begin(source.id)
         store.append(ticket, (0 until entries).map { row(ticket, it) })
@@ -58,12 +59,12 @@ class CatalogStoreTest {
         store.append(second, listOf(row(second), row(second, 1)))
         assertEquals(first.generation, db.catalog().publishedPage(source.id, 0, 10).single().generation)
         assertEquals(1, db.catalog().summary(source.id)?.entries)
-        store.publish(second, 2, 3, 2, EncryptedPayload(byteArrayOf(9), byteArrayOf(10)))
+        store.publish(second, 2, 3, 2, "{}")
         val rows = db.catalog().publishedPage(source.id, 0, 10)
         assertEquals(listOf(0, 1), rows.map { it.ordinal })
         assertTrue(rows.all { it.generation == second.generation })
         assertEquals(CatalogSummary(source.id, 2, 3, 2), db.catalog().summary(source.id))
-        assertArrayEquals(byteArrayOf(10), db.catalog().run(source.id)?.headerCiphertext)
+        assertEquals("{}", db.catalog().run(source.id)?.headerJson)
         store.discard(second) // Cleanup must never delete a published generation.
         assertEquals(2, db.catalog().publishedPage(source.id, 0, 10).size)
     }
@@ -100,7 +101,7 @@ class CatalogStoreTest {
         val old = publish()
         val next = store.begin(source.id)
         store.append(next, listOf(row(next)))
-        runBlocking { db.sources().updateConnection(ConnectionRow(source.id, byteArrayOf(5), byteArrayOf(6))) }
+        runBlocking { db.sources().updateConnection(ConnectionRow(source.id, "https://list.test/changed")) }
         assertThrows(StaleCatalogImport::class.java) { store.publish(next, 1, 0, 0) }
         store.discard(next)
         assertEquals(old.generation, db.catalog().publishedPage(source.id, 0, 10).single().generation)
@@ -115,7 +116,8 @@ class CatalogStoreTest {
         val ticket = store.begin(source.id)
         assertThrows(IllegalArgumentException::class.java) { store.publish(ticket, 0, 0, 0) }
         assertThrows(IllegalArgumentException::class.java) { store.append(ticket, listOf(row(ticket, 1))) }
-        val huge = CatalogEntryRow(source.id, ticket.generation, 0, byteArrayOf(1), ByteArray(256 * 1024 + 1))
+        val huge = CatalogPayload.entry(ticket, 0, M3uChannel("X".repeat(256 * 1024 + 1), "https://stream.test/1",
+            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap())) { _, _ -> error("No credentials") }
         assertThrows(CatalogImportLimit::class.java) { store.append(ticket, listOf(huge)) }
         repeat(3) {
             store.append(ticket, List(100) { index -> row(ticket, ticket.nextOrdinal + index) })
@@ -142,99 +144,10 @@ class CatalogStoreTest {
         db.close(); context.deleteDatabase(name)
     }
 
-    @Test fun recordedV1MigratesWithoutChangingEncryptedConnections() {
-        val name = "migration-v1.db"
-        context.deleteDatabase(name)
-        val schema = javaClass.classLoader!!.getResourceAsStream(
-            "app.lunatv.player.data.LunaDatabase/1.json")!!.bufferedReader().use { JSONObject(it.readText()) }
-            .getJSONObject("database")
-        val helper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context).name(name)
-                .callback(object : SupportSQLiteOpenHelper.Callback(1) {
-                    override fun onCreate(sql: SupportSQLiteDatabase) {
-                        val entities = schema.getJSONArray("entities")
-                        repeat(entities.length()) { index ->
-                            val entity = entities.getJSONObject(index)
-                            sql.execSQL(entity.getString("createSql").replace(
-                                "${'$'}{TABLE_NAME}", entity.getString("tableName")))
-                        }
-                        val setup = schema.getJSONArray("setupQueries")
-                        repeat(setup.length()) { sql.execSQL(setup.getString(it)) }
-                    }
-                    override fun onUpgrade(sql: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-                }).build())
-        helper.writableDatabase.execSQL("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)",
-            arrayOf(source.id, source.name, "M3U", 1, 1, 1, 1))
-        helper.writableDatabase.execSQL("INSERT INTO connections VALUES (?, ?, ?)",
-            arrayOf(source.id, byteArrayOf(1, 2), byteArrayOf(3, 4)))
-        helper.close()
-        val migrated = open(name)
-        try {
-            // Room validates the migrated SQL against its generated v3 schema on open.
-            assertEquals(3, migrated.openHelper.writableDatabase.version)
-            runBlocking {
-                assertEquals(source, migrated.sources().get(source.id)?.model())
-                val saved = migrated.sources().connection(source.id)!!
-                assertArrayEquals(byteArrayOf(1, 2), saved.nonce)
-                assertArrayEquals(byteArrayOf(3, 4), saved.ciphertext)
-            }
-            assertNull(migrated.catalog().summary(source.id))
-            CatalogStore(migrated).begin(source.id)
-        } finally { migrated.close(); context.deleteDatabase(name) }
-    }
-
-
-    @Test fun recordedV2MigratesWithoutLosingPublishedCatalog() {
-        val name = "migration-v2.db"
-        context.deleteDatabase(name)
-        val schema = javaClass.classLoader!!.getResourceAsStream(
-            "app.lunatv.player.data.LunaDatabase/2.json")!!.bufferedReader().use { JSONObject(it.readText()) }
-            .getJSONObject("database")
-        val helper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context).name(name)
-                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
-                    override fun onCreate(sql: SupportSQLiteDatabase) {
-                        val entities = schema.getJSONArray("entities")
-                        repeat(entities.length()) { index ->
-                            val entity = entities.getJSONObject(index)
-                            sql.execSQL(entity.getString("createSql").replace(
-                                "${'$'}{TABLE_NAME}", entity.getString("tableName")))
-                        }
-                        val setup = schema.getJSONArray("setupQueries")
-                        repeat(setup.length()) { sql.execSQL(setup.getString(it)) }
-                    }
-                    override fun onUpgrade(sql: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-                }).build())
-        helper.writableDatabase.execSQL("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)",
-            arrayOf(source.id, source.name, "M3U", 1, 1, 1, 1))
-        helper.writableDatabase.execSQL("INSERT INTO connections VALUES (?, ?, ?)",
-            arrayOf(source.id, byteArrayOf(1, 2), byteArrayOf(3, 4)))
-        helper.writableDatabase.execSQL("INSERT INTO catalog_runs (sourceId,publishedGeneration,entries,skipped,unsupported) VALUES (?,?,?,?,?)",
-            arrayOf(source.id, "published", 1, 0, 0))
-        helper.writableDatabase.execSQL("INSERT INTO catalog_entries VALUES (?,?,?,?,?)",
-            arrayOf(source.id, "published", 0, byteArrayOf(7), byteArrayOf(8)))
-        helper.close()
-        val migrated = open(name)
-        try {
-            // Room validates the migrated SQL against its generated v3 schema on open.
-            assertEquals(3, migrated.openHelper.writableDatabase.version)
-            runBlocking {
-                assertEquals(source, migrated.sources().get(source.id)?.model())
-                val saved = migrated.sources().connection(source.id)!!
-                assertArrayEquals(byteArrayOf(1, 2), saved.nonce)
-                assertArrayEquals(byteArrayOf(3, 4), saved.ciphertext)
-            }
-            assertEquals(1, migrated.catalog().summary(source.id)?.entries)
-            assertArrayEquals(byteArrayOf(8), migrated.catalog().publishedPage(source.id, 0, 1).single().ciphertext)
-            assertEquals(0, runBlocking { migrated.library().observe().first().size })
-        } finally { migrated.close(); context.deleteDatabase(name) }
-    }
-
-
     @Test fun realLoaderLateParseFailureDiscardsAlreadyFlushedBatch() {
         val old = publish()
         MockWebServer().use { server ->
-            val playlist = "#EXTM3U\n" + (1..110).joinToString("\n") {
+            val playlist = "#EXTM3U\n" + (1..510).joinToString("\n") {
                 "#EXTINF:-1,Channel $it\nhttps://stream.test/$it"
             } + "\n#EXT-X-ENDLIST\n"
             server.enqueue(MockResponse().setBody(playlist))
@@ -242,7 +155,7 @@ class CatalogStoreTest {
             runBlocking {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
                     openConnection = { Connection(server.url("/list").toString()) },
-                    seal = { _, bytes -> EncryptedPayload(byteArrayOf(1), bytes.copyOf()) })
+                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
                 try { importer.import(source.id); fail("Late HLS error must fail the whole import") }
                 catch (e: M3uLoadException) { assertEquals(M3uLoadFailure.INVALID_PLAYLIST, e.reason) }
             }
@@ -265,14 +178,17 @@ class CatalogStoreTest {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
                     openConnection = { Connection(server.url("/list").toString(), userAgent = "Luna test") },
                     // Test codec isolates the pipeline from Android Keystore; it is not production crypto.
-                    seal = { _, bytes -> EncryptedPayload(byteArrayOf(1), bytes.copyOf()) })
+                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
                 assertEquals(105, importer.import(source.id).entries)
             }
             assertEquals("Luna test", server.takeRequest().getHeader("User-Agent"))
             assertEquals(105, db.catalog().summary(source.id)?.entries)
             assertEquals(105, db.catalog().publishedPage(source.id, 0, 200).size)
             val payload = db.catalog().publishedPage(source.id, 104, 1).single()
-            assertEquals("Same", JSONObject(payload.ciphertext.toString(Charsets.UTF_8)).getString("name"))
+            assertEquals("Same", payload.title)
+            assertNull(payload.authNonce)
+            assertNull(payload.authCiphertext)
+            assertTrue(payload.url.endsWith("token=private"))
         }
     }
 
@@ -283,7 +199,7 @@ class CatalogStoreTest {
             runBlocking {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
                     openConnection = { Connection(server.url("/blocked").toString()) },
-                    seal = { _, bytes -> EncryptedPayload(byteArrayOf(1), bytes.copyOf()) })
+                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
                 val pending = async(kotlinx.coroutines.Dispatchers.Default) { importer.import(source.id) }
                 assertNotNull(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS))
                 pending.cancel(); pending.join()
@@ -298,15 +214,18 @@ class CatalogStoreTest {
         val entry = M3uChannel("Title", "https://provider.test/stream?token=private", "Group", "id",
             null, null, "12", mapOf("Authorization" to "secret"),
             M3uCatchup("default", "https://provider.test/archive", 3, null), mapOf("custom" to "value"))
-        val json = JSONObject(CatalogPayload.entry(entry).toString(Charsets.UTF_8))
-        assertEquals(1, json.getInt("version"))
-        assertEquals(entry.url, json.getString("url"))
-        assertEquals("secret", json.getJSONObject("headers").getString("Authorization"))
-        assertEquals(3, json.getJSONObject("catchup").getInt("days"))
-        assertTrue(json.isNull("tvgName"))
         val ticket = store.begin(source.id)
+        val row = CatalogPayload.entry(ticket, 0, entry) { aad, bytes ->
+            assertEquals(ticket.aad(0), aad)
+            EncryptedPayload(byteArrayOf(1), bytes.copyOf())
+        }
+        assertEquals(entry.url, row.url)
+        assertFalse(row.headersJson.contains("secret"))
+        assertEquals("secret", JSONObject(row.authCiphertext!!.toString(Charsets.UTF_8)).getString("Authorization"))
+        assertEquals(3, row.catchupDays)
+        assertNull(row.tvgName)
         assertFalse(ticket.toString().contains("private"))
         assertNotEquals(ticket.aad(0), ticket.aad(1))
-        assertNotEquals(ticket.aad(0), ticket.headerAad())
+
     }
 }

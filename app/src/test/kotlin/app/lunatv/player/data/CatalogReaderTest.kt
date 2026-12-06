@@ -21,7 +21,6 @@ class CatalogReaderTest {
     private lateinit var db: LunaDatabase
     private lateinit var store: CatalogStore
     private val source = Source("source", "Playlist", SourceKind.M3U)
-    private var connectionOpens = 0
     private var payloadOpens = 0
 
     @Before fun setup() {
@@ -30,7 +29,7 @@ class CatalogReaderTest {
         store = CatalogStore(db)
         runBlocking {
             db.sources().insert(SourceRow.from(source))
-            db.sources().insertConnection(ConnectionRow(source.id, byteArrayOf(1), byteArrayOf(2)))
+            db.sources().insertConnection(ConnectionRow(source.id, "https://list.test/m3u", userAgent = "Playlist UA"))
         }
     }
     @After fun close() { db.close() }
@@ -44,7 +43,7 @@ class CatalogReaderTest {
         entries.chunked(100).forEach { batch ->
             val start = ticket.nextOrdinal
             store.append(ticket, batch.mapIndexed { i, entry ->
-                CatalogEntryRow(source.id, ticket.generation, start + i, byteArrayOf(3), CatalogPayload.entry(entry))
+                CatalogPayload.entry(ticket, start + i, entry) { _, bytes -> EncryptedPayload(byteArrayOf(3), bytes.copyOf()) }
             })
         }
         store.publish(ticket, entries.size, 0, 0)
@@ -52,24 +51,22 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db, ConnectionCipher(),
         open = { aad, _, bytes ->
-            assertTrue(aad.startsWith("catalog.v1\u0000source\u0000"))
+            assertTrue(aad.startsWith("catalog.auth.v4\u0000source\u0000"))
             payloadOpens++
             bytes.copyOf() // Explicit test codec; Android Keystore is checked separately on devices.
-        },
-        openConnection = { connectionOpens++; Connection("https://list.test/m3u", userAgent = "Playlist UA") })
+        })
 
     @Test fun scansAcrossPagesAndNeverReturnsStagingMetadata() = runBlocking {
         val old = publish((0..100).map { entry(it) })
         val next = store.begin(source.id)
-        store.append(next, listOf(CatalogEntryRow(source.id, next.generation, 0, byteArrayOf(3),
-            CatalogPayload.entry(entry(999)))))
+        store.append(next, listOf(CatalogPayload.entry(next, 0, entry(999)) { _, _ -> error("No credentials") }))
         val index = reader().index(CatalogSource(source.id, source.name, old.generation, 101))
         assertEquals(101, index.count)
         assertEquals("Channel 100", index.page(null, 2).single().title)
         assertTrue(index.page(null, 0).all { it.ref.generation == old.generation })
         assertEquals(listOf("Even", ""), index.groups.map { it.name })
         assertFalse(index.page(null, 0).toString().contains("private"))
-        assertEquals(101, payloadOpens)
+        assertEquals(0, payloadOpens)
     }
 
     @Test fun resolvesFreshPayloadAndPreservesEntryHeadersWithUserAgentPrecedence() = runBlocking {
@@ -84,10 +81,9 @@ class CatalogReaderTest {
         assertEquals("Playlist UA", first.headers["User-Agent"])
         reader.resolve(rows[0].ref)
         assertEquals(before + 2, payloadOpens)
-        assertEquals(2, connectionOpens)
         val second = reader.resolve(rows[1].ref)
         assertEquals("Entry UA", second.headers["User-Agent"])
-        assertEquals(2, connectionOpens)
+        assertEquals(before + 2, payloadOpens)
     }
 
     @Test fun logoIsReadOnDemandAndOldGenerationCannotResolveIt() = runBlocking {
@@ -118,37 +114,23 @@ class CatalogReaderTest {
         catch (_: CatalogChanged) { }
     }
 
-    @Test fun malformedOrUnreadablePayloadNeverLeaksExceptionOrProducesPartialIndex() = runBlocking {
-        val ticket = publish(listOf(entry(0)))
-        val reader = CatalogReader(db, ConnectionCipher(),
-            open = { _, _, _ -> throw IllegalStateException("https://private.test/?token=secret") })
-        try { reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)); fail("Unreadable") }
-        catch (e: CatalogUnreadable) {
-            // Coroutines can attach a recovered copy of the sanitized exception as a cause.
-            // Verify the whole diagnostic, not just the outer exception.
-            assertEquals("Catalog unreadable", e.message)
-            assertFalse(e.stackTraceToString().contains("private.test"))
-            assertFalse(e.stackTraceToString().contains("token=secret"))
-            assertTrue(generateSequence<Throwable>(e) { it.cause }.all {
-                it is CatalogUnreadable && it.message == "Catalog unreadable"
-            })
-        }
-        try { reader.resolve(PlaylistRef(source.id, ticket.generation, 0, "id")); fail("Unreadable") }
+    @Test fun indexNeverDecryptsAndFailedAuthResolutionDoesNotLeakSecrets() = runBlocking {
+        val ticket = publish(listOf(entry(0, mapOf("Authorization" to "Bearer private"))))
+        val reader = CatalogReader(db, ConnectionCipher(), open = { _, _, _ ->
+            throw IllegalStateException("https://private.test/?token=secret")
+        })
+        val index = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1))
+        assertEquals(1, index.count)
+        try { reader.resolve(index.page(null, 0).single().ref); fail("Unreadable auth") }
         catch (e: ProviderException) {
             assertEquals(ProviderFailure.STORAGE, e.reason)
             assertFalse(e.stackTraceToString().contains("private.test"))
             assertFalse(e.stackTraceToString().contains("token=secret"))
-            assertTrue(generateSequence<Throwable>(e) { it.cause }.all {
-                it is ProviderException && it.reason == ProviderFailure.STORAGE
-            })
         }
-        val invalid = JSONObject(CatalogPayload.entry(entry(0)).toString(Charsets.UTF_8))
-        invalid.getJSONObject("headers").put("Host", "other.test")
-        val bad = CatalogReader(db, ConnectionCipher(), open = { _, _, _ ->
-            invalid.toString().toByteArray(Charsets.UTF_8)
-        })
-        try { bad.index(CatalogSource(source.id, source.name, ticket.generation, 1)); fail("Invalid header") }
-        catch (_: CatalogUnreadable) { }
+        val invalid = publish(listOf(entry(1, mapOf("Host" to "other.test"))))
+        val ref = reader.index(CatalogSource(source.id, source.name, invalid.generation, 1)).page(null, 0).single().ref
+        try { reader.resolve(ref); fail("Invalid header") }
+        catch (e: ProviderException) { assertEquals(ProviderFailure.STORAGE, e.reason) }
     }
 
     @Test fun availableSourcesRespectEnabledKindAndLiveFlags() = runBlocking {

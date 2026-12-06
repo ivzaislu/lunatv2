@@ -27,7 +27,12 @@ data class SourceRow(
     tableName = "connections",
     foreignKeys = [ForeignKey(entity = SourceRow::class, parentColumns = ["id"], childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE)],
 )
-class ConnectionRow(@PrimaryKey val sourceId: String, val nonce: ByteArray, val ciphertext: ByteArray)
+class ConnectionRow(@PrimaryKey val sourceId: String, val endpoint: String,
+    val userAgent: String = "", val epgUrl: String = "", val liveFormat: String = "AUTO",
+    val epgShiftMinutes: Int = 0, val nonce: ByteArray? = null, val ciphertext: ByteArray? = null,
+    val revision: String = java.util.UUID.randomUUID().toString()) {
+    override fun toString() = "ConnectionRow(redacted)"
+}
 
 @Dao
 interface SourceDao {
@@ -50,7 +55,7 @@ interface SourceDao {
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun delete(id: String): Int
 }
-@Database(entities = [SourceRow::class, ConnectionRow::class, CatalogRunRow::class, CatalogEntryRow::class, LibraryRow::class], version = 3, exportSchema = true)
+@Database(entities = [SourceRow::class, ConnectionRow::class, CatalogRunRow::class, CatalogEntryRow::class, LibraryRow::class], version = 4, exportSchema = true)
 abstract class LunaDatabase : RoomDatabase() {
     abstract fun sources(): SourceDao
     abstract fun catalog(): CatalogDao

@@ -22,10 +22,7 @@ class LibraryRepositoryTest {
             db.sources().insert(SourceRow.from(source))
             val key = LibraryKey("source", MediaKind.LIVE, "channel")
             val item = LibraryItem(key, "Title")
-            // Test codec only: real encryption is handled by ConnectionCipher on devices.
-            val repository = LibraryRepository(db, ConnectionCipher(),
-                seal = { _, bytes -> EncryptedPayload(byteArrayOf(1), bytes.copyOf()) },
-                open = { _, _, bytes -> bytes.copyOf() }, now = { 100L })
+            val repository = LibraryRepository(db, now = { 100L })
             repository.toggle(item)
             repository.record(item, WatchProgress(), 200L)
             val both = repository.entries.first().single()
