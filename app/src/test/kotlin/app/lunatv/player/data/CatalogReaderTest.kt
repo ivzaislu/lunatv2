@@ -37,7 +37,7 @@ class CatalogReaderTest {
         "Channel $i", "https://stream.test/$i?token=private", if (i % 2 == 0) "Even" else null,
         "id-$i", null, logo, "$i", headers, M3uCatchup("default", "https://archive.test/template", 3, null), emptyMap())
 
-    private fun publish(entries: List<M3uChannel>): CatalogTicket {
+    private fun publish(entries: List<M3uChannel>, header: String? = null): CatalogTicket {
         val ticket = store.begin(source.id)
         entries.chunked(100).forEach { batch ->
             val start = ticket.nextOrdinal
@@ -45,7 +45,7 @@ class CatalogReaderTest {
                 CatalogPayload.entry(ticket, start + i, entry)
             })
         }
-        store.publish(ticket, entries.size, 0, 0)
+        store.publish(ticket, entries.size, 0, 0, header)
         return ticket
     }
     private fun reader() = CatalogReader(db)
@@ -133,6 +133,46 @@ class CatalogReaderTest {
         assertTrue(reader.sources.first().isEmpty())
         db.sources().update(SourceRow.from(source.copy(kind = SourceKind.XTREAM)))
         assertTrue(reader.sources.first().isEmpty())
+    }
+
+    @Test fun guideLoadsRealProgrammesWithExactIdsAndCachesAdjacentWindow() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>News</title></programme>
+                <programme channel="id-0" start="20261206140000" stop="20261206150000"><title>Later</title></programme>
+                <programme channel="ID-1" start="20261206120000" stop="20261206130000"><title>Wrong match</title></programme>
+            </tv>"""))
+            val header = CatalogPayload.header(M3uHeader(listOf(server.url("/xmltv").toString()), emptyMap()))
+            val ticket = publish(listOf(entry(0), entry(1)), header)
+            val reader = reader()
+            val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+            val keys = rows.map(GuideChannelKey::live)
+            val guide = XmltvGuideRepository(reader, rows)
+            val first = guide.schedules(keys, GuideWindow(from, from + 7200000))
+            assertEquals("News", first[0].programmes.single().title)
+            assertTrue(first[1].programmes.isEmpty())
+            val later = guide.schedules(keys, GuideWindow(from + 7200000, from + 14400000))
+            assertEquals("Later", later[0].programmes.single().title)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun guideOverrideAndShiftTakePrecedenceAndOldGenerationFails() = runBlocking {
+        val header = CatalogPayload.header(M3uHeader(listOf("https://guide.test/header"), emptyMap()))
+        val ticket = publish(listOf(entry(0)), header)
+        val reader = reader()
+        val ref = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single().ref
+        assertEquals("https://guide.test/header", reader.guideInput(listOf(ref))?.url)
+        db.sources().updateConnection(ConnectionRow(source.id, "https://list.test/m3u",
+            epgUrl = "https://guide.test/override", epgShiftMinutes = 60))
+        val input = reader.guideInput(listOf(ref))!!
+        assertEquals("https://guide.test/override", input.url)
+        assertEquals(60, input.shiftMinutes)
+        assertEquals("id-0", input.ids[GuideChannelKey(source.id, ref.stableId)])
+        publish(listOf(entry(999)), header)
+        try { reader.guideInput(listOf(ref)); fail("Old generation must not read EPG") }
+        catch (_: CatalogChanged) {}
     }
 
 }
