@@ -16,7 +16,6 @@ import androidx.tv.material3.Text
 import app.lunatv.core.GuidePreferences
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
-import app.lunatv.player.data.CatalogSource
 import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.ui.theme.LunaColors as C
 import java.text.DateFormat
@@ -36,7 +35,8 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
     val selected = sources.firstOrNull { it.sourceId == selectedId } ?: sources.firstOrNull()
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Int?>(null) }
-    var confirmClear by remember { mutableStateOf(false) }
+    var clearSourceId by remember { mutableStateOf<String?>(null) }
+    val confirmClear = clearSourceId != null && clearSourceId == selected?.sourceId
     val clearRow = remember { FocusRequester() }
     val cancelRow = remember { FocusRequester() }
     var restoreClear by remember { mutableStateOf(false) }
@@ -67,11 +67,14 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
             finally { busy = false }
         }
     }
-    fun closeConfirm() { confirmClear = false; restoreClear = true }
+    fun closeConfirm() { clearSourceId = null; restoreClear = true }
     SettingsLocalBack(confirmClear, ::closeConfirm)
-    LaunchedEffect(confirmClear, restoreClear) {
+    LaunchedEffect(selected?.sourceId) {
+        if (clearSourceId != null && clearSourceId != selected?.sourceId) clearSourceId = null
+    }
+    LaunchedEffect(confirmClear, restoreClear, busy) {
         if (confirmClear) { withFrameNanos {}; runCatching { cancelRow.requestFocus() } }
-        else if (restoreClear) { withFrameNanos {}; runCatching { clearRow.requestFocus() }; restoreClear = false }
+        else if (restoreClear && !busy) { withFrameNanos {}; runCatching { clearRow.requestFocus() }; restoreClear = false }
     }
     val p = prefs
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
@@ -109,13 +112,15 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
                     }
                 }
             }, enabled = !busy)
-            SettingRow(stringResource(R.string.guide_clear_cache), { confirmClear = true },
+            SettingRow(stringResource(R.string.guide_clear_cache), { clearSourceId = selected.sourceId },
                 Modifier.focusRequester(clearRow), enabled = !busy && !confirmClear)
             if (confirmClear) {
                 Text(stringResource(R.string.guide_clear_confirm), color = C.Secondary, fontSize = 12.sp)
                 SettingRow(stringResource(R.string.guide_clear_yes), {
+                    val target = clearSourceId
                     closeConfirm()
-                    runAction { graph.epg.clearCache(selected.sourceId); R.string.guide_cache_cleared }
+                    if (target != null && target == selected.sourceId)
+                        runAction { graph.epg.clearCache(target); R.string.guide_cache_cleared }
                 }, enabled = !busy)
                 SettingRow(stringResource(R.string.guide_clear_no), ::closeConfirm, Modifier.focusRequester(cancelRow))
             }
