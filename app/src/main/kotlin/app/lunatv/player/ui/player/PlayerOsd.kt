@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.foundation.BorderStroke
+import androidx.compose.foundation.BorderStroke
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
