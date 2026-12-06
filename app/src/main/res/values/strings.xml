@@ -121,4 +121,8 @@
     <string name="stats_video_bitrate">Video bitrate (declared): %1$.2f Mbps</string>
     <string name="stats_dropped_frames">Dropped frames: %1$d</string>
     <string name="stats_audio_format">Audio: %1$d Hz · %2$d channels</string>
+    <string name="test_stream_kind">Playback mode: %1$s</string>
+    <string name="test_kind_live">Live TV</string>
+    <string name="test_kind_video">Video</string>
+    <string name="test_kind_hint">For a film, episode or recording, choose Video.</string>
 </resources>

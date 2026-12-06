@@ -121,4 +121,8 @@
     <string name="stats_video_bitrate">Битрейт видео (заявлено): %1$.2f Мбит/с</string>
     <string name="stats_dropped_frames">Пропущено кадров: %1$d</string>
     <string name="stats_audio_format">Звук: %1$d Гц · каналов: %2$d</string>
+    <string name="test_stream_kind">Режим просмотра: %1$s</string>
+    <string name="test_kind_live">Прямой эфир</string>
+    <string name="test_kind_video">Видео</string>
+    <string name="test_kind_hint">Для фильма, серии или записи выберите «Видео».</string>
 </resources>

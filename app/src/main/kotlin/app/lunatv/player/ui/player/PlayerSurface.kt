@@ -98,7 +98,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         if (event.type == KeyEventType.KeyUp && captured.remove(event.key)) return@onPreviewKeyEvent true
         if (event.key in captured) return@onPreviewKeyEvent true
-        if (options && canSeek && picker == null && !timelineFocused && event.key == Key.DirectionDown) {
+        if (options && canSeek && picker == null && !timelineFocused && event.key == Key.DirectionUp) {
             if (event.type == KeyEventType.KeyDown) {
                 focusTimeline = true
                 interaction++
@@ -117,11 +117,13 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         if (timelineFocused && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)) {
             if (event.type == KeyEventType.KeyDown) {
-                pendingSeek = null
-                focusTimeline = false
-                timelineFocused = false
-                interaction++
-                runCatching { controls.requestFocus() }
+                if (event.key == Key.DirectionDown) {
+                    pendingSeek = null
+                    focusTimeline = false
+                    timelineFocused = false
+                    interaction++
+                    runCatching { controls.requestFocus() }
+                }
                 captured.add(event.key)
             }
             return@onPreviewKeyEvent true
@@ -156,6 +158,15 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
                 if (finite) Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
                 else OsdInfo(state)
+                if (canSeek) {
+                    PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
+                        val wasFocused = timelineFocused
+                        timelineFocused = focused
+                        if (wasFocused && !focused) { pendingSeek = null; focusTimeline = false }
+                    }
+                    if (pendingSeek != null) Text(stringResource(R.string.seek_confirm_hint), color = C.Secondary, fontSize = 12.sp)
+                    else if (timelineFocused) Text(stringResource(R.string.seek_arrow_hint), color = C.Secondary, fontSize = 12.sp)
+                }
                 if (options && picker == null) {
                     val playing = state.phase == PlayPhase.PLAYING || state.phase == PlayPhase.BUFFERING
                     val transportLabel = stringResource(if (playing) R.string.test_pause else R.string.test_play)
@@ -192,15 +203,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     if (finite) VodActions(items, controls, lastCard) { lastCard = it; focusTimeline = false }
                     else OsdCards(items, controls, lastCard) { lastCard = it; focusTimeline = false }
                 }
-                if (canSeek) {
-                    PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
-                        val wasFocused = timelineFocused
-                        timelineFocused = focused
-                        if (wasFocused && !focused) { pendingSeek = null; focusTimeline = false }
-                    }
-                    if (pendingSeek != null) Text(stringResource(R.string.seek_confirm_hint), color = C.Secondary, fontSize = 12.sp)
-                    else if (timelineFocused) Text(stringResource(R.string.seek_arrow_hint), color = C.Secondary, fontSize = 12.sp)
-                }
+
             }
         }
         if (stats && !waiting && !terminal) {

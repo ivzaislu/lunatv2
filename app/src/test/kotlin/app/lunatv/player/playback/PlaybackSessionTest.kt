@@ -158,6 +158,25 @@ class PlaybackSessionTest {
         } finally { session.release() }
     }
 
+    @Test fun seekCapabilityWorksForEveryPlaybackKindIncludingChannelArchiveAndRecording() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            for (kind in PlaybackKind.entries) {
+                session.start(launch(kind)); runCurrent()
+                // The resolver/engine must supply real capability and duration. Kind alone never grants seek.
+                engine.state.value = engine.state.value.copy(seekable = true, durationMs = 120_000L)
+                session.seekTo(45_000L)
+                assertEquals(kind, session.state.value.playback.kind)
+                assertEquals(45_000L, session.state.value.playback.positionMs)
+                engine.state.value = engine.state.value.copy(seekable = false)
+                session.seekTo(60_000L)
+                assertEquals(45_000L, engine.state.value.positionMs)
+            }
+        } finally { session.release() }
+    }
+
     @Test fun seekUsesActualWindowAndRejectsUnsupportedStream() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

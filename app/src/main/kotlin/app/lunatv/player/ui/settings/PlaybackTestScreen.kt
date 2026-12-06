@@ -38,7 +38,8 @@ internal fun PlaybackTestScreen(prefs: PlaybackPreferences, onPlayback: (Playbac
             textStyle = TextStyle(color = C.Text, fontSize = 16.sp), cursorBrush = SolidColor(C.Accent),
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
                 .border(1.dp, if (focused) C.Accent else C.Divider).background(C.Surface).padding(10.dp))
-        TvButton(stringResource(if (live) R.string.nav_tv else R.string.nav_movies), { live = !live })
+        TvButton(stringResource(R.string.test_stream_kind, stringResource(if (live) R.string.test_kind_live else R.string.test_kind_video)), { live = !live })
+        Text(stringResource(R.string.test_kind_hint), color = C.Secondary, fontSize = 13.sp)
         TvButton(stringResource(R.string.test_play), {
             val kind = if (live) PlaybackKind.LIVE else PlaybackKind.VOD
             onPlayback(PlaybackLaunch(PlaybackRequest.direct(PlayableStream(url.trim()), kind), prefs))
