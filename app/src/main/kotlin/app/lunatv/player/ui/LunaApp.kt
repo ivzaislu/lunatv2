@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.lunatv.player.ui.settings.PlaybackSettingsScreen
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -68,8 +71,12 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val editing by sourceVm.editing.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
-    fun goBack() { if (!busy) { sourceVm.clear(); vm.back() } }
-    BackHandler(enabled = busy || nav.back() != null) { goBack() }
+    var playerSettings by remember { mutableStateOf(false) }
+    fun goBack() { if (!busy) {
+        if (playerSettings) playerSettings = false
+        else { sourceVm.clear(); vm.back() }
+    } }
+    BackHandler(enabled = busy || playerSettings || nav.back() != null) { goBack() }
 
     Row(
         Modifier.fillMaxSize().background(C.Background).padding(24.dp).testTag("luna_shell"),
@@ -97,7 +104,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             Section.entries.forEach { section ->
                 TvButton(
                     stringResource(section.label()),
-                    { sourceVm.clear(); vm.select(section) },
+                    { playerSettings = false; sourceVm.clear(); vm.select(section) },
                     Modifier.fillMaxWidth()
                         .then(if (section == nav.section) Modifier.focusRequester(rail) else Modifier)
                         .testTag("nav_" + section.name.lowercase()),
@@ -125,11 +132,17 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         }, onBack = ::goBack,
                     )
                     nav.choosingSource -> SourcePicker(nav, content, vm::choose, ::goBack)
-                    nav.section == Section.SETTINGS -> SourceList(sources, busy, error,
-                        onAdd = { sourceVm.clear(); vm.addSource() },
-                        onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
-                        onToggle = sourceVm::toggle,
-                        onDelete = sourceVm::delete)
+                    nav.section == Section.SETTINGS && playerSettings -> PlaybackSettingsScreen { playerSettings = false }
+                    nav.section == Section.SETTINGS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvButton(stringResource(R.string.playback_settings), { playerSettings = true }, enabled = !busy)
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            SourceList(sources, busy, error,
+                                onAdd = { sourceVm.clear(); vm.addSource() },
+                                onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
+                                onToggle = sourceVm::toggle,
+                                onDelete = sourceVm::delete)
+                        }
+                    }
                     else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })
                 }
             }

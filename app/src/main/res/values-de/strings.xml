@@ -49,4 +49,25 @@
     <string name="saving_source">Speichern…</string>
     <string name="source_invalid">Adresse und Pflichtfelder prüfen.</string>
     <string name="source_storage_error">Gespeicherte Daten nicht verfügbar.</string>
+    <string name="playback_settings">Wiedergabe</string>
+    <string name="settings_loading">Einstellungen werden geladen…</string>
+    <string name="buffer_profile">Pufferprofil</string>
+    <string name="buffer_fast">Schnell</string>
+    <string name="buffer_balanced">Ausgewogen</string>
+    <string name="buffer_stable">Stabil</string>
+    <string name="picture_mode">Bildformat</string>
+    <string name="picture_fit">Einpassen</string>
+    <string name="picture_fill">Strecken</string>
+    <string name="picture_zoom">Zoom</string>
+    <string name="video_quality">Maximale Videoqualität</string>
+    <string name="play_auto">Automatisch</string>
+    <string name="play_off">Aus</string>
+    <string name="audio_language">Audiosprache</string>
+    <string name="subtitle_language">Untertitelsprache</string>
+    <string name="lang_ru">Russisch</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_en">Englisch</string>
+    <string name="decoder_fallback">Decoder-Fallback</string>
+    <string name="osd_pending">OSD und AFR folgen später.</string>
+    <string name="reset_playback">Wiedergabeeinstellungen zurücksetzen</string>
 </resources>

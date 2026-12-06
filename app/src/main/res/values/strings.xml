@@ -49,4 +49,25 @@
     <string name="saving_source">Saving…</string>
     <string name="source_invalid">Check the address and required fields.</string>
     <string name="source_storage_error">Could not access saved data.</string>
+    <string name="playback_settings">Playback</string>
+    <string name="settings_loading">Loading settings…</string>
+    <string name="buffer_profile">Buffer profile</string>
+    <string name="buffer_fast">Fast</string>
+    <string name="buffer_balanced">Balanced</string>
+    <string name="buffer_stable">Stable</string>
+    <string name="picture_mode">Picture mode</string>
+    <string name="picture_fit">Fit</string>
+    <string name="picture_fill">Fill</string>
+    <string name="picture_zoom">Zoom</string>
+    <string name="video_quality">Maximum video quality</string>
+    <string name="play_auto">Automatic</string>
+    <string name="play_off">Off</string>
+    <string name="audio_language">Audio language</string>
+    <string name="subtitle_language">Subtitle language</string>
+    <string name="lang_ru">Russian</string>
+    <string name="lang_de">German</string>
+    <string name="lang_en">English</string>
+    <string name="decoder_fallback">Decoder fallback</string>
+    <string name="osd_pending">OSD and AFR will be added to the player later.</string>
+    <string name="reset_playback">Reset playback settings</string>
 </resources>

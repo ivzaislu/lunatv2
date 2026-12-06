@@ -49,4 +49,25 @@
     <string name="saving_source">Сохранение…</string>
     <string name="source_invalid">Проверь адрес и обязательные поля.</string>
     <string name="source_storage_error">Не удалось обратиться к сохранённым данным.</string>
+    <string name="playback_settings">Воспроизведение</string>
+    <string name="settings_loading">Загрузка настроек…</string>
+    <string name="buffer_profile">Буферизация</string>
+    <string name="buffer_fast">Быстрая</string>
+    <string name="buffer_balanced">Сбалансированная</string>
+    <string name="buffer_stable">Стабильная</string>
+    <string name="picture_mode">Формат изображения</string>
+    <string name="picture_fit">Вписать</string>
+    <string name="picture_fill">Растянуть</string>
+    <string name="picture_zoom">Увеличить</string>
+    <string name="video_quality">Максимальное качество видео</string>
+    <string name="play_auto">Автоматически</string>
+    <string name="play_off">Выключено</string>
+    <string name="audio_language">Язык аудио</string>
+    <string name="subtitle_language">Язык субтитров</string>
+    <string name="lang_ru">Русский</string>
+    <string name="lang_de">Немецкий</string>
+    <string name="lang_en">Английский</string>
+    <string name="decoder_fallback">Резервный декодер</string>
+    <string name="osd_pending">OSD и AFR будут подключены на следующем этапе плеера.</string>
+    <string name="reset_playback">Сбросить настройки плеера</string>
 </resources>
