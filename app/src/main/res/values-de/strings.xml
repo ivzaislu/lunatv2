@@ -326,4 +326,10 @@
     <string name="guide_feed_header_count">Automatische M3U-URLs: %1$d</string>
     <string name="guide_feed_import_hint">Diese Wiedergabeliste vor dem Laden der Programmdaten importieren oder aktivieren.</string>
     <string name="guide_feed_back">Zurück zu den EPG-Einstellungen</string>
+    <string name="guide_mapping_title">EPG-Sender zuordnen</string>
+    <string name="guide_mapping_selected">Manuelle Zuordnung: %1$s</string>
+    <string name="guide_mapping_need_global">Zuerst gemeinsame EPG-Quellen in den EPG-Einstellungen einrichten und aktualisieren.</string>
+    <string name="guide_mapping_search">EPG-Sender nach Name oder ID suchen</string>
+    <string name="guide_mapping_auto">Automatische Zuordnung verwenden</string>
+    <string name="guide_mapping_empty">Keine passenden Sender. Gemeinsames EPG aktualisieren oder Suche ändern.</string>
 </resources>

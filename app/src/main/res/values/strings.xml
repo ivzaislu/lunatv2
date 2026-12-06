@@ -326,4 +326,10 @@
     <string name="guide_feed_header_count">Automatic URLs in M3U: %1$d</string>
     <string name="guide_feed_import_hint">Import or enable this playlist before loading its programme data.</string>
     <string name="guide_feed_back">Back to TV guide settings</string>
+    <string name="guide_mapping_title">Assign EPG channel</string>
+    <string name="guide_mapping_selected">Manual mapping: %1$s</string>
+    <string name="guide_mapping_need_global">Configure and refresh shared EPG sources in TV guide settings first.</string>
+    <string name="guide_mapping_search">Search EPG channels by name or ID</string>
+    <string name="guide_mapping_auto">Use automatic matching</string>
+    <string name="guide_mapping_empty">No matching channels. Refresh shared EPG or change the search.</string>
 </resources>

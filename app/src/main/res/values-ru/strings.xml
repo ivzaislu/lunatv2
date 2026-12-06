@@ -326,4 +326,10 @@
     <string name="guide_feed_header_count">Автоматических URL в M3U: %1$d</string>
     <string name="guide_feed_import_hint">Импортируйте или включите этот плейлист для загрузки телепрограммы.</string>
     <string name="guide_feed_back">Назад к настройкам телегида</string>
+    <string name="guide_mapping_title">Назначить EPG каналу</string>
+    <string name="guide_mapping_selected">Ручное соответствие: %1$s</string>
+    <string name="guide_mapping_need_global">Сначала настройте и обновите общие источники EPG в настройках телегида.</string>
+    <string name="guide_mapping_search">Поиск EPG-каналов по названию или ID</string>
+    <string name="guide_mapping_auto">Использовать автоматическое сопоставление</string>
+    <string name="guide_mapping_empty">Нет подходящих каналов. Обновите общий EPG или измените поиск.</string>
 </resources>

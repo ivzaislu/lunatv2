@@ -58,9 +58,9 @@ internal interface EpgCacheDao {
     fun matchNames(source: String, generation: String, names: List<String>): List<String>
     @Query("""SELECT channelId, MIN(CASE WHEN normalized = '' THEN NULL ELSE label END) AS name,
         MIN(label) AS fallback FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
-        AND (:query = '' OR instr(normalized, :query) > 0 OR instr(lower(channelId), :query) > 0)
+        AND (:query = '' OR instr(normalized, :query) > 0 OR instr(lower(channelId), :raw) > 0)
         GROUP BY channelId ORDER BY COALESCE(name, fallback) COLLATE NOCASE, channelId LIMIT 100""")
-    fun searchNames(source: String, generation: String, query: String): List<EpgChannelSearchRow>
+    fun searchNames(source: String, generation: String, query: String, raw: String): List<EpgChannelSearchRow>
     @Query("SELECT * FROM epg_snapshots WHERE sourceId = :source")
     fun snapshot(source: String): EpgSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -145,7 +145,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
-        dao.searchNames(scope, snapshot.generation, GuideChannelNames.normalize(query))
+        dao.searchNames(scope, snapshot.generation, GuideChannelNames.normalize(query), query.trim().take(512).lowercase(java.util.Locale.ROOT))
             .map { EpgChannelChoice(it.channelId, it.name ?: it.fallback) }
     }
     fun readResolved(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,

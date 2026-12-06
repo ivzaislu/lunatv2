@@ -41,6 +41,7 @@ import app.lunatv.player.ui.components.RegisterDrawerCategories
 import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.guide.GuideNowNextBlock
+import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.CatalogQuery
 import app.lunatv.core.LibraryItem
@@ -86,14 +87,15 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     var contextTarget by remember(state.sourceId, state.revision, state.groupId, state.query) {
         mutableStateOf<ContextTarget<PlaylistListing>?>(null)
     }
+    var mappingRow by remember(state.sourceId, state.revision) { mutableStateOf<PlaylistListing?>(null) }
     var focusedChannel by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<PlaylistListing?>(null) }
     var suppressAuto by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<String?>(null) }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val autoRow = focusedChannel
     LaunchedEffect(autoRow?.ref, appearance.previewMode, appearance.previewDelayMs, windowFocused,
-        searching, guide, drawer?.level, contextTarget != null, suppressAuto, state.loading, state.filtering) {
+        searching, guide, drawer?.level, contextTarget != null, mappingRow != null, suppressAuto, state.loading, state.filtering) {
         if (appearance.previewMode != PreviewMode.AUTOMATIC || !windowFocused || searching || guide ||
-            drawer?.level != null || contextTarget != null || state.loading || state.filtering ||
+            drawer?.level != null || contextTarget != null || mappingRow != null || state.loading || state.filtering ||
             autoRow == null || suppressAuto == autoRow.ref.stableId) return@LaunchedEffect
         if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === autoRow.ref) return@LaunchedEffect
         delay(appearance.previewDelayMs.toLong())
@@ -278,7 +280,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
             add(ContextAction(stringResource(R.string.guide_title), { vm.focus(row.ref.stableId); guide = true }, false))
+            add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingRow = row }, false))
         }, onClosed = { contextTarget = null })
+    mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
 }
 
 @Composable

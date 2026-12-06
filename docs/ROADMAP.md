@@ -445,3 +445,5 @@
 - Подтверждение: повторный CI 47694984415 на 7322eb2 — :core:test и :app:testDebugUnitTest BUILD SUCCESSFUL, остановка только strict guard из-за ещё не сохранённой новой schema v5. Schema v5 (identity 9ecad1ce4013bb72b0a7b337fa893787) зафиксирована; окончательный HEAD проверяется отдельным CI. Временная ошибка загрузки KSP не потребовала изменения версий.
 
 - [x] Исправление архитектуры EPG: глобальные URL, общая публикация XMLTV по всем channel IDs, независимая от playlist/generation, загрузка без плейлистов. Старые URL per-playlist переносятся в общий список; legacy M3U header/override остаётся fallback только при пустом общем списке. Настройки refresh/clear глобальные.
+
+- [x] Global XMLTV channel display-name index, exact ID → conservative normalized name (unique match only), manual override/reset from channel context menu, persisted independently of EPG cache; search by name/ID.

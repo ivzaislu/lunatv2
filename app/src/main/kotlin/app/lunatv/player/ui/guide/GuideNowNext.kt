@@ -19,6 +19,8 @@ import app.lunatv.player.data.EpgNowNext
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false) {
@@ -26,12 +28,14 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
     if (!prefs.showNowNext) return
     val service = graph.epg
+    val mappingFlow = remember(graph, ref.stableId) { graph.settings.guideMappings.map { it[ref.stableId] }.distinctUntilChanged() }
+    val mapping by mappingFlow.collectAsStateWithLifecycle(initialValue = null)
     // A changed channel must immediately clear metadata from the previous stream.
-    var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal) {
+    var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping) {
         mutableStateOf<EpgNowNext?>(null)
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal) {
+    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping) {
         while (true) {
             now = System.currentTimeMillis()
             value = try { service.nowNext(ref, now) }

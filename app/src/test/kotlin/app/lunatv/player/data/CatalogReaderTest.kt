@@ -367,4 +367,44 @@ class CatalogReaderTest {
             assertEquals(1, server.requestCount)
         }
     }
+    @Test fun sharedGuideNameMatchingRejectsAmbiguityAndManualChoiceOverridesExactId() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <channel id="correct"><display-name>Channel-0</display-name></channel>
+                <channel id="a"><display-name>Channel 1</display-name></channel>
+                <channel id="b"><display-name>CHANNEL 1</display-name></channel>
+                <channel id="id-2"><display-name>Unrelated</display-name></channel>
+                <channel id="c"><display-name>Channel 2</display-name></channel>
+                <programme channel="correct" start="20261206120000" stop="20261206130000"><title>By name</title></programme>
+                <programme channel="a" start="20261206120000" stop="20261206130000"><title>A</title></programme>
+                <programme channel="b" start="20261206120000" stop="20261206130000"><title>B</title></programme>
+                <programme channel="id-2" start="20261206120000" stop="20261206130000"><title>By ID</title></programme>
+                <programme channel="c" start="20261206120000" stop="20261206130000"><title>Override</title></programme>
+            </tv>"""))
+            val urls = listOf(server.url("/guide").toString())
+            val reader = CatalogReader(db) { urls }
+            val ticket = publish(listOf(entry(0), entry(1), entry(2)))
+            val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 3)).page(null, 0)
+            val cache = EpgCacheStore(epgDb)
+            val manual = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, String>())
+            val service = EpgService(reader, cache, mappings = manual)
+            val guide = XmltvGuideRepository(reader, rows, cache, mappings = { manual.value }) { from }
+            val window = GuideWindow(from, from + 3600000L)
+            val keys = rows.map(GuideChannelKey::live)
+            val result = guide.schedules(keys, window)
+            assertEquals("By name", result[0].programmes.single().title)
+            assertTrue(result[1].programmes.isEmpty())
+            assertEquals("By ID", result[2].programmes.single().title)
+            assertEquals(setOf("a", "b"), service.searchChannels("channel 1").map { it.channelId }.toSet())
+            manual.value = mapOf(rows[2].ref.stableId to "c")
+            assertEquals("Override", service.nowNext(rows[2].ref, from)?.current?.title)
+            assertEquals("Override", guide.schedules(keys, window)[2].programmes.single().title)
+            manual.value = mapOf(rows[2].ref.stableId to "missing")
+            assertNull(service.nowNext(rows[2].ref, from))
+            manual.value = emptyMap()
+            assertEquals("By ID", service.nowNext(rows[2].ref, from)?.current?.title)
+            assertEquals(1, server.requestCount)
+        }
+    }
 }

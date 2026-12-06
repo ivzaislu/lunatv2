@@ -108,4 +108,18 @@ class XmltvParserTest {
                 checkCanceled = { throw CancellationException() }, onProgramme = {})
         }
     }
+    @Test fun channelAliasesAreBoundedAndNormalizedWithoutRemovingVariants() {
+        val channels = mutableListOf<XmltvChannel>()
+        XmltvParser.parse("""<tv>
+            <channel id="one"><display-name lang="de">Das Erste HD</display-name>
+            <display-name>ARD</display-name><display-name>ARD</display-name></channel>
+            <channel id="other"><display-name>Other</display-name></channel>
+            </tv>""".byteInputStream(), null, from, to,
+            onChannel = { channels.add(it) }, onProgramme = {})
+        assertEquals(listOf("Das Erste HD", "ARD"), channels.first().names)
+        assertEquals(2, channels.size)
+        assertEquals("das erste hd", GuideChannelNames.normalize(" DAS-Erste  HD "))
+        assertNotEquals(GuideChannelNames.normalize("Das Erste HD"), GuideChannelNames.normalize("Das Erste"))
+        assertNotEquals(GuideChannelNames.normalize("News DE"), GuideChannelNames.normalize("News UK"))
+    }
 }
