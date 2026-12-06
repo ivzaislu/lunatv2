@@ -25,6 +25,8 @@ data class PlaybackPreferences(
     val osdOnStart: Boolean = true,
     val autoFrameRate: Boolean = false,
     val audioOutput: AudioOutput = AudioOutput.AUTO,
+    val menuAction: RemoteAction = RemoteAction.OPTIONS,
+    val infoAction: RemoteAction = RemoteAction.INFO,
 ) {
     fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }

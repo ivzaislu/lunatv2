@@ -125,4 +125,11 @@
     <string name="test_kind_live">Live TV</string>
     <string name="test_kind_video">Video</string>
     <string name="test_kind_hint">For a film, episode or recording, choose Video.</string>
+    <string name="remote_menu">Menu</string>
+    <string name="remote_info">Info</string>
+    <string name="remote_options">Actions panel</string>
+    <string name="remote_information">Information</string>
+    <string name="remote_play_pause">Play / Pause</string>
+    <string name="remote_reset">Reset remote buttons</string>
+    <string name="remote_mapping_hint">Menu and Info actions apply when the player overlays are closed. OK, Back, arrows and media keys keep their navigation. Hold and double press settings are planned.</string>
 </resources>

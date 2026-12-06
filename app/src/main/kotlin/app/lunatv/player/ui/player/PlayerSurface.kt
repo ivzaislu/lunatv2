@@ -129,7 +129,24 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val code = event.nativeKeyEvent.keyCode
+        val remoteButton = when (code) {
+            NativeKey.KEYCODE_MENU -> RemoteButton.MENU
+            NativeKey.KEYCODE_INFO -> RemoteButton.INFO
+            else -> null
+        }
+        val mapped = remoteButton?.let {
+            RemoteBindings.resolve(it, if (it == RemoteButton.MENU) prefs.menuAction else prefs.infoAction,
+                overlay != Overlay.NONE || picker != null || pendingSeek != null, waiting || terminal)
+        }
+        val customAction: (() -> Unit)? = when (mapped) {
+            RemoteAction.OPTIONS -> ({ show(Overlay.OPTIONS) })
+            RemoteAction.INFO -> ({ show(Overlay.INFO) })
+            RemoteAction.PLAY_PAUSE -> ({ toggle(); show(Overlay.INFO) })
+            RemoteAction.STATISTICS -> ({ stats = !stats; interaction++ })
+            null -> null
+        }
         val action: (() -> Unit)? = when {
+            customAction != null -> customAction
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
             code == NativeKey.KEYCODE_MEDIA_STOP -> onExit

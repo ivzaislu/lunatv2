@@ -17,6 +17,8 @@ class SettingsRepository(context: Context) {
         StartSection.entries.firstOrNull { it.name == prefs[start] } ?: StartSection.TV
     }
     private object P {
+        val menuAction = stringPreferencesKey("remote_menu_action")
+        val infoAction = stringPreferencesKey("remote_info_action")
         val buffer = stringPreferencesKey("play_buffer")
         val picture = stringPreferencesKey("play_picture")
         val quality = stringPreferencesKey("play_quality")
@@ -43,7 +45,9 @@ class SettingsRepository(context: Context) {
         osdOpacity = p[P.opacity] ?: 90,
         osdOnStart = p[P.showOsd] ?: true,
         autoFrameRate = p[P.afr] ?: false,
-        audioOutput = enum(p[P.output], AudioOutput.AUTO)
+        audioOutput = enum(p[P.output], AudioOutput.AUTO),
+        menuAction = RemoteBindings.decode(RemoteButton.MENU, p[P.menuAction]),
+        infoAction = RemoteBindings.decode(RemoteButton.INFO, p[P.infoAction])
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
         store.edit { p ->
@@ -59,6 +63,8 @@ class SettingsRepository(context: Context) {
             p[P.showOsd] = next.osdOnStart
             p[P.afr] = next.autoFrameRate
             p[P.output] = next.audioOutput.name
+            p[P.menuAction] = next.menuAction.name
+            p[P.infoAction] = next.infoAction.name
         }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }
