@@ -41,6 +41,13 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lunatv.player.LunaApplication
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
@@ -78,14 +85,31 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
     var searching by remember(repository, kind) { mutableStateOf(false) }
     var yearPicker by remember(repository, kind) { mutableStateOf(false) }
-    var cursors by remember(repository, kind, category, query) { mutableStateOf(listOf<PageCursor?>(null)) }
+    val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
+    val columns by settings.vodColumns.collectAsStateWithLifecycle(initialValue = 8)
+    var feed by remember(repository, kind, category, query) { mutableStateOf(VodFeed()) }
+    var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
+    var failed by remember(repository, kind, category, query) { mutableStateOf(false) }
+    var request by remember(repository, kind, category, query) { mutableIntStateOf(0) }
+    val grid = remember(repository, kind, category, query) { androidx.compose.foundation.lazy.grid.LazyGridState() }
+    var focused by remember(repository, kind, category, query) { mutableStateOf<VodKey?>(null) }
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
     var selected by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
-    val cursor = cursors.last()
-    val pageLoad = loadVod(repository, kind, category, query, cursor, revision) {
-        VodPagePolicy.catalog(repository.sourceId, kind, repository.queryPage(kind, category, query, cursor))
+    LaunchedEffect(repository, kind, category, query, request) {
+        if (!feed.hasMore) return@LaunchedEffect
+        fetching = true
+        failed = false
+        try {
+            val cursor = feed.next
+            val page = withContext(Dispatchers.IO) {
+                VodPagePolicy.catalog(repository.sourceId, kind, repository.queryPage(kind, category, query, cursor))
+            }
+            feed = feed.append(cursor, page)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { failed = true }
+        finally { fetching = false }
     }
 
     fun back() {
@@ -93,7 +117,6 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         else if (selected != null) { restore = selected; selected = null }
         else if (searching) searching = false
         else if (yearPicker) yearPicker = false
-        else if (cursors.size > 1) { cursors = cursors.dropLast(1); restore = null }
         else if (query != VodQuery()) { query = VodQuery(); restore = null }
         else if (category != null) { category = null; restore = null }
         else onExit()
@@ -106,11 +129,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-        val page = when (pageLoad) {
-            is VodLoad.Ready -> pageLoad.data
-            else -> null
-        }
-        val next = page?.next?.takeUnless { n -> cursors.any { it?.opaque == n.opaque } }
+
         if (searching) {
             CatalogSearch(query.text, onApply = { query = query.copy(text = it); restore = null; searching = false },
                 onCancel = { searching = false })
@@ -127,10 +146,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     TvButton(stringResource(R.string.ui_categories) + " · " + label.take(32),
                         { categoriesOpen = true }, Modifier.openMenuOnLeft { categoriesOpen = true })
                 }
-                item { TvButton("‹", { cursors = cursors.dropLast(1); restore = null }, enabled = cursors.size > 1) }
-                item { Text(stringResource(R.string.ui_page_number, cursors.size), color = C.Secondary, fontSize = 12.sp) }
-                item { TvButton("›", { if (next != null) { cursors = cursors + next; restore = null } }, enabled = next != null) }
-                page?.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
+                feed.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
                 if (repository.supportsSearch) item {
                     TvButton(stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
                 }
@@ -155,12 +171,24 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             if (query.text.isNotEmpty()) Text(query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!searching && !yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (val load = pageLoad) {
-                VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
-                VodLoad.Failed -> RetryVod { revision++ }
-                is VodLoad.Ready -> {
-                    if (load.data.items.isEmpty()) Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
-                    else VodGrid(load.data.items, restore, onSelect = { selected = it }, onCategories = { categoriesOpen = true })
+            if (feed.items.isEmpty()) {
+                when {
+                    failed -> RetryVod { request++ }
+                    fetching || !feed.started -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
+                    else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
+                }
+            } else Column(Modifier.fillMaxSize()) {
+                VodGrid(feed.items, focused ?: restore, grid, columns, Modifier.weight(1f),
+                    onFocus = { focused = it }, onSelect = { selected = it; restore = it },
+                    onCategories = { categoriesOpen = true })
+                if (failed) RetryVod { request++ }
+                else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
+                LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen) {
+                    if (feed.hasMore && !fetching && !failed && !categoriesOpen) {
+                        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                            .first { last -> last >= 0 && last >= feed.items.lastIndex - columns * 2 }
+                        request++
+                    }
                 }
             }
         }
@@ -216,15 +244,17 @@ private fun RetryVod(retry: () -> Unit) {
 }
 
 @Composable
-private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) -> Unit, onCategories: () -> Unit) {
-    val grid = rememberLazyGridState()
+private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
+                    columns: Int, modifier: Modifier, onFocus: (VodKey) -> Unit,
+                    onSelect: (VodKey) -> Unit, onCategories: () -> Unit) {
     val focus = remember { FocusRequester() }
-    val target = rows.firstOrNull { it.key == restore }?.key ?: rows.first().key
-    LazyVerticalGrid(columns = GridCells.Adaptive(D.PosterWidth), modifier = Modifier.fillMaxSize(),
+    val target = remember(grid) { rows.firstOrNull { it.key == restore }?.key ?: rows.first().key }
+    LazyVerticalGrid(columns = GridCells.Fixed(columns.coerceIn(5, 8)), modifier = modifier.fillMaxWidth(),
         state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
         verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
         items(rows, key = { it.key.mediaId }) { item ->
             PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
+                .onFocusChanged { if (it.isFocused) onFocus(item.key) }
                 .onPreviewKeyEvent { event ->
                     val leftEdge = event.key == Key.DirectionLeft &&
                         grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key.mediaId }?.column == 0
@@ -233,8 +263,9 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) ->
                 }) { onSelect(item.key) }
         }
     }
-    LaunchedEffect(target) {
-        grid.scrollToItem(rows.indexOfFirst { it.key == target })
+    LaunchedEffect(grid) {
+        val index = rows.indexOfFirst { it.key == target }
+        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
         repeat(10) {
             withFrameNanos { }
             if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -291,33 +322,49 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
             is VodLoad.Ready -> {
                 val item = load.data
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (item.backdrop != null) item {
-                        RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.backdrop, item.providerMetadata.backdrop),
-                            768, Modifier.fillMaxWidth().height(100.dp), ContentScale.Crop)
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            VodPoster(item, Modifier.width(110.dp).aspectRatio(2f / 3f))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(item.title, color = C.Text, fontSize = 25.sp)
-                                val facts = listOfNotNull(item.year?.toString(),
-                                    (item.enrichment?.runtimeMinutes ?: item.providerMetadata.runtimeMinutes)?.let {
-                                        stringResource(R.string.ui_runtime, it)
-                                    },
-                                    item.rating?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
-                                        stringResource(R.string.ui_rating, it)
-                                    })
-                                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = C.Accent)
-                                val genres = item.enrichment?.genres?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.genres
-                                if (genres.isNotEmpty()) Text(genres.joinToString(" · "), color = C.Secondary)
-                                Text(item.overview ?: stringResource(R.string.ui_no_description), color = C.Secondary, fontSize = 15.sp)
-                                if (key.kind == MediaKind.MOVIE)
-                                    TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(key) }, enabled = onPlay != null)
-                            }
+                    item { VodHero(item, onPlay) }
+                    if (key.kind == MediaKind.SERIES) item { EpisodeBrowser(repository, key, onPlay) }
+                    val cast = item.enrichment?.cast?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.cast
+                    if (cast.isNotEmpty()) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.ui_cast), color = C.Text, fontSize = 19.sp)
+                            Text(cast.joinToString(" · "), color = C.Secondary, fontSize = 14.sp)
                         }
                     }
-                    if (key.kind == MediaKind.SERIES) item { EpisodeBrowser(repository, key, onPlay) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?) {
+    val movie = item.key.kind == MediaKind.MOVIE
+    Box(Modifier.fillMaxWidth().background(C.Background, RoundedCornerShape(6.dp))) {
+        if (item.backdrop != null) {
+            RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.backdrop, item.providerMetadata.backdrop),
+                768, Modifier.matchParentSize(), ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                listOf(C.Background, C.Background.copy(alpha = 0.94f), C.Background.copy(alpha = 0.72f)))))
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            VodPoster(item, Modifier.width(if (movie) 150.dp else 100.dp).aspectRatio(2f / 3f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.title, color = C.Text, fontSize = 26.sp)
+                val original = item.enrichment?.originalTitle ?: item.providerMetadata.originalTitle
+                if (!original.isNullOrBlank() && original != item.title)
+                    Text(original, color = C.Secondary, fontSize = 13.sp)
+                val facts = listOfNotNull(item.year?.toString(),
+                    (item.enrichment?.runtimeMinutes ?: item.providerMetadata.runtimeMinutes)?.takeIf { it > 0 }?.let {
+                        stringResource(R.string.ui_runtime, it)
+                    }, item.rating?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
+                        stringResource(R.string.ui_rating, it)
+                    })
+                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = C.Accent, fontSize = 14.sp)
+                val genres = item.enrichment?.genres?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.genres
+                if (genres.isNotEmpty()) Text(genres.joinToString(" · "), color = C.Secondary, fontSize = 13.sp)
+                Text(item.overview ?: stringResource(R.string.ui_no_description), color = C.Text, fontSize = 15.sp)
+                if (movie) TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(item.key) }, enabled = onPlay != null)
             }
         }
     }
@@ -366,18 +413,27 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                 TvButton("›", { if (next != null) cursors = cursors + next }, enabled = next != null)
             }
             if (load.data.items.isEmpty()) Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
-            load.data.items.forEach { episode ->
-                Row(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(5.dp)).padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RemoteArtwork("vod:${episode.key.sourceId}", listOf(episode.enrichment?.backdrop, episode.providerMetadata.backdrop,
-                        episode.enrichment?.poster, episode.providerMetadata.poster), 256,
-                        Modifier.width(68.dp).aspectRatio(16f / 9f), ContentScale.Crop)
-                    Column(Modifier.weight(1f)) {
-                        Text(episode.title, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        episode.overview?.let { Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 2) }
+            var selectedEpisode by remember(series, season, cursor) { mutableStateOf<VodKey?>(null) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
+                items(load.data.items, key = { it.key.mediaId }) { episode ->
+                    Button(onClick = { selectedEpisode = episode.key },
+                        modifier = Modifier.width(150.dp), shape = ButtonDefaults.shape(shape = D.PosterShape),
+                        colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
+                            focusedContainerColor = C.Focus, focusedContentColor = C.Text),
+                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            RemoteArtwork("vod:${episode.key.sourceId}", listOf(episode.enrichment?.backdrop, episode.providerMetadata.backdrop,
+                                episode.enrichment?.poster, episode.providerMetadata.poster), 256,
+                                Modifier.fillMaxWidth().aspectRatio(16f / 9f), ContentScale.Crop)
+                            Text(episode.title, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        }
                     }
-                    TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) }, enabled = onPlay != null)
                 }
+            }
+            load.data.items.firstOrNull { it.key == selectedEpisode }?.let { episode ->
+                Text(episode.title, color = C.Text)
+                episode.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp) }
+                TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) }, enabled = onPlay != null)
             }
         }
     }

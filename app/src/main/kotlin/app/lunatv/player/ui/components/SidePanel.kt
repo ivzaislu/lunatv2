@@ -22,7 +22,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 @Composable
 internal fun SidePanel(right: Boolean, width: Dp, onClosed: () -> Unit,
                        onBack: (() -> Unit)? = null, dismissEnabled: Boolean = true, dismissOnRightKey: Boolean = false,
-                       content: @Composable (close: () -> Unit) -> Unit) {
+                       content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
     val closed by rememberUpdatedState(onClosed)
     val back by rememberUpdatedState(onBack)

@@ -236,4 +236,6 @@
     <string name="ui_fullscreen">На весь экран</string>
     <string name="ui_main_menu">Меню</string>
     <string name="ui_categories">Категории</string>
+    <string name="ui_poster_columns">Постеров в ряду</string>
+    <string name="ui_cast">Актёры</string>
 </resources>

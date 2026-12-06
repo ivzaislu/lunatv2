@@ -186,3 +186,7 @@ MainMenu uses modal Dialog for input/focus isolation with slide animation, rathe
 
 ## Side panels
 SidePanel modal Dialog slides from right/left, bounded width, focus isolation. Settings is local UI state independent of Navigation.section; source picker/edit form uses local Navigation value and existing SourceViewModel. Opening settings retains catalog/player composition. RemoteBindingAction.SETTINGS stored through existing name-based preferences; hardware SETTINGS opens directly; other player actions unchanged. VOD categories use modal panel, no fixed column; first-column left key only, second left enters main menu after closing category dialog. Category selection changes query only when different. Dialog/device focus restoration and remote/IME behavior require validation.
+
+
+## Continuous VOD
+VodFeed accumulates validated cursor pages, deduplicates stable keys, rejects oversized pages, terminates repeated cursor/no progress. Query/category changes reset feed; IO load cancellation propagates; failures retain prior pages. Grid state hoisted above details; focus target captured on grid entry, not page append. Appearance persists fixed columns 5–8 in DataStore. Hero backdrop dark gradient and metadata, horizontal episode cards; demo playback remains disabled. Currently accumulated entries retained in memory for active query, no disk persistence; very large provider catalogs need further bounded paging strategy. No Room changes.

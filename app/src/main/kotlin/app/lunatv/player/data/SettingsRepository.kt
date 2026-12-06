@@ -12,6 +12,9 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val columnsKey = intPreferencesKey("vod_grid_columns")
+    val vodColumns = store.data.map { (it[columnsKey] ?: 8).coerceIn(5, 8) }
+    suspend fun setVodColumns(value: Int) { store.edit { it[columnsKey] = value.coerceIn(5, 8) } }
     private val start = stringPreferencesKey("start_section")
     val startSection = store.data.map { prefs ->
         StartSection.entries.firstOrNull { it.name == prefs[start] } ?: StartSection.TV

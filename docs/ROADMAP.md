@@ -367,3 +367,11 @@
 - Settings opens modal right panel from main menu/header/hardware SETTINGS or configurable SETTINGS remote action, including player; root and nested settings/source forms share the panel, no section change. Back traverses subpages then closes. Existing OSD OPTIONS remains separate.
 - Movies/Series: full-width grid, categories modal left; left from first grid column opens categories, left again on category opens main menu; choose category closes drawer. No fixed sidebar. Selected category in toolbar, year/rating line. Underlying screens remain composed during panels.
 - [ ] Hardware focus, remote gestures, IME in dialogs, 720p/1080p layout; VOD info panel and further visual tuning. CI pending.
+
+
+## Continuous VOD grid and details
+- Fixed b82e092 CI compile error in SidePanel: content is ColumnScope receiver.
+- VOD vertical continuous grid, append provider cursor pages on approaching last two rows; retry without discarding loaded content, deduplicate across pages, stop repeated/empty cursors. No manual catalog page buttons. Episode pagination still explicit.
+- Settings Appearance: persisted 5–8 posters per row, default 8 per current preference. Poster metadata and hero backdrop, horizontal season/episode cards, original title/cast when available. No fake playback or TMDB integration.
+- Restore catalog grid state and focused stable key when leaving details; don't request focus on append. Dialog and across-section restoration require further hardware validation. New CI pending.
+- Next: Live group drawer, additional focus persistence, compact actions, actual resume/favorite wiring after provider integration.

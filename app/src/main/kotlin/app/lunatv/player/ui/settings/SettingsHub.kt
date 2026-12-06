@@ -24,7 +24,7 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
     PLAYLISTS(R.string.playlists, true),
     PLAYBACK(R.string.playback_settings, true),
     GUIDE(R.string.settings_guide),
-    APPEARANCE(R.string.settings_appearance),
+    APPEARANCE(R.string.settings_appearance, true),
     TMDB(R.string.settings_tmdb),
     REMOTE(R.string.settings_remote, true),
     RECORDING(R.string.settings_recording),
@@ -56,6 +56,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
+        SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("LunaTV", color = C.Text, fontSize = 24.sp)
