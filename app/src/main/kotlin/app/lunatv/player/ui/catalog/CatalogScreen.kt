@@ -125,8 +125,12 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         state.groupId, { id -> if (id != state.groupId) vm.group(id) },
         loading = state.loading, failed = state.failed, retry = vm::refresh) else null)
     if (guide && state.rows.isNotEmpty() && !state.loading && !state.filtering) {
+        val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
+        val repository = remember(state.allRows, graph) {
+            app.lunatv.player.data.XmltvGuideRepository(graph.catalogReader, state.allRows)
+        }
         GuideScreen(state.allRows, state.focusedId, onClose = { guide = false },
-            onWatch = { row -> vm.focus(row.ref.stableId); vm.play(row, onPlayback) })
+            onWatch = { row -> vm.focus(row.ref.stableId); vm.play(row, onPlayback) }, repository = repository)
         return
     }
     BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null) {
