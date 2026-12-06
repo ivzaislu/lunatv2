@@ -247,3 +247,8 @@ CredentialsMigration 4→5 добавляет шесть public connection colum
 Robolectric migration tests используют actual v4 schema и явный synthetic codec для проверки routing/data/rollback; настоящий AndroidKeyStore не эмулируется. Отдельные tests проверяют ровно два serialized ключа, отсутствие KeyStore для device/portal-only connections, plaintext Authorization/Cookie в полном loopback import и безопасные ошибки. CI не заменяет обновление установленного приложения на Android TV 11. Предыдущие sections про более широкое шифрование описывают историю и заменены этим правилом.
 
 Actual KSP schema v5 сохранена рядом с historical v4; CI вновь содержит только strict tracked/untracked schema guard. Прогон 7322eb2 подтвердил compile/core/app unit tests, включая no-crypto header path и migration/rollback. Аппаратные AndroidKeyStore и TV checks остаются отдельными.
+
+
+## Реальный XMLTV для M3U (первый срез)
+
+Заменяет исторические заметки о GuideScreen без сети: CatalogReader разрешает override или первый допустимый URL из опубликованного M3U header и точные tvg-id. XmltvHttpLoader/XmltvParser выполняют ограниченный отменяемый plain/gzip разбор, XmltvGuideRepository атомарно заменяет один bounded memory snapshot после полного успешного EOF и перепроверки конфигурации. GuideScreen отображает реальный EPG; debug demo остаётся opt-in. Room v5 не изменена, постоянный кеш и Now/Next вне GuideScreen пока не реализованы. Ссылки на изученные исходники, ограничения и следующие шаги: [EPG_REVIEW.md](EPG_REVIEW.md).
