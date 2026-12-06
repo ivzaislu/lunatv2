@@ -25,3 +25,5 @@ jobs:
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile and run tests (no APK)
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Export Room v1 schema for baseline review
+        run: cat app/schemas/app.lunatv.player.data.LunaDatabase/1.json
