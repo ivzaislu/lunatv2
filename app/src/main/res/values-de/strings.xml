@@ -175,4 +175,22 @@
     <string name="catalog_page">Seite %1$d von %2$d</string>
     <string name="catalog_channel">Kanal %1$d</string>
     <string name="catalog_channel_title">Kanal</string>
+    <string name="ui_groups">Gruppen / Kategorien</string>
+    <string name="ui_preview_pending">Vorschau noch nicht verbunden</string>
+    <string name="ui_guide_pending">Programmführer noch nicht verbunden</string>
+    <string name="ui_watch">Ansehen</string>
+    <string name="ui_vod_pending">VOD-Anbieter sind noch nicht verbunden. Quellen unter Wiedergabelisten verwalten.</string>
+    <string name="ui_demo_open">Oberflächen-Demo öffnen</string>
+    <string name="ui_demo_close">Demo schließen</string>
+    <string name="ui_demo_banner">DEMO · Beispieldaten, keine Wiedergabe</string>
+    <string name="ui_demo_movie">Beispielfilm %1$d</string>
+    <string name="ui_demo_series">Beispielserie %1$d</string>
+    <string name="ui_demo_description">Beispielbeschreibung für Layouttests. Keine Anbieter- oder TMDB-Daten.</string>
+    <string name="ui_demo_category">Kategorie %1$d</string>
+    <string name="ui_all">Alle</string>
+    <string name="ui_catalog_count">Einträge: %1$d</string>
+    <string name="ui_no_poster">Kein Poster</string>
+    <string name="ui_metadata_pending">TMDB-Metadaten noch nicht verbunden</string>
+    <string name="ui_season">Staffel %1$d</string>
+    <string name="ui_episode">S%1$d · Folge %2$d</string>
 </resources>

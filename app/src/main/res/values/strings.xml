@@ -175,4 +175,22 @@
     <string name="catalog_page">Page %1$d of %2$d</string>
     <string name="catalog_channel">Channel %1$d</string>
     <string name="catalog_channel_title">Channel</string>
+    <string name="ui_groups">Groups / categories</string>
+    <string name="ui_preview_pending">Preview not connected</string>
+    <string name="ui_guide_pending">TV guide not connected</string>
+    <string name="ui_watch">Watch</string>
+    <string name="ui_vod_pending">VOD providers are not connected yet. Manage sources in Playlists.</string>
+    <string name="ui_demo_open">Open interface demo</string>
+    <string name="ui_demo_close">Close demo</string>
+    <string name="ui_demo_banner">DEMO · sample content, no playback</string>
+    <string name="ui_demo_movie">Sample movie %1$d</string>
+    <string name="ui_demo_series">Sample series %1$d</string>
+    <string name="ui_demo_description">Sample description for layout testing. No actual provider or TMDB data.</string>
+    <string name="ui_demo_category">Category %1$d</string>
+    <string name="ui_all">All</string>
+    <string name="ui_catalog_count">Items: %1$d</string>
+    <string name="ui_no_poster">No poster</string>
+    <string name="ui_metadata_pending">TMDB metadata not connected</string>
+    <string name="ui_season">Season %1$d</string>
+    <string name="ui_episode">S%1$d · Episode %2$d</string>
 </resources>

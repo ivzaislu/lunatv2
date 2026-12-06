@@ -2,6 +2,11 @@ package app.lunatv.player.ui.catalog
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,9 +54,12 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                 TvButton(stringResource(R.string.catalog_reload), vm::refresh)
             }
             if (!state.loading && state.rows.isNotEmpty()) {
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    LazyColumn(Modifier.width(170.dp).fillMaxHeight(),
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val showInfo = maxWidth >= 620.dp
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+                    LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
                         item {
                             TvButton(stringResource(R.string.catalog_all), { vm.group(null) },
                                 Modifier.fillMaxWidth(), selected = state.groupId == null)
@@ -64,11 +72,11 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                     }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvButton(stringResource(R.string.catalog_previous), { vm.page(state.page - 1) },
+                            TvButton("‹", { vm.page(state.page - 1) },
                                 enabled = state.page > 0)
                             Text(stringResource(R.string.catalog_page, state.page + 1, state.pages),
                                 color = C.Secondary, modifier = Modifier.padding(vertical = 12.dp))
-                            TvButton(stringResource(R.string.catalog_next), { vm.page(state.page + 1) },
+                            TvButton("›", { vm.page(state.page + 1) },
                                 enabled = state.page + 1 < state.pages)
                         }
                         val list = rememberLazyListState()
@@ -102,6 +110,22 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                             }
                         }
                     }
+                    if (showInfo) {
+                        val row = state.rows.firstOrNull { it.ref.stableId == state.focusedId } ?: state.rows.first()
+                        Column(Modifier.weight(0.9f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                .background(C.Background, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                Text(stringResource(R.string.ui_preview_pending), color = C.Secondary, fontSize = 12.sp)
+                            }
+                            Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
+                                color = C.Text, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(state.sources.firstOrNull { it.sourceId == row.ref.sourceId }?.name.orEmpty(),
+                                color = C.Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 13.sp)
+                            TvButton(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }, Modifier.fillMaxWidth())
+                        }
+                    }
+                }
                 }
             }
         }

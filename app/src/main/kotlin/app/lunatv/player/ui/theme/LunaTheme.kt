@@ -6,15 +6,15 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
 object LunaColors {
-    val Background = Color(0xFF171A1D)
-    val Navigation = Color(0xFF1E2226)
-    val Surface = Color(0xFF292E32)
-    val Raised = Color(0xFF343B40)
-    val Accent = Color(0xFF78A8A3)
-    val Focus = Color(0xFF365B58)
-    val Text = Color(0xFFE6E9E8)
-    val Secondary = Color(0xFFA6AFB1)
-    val Divider = Color(0xFF394146)
+    val Background = Color(0xFF151B23)
+    val Navigation = Color(0xFF1D2631)
+    val Surface = Color(0xFF273442)
+    val Raised = Color(0xFF344353)
+    val Accent = Color(0xFF529BCB)
+    val Focus = Color(0xFF344D65)
+    val Text = Color(0xFFF1F4F8)
+    val Secondary = Color(0xFFAEBCC9)
+    val Divider = Color(0xFF394C60)
 }
 private val scheme = darkColorScheme(
     primary = LunaColors.Accent,

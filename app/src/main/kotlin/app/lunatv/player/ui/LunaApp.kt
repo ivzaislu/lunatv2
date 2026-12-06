@@ -35,6 +35,8 @@ import app.lunatv.player.navigation.Section
 import app.lunatv.player.navigation.SourceKind
 import app.lunatv.player.ui.sources.*
 import app.lunatv.player.ui.catalog.CatalogScreen
+import app.lunatv.player.ui.vod.VodScreen
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -95,8 +97,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     BackHandler(enabled = busy || settingsPage != SettingsPage.ROOT || nav.back() != null) { goBack() }
 
     Row(
-        Modifier.fillMaxSize().background(C.Background).padding(24.dp).testTag("luna_shell"),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell"),
+        horizontalArrangement = Arrangement.spacedBy(D.PanelGap),
     ) {
         val rail = remember { FocusRequester() }
         val content = remember { FocusRequester() }
@@ -111,7 +113,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             }
         }
         Column(
-            Modifier.width(170.dp).fillMaxHeight().background(C.Navigation, RoundedCornerShape(14.dp)).padding(14.dp),
+            Modifier.width(D.RailWidth).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Text(stringResource(R.string.brand), color = C.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -137,7 +139,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
             )
             Box(
-                Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(16.dp)).padding(26.dp),
+                Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding),
             ) {
                 val kind = nav.source
                 when {
@@ -166,36 +168,15 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     nav.section == Section.TV -> CatalogScreen(
                         onPlayback = { playback = it },
                         onManage = { sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() })
-                    else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })
+                    else -> androidx.compose.runtime.key(nav.section) {
+                        VodScreen(nav.section, onManage = {
+                            sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources()
+                        })
+                    }
                 }
             }
             Text(stringResource(R.string.remote_hint), color = C.Secondary, fontSize = 12.sp)
         }
-    }
-}
-
-@Composable
-private fun EmptySection(section: Section, addSource: () -> Unit) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        Box(Modifier.width(38.dp).height(3.dp).background(C.Accent, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.height(18.dp))
-        Text(
-            stringResource(if (section == Section.TV) R.string.welcome_title else section.label()),
-            color = C.Text, fontSize = 29.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            stringResource(when (section) {
-                Section.TV -> R.string.welcome_body
-                Section.MOVIES -> R.string.movies_empty
-                Section.SERIES -> R.string.series_empty
-                Section.SETTINGS -> R.string.settings_body
-            }),
-            color = C.Secondary, fontSize = 16.sp,
-            modifier = Modifier.widthIn(max = 540.dp),
-        )
-        Spacer(Modifier.height(26.dp))
-        TvButton(stringResource(R.string.add_source), addSource, Modifier.testTag("add_source"))
     }
 }
 

@@ -175,4 +175,22 @@
     <string name="catalog_page">Страница %1$d из %2$d</string>
     <string name="catalog_channel">Канал %1$d</string>
     <string name="catalog_channel_title">Канал</string>
+    <string name="ui_groups">Группы / категории</string>
+    <string name="ui_preview_pending">Предпросмотр пока не подключён</string>
+    <string name="ui_guide_pending">Телегид пока не подключён</string>
+    <string name="ui_watch">Смотреть</string>
+    <string name="ui_vod_pending">VOD-провайдеры пока не подключены. Управление источниками — в плейлистах.</string>
+    <string name="ui_demo_open">Открыть демо интерфейса</string>
+    <string name="ui_demo_close">Закрыть демо</string>
+    <string name="ui_demo_banner">ДЕМО · условный контент, без воспроизведения</string>
+    <string name="ui_demo_movie">Пример фильма %1$d</string>
+    <string name="ui_demo_series">Пример сериала %1$d</string>
+    <string name="ui_demo_description">Пример описания для проверки компоновки. Не данные провайдера или TMDB.</string>
+    <string name="ui_demo_category">Категория %1$d</string>
+    <string name="ui_all">Все</string>
+    <string name="ui_catalog_count">Позиций: %1$d</string>
+    <string name="ui_no_poster">Нет постера</string>
+    <string name="ui_metadata_pending">Метаданные TMDB пока не подключены</string>
+    <string name="ui_season">Сезон %1$d</string>
+    <string name="ui_episode">С%1$d · Серия %2$d</string>
 </resources>

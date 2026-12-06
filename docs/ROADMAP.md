@@ -295,3 +295,12 @@
 - Сравнение Luna Java ChannelDb (source/channel key, группы), Tiviate ChannelRepository (category/paging/duplicates), Tuneline TvViewModel (playlist/group + fresh live resolver). Собственная Kotlin-реализация; GPL-код/ресурсы не переносились. Новых runtime зависимостей/миграций нет.
 - Исходный HEAD 64da5de: CI 47664482664 success. CI этого этапа проверяется после push, APK не собирается. Реальные M3U/headers, Keystore, D-pad/Back/focus и воспроизведение на Android TV 11/API30 и API36 агентом не проверены.
 - [ ] Далее: аппаратная проверка полного пути import → TV → play → Back, затем переключение каналов в плеере/быстрый список, поиск/избранное и дальнейшие провайдеры. История/PIN/EPG/архив не подразумеваются текущим списком.
+
+
+## Временный приоритет: каркас TV/VOD и дизайн-система
+- [x] Предварительная сине-графитовая палитра по мотивам TiviMate, общие размеры оболочки.
+- [x] TV: существующий M3U-каталог и запуск сохранены; панель информации при достаточной ширине, честные заглушки preview/EPG.
+- [x] Общий экран Movies/Series: категории, адаптивная сетка, карточка, выбор сезона, эпизоды в debug-демо. В release нет вымышленных каталогов. Демо без сети/хранения/воспроизведения.
+- [x] Core: VodKey scoped source/kind/id; раздельные provider metadata/enrichment, типизированные external IDs, интерфейс будущего metadata repository; TMDB API не подключён.
+- [ ] Реальные универсальные Live/VOD repositories, поиск/история/избранное, сортировка, EPG и preview; отдельные провайдеры после каркаса. TMDB: matching, кеш, язык, ключ и атрибуция отдельным этапом.
+- [ ] CI и аппаратная проверка: Android TV 11, 720p/1080p, D-pad/Back/focus, большие каталоги. Исходный CI 0574f8a: app 51/52, CatalogReaderTest failure; причина не подтверждена, этот этап не скрывает ошибку.
