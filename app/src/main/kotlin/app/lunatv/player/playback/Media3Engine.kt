@@ -93,7 +93,9 @@ class Media3Engine(context: Context) : PlaybackEngine {
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
                     failure = when {
                         httpStatus == 401 || httpStatus == 403 -> PlayError.AUTHENTICATION
-                        httpStatus != null || error.errorCode in 2000..2999 -> PlayError.NETWORK
+                        httpStatus != null -> if (PlaybackRecovery.retryHttp(httpStatus)) PlayError.NETWORK else PlayError.OTHER
+                        error.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) -> PlayError.NETWORK
                         error.errorCode in 4000..4999 -> PlayError.DECODER
                         else -> PlayError.OTHER
                     }

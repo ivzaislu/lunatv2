@@ -1,0 +1,115 @@
+package app.lunatv.player.playback
+
+import app.lunatv.core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ConnectionStage { RESOLVING, RETRY_WAIT, ACTIVE, FINISHED }
+
+data class SessionState(
+    val stage: ConnectionStage = ConnectionStage.FINISHED,
+    val playback: PlaybackState = PlaybackState(),
+    val attempt: Int = 0,
+) {
+    val waiting: Boolean get() = stage == ConnectionStage.RESOLVING || stage == ConnectionStage.RETRY_WAIT
+}
+
+/** One main-thread owner per player. Stop invalidates the resolver before releasing its resources.
+ * Automatic retries are bounded for the entire request, not reset by brief playback. */
+class PlaybackSession(val engine: PlaybackEngine) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mutable = MutableStateFlow(SessionState())
+    val state = mutable.asStateFlow()
+    private var job: Job? = null
+    private var generation = 0L
+    private var released = false
+    private var launch: PlaybackLaunch? = null
+    private var lastPosition: Long? = null
+
+    fun start(launch: PlaybackLaunch) {
+        check(!released)
+        this.launch = launch
+        lastPosition = null
+        connect(launch)
+    }
+
+    private fun connect(launch: PlaybackLaunch) {
+        job?.cancel()
+        val ticket = ++generation
+        engine.stop()
+        val request = launch.request
+        mutable.value = SessionState(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind))
+        job = scope.launch {
+            var attempts = 0
+            while (isActive && ticket == generation) {
+                mutable.value = SessionState(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind), attempts)
+                val result = try {
+                    val stream = withContext(Dispatchers.IO) { request.resolve() }
+                    ensureActive()
+                    if (ticket != generation) return@launch
+                    engine.play(stream, request.kind, launch.preferences,
+                        SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs))
+                    while (isActive && ticket == generation) {
+                        engine.refreshState()
+                        val playback = engine.state.value
+                        if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
+                            (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
+                            if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
+                        }
+                        mutable.value = SessionState(ConnectionStage.ACTIVE, playback, attempts)
+                        if (playback.phase == PlayPhase.ERROR || playback.phase == PlayPhase.ENDED) break
+                        delay(300)
+                    }
+                    engine.state.value
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ProviderException) {
+                    PlaybackState(PlayPhase.ERROR, request.kind, when (e.reason) {
+                        ProviderFailure.NETWORK, ProviderFailure.RATE_LIMIT -> PlayError.NETWORK
+                        ProviderFailure.AUTHENTICATION -> PlayError.AUTHENTICATION
+                        else -> PlayError.OTHER
+                    })
+                } catch (_: Exception) {
+                    PlaybackState(PlayPhase.ERROR, request.kind, PlayError.OTHER)
+                }
+                ensureActive()
+                if (ticket != generation) return@launch
+                val liveEnded = request.kind == PlaybackKind.LIVE && result.phase == PlayPhase.ENDED
+                val delayMs = SessionPolicy.retryDelay(attempts, result.error == PlayError.NETWORK, liveEnded)
+                if (delayMs == null) {
+                    engine.stop()
+                    mutable.value = SessionState(ConnectionStage.FINISHED, result, attempts)
+                    return@launch
+                }
+                attempts++
+                engine.stop()
+                mutable.value = SessionState(ConnectionStage.RETRY_WAIT, result, attempts)
+                delay(delayMs)
+            }
+        }
+    }
+
+    fun retryNow() { if (!released) launch?.let { connect(it) } }
+    fun pause() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.pause() }
+    fun resume() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.resume() }
+    fun seekTo(ms: Long) { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.seekTo(ms) }
+
+    fun stop() {
+        generation++
+        job?.cancel()
+        job = null
+        launch = null
+        lastPosition = null
+        engine.stop()
+        mutable.value = SessionState()
+    }
+
+    fun release() {
+        if (released) return
+        stop()
+        released = true
+        scope.cancel()
+        engine.release()
+    }
+}

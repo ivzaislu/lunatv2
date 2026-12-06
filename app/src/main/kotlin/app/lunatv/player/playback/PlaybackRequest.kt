@@ -1,0 +1,28 @@
+package app.lunatv.player.playback
+
+import app.lunatv.core.PlayableStream
+import app.lunatv.core.PlaybackKind
+import app.lunatv.core.PlaybackPreferences
+import app.lunatv.core.PlaybackLocator
+import app.lunatv.core.Provider
+
+/** The resolver is invoked on every connection attempt. Neither resolved URLs nor request
+ * headers belong in saved state, navigation arguments, or application logs. */
+class PlaybackRequest(
+    val kind: PlaybackKind,
+    val startMs: Long = 0,
+    val resolve: suspend () -> PlayableStream,
+) {
+    override fun toString() = "PlaybackRequest(redacted)"
+    companion object {
+        fun direct(stream: PlayableStream, kind: PlaybackKind, startMs: Long = 0) =
+            PlaybackRequest(kind, startMs) { stream }
+
+        fun fromProvider(provider: Provider, locator: PlaybackLocator, kind: PlaybackKind, startMs: Long = 0) =
+            PlaybackRequest(kind, startMs) { provider.resolve(locator) }
+    }
+}
+
+class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences) {
+    override fun toString() = "PlaybackLaunch(redacted)"
+}
