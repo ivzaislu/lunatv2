@@ -308,5 +308,22 @@
     <string name="guide_cache_cleared">EPG-Cache geleert</string>
     <string name="guide_no_catalog">Importiere eine Live-M3U-Wiedergabeliste, um deren EPG zu verwalten.</string>
     <string name="guide_manage_sources">EPG-Quellen verwalten</string>
-    <string name="guide_manage_sources_hint">XMLTV-URL und Zeitverschiebung in den Wiedergabelisteneinstellungen bearbeiten.</string>
+    <string name="guide_manage_sources_hint">XMLTV-URLs einer Wiedergabeliste hinzufügen, bearbeiten und priorisieren.</string>
+    <string name="guide_feed_no_playlist">Zuerst eine Wiedergabeliste hinzufügen.</string>
+    <string name="guide_feed_url">XMLTV-URL</string>
+    <string name="guide_feed_save">URL speichern</string>
+    <string name="guide_feed_invalid">Eine gültige, eindeutige HTTP- oder HTTPS-URL eingeben (bis zu 32 Quellen).</string>
+    <string name="guide_feed_saved">EPG-Quellen gespeichert</string>
+    <string name="guide_feed_add">EPG-Quelle hinzufügen</string>
+    <string name="guide_feed_priority">Manuelle Quellen ersetzen die Playlist-Quellen. Die erste passende Quelle hat Vorrang.</string>
+    <string name="guide_feed_item">%1$d. %2$s</string>
+    <string name="guide_feed_edit">URL bearbeiten</string>
+    <string name="guide_feed_up">Hoch</string>
+    <string name="guide_feed_down">Runter</string>
+    <string name="guide_feed_remove">Entfernen</string>
+    <string name="guide_feed_auto">Automatische M3U-Quellen verwenden</string>
+    <string name="guide_feed_legacy">EPG-URL der Wiedergabeliste verwenden</string>
+    <string name="guide_feed_header_count">Automatische M3U-URLs: %1$d</string>
+    <string name="guide_feed_import_hint">Diese Wiedergabeliste vor dem Laden der Programmdaten importieren oder aktivieren.</string>
+    <string name="guide_feed_back">Zurück zu den EPG-Einstellungen</string>
 </resources>

@@ -94,7 +94,8 @@
 - [x] Автоматическое обновление в отдельной coroutine при STARTED lifecycle приложения; Now/Next в каталоге, preview и OSD, реальный телегид из fullscreen. Чтение опубликованного кеша без network/import mutex; отмена при смене каталога/уходе в фон.
 - [x] XMLTV compatibility: простой внешний SYSTEM DTD в ограниченном ASCII-compatible prolog без загрузки; missing stop по следующему строго более позднему start того же канала (до 12 h); несколько URL из M3U header с first-feed-per-channel priority и атомарной публикацией.
 - [x] Рабочий Settings → GUIDE: persistent DataStore prefs (auto, 1/3/6/12/24 h TTL, Now/Next, progress), выбор опубликованного M3U, last successful refresh, force refresh, подтверждаемая per-source очистка EPG, переход к настройкам плейлистов. Прогресс текущей передачи не связан с seek.
-- [ ] Обновление при закрытом приложении (если потребуется), ручное сопоставление, несколько ручных override URL; аппаратные тесты.
+- [x] Settings → GUIDE → управление источниками XMLTV: per-M3U до 32 manual URLs, edit/remove/reorder, header-only/legacy fallback, DataStore ordered list, настройка до первого импорта, без invalidation каталога.
+- [ ] Обновление при закрытом приложении (если потребуется), ручное сопоставление; аппаратные тесты.
 - [ ] Архив/catchup, программы, resume, напоминания. Использовать общую шкалу PlaybackTimeline; отдельно согласовать абсолютные времена передачи, доступное окно и серверный seek.
 - [ ] Пользовательские группы, сортировка, скрытие, переименование, номера, родительские ограничения.
 

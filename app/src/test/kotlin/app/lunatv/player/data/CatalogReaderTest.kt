@@ -322,4 +322,23 @@ class CatalogReaderTest {
             assertEquals(1, reader.index(source).count)
         }
     }
+    @Test fun manualFeedConfigurationWorksBeforeImportAndDoesNotInvalidateCatalog() = runBlocking {
+        val first = "https://a.example/guide.xml"
+        val second = "https://b.example/guide.xml.gz"
+        var manual: List<String>? = listOf(second, first)
+        val reader = CatalogReader(db) { manual }
+        assertEquals(listOf(second, first), reader.guideConfiguration(source.id)!!.effective)
+        val ticket = publish(listOf(entry(0)), CatalogPayload.header(M3uHeader(listOf(first), emptyMap())))
+        val published = CatalogSource(source.id, source.name, ticket.generation, 1)
+        val ref = reader.index(published).page(null, 0).single().ref
+        val before = reader.guideInput(listOf(ref))!!
+        assertEquals(listOf(second, first), before.urls)
+        manual = listOf(first, second)
+        val after = reader.guideInput(listOf(ref))!!
+        assertNotEquals(before.fingerprint(ref), after.fingerprint(ref))
+        assertEquals(listOf(first, second), after.urls)
+        manual = emptyList()
+        assertEquals(listOf(first), reader.guideInput(listOf(ref))!!.urls)
+        assertEquals(1, reader.index(published).count)
+    }
 }

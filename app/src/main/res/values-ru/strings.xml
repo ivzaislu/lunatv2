@@ -308,5 +308,22 @@
     <string name="guide_cache_cleared">Кеш EPG очищен</string>
     <string name="guide_no_catalog">Импортируйте M3U-плейлист с телеканалами для управления EPG.</string>
     <string name="guide_manage_sources">Управление источниками EPG</string>
-    <string name="guide_manage_sources_hint">URL XMLTV и сдвиг времени изменяются в настройках плейлиста.</string>
+    <string name="guide_manage_sources_hint">Добавление, редактирование и приоритет XMLTV URL для плейлиста.</string>
+    <string name="guide_feed_no_playlist">Сначала добавьте плейлист.</string>
+    <string name="guide_feed_url">URL XMLTV</string>
+    <string name="guide_feed_save">Сохранить URL</string>
+    <string name="guide_feed_invalid">Введите действительный уникальный HTTP или HTTPS URL (до 32 источников).</string>
+    <string name="guide_feed_saved">Источники EPG сохранены</string>
+    <string name="guide_feed_add">Добавить источник EPG</string>
+    <string name="guide_feed_priority">Ручные источники заменяют источники плейлиста. Первый подходящий источник имеет приоритет.</string>
+    <string name="guide_feed_item">%1$d. %2$s</string>
+    <string name="guide_feed_edit">Изменить URL</string>
+    <string name="guide_feed_up">Выше</string>
+    <string name="guide_feed_down">Ниже</string>
+    <string name="guide_feed_remove">Удалить</string>
+    <string name="guide_feed_auto">Использовать автоматические источники M3U</string>
+    <string name="guide_feed_legacy">Использовать EPG URL из настроек плейлиста</string>
+    <string name="guide_feed_header_count">Автоматических URL в M3U: %1$d</string>
+    <string name="guide_feed_import_hint">Импортируйте или включите этот плейлист для загрузки телепрограммы.</string>
+    <string name="guide_feed_back">Назад к настройкам телегида</string>
 </resources>
