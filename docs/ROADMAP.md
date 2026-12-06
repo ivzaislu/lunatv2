@@ -58,7 +58,8 @@
 - [ ] Аппаратная проверка AFR: 23.976/24/25/29.97/50/59.94, HDMI, отключение, выход/фон; неизвестный FPS не оценивается по кадрам.
 - [x] Audio AUTO/PCM: AUTO оставляет passthrough по возможностям Media3/устройства, PCM исключает encoded sink/offload; DataStore и настройки RU/DE/EN.
 - [ ] Реальные тесты HDMI, AC3/EAC3, stereo и смены аудиоустройства; PCM требует доступного MediaCodec-декодера.
-- [ ] Статистика: codec/resolution/fps/bitrate/buffer/dropped frames, безопасные ошибки без секретов.
+- [x] Статистика: MIME, реальные имена декодеров, resolution, объявленные FPS/битрейт, buffer, dropped frames, audio sample rate/channels. Неизвестные данные не подменяются нулями; ошибки без URL/секретов.
+- [ ] Проверка счётчиков/декодеров/битрейта на реальных потоках и TV; измеренный FPS, скорость загрузки и фактический HDMI audio route — последующие расширения.
 - [x] Жизненный цикл тестового сеанса: stop при уходе в фон, освобождение движка, keep-screen-on, audio focus и media keys.
 - [ ] MediaSession, системное управление воспроизведением, политика фонового режима.
 - [ ] Отдельные сеансы для Multiview без конфликтов аудио и декодеров. Функции обозначать отдельно от моделей.
@@ -126,7 +127,7 @@
 ## Проверка и watchdog — 2026-12-06
 - HEAD до этапа: 49f17d1, CI [47594464203](https://github.com/ivzaislu/lunatv2/actions/runs/47594464203) success: компиляция и unit tests, без APK.
 - Добавлены policy/unit tests и session tests: fresh resolve, resume, общий бюджет, пауза, stop. Переход Down с действий на общую шкалу задан явно; изменение доступности seek повторяет запрос фокуса.
-- Сравнение: Luna Java dev/vod ProgressWatchdog; Tiviate feature/stalker-vod-series Recovery; Tuneline main FrameRate. Tiviate/Tuneline LICENSE GPLv3: только анализ поведения, исходники/ресурсы не перенесены.
+- Сравнение: Luna Java dev/vod ProgressWatchdog; Tiviate feature/stalker-vod-series Recovery; Tuneline main FrameRate/PlayerController; для AFR дополнительно изучены Tiviate FrameRateMeter/RefreshRateTest (оценка timestamps, пока не перенесена в Luna). Tiviate/Tuneline LICENSE GPLv3: только анализ поведения, исходники/ресурсы не перенесены.
 - CI этого этапа ожидает запуска; локально Java отсутствует, Git HTTPS недоступен. Аппаратные тесты Android TV 11/API 36 не выполнены.
 
 ## AFR — 2026-12-06
@@ -141,4 +142,10 @@
 - Сравнены Luna Java IptvRenderersFactory/AudioOutputMode, Tiviate Media3Engine, Tuneline PlayerController. Собственный Kotlin, GPL-исходники не переносились. Сигнатуры проверены по официальным исходникам androidx/media tag 1.5.1.
 - CI AFR b40c035: [47595074828](https://github.com/ivzaislu/lunatv2/actions/runs/47595074828) success: компиляция и unit tests. CI аудио и аппаратная проверка не подтверждены.
 
-- Дополнительная проверка API теста: PlaybackLaunch — обычный class, не data class; тест аудио использует конструктор вместо copy. CI исходного a3f4913 не считается подтверждением исправленного HEAD.
+## Статистика — 2026-12-06
+- Media3 AnalyticsListener получает имена декодеров текущего экземпляра; устаревшие callbacks отвергаются, stop/reconnect очищают данные. DecoderCounters.ensureUpdated перед чтением droppedBufferCount.
+- FPS и video bitrate явно помечены как заявленные потоком, не измеренная скорость сети/рендера. Пустые метаданные скрыты; 0 dropped отображается только при наличии счётчиков.
+- Поля и подписи локализованы RU/DE/EN. Источники сравнения: Tiviate Media3Engine (счётчики/битрейт), Tuneline PlayerController (format metadata), Luna Java TransferStats; своя реализация.
+- Тест аудио исправлен в 3d2b0ed (PlaybackLaunch использует обычный конструктор); [CI 47595409677](https://github.com/ivzaislu/lunatv2/actions/runs/47595409677) success: компиляция и unit tests. Исходный a3f4913: failure только compileDebugUnitTestKotlin (copy). CI этого этапа, внешний вид статистики и аппаратные сценарии не подтверждены.
+
+- Подтверждённое требование пользователя: канал из catch-up/архива, записи и seekable live использует ту же общую шкалу, что VOD/эпизоды. Обычный не-seekable live не получает фиктивную перемотку. При подключении провайдеров серверный архивный seek реализовать отдельно; название раздела «Каналы» не отключает timeline.

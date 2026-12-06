@@ -115,4 +115,10 @@
     <string name="audio_output_auto">AUTO · passthrough when supported</string>
     <string name="audio_output_pcm">PCM · decode on device</string>
     <string name="audio_output_hint">AUTO follows the connected audio device. PCM requires an available decoder. Applied when starting playback; verify HDMI and Dolby sound on your TV.</string>
+    <string name="stats_declared_fps">%1$.2f fps (declared)</string>
+    <string name="stats_video_decoder">Video decoder: %1$s</string>
+    <string name="stats_audio_decoder">Audio decoder: %1$s</string>
+    <string name="stats_video_bitrate">Video bitrate (declared): %1$.2f Mbps</string>
+    <string name="stats_dropped_frames">Dropped frames: %1$d</string>
+    <string name="stats_audio_format">Audio: %1$d Hz · %2$d channels</string>
 </resources>

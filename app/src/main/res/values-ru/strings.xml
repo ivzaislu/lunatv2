@@ -115,4 +115,10 @@
     <string name="audio_output_auto">AUTO · passthrough при поддержке</string>
     <string name="audio_output_pcm">PCM · декодировать на устройстве</string>
     <string name="audio_output_hint">AUTO учитывает возможности подключённого аудиоустройства. Для PCM нужен доступный декодер. Применяется при запуске воспроизведения; HDMI и Dolby требуют проверки на ТВ.</string>
+    <string name="stats_declared_fps">%1$.2f fps (заявлено)</string>
+    <string name="stats_video_decoder">Видеодекодер: %1$s</string>
+    <string name="stats_audio_decoder">Аудиодекодер: %1$s</string>
+    <string name="stats_video_bitrate">Битрейт видео (заявлено): %1$.2f Мбит/с</string>
+    <string name="stats_dropped_frames">Пропущено кадров: %1$d</string>
+    <string name="stats_audio_format">Звук: %1$d Гц · каналов: %2$d</string>
 </resources>

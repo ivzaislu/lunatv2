@@ -19,6 +19,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.lunatv.core.*
@@ -36,6 +37,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var kind = PlaybackKind.LIVE
     private var failure: PlayError? = null
     private var trackEpoch = 0L
+    private var videoDecoder: String? = null
+    private var audioDecoder: String? = null
     private val captionState = MutableStateFlow<List<Cue>>(emptyList())
     override val captions = captionState.asStateFlow()
 
@@ -79,6 +82,20 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
                 .build()
             player = p
+            p.addAnalyticsListener(object : AnalyticsListener {
+                override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                    if (this@Media3Engine.player === p) videoDecoder = decoderName
+                }
+                override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                    if (this@Media3Engine.player === p) audioDecoder = decoderName
+                }
+                override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+                    if (this@Media3Engine.player === p && videoDecoder == decoderName) videoDecoder = null
+                }
+                override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+                    if (this@Media3Engine.player === p && audioDecoder == decoderName) audioDecoder = null
+                }
+            })
             p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             p.setHandleAudioBecomingNoisy(true)
             val tracks = p.trackSelectionParameters.buildUpon()
@@ -193,6 +210,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             else -> PlayPhase.IDLE
         }
         val size = p.videoSize
+        val counters = p.videoDecoderCounters?.also { it.ensureUpdated() }
         mutable.value = PlaybackState(phase, kind, failure, p.currentPosition.coerceAtLeast(0),
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
             size.width, size.height, size.pixelWidthHeightRatio,
@@ -201,11 +219,18 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             audioCodec = p.audioFormat?.sampleMimeType,
             videoCodec = p.videoFormat?.sampleMimeType,
             bufferedMs = p.totalBufferedDuration.coerceAtLeast(0),
-            playbackExpected = p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+            playbackExpected = p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            videoBitrate = p.videoFormat?.bitrate?.takeIf { it > 0 },
+            droppedFrames = counters?.droppedBufferCount?.coerceAtLeast(0),
+            videoDecoder = videoDecoder, audioDecoder = audioDecoder,
+            audioSampleRate = p.audioFormat?.sampleRate?.takeIf { it > 0 },
+            audioChannels = p.audioFormat?.channelCount?.takeIf { it > 0 })
     }
     private fun disposePlayer() {
         val p = player
         player = null
+        videoDecoder = null
+        audioDecoder = null
         trackEpoch++
         captionState.value = emptyList()
         p?.release()

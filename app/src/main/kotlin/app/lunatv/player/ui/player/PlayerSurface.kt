@@ -208,8 +208,15 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.osd_stats), color = C.Text, fontSize = 16.sp)
                 Text(listOfNotNull(state.width.takeIf { it > 0 }?.let { it.toString() + " × " + state.height },
-                    state.frameRate?.let { "%.2f fps".format(it) }).joinToString(" · ").ifBlank { "—" }, color = C.Text)
+                    state.frameRate?.let { stringResource(R.string.stats_declared_fps, it) }).joinToString(" · ").ifBlank { "—" }, color = C.Text)
                 Text(listOfNotNull(state.videoCodec, state.audioCodec).joinToString(" · ").ifBlank { "—" }, color = C.Secondary)
+                state.videoDecoder?.let { Text(stringResource(R.string.stats_video_decoder, it), color = C.Secondary) }
+                state.audioDecoder?.let { Text(stringResource(R.string.stats_audio_decoder, it), color = C.Secondary) }
+                state.videoBitrate?.let { Text(stringResource(R.string.stats_video_bitrate, it / 1_000_000.0), color = C.Secondary) }
+                state.droppedFrames?.let { Text(stringResource(R.string.stats_dropped_frames, it), color = C.Secondary) }
+                if (state.audioSampleRate != null && state.audioChannels != null) {
+                    Text(stringResource(R.string.stats_audio_format, state.audioSampleRate, state.audioChannels), color = C.Secondary)
+                }
                 Text(stringResource(R.string.osd_buffered, state.bufferedMs / 1000.0), color = C.Secondary)
             }
         }
