@@ -96,6 +96,10 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
                 SubtitleLanguage.ENGLISH -> R.string.lang_en
             })
         }) { value -> change { it.copy(subtitleLanguage = value) } }
+        Choice(stringResource(R.string.subtitle_text_size), SubtitleTextSize.entries, p.subtitleTextSize, { value ->
+            value.percent.toString() + "%"
+        }) { value -> change { it.copy(subtitleTextSize = value) } }
+        Text(stringResource(R.string.subtitle_text_size_hint), color = C.Secondary, fontSize = 14.sp)
         TvButton(stringResource(R.string.auto_frame_rate) + ": " + stringResource(if (p.autoFrameRate) R.string.source_enabled else R.string.source_disabled),
             { change { it.copy(autoFrameRate = !it.autoFrameRate) } }, Modifier.fillMaxWidth())
         Text(stringResource(R.string.auto_frame_rate_hint), color = C.Secondary, fontSize = 14.sp)

@@ -14,12 +14,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import app.lunatv.core.PictureMode
+import app.lunatv.core.SubtitleTextSize
 import app.lunatv.player.playback.PlaybackEngine
 import app.lunatv.player.playback.PlaybackState
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun VideoHost(engine: PlaybackEngine, state: PlaybackState, picture: PictureMode, modifier: Modifier = Modifier) {
+internal fun VideoHost(engine: PlaybackEngine, state: PlaybackState, picture: PictureMode, modifier: Modifier = Modifier, subtitleSize: SubtitleTextSize = SubtitleTextSize.NORMAL) {
     val output = engine as? CaptionOutput
     val cues = if (output != null) output.captions.collectAsStateWithLifecycle().value else emptyList<Cue>()
     DisposableEffect(engine) { onDispose { engine.attach(null) } }
@@ -33,7 +34,11 @@ internal fun VideoHost(engine: PlaybackEngine, state: PlaybackState, picture: Pi
             }
         },
         update = { frame ->
-            (frame.getChildAt(1) as SubtitleView).setCues(cues)
+            (frame.getChildAt(1) as SubtitleView).apply {
+                setApplyEmbeddedFontSizes(subtitleSize.preserveEmbeddedFontSizes)
+                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize.scale)
+                setCues(cues)
+            }
             frame.resizeMode = when (picture) {
                 PictureMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                 PictureMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL

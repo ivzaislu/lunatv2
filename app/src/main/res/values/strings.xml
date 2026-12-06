@@ -143,4 +143,7 @@
     <string name="vod_speed">Video speed</string>
     <string name="vod_speed_hint">For seekable films, episodes and recordings with a known duration. Live TV stays at 1×. AFR is suspended while speed differs from 1×.</string>
     <string name="osd_default_language">Default language (saved)</string>
+    <string name="subtitle_text_size">Subtitle text size</string>
+    <string name="subtitle_text_size_value">Subtitle text size: %1$d%%</string>
+    <string name="subtitle_text_size_hint">100% preserves sizes supplied by the stream. Other sizes override text only. Image subtitles and text embedded in the video are unaffected.</string>
 </resources>

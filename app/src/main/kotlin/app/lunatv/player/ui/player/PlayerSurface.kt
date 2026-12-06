@@ -26,7 +26,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 
 private enum class Overlay { NONE, INFO, OPTIONS }
-private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE }
+private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
 internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onExit: () -> Unit) {
@@ -212,7 +212,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             true
         }
     }.focusRequester(screen).focusable()) {
-        VideoHost(session.engine, state, picture, Modifier.fillMaxSize())
+        VideoHost(session.engine, state, picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
                 if (finite) Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
@@ -297,6 +297,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 Picker.SPEED -> R.string.vod_speed
                 Picker.AUDIO_LANGUAGE -> R.string.audio_language
                 Picker.SUBTITLE_LANGUAGE -> R.string.subtitle_language
+                Picker.SUBTITLE_SIZE -> R.string.subtitle_text_size
             })
             LaunchedEffect(activePicker, state.canSetSpeed) { if (activePicker == Picker.SPEED && !state.canSetSpeed) picker = null }
             val choices = when (activePicker) {
@@ -306,7 +307,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     listOf(OsdChoice(stringResource(R.string.osd_default_language), false, closeAfterChoose = false) {
                         picker = if (type == TrackKind.AUDIO) Picker.AUDIO_LANGUAGE else Picker.SUBTITLE_LANGUAGE
                         interaction++
-                    }) + listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
+                    }) + (if (type == TrackKind.SUBTITLE) listOf(OsdChoice(
+                        stringResource(R.string.subtitle_text_size_value, prefs.subtitleTextSize.percent), false, closeAfterChoose = false) {
+                        picker = Picker.SUBTITLE_SIZE
+                        interaction++
+                    }) else emptyList()) + listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
                         if (type == TrackKind.AUDIO) TrackKind.AUDIO !in state.manualTracks else state.subtitlesDisabled) { session.selectTrack(type, null) }) +
                         tracks.map { track -> OsdChoice(track.label, track.selected && (type != TrackKind.AUDIO || type in state.manualTracks)) { session.selectTrack(type, track) } }
                 }
@@ -335,6 +340,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         onSettings { it.copy(subtitleLanguage = language) }
                     }
                 }
+                Picker.SUBTITLE_SIZE -> SubtitleTextSize.entries.map { size ->
+                    OsdChoice(size.percent.toString() + "%", prefs.subtitleTextSize == size) {
+                        onSettings { it.copy(subtitleTextSize = size) }
+                    }
+                }
                 Picker.PICTURE -> PictureMode.entries.map { mode ->
                     val label = when (mode) {
                         PictureMode.FIT -> R.string.picture_fit
@@ -358,7 +368,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 OsdPicker(title, choices) {
                     picker = when (activePicker) {
                         Picker.AUDIO_LANGUAGE -> Picker.AUDIO
-                        Picker.SUBTITLE_LANGUAGE -> Picker.SUBTITLE
+                        Picker.SUBTITLE_LANGUAGE, Picker.SUBTITLE_SIZE -> Picker.SUBTITLE
                         else -> null
                     }
                     interaction++

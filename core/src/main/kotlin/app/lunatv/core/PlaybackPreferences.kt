@@ -19,6 +19,7 @@ data class PlaybackPreferences(
     val quality: VideoQuality = VideoQuality.AUTO,
     val audioLanguage: AudioLanguage = AudioLanguage.AUTO,
     val subtitleLanguage: SubtitleLanguage = SubtitleLanguage.OFF,
+    val subtitleTextSize: SubtitleTextSize = SubtitleTextSize.NORMAL,
     val decoderFallback: Boolean = true,
     val osdSeconds: Int = 5,
     val osdOpacity: Int = 90,

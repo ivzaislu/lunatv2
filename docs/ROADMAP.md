@@ -220,3 +220,12 @@
 - Unit tests pause/reconnect, сохранения другой manual track, AUTO/OFF, неизменившихся preferences, явного resetManual, изменения во время resolve и временного отказа engine. Исходный d08a3b6: CI 47655719533 success; CI этого этапа ожидается. Эмулятор/реальные дорожки ещё не проверены агентом.
 - Сравнение Luna Java PlaybackController, Tiviate Media3Engine, Tuneline PlayerController: clearOverrides/type и preferred languages; своя Kotlin-связка controller/OSD, GPL не переносился. Media3 1.5.1 API TrackSelectionParameters.
 - Предпочтение языка не гарантирует его наличие в потоке; fallback выполняет Media3. Полная унификация остальных playback-параметров остаётся отдельной задачей.
+
+## Размер текстовых субтитров — 2026-12-06
+- [x] Единый SubtitleTextSize в DataStore: 75/100/125/150%, настройки воспроизведения и Subtitles picker OSD → вложенное окно размера с возвратом Back.
+- [x] VideoHost применяет размер к существующему SubtitleView, без пересоздания engine/сеанса. 100% оставляет встроенные в cues размеры, остальные пресеты отключают только embedded font sizes и масштабируют DEFAULT_TEXT_SIZE_FRACTION; цвета/позиционирование не переопределяются.
+- [x] Старый/неизвестный сохранённый preset → NORMAL/100%; RU/DE/EN. Bitmap subtitles и текст, уже встроенный в видеокартинку, размером шрифта не меняются.
+- Unit tests defaults/неизвестных значений, политики embedded font sizes, границ и относительного размера 720p/1080p, сохранения размера при других настройках и сброса playback defaults. Это не screenshot-тест: реальная отрисовка/фокус ещё не проверены.
+- Исходный HEAD 39f6895: CI 47656793999 success; CI этого этапа ожидается. APK не собирается.
+- Сравнение: Tuneline PlaybackDialogs имеет subtitle scale picker, в просмотренном Luna Java PlaybackController отдельная настройка размера не найдена; Tiviate VideoSurface ориентируется на системное оформление captions. Реализация Kotlin своя, GPL не переносился. API: androidx/media 1.5.1 SubtitleView.
+- [ ] Проверить SRT/WebVTT/TTML, переносы, 720p/1080p, embedded font sizes, bitmap cues, паузу/reconnect и фокус на Android TV 11/API 30 и API 36.

@@ -24,6 +24,7 @@ class SettingsRepository(context: Context) {
         val infoDoubleAction = stringPreferencesKey("remote_infoDoubleAction")
         val infoHoldAction = stringPreferencesKey("remote_infoHoldAction")
         val vodSpeed = floatPreferencesKey("play_vod_speed")
+        val subtitleSize = stringPreferencesKey("play_subtitle_text_size")
         val buffer = stringPreferencesKey("play_buffer")
         val picture = stringPreferencesKey("play_picture")
         val quality = stringPreferencesKey("play_quality")
@@ -50,6 +51,7 @@ class SettingsRepository(context: Context) {
     }
     private fun decode(p: Preferences) = PlaybackPreferences(
         vodSpeed = p[P.vodSpeed] ?: 1f,
+        subtitleTextSize = SubtitleTextSize.fromStoredName(p[P.subtitleSize]),
         buffer = enum(p[P.buffer], BufferProfile.BALANCED),
         picture = enum(p[P.picture], PictureMode.FIT),
         quality = enum(p[P.quality], VideoQuality.AUTO),
@@ -79,6 +81,7 @@ class SettingsRepository(context: Context) {
                 actions.hold?.let { p[remoteKey(button, RemoteGesture.HOLD)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.HOLD))
             }
             p[P.vodSpeed] = next.vodSpeed
+            p[P.subtitleSize] = next.subtitleTextSize.name
             p[P.buffer] = next.buffer.name
             p[P.picture] = next.picture.name
             p[P.quality] = next.quality.name
