@@ -12,9 +12,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>) {
-    fun fingerprint(ref: PlaylistRef) = PlaylistIdentity.digest(
-        "epg.cache.v2", ref.sourceId, ref.generation, shiftMinutes.toString(), *urls.toTypedArray())
+internal const val GLOBAL_EPG_SCOPE = "global-xmltv"
+
+internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>,
+                          val shared: Boolean = false) {
+    val offsetMs get() = if (shared) shiftMinutes * 60_000L else 0L
+    fun scope(ref: PlaylistRef?): String = if (shared) GLOBAL_EPG_SCOPE else requireNotNull(ref).sourceId
+    fun fingerprint(ref: PlaylistRef?): String =
+        if (shared) PlaylistIdentity.digest("epg.global.v1", *urls.toTypedArray())
+        else PlaylistIdentity.digest("epg.cache.v2", requireNotNull(ref).sourceId, ref.generation,
+            shiftMinutes.toString(), *urls.toTypedArray())
+    fun rawWindow(window: GuideWindow) = GuideWindow(
+        (window.startMs - offsetMs).coerceAtLeast(0),
+        (window.endMs - offsetMs).coerceAtLeast(1))
     override fun toString() = "GuideInput(redacted)"
 }
 
@@ -48,12 +58,13 @@ internal class XmltvGuideRepository(
                     mutableStatus.value = GuideCacheStatus.NO_SOURCE
                     return@withLock channels.map { GuideSchedule(it, emptyList()) }
                 }
-                val snapshot = ensureSnapshot(first, requested, input, window, refresh.getAndSet(false))
+                val raw = input.rawWindow(window)
+                val snapshot = ensureSnapshot(first, requested, input, raw, refresh.getAndSet(false))
                 channels.map { channel ->
                     val id = input.ids[channel]
-                    val rows = if (id == null) emptyList() else cache.programmes(snapshot, id, window.startMs, window.endMs)
+                    val rows = if (id == null) emptyList() else cache.programmes(snapshot, id, raw.startMs, raw.endMs)
                     GuideSchedule(channel, rows.map {
-                        GuideProgramme(channel, it.programmeId, it.startMs, it.endMs, it.title, it.description)
+                        GuideProgramme(channel, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
                     })
                 }.let { GuidePolicy.validate(channels, it) }
             }
@@ -73,16 +84,30 @@ internal class XmltvGuideRepository(
         }
     }
 
+    /** Download the global guide even when no playlist has been added. */
+    suspend fun refreshGlobal(force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
+        cache.mutex.withLock {
+            val input = reader.globalGuideInput() ?: return@withLock GuideCacheStatus.NO_SOURCE
+            val now = clock()
+            ensureSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force)
+            mutableStatus.value
+        }
+    }
+
+    private suspend fun currentInput(ref: PlaylistRef?, requested: List<PlaylistRef>): GuideInput? =
+        if (ref == null) reader.globalGuideInput() else reader.guideInput(requested)
+
     private suspend fun ensureSnapshot(
-        first: PlaylistRef, requested: List<PlaylistRef>, input: GuideInput,
+        first: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
         window: GuideWindow, force: Boolean
     ): EpgSnapshot {
         val prefs = preferences().normalized()
         val fingerprint = input.fingerprint(first)
-        val old = cache.snapshot(first.sourceId)?.takeIf {
+        val scope = input.scope(first)
+        val old = cache.snapshot(scope)?.takeIf {
             it.covers(fingerprint, window.startMs, window.endMs)
         }
-        return if (!force && cache.backoff(first.sourceId, fingerprint)) {
+        return if (!force && cache.backoff(scope, fingerprint)) {
             mutableStatus.value = GuideCacheStatus.STALE
             old ?: throw IllegalStateException("EPG retry deferred")
         } else if (!force && old?.fresh(clock(), prefs.refreshMs) == true) {
@@ -92,17 +117,17 @@ internal class XmltvGuideRepository(
             mutableStatus.value = GuideCacheStatus.UPDATING
             try {
                 val updated = import(first, requested, input, fingerprint, window,
-                    cache.snapshot(first.sourceId)?.takeIf { it.fingerprint == fingerprint })
-                cache.succeeded(first.sourceId)
+                    cache.snapshot(scope)?.takeIf { it.fingerprint == fingerprint })
+                cache.succeeded(scope)
                 mutableStatus.value = GuideCacheStatus.READY
                 updated
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
-                if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids) throw CatalogChanged()
-                cache.failed(first.sourceId, fingerprint)
+                val fresh = currentInput(first, requested) ?: throw CatalogChanged()
+                if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids || fresh.shiftMinutes != input.shiftMinutes) throw CatalogChanged()
+                cache.failed(scope, fingerprint)
                 if (old == null) throw e
                 mutableStatus.value = GuideCacheStatus.STALE
                 old
@@ -111,7 +136,7 @@ internal class XmltvGuideRepository(
     }
 
     private suspend fun import(
-        ref: PlaylistRef, requested: List<PlaylistRef>, input: GuideInput,
+        ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
         fingerprint: String, window: GuideWindow, old: EpgSnapshot?
     ): EpgSnapshot {
         val day = 86_400_000L
@@ -119,10 +144,11 @@ internal class XmltvGuideRepository(
         val anchor = if (window.startMs >= now - 8 * day && window.endMs <= now + 8 * day) now else window.startMs
         val start = (anchor - 8 * day).coerceAtLeast(0)
         val end = anchor + 8 * day
-        val ids = reader.guideIds(ref)
-        val generation = cache.begin(ref.sourceId)
+        val scope = input.scope(ref)
+        val ids = if (input.shared) null else reader.guideIds(requireNotNull(ref))
+        val generation = cache.begin(scope)
         try {
-            val emitted = if (ids.isEmpty()) 0 else suspendCancellableCoroutine<Int> { continuation ->
+            val emitted = if (ids?.isEmpty() == true) 0 else suspendCancellableCoroutine<Int> { continuation ->
                 val active = java.util.concurrent.atomic.AtomicReference<XmltvHttpLoad?>()
                 continuation.invokeOnCancellation { active.get()?.cancel() }
                 val result = runCatching {
@@ -133,14 +159,15 @@ internal class XmltvGuideRepository(
                         cache.append(batch)
                         batch.clear()
                     }
-                    val remainingIds = ids.toMutableSet()
+                    val remainingIds = ids?.toMutableSet()
+                    val covered = hashSetOf<String>()
                     val started = System.nanoTime()
                     var total = 0
                     // Earlier feeds own a channel if they provide at least one programme in the
                     // import window. Later feeds fill only missing channels, never interleave schedules.
                     // All needed feeds must finish successfully before publishing the generation.
                     for (url in input.urls) {
-                        if (remainingIds.isEmpty()) break
+                        if (remainingIds?.isEmpty() == true) break
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
                         val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val remainingTime = 300_000L - elapsed
@@ -152,16 +179,18 @@ internal class XmltvGuideRepository(
                         if (!continuation.isActive) load.cancel()
                         val matched = hashSetOf<String>()
                         try {
-                            val stats = load.execute(remainingIds, start, end, input.shiftMinutes) { p ->
+                            val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes) { p ->
+                                if (p.channelId in covered) return@execute
                                 matched.add(p.channelId)
                                 val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
                                     p.endMs.toString(), p.title)
-                                batch.add(EpgProgrammeRow(ref.sourceId, generation, p.channelId, p.startMs,
+                                batch.add(EpgProgrammeRow(scope, generation, p.channelId, p.startMs,
                                     id, p.endMs, p.title, p.description))
                                 if (batch.size >= 500) flush()
                             }
                             total += stats.emitted
-                            remainingIds.removeAll(matched)
+                            remainingIds?.removeAll(matched)
+                            covered.addAll(matched)
                             flush()
                         } finally {
                             active.compareAndSet(load, null)
@@ -174,15 +203,15 @@ internal class XmltvGuideRepository(
             }
             val context = currentCoroutineContext()
             context.ensureActive()
-            val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
-            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids) throw CatalogChanged()
+            val fresh = currentInput(ref, requested) ?: throw CatalogChanged()
+            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.shiftMinutes != input.shiftMinutes) throw CatalogChanged()
             // An empty refresh must not replace an already usable snapshot.
             if (emitted == 0 && old != null) throw IllegalStateException("Empty EPG refresh")
-            val snapshot = EpgSnapshot(ref.sourceId, fingerprint, generation, start, end, clock())
+            val snapshot = EpgSnapshot(scope, fingerprint, generation, start, end, clock())
             cache.publish(snapshot) { context.ensureActive() }
             return snapshot
         } finally {
-            cache.discard(ref.sourceId, generation)
+            cache.discard(scope, generation)
         }
     }
 }

@@ -15,32 +15,26 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
-    private val guideFeedsKey = stringPreferencesKey("guide_manual_feeds_v1")
-    private fun decodeFeeds(p: Preferences): Map<String, List<String>> {
-        val json = JSONObject(p[guideFeedsKey] ?: "{}")
-        return json.keys().asSequence().associateWith { id ->
-            val list = json.getJSONArray(id)
-            GuideFeeds.validate((0 until list.length()).map { list.getString(it) })
+    private val guideFeedsKey = stringPreferencesKey("guide_global_feeds_v2")
+    private val oldGuideFeedsKey = stringPreferencesKey("guide_manual_feeds_v1")
+    private fun decodeFeeds(p: Preferences): List<String> {
+        p[guideFeedsKey]?.let { raw ->
+            val list = JSONArray(raw)
+            return GuideFeeds.validate((0 until list.length()).map { list.getString(it) })
         }
+        // Preserve previously entered URLs, now as one ordered app-wide list.
+        val old = JSONObject(p[oldGuideFeedsKey] ?: "{}")
+        return GuideFeeds.validate(old.keys().asSequence().sorted().flatMap { id ->
+            val list = old.getJSONArray(id)
+            (0 until list.length()).asSequence().map { list.getString(it) }
+        }.distinct().take(GuideFeeds.MAX_URLS).toList())
     }
     internal val guideFeeds = store.data.map(::decodeFeeds).distinctUntilChanged()
-    internal suspend fun setGuideFeeds(id: String, urls: List<String>?) {
-        val validated = urls?.let(GuideFeeds::validate)
+    internal suspend fun setGuideFeeds(urls: List<String>) {
+        val validated = GuideFeeds.validate(urls)
         store.edit { p ->
-            val next = decodeFeeds(p).toMutableMap()
-            if (validated == null) next.remove(id) else next[id] = validated
-            p[guideFeedsKey] = JSONObject().apply {
-                next.forEach { (key, values) -> put(key, JSONArray(values)) }
-            }.toString()
-        }
-    }
-    internal suspend fun pruneGuideFeeds(keep: Set<String>) {
-        store.edit { p ->
-            val current = decodeFeeds(p)
-            val next = current.filterKeys { it in keep }
-            if (next != current) p[guideFeedsKey] = JSONObject().apply {
-                next.forEach { (key, values) -> put(key, JSONArray(values)) }
-            }.toString()
+            p[guideFeedsKey] = JSONArray(validated).toString()
+            p.remove(oldGuideFeedsKey)
         }
     }
     private val guideAutoKey = booleanPreferencesKey("guide_auto_refresh")

@@ -27,14 +27,31 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
 internal class EpgService(
     private val reader: CatalogReader, private val cache: EpgCacheStore,
     private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences()),
-    private val feeds: Flow<Map<String, List<String>>> = flowOf(emptyMap())
+    private val feeds: Flow<List<String>> = flowOf(emptyList())
 ) {
     val sources = reader.sources
-    suspend fun configuration(id: String) = reader.guideConfiguration(id)
 
     suspend fun refresh(source: CatalogSource): GuideCacheStatus =
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             .refreshSource(source, force = true)
+
+    suspend fun refreshAll(): GuideCacheStatus {
+        val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
+        if (feeds.first().isNotEmpty()) return repo.refreshGlobal(force = true)
+        var result = GuideCacheStatus.NO_SOURCE
+        for (source in sources.first()) {
+            val status = repo.refreshSource(source, force = true)
+            if (status == GuideCacheStatus.STALE || result != GuideCacheStatus.STALE && status == GuideCacheStatus.READY)
+                result = status
+        }
+        return result
+    }
+
+    suspend fun lastUpdated(): Long? = withContext(Dispatchers.IO) {
+        val input = reader.globalGuideInput()
+        if (input != null) cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == input.fingerprint(null) }?.loadedMs
+        else sources.first().mapNotNull { lastUpdated(it) }.maxOrNull()
+    }
 
     suspend fun clearCache(source: String? = null) = withContext(Dispatchers.IO) {
         cache.mutex.withLock { cache.clear(source) }
@@ -43,7 +60,7 @@ internal class EpgService(
     suspend fun lastUpdated(source: CatalogSource): Long? = withContext(Dispatchers.IO) {
         val ref = PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")
         val input = reader.guideInput(listOf(ref)) ?: return@withContext null
-        cache.snapshot(source.sourceId)?.takeIf { it.fingerprint == input.fingerprint(ref) }?.loadedMs
+        cache.snapshot(input.scope(ref))?.takeIf { it.fingerprint == input.fingerprint(ref) }?.loadedMs
     }
 
     suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis()): EpgNowNext? =
@@ -54,18 +71,20 @@ internal class EpgService(
             val id = input.ids[key] ?: return@withContext null
             val fingerprint = input.fingerprint(ref)
             // Bound lookahead, and permit a near-end snapshot to return its current show.
-            val snapshot = cache.snapshot(ref.sourceId)?.takeIf {
-                it.fingerprint == fingerprint && now >= it.startMs && now < it.endMs
+            val rawNow = now - input.offsetMs
+            val scope = input.scope(ref)
+            val snapshot = cache.snapshot(scope)?.takeIf {
+                it.fingerprint == fingerprint && rawNow >= it.startMs && rawNow < it.endMs
             } ?: return@withContext null
-            val end = minOf(now + 24 * 3600000L, snapshot.endMs)
-            val rows = cache.readPublished(ref.sourceId, fingerprint, id, now, end)
+            val end = minOf(rawNow + 24 * 3600000L, snapshot.endMs)
+            val rows = cache.readPublished(scope, fingerprint, id, rawNow, end)
             val schedule = GuideSchedule(key, rows.map {
-                GuideProgramme(key, it.programmeId, it.startMs, it.endMs, it.title, it.description)
+                GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
             })
             currentCoroutineContext().ensureActive()
             val fresh = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { null } ?: return@withContext null
-            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids) return@withContext null
+            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.shiftMinutes != input.shiftMinutes) return@withContext null
             val current = GuidePolicy.current(schedule, now)
             val next = GuidePolicy.next(schedule, now)
             if (current == null && next == null) null else EpgNowNext(current, next)
@@ -77,13 +96,17 @@ internal class EpgService(
             if (cause is CancellationException) false else { delay(60_000); true }
         }.combine(preferences.map { it.automaticRefresh to it.refreshHours }.distinctUntilChanged()) { sources, policy ->
             sources to policy
-        }.combine(feeds) { pair, _ -> pair }.collectLatest { (sources, policy) ->
+        }.combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }.collectLatest { (sources, policy, urls) ->
             if (!policy.first) return@collectLatest
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.
             delay(3000)
             while (true) {
-                for (source in sources) {
+                if (urls.isNotEmpty()) {
+                    try { repository.refreshGlobal() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Bounded retry. */ }
+                } else for (source in sources) {
                     currentCoroutineContext().ensureActive()
                     try { repository.refreshSource(source) }
                     catch (e: CancellationException) { throw e }

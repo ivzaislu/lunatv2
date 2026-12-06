@@ -47,7 +47,7 @@ class XmltvHttpLoad internal constructor(
     fun cancel() { canceled.set(true); active.get()?.cancel() }
 
     fun execute(
-        wantedIds: Set<String>, fromMs: Long, toMs: Long, shiftMinutes: Int = 0,
+        wantedIds: Set<String>?, fromMs: Long, toMs: Long, shiftMinutes: Int = 0,
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
         check(used.compareAndSet(false, true)) { "XMLTV load already used" }

@@ -21,7 +21,7 @@ class AppGraph(app: Application) {
     val sources by lazy { SourceRepository(database, cipher) }
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope)
-    internal val catalogReader by lazy { CatalogReader(database) { id -> settings.guideFeeds.first()[id] } }
+    internal val catalogReader by lazy { CatalogReader(database) { settings.guideFeeds.first() } }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .fallbackToDestructiveMigration().build()
@@ -39,8 +39,7 @@ class AppGraph(app: Application) {
             sources.sources.collect { current ->
                 try {
                     val keep = current.map { it.id }.toSet()
-                    settings.pruneGuideFeeds(keep)
-                    epgCache.mutex.withLock { epgCache.prune(keep) }
+                    epgCache.mutex.withLock { epgCache.prune(keep + GLOBAL_EPG_SCOPE) }
                 }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { /* Disposable cache cleanup can be retried on next source update. */ }

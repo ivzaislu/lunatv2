@@ -98,7 +98,7 @@ object XmltvParser {
 
     fun parse(
         input: InputStream,
-        wantedIds: Set<String>,
+        wantedIds: Set<String>?,
         fromMs: Long,
         toMs: Long,
         shiftMinutes: Int = 0,
@@ -160,7 +160,7 @@ object XmltvParser {
                 }
                 if (depth == 2 && qName == "programme") {
                     if (++scanned > limits.maxProgrammes) throw SAXException("XMLTV programme limit")
-                    channel = attrs.getValue("channel")?.takeIf { it.length <= 8192 && it in wantedIds }
+                    channel = attrs.getValue("channel")?.takeIf { it.isNotBlank() && it.length <= 8192 && (wantedIds == null || it in wantedIds) }
                     start = channel?.let { XmltvTime.parse(attrs.getValue("start"))?.plus(shift) }
                     val rawStop = attrs.getValue("stop")
                     missingStop = rawStop.isNullOrBlank()
