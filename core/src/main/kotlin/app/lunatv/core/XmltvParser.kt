@@ -54,12 +54,11 @@ data class XmltvResult(val scanned: Int, val emitted: Int, val skipped: Int)
  * are rejected by SAX. Missing stop may use the next strictly later start for that channel.
  */
 object XmltvParser {
-    // ISO-8859-1 is a byte-for-byte view, not a document encoding conversion.
-    // Only the simple external SYSTEM declaration, with no internal subset, is stripped.
-    // SAX still rejects any remaining DTD, so no resolver can access network or disk.
+    // Byte-for-byte view of the bounded prolog. Skip only comments and a normal XML
+    // declaration before a simple external SYSTEM doctype. No external subset is loaded.
+    // Avoid recursive regex matching on arbitrary provider comments.
     private val externalDtd = Regex(
-        """\A(?:\u00EF\u00BB\u00BF)?\s*(?:<\?xml\s+[^?]*\?>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*(<!DOCTYPE\s+tv\s+SYSTEM\s+(?:"[^"<>\[\]]{1,2048}"|'[^'<>\[\]]{1,2048}')\s*>)""",
-        RegexOption.DOT_MATCHES_ALL
+        """<!DOCTYPE\s+tv\s+SYSTEM\s+(?:"[^"<>\[\]]{1,2048}"|'[^'<>\[\]]{1,2048}')\s*>"""
     )
     private fun withoutExternalDtd(input: InputStream): InputStream {
         val replay = PushbackInputStream(input, 8192)
@@ -67,12 +66,25 @@ object XmltvParser {
         var count = 0
         while (count < prefix.size) {
             val read = input.read(prefix, count, prefix.size - count)
-            if (read < 0) break
-            if (read == 0) break
+            if (read <= 0) break
             count += read
         }
         val view = String(prefix, 0, count, Charsets.ISO_8859_1)
-        val declaration = externalDtd.find(view)?.groups?.get(1)?.range
+        var pos = if (view.startsWith("\u00EF\u00BB\u00BF")) 3 else 0
+        fun spaces() { while (pos < view.length && view[pos] in " \t\r\n") pos++ }
+        spaces()
+        if (view.startsWith("<?xml", pos)) {
+            val end = view.indexOf("?>", pos + 5)
+            if (end >= 0) pos = end + 2
+        }
+        spaces()
+        while (view.startsWith("<!--", pos)) {
+            val end = view.indexOf("-->", pos + 4)
+            if (end < 0) break
+            pos = end + 3
+            spaces()
+        }
+        val declaration = externalDtd.find(view, pos)?.takeIf { it.range.first == pos }?.range
         if (declaration == null) replay.unread(prefix, 0, count)
         else {
             val after = declaration.last + 1
