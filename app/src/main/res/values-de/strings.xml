@@ -102,4 +102,9 @@
     <string name="play_network_error">Netzwerkverbindung fehlgeschlagen.</string>
     <string name="play_invalid_error">Ungültige Streamadresse.</string>
     <string name="play_decoder_error">Decoderfehler. Wiedergabeeinstellungen prüfen.</string>
+    <string name="osd_audio">Audio</string>
+    <string name="osd_subtitles">Untertitel</string>
+    <string name="osd_quality">Qualität</string>
+    <string name="osd_stats">Statistik</string>
+    <string name="osd_buffered">Puffer: %1$.1f s</string>
 </resources>

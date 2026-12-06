@@ -26,15 +26,18 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 
 private enum class Overlay { NONE, INFO, OPTIONS }
+private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onExit: () -> Unit) {
+internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
     var overlay by remember { mutableStateOf(if (prefs.osdOnStart) Overlay.INFO else Overlay.NONE) }
     var interaction by remember { mutableIntStateOf(0) }
-    var picture by remember(prefs.picture) { mutableStateOf(prefs.picture) }
+    var picker by remember { mutableStateOf<Picker?>(null) }
+    var stats by remember { mutableStateOf(false) }
+    val picture = prefs.picture
     var lastCard by remember { mutableStateOf<String?>(null) }
     val screen = remember { FocusRequester() }
     val controls = remember { FocusRequester() }
@@ -42,6 +45,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     val showControls = options || terminal
     fun show(mode: Overlay) { overlay = mode; interaction++ }
     fun back() {
+        if (picker != null) { picker = null; interaction++; return }
         if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE else onExit()
     }
     fun toggle() {
@@ -49,13 +53,14 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         interaction++
     }
     BackHandler { back() }
-    LaunchedEffect(overlay, interaction, state.phase, prefs.osdSeconds) {
-        if (overlay != Overlay.NONE && state.phase == PlayPhase.PLAYING) {
+    LaunchedEffect(overlay, interaction, state.phase, prefs.osdSeconds, picker) {
+        if (picker == null && overlay != Overlay.NONE && state.phase == PlayPhase.PLAYING) {
             delay(prefs.osdSeconds * 1000L)
             overlay = Overlay.NONE
         }
     }
-    LaunchedEffect(showControls, terminal, waiting) {
+    LaunchedEffect(showControls, terminal, waiting, picker) {
+        if (picker != null) return@LaunchedEffect
         val target = if (showControls && !waiting) controls else screen
         runCatching { target.requestFocus() }
     }
@@ -94,7 +99,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter)) {
                 OsdInfo(state)
                 OsdProgress(state)
-                if (options) {
+                if (options && picker == null) {
                     val playing = state.phase == PlayPhase.PLAYING || state.phase == PlayPhase.BUFFERING
                     val transportLabel = stringResource(if (playing) R.string.test_pause else R.string.test_play)
                     val pictureTitle = stringResource(R.string.picture_mode)
@@ -104,21 +109,77 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         PictureMode.ZOOM -> R.string.picture_zoom
                     })
                     val stopLabel = stringResource(R.string.test_stop)
+                    val audioLabel = stringResource(R.string.osd_audio)
+                    val subtitleLabel = stringResource(R.string.osd_subtitles)
+                    val qualityLabel = stringResource(R.string.osd_quality)
+                    val statsLabel = stringResource(R.string.osd_stats)
+                    val automatic = stringResource(R.string.play_auto)
+                    val off = stringResource(R.string.play_off)
+                    val on = stringResource(R.string.source_enabled)
+                    val selectedAudio = state.tracks.firstOrNull { it.kind == TrackKind.AUDIO && it.selected }?.label
+                    val selectedSubtitle = state.tracks.firstOrNull { it.kind == TrackKind.SUBTITLE && it.selected }?.label
                     val items = buildList {
                         add(OsdItem("transport", transportLabel, null, if (playing) OsdIcon.PAUSE else OsdIcon.PLAY) { toggle() })
                         if (state.seekable) {
                             add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(state.positionMs - 10000); interaction++ })
                             add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
                         }
-                        add(OsdItem("picture", pictureTitle, pictureLabel, OsdIcon.PICTURE) {
-                            picture = PictureMode.entries[(picture.ordinal + 1) % PictureMode.entries.size]; interaction++
-                        })
+                        add(OsdItem("audio", audioLabel, selectedAudio ?: automatic, OsdIcon.AUDIO) { picker = Picker.AUDIO })
+                        add(OsdItem("subtitles", subtitleLabel, selectedSubtitle ?: off, OsdIcon.SUBTITLE) { picker = Picker.SUBTITLE })
+                        add(OsdItem("picture", pictureTitle, pictureLabel, OsdIcon.PICTURE) { picker = Picker.PICTURE })
+                        add(OsdItem("quality", qualityLabel, if (prefs.quality == VideoQuality.AUTO) automatic else prefs.quality.maxHeight.toString() + "p",
+                            OsdIcon.QUALITY) { picker = Picker.QUALITY })
+                        add(OsdItem("stats", statsLabel, if (stats) on else off, OsdIcon.INFO) { stats = !stats; interaction++ })
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
                     OsdCards(items, controls, lastCard) { lastCard = it }
                 }
             }
         }
+        if (stats && !waiting && !terminal) {
+            Column(Modifier.align(Alignment.TopStart).padding(24.dp).background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(8.dp)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.osd_stats), color = C.Text, fontSize = 16.sp)
+                Text(listOfNotNull(state.width.takeIf { it > 0 }?.let { it.toString() + " × " + state.height },
+                    state.frameRate?.let { "%.2f fps".format(it) }).joinToString(" · ").ifBlank { "—" }, color = C.Text)
+                Text(listOfNotNull(state.videoCodec, state.audioCodec).joinToString(" · ").ifBlank { "—" }, color = C.Secondary)
+                Text(stringResource(R.string.osd_buffered, state.bufferedMs / 1000.0), color = C.Secondary)
+            }
+        }
+        val activePicker = picker
+        if (activePicker != null && !terminal && !waiting) {
+            val auto = stringResource(R.string.play_auto)
+            val off = stringResource(R.string.play_off)
+            val title = stringResource(when (activePicker) {
+                Picker.AUDIO -> R.string.osd_audio
+                Picker.SUBTITLE -> R.string.osd_subtitles
+                Picker.PICTURE -> R.string.picture_mode
+                Picker.QUALITY -> R.string.osd_quality
+            })
+            val choices = when (activePicker) {
+                Picker.AUDIO, Picker.SUBTITLE -> {
+                    val type = if (activePicker == Picker.AUDIO) TrackKind.AUDIO else TrackKind.SUBTITLE
+                    val tracks = state.tracks.filter { it.kind == type }
+                    listOf(OsdChoice(if (type == TrackKind.AUDIO) auto else off,
+                        type == TrackKind.SUBTITLE && tracks.none { it.selected }) { session.selectTrack(type, null) }) +
+                        tracks.map { track -> OsdChoice(track.label, track.selected) { session.selectTrack(type, track) } }
+                }
+                Picker.PICTURE -> PictureMode.entries.map { mode ->
+                    val label = when (mode) {
+                        PictureMode.FIT -> R.string.picture_fit
+                        PictureMode.FILL -> R.string.picture_fill
+                        PictureMode.ZOOM -> R.string.picture_zoom
+                    }
+                    OsdChoice(stringResource(label), prefs.picture == mode) { onSettings { it.copy(picture = mode) } }
+                }
+                Picker.QUALITY -> VideoQuality.entries.map { value ->
+                    OsdChoice(if (value == VideoQuality.AUTO) auto else value.maxHeight.toString() + "p",
+                        prefs.quality == value) { onSettings { it.copy(quality = value) } }
+                }
+            }
+            OsdPicker(title, choices) { picker = null; interaction++ }
+        }
+        LaunchedEffect(waiting, terminal) { if (waiting || terminal) picker = null }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {
             val message = when (sessionState.stage) {
                 ConnectionStage.RESOLVING -> stringResource(R.string.play_connecting)

@@ -102,4 +102,9 @@
     <string name="play_network_error">Ошибка сетевого подключения.</string>
     <string name="play_invalid_error">Неверный адрес потока.</string>
     <string name="play_decoder_error">Ошибка декодера. Проверь настройки воспроизведения.</string>
+    <string name="osd_audio">Аудио</string>
+    <string name="osd_subtitles">Субтитры</string>
+    <string name="osd_quality">Качество</string>
+    <string name="osd_stats">Статистика</string>
+    <string name="osd_buffered">Буфер: %1$.1f сек.</string>
 </resources>

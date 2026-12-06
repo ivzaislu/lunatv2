@@ -9,6 +9,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.playback.*
+import app.lunatv.player.LunaApplication
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
@@ -17,6 +20,10 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
     val session = remember(launch) { PlaybackSession(Media3Engine(context)) }
     val state by session.state.collectAsStateWithLifecycle()
     val exit by rememberUpdatedState(onExit)
+    val settings = (context.applicationContext as LunaApplication).graph.settings
+    val prefs by settings.playback.collectAsStateWithLifecycle(initialValue = launch.preferences)
+    val scope = rememberCoroutineScope()
+    var saveFailed by remember { mutableStateOf(false) }
     val window = (context as? Activity)?.window
     DisposableEffect(session, lifecycle, window) {
         val keep = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -36,8 +43,18 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         }
     }
     LaunchedEffect(session) { session.start(launch) }
-    PlayerSurface(session, state, launch.preferences) {
+    LaunchedEffect(prefs.quality) { session.setQuality(prefs.quality) }
+    PlayerSurface(session, state, prefs, onSettings = { update ->
+        scope.launch {
+            try { settings.updatePlayback(update); saveFailed = false }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { saveFailed = true }
+        }
+    }) {
         session.stop()
         exit()
+    }
+    if (saveFailed) androidx.compose.runtime.LaunchedEffect(saveFailed) {
+        android.widget.Toast.makeText(context, app.lunatv.player.R.string.source_storage_error, android.widget.Toast.LENGTH_SHORT).show()
     }
 }
