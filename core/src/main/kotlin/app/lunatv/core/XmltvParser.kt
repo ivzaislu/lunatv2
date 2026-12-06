@@ -3,6 +3,7 @@ package app.lunatv.core
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -40,18 +41,49 @@ data class XmltvLimits(
     val maxProgrammes: Int = 2_000_000,
     val maxMatched: Int = 500_000,
     val maxDepth: Int = 32,
-    val maxTextChars: Int = 8192
+    val maxTextChars: Int = 8192,
+    val maxPending: Int = 4096
 ) {
-    init { require(maxBytes > 0 && maxProgrammes > 0 && maxMatched > 0 && maxDepth in 3..128 && maxTextChars > 0) }
+    init { require(maxBytes > 0 && maxProgrammes > 0 && maxMatched > 0 && maxDepth in 3..128 && maxTextChars > 0 && maxPending in 1..8192) }
 }
 
 data class XmltvResult(val scanned: Int, val emitted: Int, val skipped: Int)
 
-/** Caller owns input and stages callbacks until successful EOF. DTDs/entities are rejected.
- * Input must already be decompressed; byte limit applies to decoded XML, not compressed wire bytes.
- * Missing/invalid stop times are skipped rather than inventing programme durations.
+/** Caller owns input and stages callbacks until successful EOF. A simple external tv DTD
+ * declaration is removed from the bounded ASCII-compatible prolog; all other DTDs/entities
+ * are rejected by SAX. Missing stop may use the next strictly later start for that channel.
  */
 object XmltvParser {
+    // ISO-8859-1 is a byte-for-byte view, not a document encoding conversion.
+    // Only the simple external SYSTEM declaration, with no internal subset, is stripped.
+    // SAX still rejects any remaining DTD, so no resolver can access network or disk.
+    private val externalDtd = Regex(
+        """\A(?:\u00EF\u00BB\u00BF)?\s*(?:<\?xml\s+[^?]*\?>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*(<!DOCTYPE\s+tv\s+SYSTEM\s+(?:"[^"<>\[\]]{1,2048}"|'[^'<>\[\]]{1,2048}')\s*>)""",
+        RegexOption.DOT_MATCHES_ALL
+    )
+    private fun withoutExternalDtd(input: InputStream): InputStream {
+        val replay = PushbackInputStream(input, 8192)
+        val prefix = ByteArray(8192)
+        var count = 0
+        while (count < prefix.size) {
+            val read = input.read(prefix, count, prefix.size - count)
+            if (read < 0) break
+            if (read == 0) break
+            count += read
+        }
+        val view = String(prefix, 0, count, Charsets.ISO_8859_1)
+        val declaration = externalDtd.find(view)?.groups?.get(1)?.range
+        if (declaration == null) replay.unread(prefix, 0, count)
+        else {
+            val after = declaration.last + 1
+            replay.unread(prefix, after, count - after)
+            replay.unread(prefix, 0, declaration.first)
+        }
+        return replay
+    }
+
+    private class Pending(val start: Long, val title: String, val description: String?)
+
     fun parse(
         input: InputStream,
         wantedIds: Set<String>,
@@ -84,10 +116,18 @@ object XmltvParser {
         var channel: String? = null
         var start: Long? = null
         var end: Long? = null
+        var missingStop = false
         var title: String? = null
         var description: String? = null
         var capture: String? = null
         val buffer = StringBuilder()
+        val pending = linkedMapOf<String, Pending>()
+        fun emit(id: String, a: Long, b: Long, name: String, desc: String?) {
+            if (a >= 0 && b > a && b > fromMs && a < toMs) {
+                if (++emitted > limits.maxMatched) throw SAXException("XMLTV matched limit")
+                onProgramme(XmltvProgramme(id, a, b, name, desc))
+            } else skipped++
+        }
         val handler = object : DefaultHandler2() {
             override fun startDTD(name: String?, publicId: String?, systemId: String?) {
                 throw SAXException("XMLTV DTD unsupported")
@@ -110,7 +150,19 @@ object XmltvParser {
                     if (++scanned > limits.maxProgrammes) throw SAXException("XMLTV programme limit")
                     channel = attrs.getValue("channel")?.takeIf { it.length <= 8192 && it in wantedIds }
                     start = channel?.let { XmltvTime.parse(attrs.getValue("start"))?.plus(shift) }
-                    end = channel?.let { XmltvTime.parse(attrs.getValue("stop"))?.plus(shift) }
+                    val rawStop = attrs.getValue("stop")
+                    missingStop = rawStop.isNullOrBlank()
+                    end = channel?.let { XmltvTime.parse(rawStop)?.plus(shift) }
+                    val id = channel
+                    if (id != null) {
+                        pending.remove(id)?.let { previous ->
+                            val next = start
+                            // Never invent a duration at EOF or bridge a very large gap.
+                            if (next != null && next > previous.start && next - previous.start <= 12 * 3600000L)
+                                emit(id, previous.start, next, previous.title, previous.description)
+                            else skipped++
+                        }
+                    }
                     title = null; description = null
                 }
                 if (depth == 3 && channel != null &&
@@ -135,10 +187,12 @@ object XmltvParser {
                 }
                 if (depth == 2 && qName == "programme") {
                     val id = channel; val a = start; val b = end; val name = title
-                    if (id != null && a != null && b != null && a >= 0 && b > a &&
-                        b > fromMs && a < toMs && name != null) {
-                        if (++emitted > limits.maxMatched) throw SAXException("XMLTV matched limit")
-                        onProgramme(XmltvProgramme(id, a, b, name, description))
+                    if (id != null && a != null && a >= 0 && name != null) {
+                        if (b != null) emit(id, a, b, name, description)
+                        else if (missingStop && a < toMs && a >= (fromMs - 12 * 3600000L).coerceAtLeast(0)) {
+                            if (pending.size >= limits.maxPending) throw SAXException("XMLTV pending limit")
+                            pending[id] = Pending(a, name, description)
+                        } else skipped++
                     } else skipped++
                     channel = null; capture = null
                 }
@@ -153,9 +207,9 @@ object XmltvParser {
         reader.contentHandler = handler
         reader.entityResolver = handler
         reader.errorHandler = handler
-        reader.parse(InputSource(bounded))
+        reader.parse(InputSource(withoutExternalDtd(bounded)))
         checkCanceled()
         if (!rootSeen || depth != 0) throw SAXException("Incomplete XMLTV")
-        return XmltvResult(scanned, emitted, skipped)
+        return XmltvResult(scanned, emitted, skipped + pending.size)
     }
 }

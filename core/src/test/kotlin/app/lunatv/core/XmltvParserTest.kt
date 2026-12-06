@@ -45,12 +45,52 @@ class XmltvParserTest {
         assertEquals(from + 1800000L, result.single().endMs)
     }
 
-    @Test fun malformedAndDtdAreRejected() {
+    @Test fun malformedAndUnsafeDtdAreRejected() {
         assertThrows(SAXException::class.java) { parse("<html/>") }
         assertThrows(SAXException::class.java) { parse("<tv>") }
         assertThrows(SAXException::class.java) {
             parse("""<!DOCTYPE tv [<!ENTITY x SYSTEM "file:///etc/passwd">]><tv>&x;</tv>""")
         }
+    }
+
+    @Test fun simpleExternalDtdIsIgnoredWithoutFetching() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <!-- Provider guide -->
+            <!DOCTYPE tv SYSTEM "file:///nonexistent/xmltv.dtd">
+            <tv><programme channel="one" start="20261206120000" stop="20261206130000">
+            <title>News &amp; weather</title></programme></tv>"""
+        assertEquals("News & weather", parse(xml).single().title)
+        assertThrows(SAXException::class.java) {
+            parse("""<!DOCTYPE tv SYSTEM "xmltv.dtd" [<!ENTITY x "expanded">]><tv>&x;</tv>""")
+        }
+        assertThrows(SAXException::class.java) {
+            parse("""<!DOCTYPE tv [<!ENTITY x "expanded">]><tv>&x;</tv>""")
+        }
+        assertThrows(SAXException::class.java) {
+            parse("""<!DOCTYPE tv SYSTEM "xmltv.dtd"><tv>&unknown;</tv>""")
+        }
+    }
+
+    @Test fun missingStopUsesNextStartForSameChannelOnly() {
+        val xml = """<tv>
+            <programme channel="one" start="20261206113000"><title>First</title></programme>
+            <programme channel="other" start="20261206120000" stop="20261206123000"><title>Other</title></programme>
+            <programme channel="one" start="20261206123000" stop="20261206130000"><title>Second</title></programme>
+            <programme channel="one" start="20261206130000" stop="bad"><title>Invalid stop</title></programme>
+            <programme channel="one" start="20261206133000"><title>Unfinished</title></programme>
+        </tv>"""
+        val result = parse(xml)
+        assertEquals(listOf("First", "Second"), result.map { it.title })
+        assertEquals(from + 1800000L, result.first().endMs)
+    }
+
+    @Test fun missingStopDoesNotInventLongOrReverseIntervals() {
+        val xml = """<tv>
+            <programme channel="one" start="20261206120000"><title>Reverse</title></programme>
+            <programme channel="one" start="20261206110000"><title>Long gap</title></programme>
+            <programme channel="one" start="20261207010000"><title>Last</title></programme>
+        </tv>"""
+        assertTrue(parse(xml).isEmpty())
     }
 
     @Test fun boundedInputAndDepth() {
