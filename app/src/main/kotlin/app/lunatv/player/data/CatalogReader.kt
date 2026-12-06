@@ -17,7 +17,7 @@ data class CatalogSource(val sourceId: String, val name: String, val generation:
 internal class CatalogChanged : IllegalStateException("Catalog unavailable")
 internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
 internal class CatalogDecodedEntry(val title: String, val group: String?, val number: String?,
-    val tvgId: String?, val url: String, val headers: Map<String, String>) {
+    val tvgId: String?, val url: String, val headers: Map<String, String>, val logo: String?) {
     override fun toString() = "CatalogDecodedEntry(redacted)"
 }
 
@@ -54,7 +54,7 @@ internal class CatalogReader(
             val url = json.getString("url")
             require(PlaylistStreamPolicy.validUrl(url))
             return CatalogDecodedEntry(json.getString("name"), optional("group"), optional("number"),
-                optional("tvgId"), url, values)
+                optional("tvgId"), url, values, optional("logo"))
         } finally { bytes.fill(0) }
     }
 
@@ -88,6 +88,22 @@ internal class CatalogReader(
         } catch (e: CancellationException) { throw e }
           catch (e: CatalogChanged) { throw e }
           catch (_: Exception) { throw CatalogUnreadable() }
+    }
+
+    /** Read the logo on demand, never keep its URL in the channel index. */
+    suspend fun logo(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
+        try {
+            val row = transaction {
+                val run = validate(ref.sourceId, ref.generation)
+                if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+                dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+            }
+            currentCoroutineContext().ensureActive()
+            val logo = ArtworkPolicy.url(decode(row).logo)
+            transaction { validate(ref.sourceId, ref.generation) }
+            logo
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { null }
     }
 
     /** Re-resolves an opaque reference on every player attempt, never an old URL captured by UI. */

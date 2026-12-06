@@ -3,6 +3,7 @@ package app.lunatv.player
 import android.app.Application
 import androidx.room.Room
 import app.lunatv.player.data.*
+import app.lunatv.player.data.artwork.ArtworkLoader
 
 class LunaApplication : Application() {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -14,5 +15,6 @@ class AppGraph(app: Application) {
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope)
     internal val catalogReader by lazy { CatalogReader(database, cipher) }
+    internal val artwork by lazy { ArtworkLoader() }
     val settings by lazy { SettingsRepository(app) }
 }

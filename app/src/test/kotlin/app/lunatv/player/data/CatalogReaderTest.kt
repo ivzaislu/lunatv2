@@ -35,9 +35,9 @@ class CatalogReaderTest {
     }
     @After fun close() { db.close() }
 
-    private fun entry(i: Int, headers: Map<String, String> = emptyMap()) = M3uChannel(
+    private fun entry(i: Int, headers: Map<String, String> = emptyMap(), logo: String? = null) = M3uChannel(
         "Channel $i", "https://stream.test/$i?token=private", if (i % 2 == 0) "Even" else null,
-        "id-$i", null, null, "$i", headers, M3uCatchup("default", "https://archive.test/template", 3, null), emptyMap())
+        "id-$i", null, logo, "$i", headers, M3uCatchup("default", "https://archive.test/template", 3, null), emptyMap())
 
     private fun publish(entries: List<M3uChannel>): CatalogTicket {
         val ticket = store.begin(source.id)
@@ -88,6 +88,16 @@ class CatalogReaderTest {
         val second = reader.resolve(rows[1].ref)
         assertEquals("Entry UA", second.headers["User-Agent"])
         assertEquals(2, connectionOpens)
+    }
+
+    @Test fun logoIsReadOnDemandAndOldGenerationCannotResolveIt() = runBlocking {
+        val ticket = publish(listOf(entry(0, logo = "https://img.test/logo.png?token=private")))
+        val reader = reader()
+        val row = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
+        assertFalse(row.toString().contains("private"))
+        assertEquals("https://img.test/logo.png?token=private", reader.logo(row.ref))
+        publish(listOf(entry(1, logo = "https://img.test/other.png")))
+        assertNull(reader.logo(row.ref))
     }
 
     @Test fun disabledLiveUnselectedAndSupersededReferencesCannotPlayAnotherEntry() = runBlocking {

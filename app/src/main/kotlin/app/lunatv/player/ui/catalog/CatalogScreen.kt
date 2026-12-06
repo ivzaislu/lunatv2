@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Text
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
@@ -102,7 +105,7 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                                     stringResource(R.string.catalog_channel, channel.ref.ordinal + 1)
                                 }.take(160)
                                 val label = channel.number?.takeIf { it.isNotBlank() }?.take(12)?.let { "$it  $title" } ?: title
-                                TvButton(label, { vm.play(channel, onPlayback) },
+                                ChannelButton(label, channel, vm, { vm.play(channel, onPlayback) },
                                     Modifier.fillMaxWidth().then(if (channel.ref.stableId == target)
                                         Modifier.focusRequester(focus) else Modifier)
                                         .onFocusChanged { if (it.isFocused) vm.focus(channel.ref.stableId) }
@@ -128,6 +131,24 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                 }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel,
+                          onClick: () -> Unit, modifier: Modifier) {
+    Button(onClick = onClick, modifier = modifier.heightIn(min = 46.dp),
+        colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
+            focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+        scale = ButtonDefaults.scale(focusedScale = 1.02f),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ArtworkImage(channel.ref, Modifier.width(42.dp).height(30.dp), load = { vm.logo(channel.ref) }) {
+                Text("TV", color = C.Secondary, fontSize = 10.sp)
+            }
+            Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -1,0 +1,31 @@
+package app.lunatv.core
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** Artwork URLs may contain private query tokens. Never use them as log or persistent cache keys. */
+object ArtworkPolicy {
+    const val MAX_BYTES = 4 * 1024 * 1024
+    const val MAX_SOURCE_PIXELS = 24_000_000L
+    const val MAX_SOURCE_SIDE = 8192
+
+    fun url(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw.length > 8192 || raw != raw.trim() ||
+            raw.any { it.isISOControl() }) return null
+        val parsed = raw.toHttpUrlOrNull() ?: return null
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty() || parsed.fragment != null) return null
+        return parsed.toString()
+    }
+
+    fun cacheKey(scope: String, url: String, maxSide: Int): String =
+        PlaylistIdentity.digest("artwork.v1", scope, url, maxSide.toString())
+
+    /** Power-of-two sampling for BitmapFactory. Reject unreasonable original dimensions first. */
+    fun sampleSize(width: Int, height: Int, maxSide: Int): Int? {
+        if (width !in 1..MAX_SOURCE_SIDE || height !in 1..MAX_SOURCE_SIDE ||
+            width.toLong() * height > MAX_SOURCE_PIXELS || maxSide !in 32..1024) return null
+        var sample = 1
+        val largest = maxOf(width, height)
+        while ((largest + sample - 1) / sample > maxSide) sample *= 2
+        return sample
+    }
+}

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.lunatv.core.PlaybackKind
 import app.lunatv.core.PlaylistListing
+import app.lunatv.core.PlaylistRef
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackInfo
@@ -30,6 +31,10 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     fun page(page: Int) { launchJob?.cancel(); browser.page(page) }
     fun refresh() { launchJob?.cancel(); browser.refresh() }
     fun focus(id: String) = browser.focus(id)
+    suspend fun logo(ref: PlaylistRef): android.graphics.Bitmap? {
+        val url = reader.logo(ref) ?: return null
+        return graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128)
+    }
     fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
         if (state.value.rows.none { it.ref === row.ref }) return
         launchJob?.cancel()

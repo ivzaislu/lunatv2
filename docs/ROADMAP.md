@@ -314,3 +314,11 @@
 - [x] DemoVodRepository вынесен из Compose; только debuggable opt-in, 36 условных позиций и две страницы эпизодов, без сети/хранилища/локаторов. VodCatalog и VodDetails используют общий контракт, состояния loading/error/empty/retry, пагинацию, возврат к карточке. Кнопки playback неактивны без callback.
 - [x] Настройки TMDB обозначены как planned, без ключей и API. RU/DE/EN.
 - [ ] Реальные адаптеры Provider, источник/агрегация, поиск/история/избранное, изображения и TMDB matching/cache; аппаратная проверка D-pad, размеров и восстановления фокуса. CI нового коммита отдельно.
+
+
+## Общий artwork pipeline — логотипы и VOD
+- Baseline 44ae55b: CI 47672161798 success. Аппаратной проверки нет.
+- [x] ArtworkPolicy, отдельный OkHttp transport, ограниченное декодирование bitmap, memory LRU 16 MiB / TTL 15 min, максимум 3 одновременных загрузки, отмена при уходе из composition. HTTP(S) без user-info, fragments, redirects, provider cookies/headers. Не хранить URL/битмапы на диске; 4 MiB response, 24 MP/8192 side source, sampled decode.
+- [x] M3U logos из encrypted published row по требованию; stale generation не разрешается. Общий ArtworkImage в TV rows и VOD posters/backdrops/episodes, fallback provider image после неудачи enrichment. Demo по-прежнему без сетевых URL.
+- [x] Unit tests URL/limits, MockWebServer transport, CatalogReader logo generation. CI нового коммита отдельно.
+- [ ] Проверка реальных логотипов и аппаратного decode/памяти; SVG, редиректы, авторизованные картинки, устойчивый disk cache (только после privacy design), TMDB API/matching — отдельно. Следом поиск/сортировка и каркас favorites/history.

@@ -31,6 +31,8 @@ import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.components.RemoteArtwork
+import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 
@@ -166,7 +168,7 @@ private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
             focusedContainerColor = C.Focus, focusedContentColor = C.Text),
         scale = ButtonDefaults.scale(focusedScale = 1.03f), contentPadding = PaddingValues(6.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PosterPlaceholder(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+            VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
             item.year?.let { Text(it.toString(), color = C.Secondary, fontSize = 12.sp) }
         }
@@ -174,8 +176,9 @@ private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PosterPlaceholder(modifier: Modifier) {
-    Box(modifier.background(C.Raised, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
+private fun VodPoster(item: VodItem, modifier: Modifier) {
+    RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.poster, item.providerMetadata.poster),
+        384, modifier, ContentScale.Crop) {
         Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 12.sp)
     }
 }
@@ -199,9 +202,13 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
             is VodLoad.Ready -> {
                 val item = load.data
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (item.backdrop != null) item {
+                        RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.backdrop, item.providerMetadata.backdrop),
+                            768, Modifier.fillMaxWidth().height(100.dp), ContentScale.Crop)
+                    }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            PosterPlaceholder(Modifier.width(110.dp).aspectRatio(2f / 3f))
+                            VodPoster(item, Modifier.width(110.dp).aspectRatio(2f / 3f))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(item.title, color = C.Text, fontSize = 25.sp)
                                 val facts = listOfNotNull(item.year?.toString(),
@@ -273,7 +280,9 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
             load.data.items.forEach { episode ->
                 Row(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(5.dp)).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.width(68.dp).aspectRatio(16f / 9f).background(C.Raised))
+                    RemoteArtwork("vod:${episode.key.sourceId}", listOf(episode.enrichment?.backdrop, episode.providerMetadata.backdrop,
+                        episode.enrichment?.poster, episode.providerMetadata.poster), 256,
+                        Modifier.width(68.dp).aspectRatio(16f / 9f), ContentScale.Crop)
                     Column(Modifier.weight(1f)) {
                         Text(episode.title, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         episode.overview?.let { Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 2) }
