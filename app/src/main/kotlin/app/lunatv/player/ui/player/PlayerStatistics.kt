@@ -35,6 +35,8 @@ internal fun PlayerStatistics(state: PlaybackState, attempt: Int, afr: Boolean, 
         Text(stringResource(R.string.settings_group_video), color = C.Accent, fontSize = 12.sp)
         StatLine(listOfNotNull(state.width.takeIf { it > 0 }?.let { "$it × ${state.height}" },
             state.frameRate?.let { stringResource(R.string.stats_declared_fps, it) }, state.videoCodec).joinToString(" · ").ifBlank { "—" })
+        StatLine(state.renderedFramesPerSecond?.let { stringResource(R.string.stats_rendered_fps, it) }
+            ?: stringResource(R.string.stats_rendered_fps_unknown))
         state.videoDecoder?.let { StatLine(stringResource(R.string.stats_video_decoder, it)) }
         state.videoBitrate?.let { StatLine(stringResource(R.string.stats_video_bitrate, it / 1_000_000.0)) }
         state.droppedFrames?.let { StatLine(stringResource(R.string.stats_dropped_frames, it)) }
@@ -48,7 +50,10 @@ internal fun PlayerStatistics(state: PlaybackState, attempt: Int, afr: Boolean, 
         StatLine(stringResource(R.string.auto_frame_rate) + ": " + stringResource(if (afr) R.string.source_enabled else R.string.source_disabled))
         Text(stringResource(R.string.stats_connection), color = C.Accent, fontSize = 12.sp)
         StatLine(stringResource(R.string.osd_buffered, state.bufferedMs / 1000.0))
+        state.downloadBitsPerSecond?.let { StatLine(stringResource(R.string.stats_download_rate, it / 1_000_000.0)) }
+        state.estimatedBandwidthBitsPerSecond?.let { StatLine(stringResource(R.string.stats_bandwidth_estimate, it / 1_000_000.0)) }
+        state.downloadedBytes?.let { StatLine(stringResource(R.string.stats_downloaded, it / 1_048_576.0)) }
         StatLine(stringResource(R.string.stats_retry_attempt, attempt))
     }
 }
-@Composable private fun StatLine(value: String) { Text(value, color = C.Secondary, fontSize = 12.sp, maxLines = 2) }
+@Composable private fun StatLine(value: String) { Text(value, color = C.Secondary, fontSize = 11.sp, maxLines = 2) }

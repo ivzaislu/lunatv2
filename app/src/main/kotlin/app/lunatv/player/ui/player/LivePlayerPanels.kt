@@ -21,6 +21,8 @@ import app.lunatv.player.navigation.Section
 import app.lunatv.player.playback.LiveTarget
 import app.lunatv.player.playback.LiveZap
 import app.lunatv.player.ui.components.SidePanel
+import app.lunatv.player.ui.components.LiveLogo
+import androidx.compose.ui.Alignment
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -29,7 +31,7 @@ private enum class LiveLevel { CHANNELS, GROUPS, MAIN }
 
 @Composable
 internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Unit,
-                              onNavigate: ((Section) -> Unit)?, onClosed: () -> Unit, showNumbers: Boolean = true) {
+                              onNavigate: ((Section) -> Unit)?, onClosed: () -> Unit, showNumbers: Boolean = true, showLogos: Boolean = true) {
     var level by remember { mutableStateOf(LiveLevel.CHANNELS) }
     var selectedQueue by remember(target.queue) { mutableStateOf(target.queue) }
     val group = selectedQueue.groupId
@@ -89,11 +91,15 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         when (level) {
                             LiveLevel.CHANNELS -> itemsIndexed(rows, key = { _, row -> row.ref.stableId }) { i, row ->
-                                SettingRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString("  ").ifBlank {
-                                    stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
-                                }, { choose { onSelect(selectedQueue, i) } },
-                                    if (i == active) Modifier.focusRequester(focus) else Modifier,
-                                    selected = i == activeIndex, symbol = if (i == activeIndex) "▶" else "")
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (showLogos) LiveLogo(row.ref, Modifier.size(38.dp, 30.dp))
+                                    SettingRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString("  ").ifBlank {
+                                        stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
+                                    }, { choose { onSelect(selectedQueue, i) } },
+                                        Modifier.weight(1f).then(if (i == active) Modifier.focusRequester(focus) else Modifier),
+                                        selected = i == activeIndex, symbol = if (i == activeIndex) "▶" else "")
+                                }
                             }
                             LiveLevel.GROUPS -> {
                                 item { SettingRow(stringResource(R.string.catalog_all), { selectGroup(null) },

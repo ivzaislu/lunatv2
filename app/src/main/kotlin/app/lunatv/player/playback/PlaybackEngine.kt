@@ -39,6 +39,10 @@ data class PlaybackState(
     val subtitlesDisabled: Boolean = true,
     val audioPreference: app.lunatv.core.AudioLanguage = app.lunatv.core.AudioLanguage.AUTO,
     val subtitlePreference: app.lunatv.core.SubtitleLanguage = app.lunatv.core.SubtitleLanguage.OFF,
+    val renderedFramesPerSecond: Double? = null,
+    val downloadBitsPerSecond: Double? = null,
+    val downloadedBytes: Long? = null,
+    val estimatedBandwidthBitsPerSecond: Long? = null,
 )
 
 /** Main-thread interface, one instance per playback session/pane.

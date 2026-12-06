@@ -274,4 +274,9 @@
     <string name="settings_move_up">Move up</string>
     <string name="settings_move_down">Move down</string>
     <string name="settings_osd_reset">Reset button layout</string>
+    <string name="stats_rendered_fps">Rendered output: %1$.2f fps</string>
+    <string name="stats_rendered_fps_unknown">Rendered output: —</string>
+    <string name="stats_download_rate">Received rate: %1$.2f Mbit/s</string>
+    <string name="stats_bandwidth_estimate">Bandwidth estimate: %1$.2f Mbit/s</string>
+    <string name="stats_downloaded">Received this connection: %1$.1f MiB</string>
 </resources>

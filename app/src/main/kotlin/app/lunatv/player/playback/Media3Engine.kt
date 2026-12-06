@@ -18,6 +18,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.DecoderCounters
+import java.util.concurrent.atomic.AtomicLong
+import android.os.SystemClock
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
@@ -41,6 +47,11 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var trackEpoch = 0L
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
+    private var receivedBytes: AtomicLong? = null
+    private var estimatedBandwidth: Long? = null
+    private val downloadRate = CounterRate()
+    private val renderRate = CounterRate()
+    private var previousCounters: DecoderCounters? = null
     private val captionState = MutableStateFlow<List<Cue>>(emptyList())
     override val captions = captionState.asStateFlow()
 
@@ -50,6 +61,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         if (released || this.surface === surface) return
         this.surface?.let { player?.clearVideoSurfaceView(it) }
         this.surface = surface
+        renderRate.reset()
         surface?.let { player?.setVideoSurfaceView(it) }
     }
 
@@ -74,7 +86,18 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         try {
             val userAgent = stream.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "LunaTV"
             val headers = stream.headers.filterKeys { !it.equals("User-Agent", true) }
+            // A counter belongs to this exact player instance; old callbacks cannot contaminate a new stream.
+            val bytes = AtomicLong()
+            receivedBytes = bytes
             val http = DefaultHttpDataSource.Factory()
+                .setTransferListener(object : TransferListener {
+                    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                        if (isNetwork && bytesTransferred > 0) bytes.addAndGet(bytesTransferred.toLong())
+                    }
+                })
                 .setUserAgent(userAgent)
                 .setDefaultRequestProperties(headers)
                 .setConnectTimeoutMs(15000)
@@ -92,8 +115,12 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
                 .build()
             player = p
             p.addAnalyticsListener(object : AnalyticsListener {
+                override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int,
+                    totalBytesLoaded: Long, bitrateEstimate: Long) {
+                    if (this@Media3Engine.player === p) estimatedBandwidth = bitrateEstimate.takeIf { it > 0 }
+                }
                 override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-                    if (this@Media3Engine.player === p) videoDecoder = decoderName
+                    if (this@Media3Engine.player === p) { videoDecoder = decoderName; renderRate.reset() }
                 }
                 override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                     if (this@Media3Engine.player === p) audioDecoder = decoderName
@@ -157,9 +184,12 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     override fun seekTo(positionMs: Long) {
         main()
         val p = player ?: return
-        if (p.isCurrentMediaItemSeekable) p.seekTo(positionMs.coerceAtLeast(0).let { pos ->
-            if (p.duration > 0) pos.coerceAtMost(p.duration) else pos
-        })
+        if (p.isCurrentMediaItemSeekable) {
+            renderRate.reset()
+            p.seekTo(positionMs.coerceAtLeast(0).let { pos ->
+                if (p.duration > 0) pos.coerceAtMost(p.duration) else pos
+            })
+        }
         refreshState()
     }
     override fun selectTrack(kind: TrackKind, choice: TrackChoice?): Boolean {
@@ -259,6 +289,12 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         }
         val size = p.videoSize
         val counters = p.videoDecoderCounters?.also { it.ensureUpdated() }
+        if (previousCounters !== counters) { previousCounters = counters; renderRate.reset() }
+        val now = SystemClock.elapsedRealtime()
+        val received = receivedBytes?.get()
+        val download = downloadRate.sample(now, received)
+        val rendered = renderRate.sample(now, counters?.renderedOutputBufferCount?.toLong()
+            ?.takeIf { phase == PlayPhase.PLAYING && surface != null })
         mutable.value = PlaybackState(phase, kind, failure, p.currentPosition.coerceAtLeast(0),
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
             size.width, size.height, size.pixelWidthHeightRatio,
@@ -278,6 +314,10 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             audioSampleRate = p.audioFormat?.sampleRate?.takeIf { it > 0 },
             audioChannels = p.audioFormat?.channelCount?.takeIf { it > 0 },
             speed = p.playbackParameters.speed,
+            renderedFramesPerSecond = rendered,
+            downloadBitsPerSecond = download?.times(8.0),
+            downloadedBytes = received,
+            estimatedBandwidthBitsPerSecond = estimatedBandwidth,
             canSetSpeed = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
                 p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
     }
@@ -286,6 +326,11 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         player = null
         videoDecoder = null
         audioDecoder = null
+        receivedBytes = null
+        estimatedBandwidth = null
+        previousCounters = null
+        downloadRate.reset()
+        renderRate.reset()
         trackEpoch++
         captionState.value = emptyList()
         p?.release()

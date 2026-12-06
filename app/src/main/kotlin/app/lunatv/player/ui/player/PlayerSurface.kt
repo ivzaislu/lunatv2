@@ -251,7 +251,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         VideoHost(session.engine, state, picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
-                OsdInfo(state, info, compact = finite, appearance = appearance)
+                OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref)
                 if (state.kind == PlaybackKind.LIVE && liveTarget != null)
                     Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
                 if (canSeek) {
@@ -413,7 +413,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { queue, index ->
             onSelectLive(queue, index); show(Overlay.INFO)
-        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers)
+        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
+            showLogos = appearance.showChannelLogos)
         if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
             onSelectLive(liveTarget.queue, index); show(Overlay.INFO)
         }, onClosed = { guide = false; show(Overlay.INFO) })

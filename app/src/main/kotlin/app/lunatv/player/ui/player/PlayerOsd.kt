@@ -35,6 +35,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.tv.material3.Text
 import app.lunatv.core.PlaybackKind
 import app.lunatv.core.AppearancePreferences
+import app.lunatv.core.PlaylistRef
+import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackState
 import app.lunatv.player.playback.PlaybackInfo
@@ -46,14 +48,19 @@ internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INF
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
-internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences()) {
+internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences(), liveRef: PlaylistRef? = null) {
     val context = LocalContext.current
-    val clock by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) { value = System.currentTimeMillis(); delay(1000) }
+    val clock by produceState(initialValue = System.currentTimeMillis(), key1 = appearance.showOsdClock) {
+        if (appearance.showOsdClock) while (true) { value = System.currentTimeMillis(); delay(1000) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Box(Modifier.size(if (compact) 44.dp else 58.dp).background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp))
+        val logoModifier = Modifier.size(if (compact) 44.dp else 58.dp)
+        if (liveRef != null && appearance.showChannelLogos) {
+            LiveLogo(liveRef, logoModifier) { OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp)) }
+        } else if (liveRef == null) {
+            Box(logoModifier.background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp))
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(info?.sourceName?.takeIf { it.isNotBlank() }?.take(120) ?: stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -65,7 +72,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                     color = C.Text, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.SemiBold)
                 val badges = listOfNotNull(
                     state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
-                    state.frameRate?.let { "%.0f fps".format(it) },
+                    state.frameRate?.let { "%.2f fps".format(it).replace(Regex("([.,])00 fps$"), " fps") },
                     state.audioCodec?.substringAfter('/')
                 )
                 if (appearance.showOsdTechnical) badges.forEach { badge ->

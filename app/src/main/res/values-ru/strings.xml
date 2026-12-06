@@ -274,4 +274,9 @@
     <string name="settings_move_up">Выше</string>
     <string name="settings_move_down">Ниже</string>
     <string name="settings_osd_reset">Сбросить порядок кнопок</string>
+    <string name="stats_rendered_fps">Выход декодера: %1$.2f кадр/с</string>
+    <string name="stats_rendered_fps_unknown">Выход декодера: —</string>
+    <string name="stats_download_rate">Скорость получения: %1$.2f Мбит/с</string>
+    <string name="stats_bandwidth_estimate">Оценка пропускной способности: %1$.2f Мбит/с</string>
+    <string name="stats_downloaded">Получено за подключение: %1$.1f МиБ</string>
 </resources>

@@ -274,4 +274,9 @@
     <string name="settings_move_up">Nach oben</string>
     <string name="settings_move_down">Nach unten</string>
     <string name="settings_osd_reset">Tastenlayout zurücksetzen</string>
+    <string name="stats_rendered_fps">Gerenderte Ausgabe: %1$.2f fps</string>
+    <string name="stats_rendered_fps_unknown">Gerenderte Ausgabe: —</string>
+    <string name="stats_download_rate">Empfangsrate: %1$.2f Mbit/s</string>
+    <string name="stats_bandwidth_estimate">Geschätzte Bandbreite: %1$.2f Mbit/s</string>
+    <string name="stats_downloaded">Empfangen seit Verbindung: %1$.1f MiB</string>
 </resources>
