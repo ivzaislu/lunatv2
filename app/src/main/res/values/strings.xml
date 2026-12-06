@@ -193,4 +193,13 @@
     <string name="ui_metadata_pending">TMDB metadata not connected</string>
     <string name="ui_season">Season %1$d</string>
     <string name="ui_episode">S%1$d · Episode %2$d</string>
+    <string name="ui_page_number">Page %1$d</string>
+    <string name="ui_catalog_total">Total: %1$d</string>
+    <string name="ui_loading">Loading…</string>
+    <string name="ui_load_failed">Could not load content.</string>
+    <string name="ui_vod_empty">No items in this section.</string>
+    <string name="ui_no_description">No description available.</string>
+    <string name="ui_runtime">%1$d min</string>
+    <string name="ui_rating">Rating %1$.1f</string>
+    <string name="settings_tmdb">TMDB metadata</string>
 </resources>

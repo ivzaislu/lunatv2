@@ -193,4 +193,13 @@
     <string name="ui_metadata_pending">Метаданные TMDB пока не подключены</string>
     <string name="ui_season">Сезон %1$d</string>
     <string name="ui_episode">С%1$d · Серия %2$d</string>
+    <string name="ui_page_number">Страница %1$d</string>
+    <string name="ui_catalog_total">Всего: %1$d</string>
+    <string name="ui_loading">Загрузка…</string>
+    <string name="ui_load_failed">Не удалось загрузить содержимое.</string>
+    <string name="ui_vod_empty">В этом разделе нет позиций.</string>
+    <string name="ui_no_description">Описание отсутствует.</string>
+    <string name="ui_runtime">%1$d мин</string>
+    <string name="ui_rating">Рейтинг %1$.1f</string>
+    <string name="settings_tmdb">Метаданные TMDB</string>
 </resources>

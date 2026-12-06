@@ -25,6 +25,7 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
     PLAYBACK(R.string.playback_settings, true),
     GUIDE(R.string.settings_guide),
     APPEARANCE(R.string.settings_appearance),
+    TMDB(R.string.settings_tmdb),
     REMOTE(R.string.settings_remote, true),
     RECORDING(R.string.settings_recording),
     PARENTAL(R.string.settings_parental),
