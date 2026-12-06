@@ -107,4 +107,6 @@
     <string name="osd_quality">Qualität</string>
     <string name="osd_stats">Statistik</string>
     <string name="osd_buffered">Puffer: %1$.1f s</string>
+    <string name="seek_confirm_hint">OK: Position übernehmen · Zurück: abbrechen</string>
+    <string name="seek_arrow_hint">Links / rechts: spulen · halten zum Beschleunigen</string>
 </resources>

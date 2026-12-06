@@ -107,4 +107,6 @@
     <string name="osd_quality">Quality</string>
     <string name="osd_stats">Statistics</string>
     <string name="osd_buffered">Buffer: %1$.1f s</string>
+    <string name="seek_confirm_hint">OK: jump to position · Back: cancel</string>
+    <string name="seek_arrow_hint">Left / Right: seek · hold to accelerate</string>
 </resources>
