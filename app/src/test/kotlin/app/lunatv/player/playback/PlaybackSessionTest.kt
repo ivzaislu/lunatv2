@@ -103,4 +103,22 @@ class PlaybackSessionTest {
             assertEquals(listOf(2000L), engine.starts)
         } finally { session.release() }
     }
+
+    @Test fun seekUsesActualWindowAndRejectsUnsupportedStream() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            session.start(launch())
+            runCurrent()
+            engine.state.value = engine.state.value.copy(durationMs = 60000L)
+            session.seekTo(90000L)
+            assertEquals(60000L, session.state.value.playback.positionMs)
+            session.seekTo(-1000L)
+            assertEquals(0L, session.state.value.playback.positionMs)
+            engine.state.value = engine.state.value.copy(seekable = false)
+            session.seekTo(30000L)
+            assertEquals(0L, engine.state.value.positionMs)
+        } finally { session.release() }
+    }
 }
