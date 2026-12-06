@@ -69,7 +69,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
-        SettingsPage.GUIDE -> GuideSettingsScreen(onPlaylists = { onPage(SettingsPage.PLAYLISTS) })
+        SettingsPage.GUIDE -> GuideSettingsScreen()
         SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()

@@ -322,23 +322,37 @@ class CatalogReaderTest {
             assertEquals(1, reader.index(source).count)
         }
     }
-    @Test fun manualFeedConfigurationWorksBeforeImportAndDoesNotInvalidateCatalog() = runBlocking {
-        val first = "https://a.example/guide.xml"
-        val second = "https://b.example/guide.xml.gz"
-        var manual: List<String>? = listOf(second, first)
-        val reader = CatalogReader(db) { manual }
-        assertEquals(listOf(second, first), reader.guideConfiguration(source.id)!!.effective)
-        val ticket = publish(listOf(entry(0)), CatalogPayload.header(M3uHeader(listOf(first), emptyMap())))
-        val published = CatalogSource(source.id, source.name, ticket.generation, 1)
-        val ref = reader.index(published).page(null, 0).single().ref
-        val before = reader.guideInput(listOf(ref))!!
-        assertEquals(listOf(second, first), before.urls)
-        manual = listOf(first, second)
-        val after = reader.guideInput(listOf(ref))!!
-        assertNotEquals(before.fingerprint(ref), after.fingerprint(ref))
-        assertEquals(listOf(first, second), after.urls)
-        manual = emptyList()
-        assertEquals(listOf(first), reader.guideInput(listOf(ref))!!.urls)
-        assertEquals(1, reader.index(published).count)
+    @Test fun globalGuideWorksBeforeCatalogAndSurvivesCatalogReimport() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>Shared</title></programme>
+                <programme channel="id-1" start="20261206120000" stop="20261206130000"><title>Other</title></programme>
+            </tv>"""))
+            val urls = listOf(server.url("/shared.xml").toString())
+            val reader = CatalogReader(db) { urls }
+            val cache = EpgCacheStore(epgDb)
+            val repo = XmltvGuideRepository(reader, emptyList(), cache) { from }
+            assertEquals(GuideCacheStatus.READY, repo.refreshGlobal())
+            assertEquals(1, server.requestCount)
+            val ticket = publish(listOf(entry(0)))
+            val catalog = CatalogSource(source.id, source.name, ticket.generation, 1)
+            val rows = reader.index(catalog).page(null, 0)
+            val key = GuideChannelKey.live(rows.single())
+            val guide = XmltvGuideRepository(reader, rows, cache) { from }
+            val window = GuideWindow(from, from + 3600000L)
+            assertEquals("Shared", guide.schedules(listOf(key), window).single().programmes.single().title)
+            val oldFingerprint = reader.guideInput(listOf(rows.single().ref))!!.fingerprint(rows.single().ref)
+            val replacement = publish(listOf(entry(1)))
+            val newCatalog = CatalogSource(source.id, source.name, replacement.generation, 1)
+            val newRows = reader.index(newCatalog).page(null, 0)
+            val newRef = newRows.single().ref
+            val newInput = reader.guideInput(listOf(newRef))!!
+            assertEquals(GLOBAL_EPG_SCOPE, newInput.scope(newRef))
+            assertEquals(oldFingerprint, newInput.fingerprint(newRef))
+            val newGuide = XmltvGuideRepository(reader, newRows, cache) { from }
+            assertEquals("Other", newGuide.schedules(newRows.map(GuideChannelKey::live), window).single().programmes.single().title)
+            assertEquals(1, server.requestCount)
+        }
     }
 }

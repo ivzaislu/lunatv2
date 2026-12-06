@@ -277,3 +277,8 @@ GuidePreferences uses existing DataStore; normalized TTL values 1/3/6/12/24 hour
 ## Ordered EPG source configuration
 
 Manual URL overrides live in existing DataStore, keyed by source ID and serialized as ordered JSON arrays. Three-state resolution: absent = legacy override/header; empty = header only; nonempty = ordered manual list. CatalogReader resolves these preferences before its SQL read and validates the same configuration again before EPG publish; cache fingerprint includes effective ordered URLs. EpgService observes feed changes and restarts active automatic cycle. GuideFeedsScreen supports pre-import configuration; no writes to primary catalog or credentials, no schema migration. Deleted source IDs pruned from DataStore and cache. No full URL in list labels or logs. 
+
+
+## Global XMLTV (supersedes per-playlist manual URL architecture)
+
+Manual XMLTV sources are global ordered DataStore list (guide_global_feeds_v2). Prior manual lists are flattened in sorted source-ID order, deduplicated and bounded to 32. Nonempty shared URLs override legacy M3U EPG sources for every playlist; empty shared list retains previous automatic per-playlist header/override fallback. One shared cache namespace global-xmltv and URL-only fingerprint, all XMLTV channel IDs parsed (bounded existing byte/time/programme limits), raw UTC times; per-playlist shift applied only when reading. No playlist is needed to configure/download global EPG, and catalogue reimport/deletion does not delete global cache. Earlier feed wins per exact ID; later feeds may still scan duplicate channels, which count toward aggregate programme limit. UI global refresh/clear and no playlist selector. Old per-source cache can remain until pruning or global clear. No schema migration.

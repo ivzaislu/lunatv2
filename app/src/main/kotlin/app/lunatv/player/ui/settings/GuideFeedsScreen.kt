@@ -27,66 +27,42 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 @Composable
 internal fun GuideFeedsScreen(onPlaylists: () -> Unit, onBack: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val all by graph.sources.sources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val published by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val saved by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val sources = all.filter { it.kind == SourceKind.M3U }
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    val selected = sources.firstOrNull { it.id == selectedId } ?: sources.firstOrNull()
-    val id = selected?.id
+    val saved by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
-    var config by remember(id, saved[id], published) { mutableStateOf<GuideFeedConfiguration?>(null) }
-    var failed by remember(id) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var editor by remember(id) { mutableStateOf<Int?>(null) }
-    var draft by remember(id) { mutableStateOf("") }
-    var message by remember(id) { mutableStateOf<Int?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
+    var editor by remember { mutableStateOf<Int?>(null) }
+    var draft by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<Int?>(null) }
     val first = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
-    SettingsLocalBack(true) { if (editor != null) editor = null else if (!busy) onBack() }
-    LaunchedEffect(id, saved[id], published, revision) {
-        config = null
-        failed = false
-        if (id != null) {
-            try { config = graph.epg.configuration(id) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-        }
-    }
-    LaunchedEffect(id, editor, config != null, busy) {
+    SettingsLocalBack(true) { if (!busy) { if (editor != null) editor = null else onBack() } }
+    val manual = saved
+    if (manual == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
+    LaunchedEffect(editor, busy) {
         if (!busy) {
             withFrameNanos {}
             runCatching { (if (editor != null) inputFocus else first).requestFocus() }
         }
     }
-    fun save(urls: List<String>?) {
-        val target = id ?: return
+    fun save(urls: List<String>) {
         if (busy) return
-        val valid = try { urls?.let(GuideFeeds::validate) }
+        val valid = try { GuideFeeds.validate(urls) }
         catch (_: IllegalArgumentException) { message = R.string.guide_feed_invalid; return }
         busy = true
         message = null
         scope.launch {
             try {
-                graph.settings.setGuideFeeds(target, valid)
+                graph.settings.setGuideFeeds(valid)
                 editor = null
-                revision++
                 message = R.string.guide_feed_saved
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { message = R.string.source_storage_error }
             finally { busy = false }
         }
     }
-    // When adopting manual mode, keep the old explicit override but not header URLs.
-    val data = config
-    val manual = data?.manual ?: data?.legacy?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingsHeading(stringResource(R.string.guide_manage_sources))
-        if (selected == null) {
-            Text(stringResource(R.string.guide_feed_no_playlist), color = C.Secondary, fontSize = 13.sp)
-            SettingRow(stringResource(R.string.playlists), onPlaylists, Modifier.focusRequester(first))
-        } else if (editor != null) {
+        if (editor != null) {
             Field(stringResource(R.string.guide_feed_url), draft, { draft = it }, Modifier.focusRequester(inputFocus), enabled = !busy)
             SettingRow(stringResource(R.string.guide_feed_save), {
                 val index = editor ?: return@SettingRow
@@ -96,14 +72,8 @@ internal fun GuideFeedsScreen(onPlaylists: () -> Unit, onBack: () -> Unit) {
             }, enabled = !busy)
             SettingRow(stringResource(R.string.guide_clear_no), { editor = null }, enabled = !busy)
         } else {
-            if (sources.size > 1 && !busy) {
-                SettingChoice(stringResource(R.string.guide_select_source), sources, selected, { it.name },
-                    Modifier.focusRequester(first)) { selectedId = it.id }
-            } else Text(selected.name, color = C.Text, fontSize = 15.sp)
-            if (failed) SettingRow(stringResource(R.string.ui_load_failed), { revision++ })
-            else if (data == null) Text(stringResource(R.string.settings_loading), color = C.Secondary)
-            else {
-                val addModifier = if (sources.size == 1) Modifier.focusRequester(first) else Modifier
+            run {
+                val addModifier = Modifier.focusRequester(first)
                 SettingRow(stringResource(R.string.guide_feed_add), { draft = ""; editor = -1 },
                     addModifier, enabled = !busy && manual.size < GuideFeeds.MAX_URLS)
                 Text(stringResource(R.string.guide_feed_priority), color = C.Secondary, fontSize = 12.sp)
@@ -125,11 +95,7 @@ internal fun GuideFeedsScreen(onPlaylists: () -> Unit, onBack: () -> Unit) {
                         }, Modifier.weight(1f), enabled = !busy, symbol = "")
                     }
                 }
-                SettingRow(stringResource(R.string.guide_feed_auto), { save(emptyList()) },
-                    selected = data.manual?.isEmpty() == true || (data.manual == null && data.legacy.isBlank()), enabled = !busy)
-                if (data.manual != null) SettingRow(stringResource(R.string.guide_feed_legacy), { save(null) }, enabled = !busy)
-                Text(stringResource(R.string.guide_feed_header_count, data.header.size), color = C.Secondary, fontSize = 12.sp)
-                if (published.none { it.sourceId == id }) Text(stringResource(R.string.guide_feed_import_hint), color = C.Secondary, fontSize = 12.sp)
+                if (manual.isEmpty()) Text(stringResource(R.string.guide_feed_auto), color = C.Secondary, fontSize = 12.sp)
             }
         }
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)

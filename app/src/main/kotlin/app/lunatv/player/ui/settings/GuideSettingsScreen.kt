@@ -25,27 +25,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
+internal fun GuideSettingsScreen() {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
-    val sources by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     var editingFeeds by remember { mutableStateOf(false) }
-    if (editingFeeds) { GuideFeedsScreen(onPlaylists = onPlaylists, onBack = { editingFeeds = false }); return }
+    if (editingFeeds) { GuideFeedsScreen(onBack = { editingFeeds = false }); return }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    val selected = sources.firstOrNull { it.sourceId == selectedId } ?: sources.firstOrNull()
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Int?>(null) }
-    var clearSourceId by remember { mutableStateOf<String?>(null) }
-    val confirmClear = clearSourceId != null && clearSourceId == selected?.sourceId
+    var confirmClear by remember { mutableStateOf(false) }
     val clearRow = remember { FocusRequester() }
     val cancelRow = remember { FocusRequester() }
     var restoreClear by remember { mutableStateOf(false) }
-    var updated by remember(selected) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(selected, busy) {
+    var updated by remember(feeds) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(feeds, busy) {
         while (true) {
-            updated = if (selected == null) null else try { graph.epg.lastUpdated(selected) }
+            updated = try { graph.epg.lastUpdated() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
             delay(10_000)
@@ -69,11 +66,8 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
             finally { busy = false }
         }
     }
-    fun closeConfirm() { clearSourceId = null; restoreClear = true }
+    fun closeConfirm() { confirmClear = false; restoreClear = true }
     SettingsLocalBack(confirmClear, ::closeConfirm)
-    LaunchedEffect(selected?.sourceId) {
-        if (clearSourceId != null && clearSourceId != selected?.sourceId) clearSourceId = null
-    }
     LaunchedEffect(confirmClear, restoreClear, busy) {
         if (confirmClear) { withFrameNanos {}; runCatching { cancelRow.requestFocus() } }
         else if (restoreClear && !busy) { withFrameNanos {}; runCatching { clearRow.requestFocus() }; restoreClear = false }
@@ -96,18 +90,13 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
         SettingRow(stringResource(R.string.guide_show_progress), { change { it.copy(showProgress = !it.showProgress) } },
             value = stringResource(if (p.showProgress) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showProgress) "●" else "○", enabled = p.showNowNext)
-        SettingsHeading(stringResource(R.string.playlists))
-        if (selected != null) {
-            if (sources.size > 1 && !busy) {
-                SettingChoice(stringResource(R.string.guide_select_source), sources, selected, { it.name }) {
-                    selectedId = it.sourceId; result = null
-                }
-            } else Text(selected.name, color = C.Text, fontSize = 14.sp)
+        SettingsHeading(stringResource(R.string.guide_manage_sources))
+        run {
             val date = updated?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
             Text(stringResource(R.string.guide_last_update, date ?: "—"), color = C.Secondary, fontSize = 12.sp)
             SettingRow(stringResource(R.string.guide_refresh), {
                 runAction {
-                    when (graph.epg.refresh(selected)) {
+                    when (graph.epg.refreshAll()) {
                         GuideCacheStatus.READY -> R.string.guide_update_done
                         GuideCacheStatus.STALE -> R.string.guide_stale
                         GuideCacheStatus.NO_SOURCE -> R.string.guide_no_source
@@ -115,19 +104,17 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
                     }
                 }
             }, enabled = !busy)
-            SettingRow(stringResource(R.string.guide_clear_cache), { clearSourceId = selected.sourceId },
+            SettingRow(stringResource(R.string.guide_clear_cache), { confirmClear = true },
                 Modifier.focusRequester(clearRow), enabled = !busy && !confirmClear)
             if (confirmClear) {
                 Text(stringResource(R.string.guide_clear_confirm), color = C.Secondary, fontSize = 12.sp)
                 SettingRow(stringResource(R.string.guide_clear_yes), {
-                    val target = clearSourceId
                     closeConfirm()
-                    if (target != null && target == selected.sourceId)
-                        runAction { graph.epg.clearCache(target); R.string.guide_cache_cleared }
+                    runAction { graph.epg.clearCache(); R.string.guide_cache_cleared }
                 }, enabled = !busy)
                 SettingRow(stringResource(R.string.guide_clear_no), ::closeConfirm, Modifier.focusRequester(cancelRow))
             }
-        } else Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, fontSize = 12.sp)
+        }
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
         result?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
     }
