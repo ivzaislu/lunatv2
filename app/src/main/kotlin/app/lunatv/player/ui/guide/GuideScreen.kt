@@ -28,6 +28,8 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.R
+import app.lunatv.player.data.XmltvGuideRepository
+import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.lunaButtonColors
@@ -97,6 +99,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     }
     val demoRepo = remember(context) { DemoGuideRepository(context) }
     val activeRepository = if (debug && demo) demoRepo else repository
+    val real = activeRepository as? XmltvGuideRepository
+    val cacheStatus = real?.status?.collectAsState()?.value
     val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
     val batchStart by remember(list) { derivedStateOf { (list.firstVisibleItemIndex / 25) * 25 } }
@@ -129,11 +133,17 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             TvButton("‹", { moveTime(-1) }, enabled = slot > 0 || day > -7)
             Text(time(window.startMs) + " – " + time(window.endMs), color = C.Text, fontSize = 14.sp)
             TvButton("›", { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
+            if (real != null) TvButton(stringResource(R.string.guide_refresh),
+                { real.requestRefresh(); revision++ }, enabled = data !is VodLoad.Loading)
             if (debug) TvButton(stringResource(if (demo) R.string.ui_demo_close else R.string.ui_demo_open),
                 { demo = !demo }, selected = demo)
         }
         if (demo) Text(stringResource(R.string.guide_demo_banner), color = C.Accent, fontSize = 12.sp)
         if (activeRepository == null) Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
+        if (cacheStatus == GuideCacheStatus.STALE)
+            Text(stringResource(R.string.guide_stale), color = C.Secondary, fontSize = 12.sp)
+        if (cacheStatus == GuideCacheStatus.NO_SOURCE)
+            Text(stringResource(R.string.guide_no_source), color = C.Secondary, fontSize = 12.sp)
         when (data) {
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
             VodLoad.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

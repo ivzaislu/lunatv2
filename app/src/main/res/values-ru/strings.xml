@@ -288,4 +288,7 @@
     <string name="settings_diagnostics">Диагностика</string>
     <string name="diagnostics_logging">Диагностическое логирование</string>
     <string name="diagnostics_hint">Записывает импорт, построение каталога и разрешение потока в локальный Logcat. Без паролей, полных URL и текстов исключений. Выключение прекращает новые записи, но не удаляет уже записанные.</string>
+    <string name="guide_refresh">Обновить EPG</string>
+    <string name="guide_stale">Не удалось обновить. Показаны сохранённые данные.</string>
+    <string name="guide_no_source">Для этого плейлиста не настроен URL телегида.</string>
 </resources>

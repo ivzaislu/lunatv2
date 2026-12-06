@@ -20,18 +20,20 @@ import org.robolectric.annotation.Config
 class CatalogReaderTest {
     private lateinit var db: LunaDatabase
     private lateinit var store: CatalogStore
+    private lateinit var epgDb: EpgCacheDatabase
     private val source = Source("source", "Playlist", SourceKind.M3U)
 
     @Before fun setup() {
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java)
             .allowMainThreadQueries().build()
         store = CatalogStore(db)
+        epgDb = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java).build()
         runBlocking {
             db.sources().insert(SourceRow.from(source))
             db.sources().insertConnection(ConnectionRow(source.id, "https://list.test/m3u", userAgent = "Playlist UA"))
         }
     }
-    @After fun close() { db.close() }
+    @After fun close() { epgDb.close(); db.close() }
 
     private fun entry(i: Int, headers: Map<String, String> = emptyMap(), logo: String? = null) = M3uChannel(
         "Channel $i", "https://stream.test/$i?token=private", if (i % 2 == 0) "Even" else null,
@@ -148,13 +150,19 @@ class CatalogReaderTest {
             val reader = reader()
             val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
             val keys = rows.map(GuideChannelKey::live)
-            val guide = XmltvGuideRepository(reader, rows)
+            val guide = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb))
             val first = guide.schedules(keys, GuideWindow(from, from + 7200000))
             assertEquals("News", first[0].programmes.single().title)
             assertTrue(first[1].programmes.isEmpty())
-            val later = guide.schedules(keys, GuideWindow(from + 7200000, from + 14400000))
+            val later = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb)).schedules(listOf(keys[0]), GuideWindow(from + 7200000, from + 14400000))
             assertEquals("Later", later[0].programmes.single().title)
             assertEquals(1, server.requestCount)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+            guide.requestRefresh()
+            val fallback = guide.schedules(keys, GuideWindow(from, from + 7200000))
+            assertEquals("News", fallback[0].programmes.single().title)
+            assertEquals(GuideCacheStatus.STALE, guide.status.value)
+            assertEquals(2, server.requestCount)
         }
     }
 

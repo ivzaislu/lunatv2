@@ -76,6 +76,14 @@ internal class CatalogReader(
           catch (_: Exception) { Diagnostics.event(DiagnosticEvent.INDEX_FAILED); throw CatalogUnreadable() }
     }
 
+    /** Read channel IDs for the entire published source, not just the visible group. */
+    suspend fun guideIds(ref: PlaylistRef): Set<String> = withContext(Dispatchers.IO) {
+        transaction {
+            validate(ref.sourceId, ref.generation)
+            dao.guideIds(ref.sourceId, ref.generation).mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
+        }
+    }
+
     /** Resolve XMLTV configuration and exact tvg-id from the published catalog. */
     suspend fun guideInput(refs: List<PlaylistRef>): GuideInput? = withContext(Dispatchers.IO) {
         if (refs.isEmpty()) return@withContext null

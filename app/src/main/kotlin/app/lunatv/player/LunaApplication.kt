@@ -7,6 +7,8 @@ import app.lunatv.player.data.artwork.ArtworkLoader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
 
 class LunaApplication : Application() {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -18,11 +20,23 @@ class AppGraph(app: Application) {
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope)
     internal val catalogReader by lazy { CatalogReader(database) }
+    private val epgDatabase by lazy {
+        Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
+            .fallbackToDestructiveMigration().build()
+    }
+    internal val epgCache by lazy { EpgCacheStore(epgDatabase) }
     internal val artwork by lazy { ArtworkLoader() }
     internal val library by lazy { LibraryRepository(database) }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }
     init {
+        historyScope.launch {
+            sources.sources.collect { current ->
+                try { epgCache.mutex.withLock { epgCache.prune(current.map { it.id }.toSet()) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Disposable cache cleanup can be retried on next source update. */ }
+            }
+        }
         historyScope.launch {
             settings.diagnosticsEnabled.catch { Diagnostics.enabled = false }.collect { Diagnostics.enabled = it }
         }

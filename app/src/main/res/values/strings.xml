@@ -288,4 +288,7 @@
     <string name="settings_diagnostics">Diagnostics</string>
     <string name="diagnostics_logging">Diagnostic logging</string>
     <string name="diagnostics_hint">Logs import, catalog indexing and stream resolution to local Logcat. No credentials, full URLs or raw exception messages. Off stops new diagnostic events; existing system logs remain.</string>
+    <string name="guide_refresh">Refresh EPG</string>
+    <string name="guide_stale">Refresh failed. Showing saved programme data.</string>
+    <string name="guide_no_source">No EPG URL configured for this playlist.</string>
 </resources>

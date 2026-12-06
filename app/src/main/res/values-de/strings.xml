@@ -288,4 +288,7 @@
     <string name="settings_diagnostics">Diagnose</string>
     <string name="diagnostics_logging">Diagnoseprotokoll</string>
     <string name="diagnostics_hint">Protokolliert Import, Katalogaufbau und Streamauflösung lokal in Logcat. Keine Zugangsdaten, vollständigen URLs oder rohen Fehlermeldungen. Ausschalten beendet neue Einträge, löscht aber keine vorhandenen.</string>
+    <string name="guide_refresh">EPG aktualisieren</string>
+    <string name="guide_stale">Aktualisierung fehlgeschlagen. Gespeicherte Programmdaten werden angezeigt.</string>
+    <string name="guide_no_source">Keine EPG-URL für diese Wiedergabeliste eingerichtet.</string>
 </resources>

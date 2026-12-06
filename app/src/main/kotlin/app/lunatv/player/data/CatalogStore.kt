@@ -53,6 +53,8 @@ interface CatalogDao {
         AND r.publishedGeneration = e.generation
         WHERE e.sourceId = :id AND e.generation = :generation AND e.ordinal = :ordinal""")
     fun publishedEntry(id: String, generation: String, ordinal: Int): CatalogEntryRow?
+    @Query("SELECT DISTINCT tvgId FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND tvgId IS NOT NULL")
+    fun guideIds(id: String, generation: String): List<String>
     @Query("SELECT * FROM sources WHERE id = :id") fun source(id: String): SourceRow?
     @Query("SELECT * FROM connections WHERE sourceId = :id") fun connection(id: String): ConnectionRow?
     @Query("SELECT * FROM catalog_runs WHERE sourceId = :id") fun run(id: String): CatalogRunRow?
