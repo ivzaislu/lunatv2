@@ -81,4 +81,14 @@
     <string name="play_paused">Pausiert</string>
     <string name="play_ended">Beendet</string>
     <string name="play_error">Wiedergabefehler</string>
+    <string name="settings_guide">Programmführer</string>
+    <string name="settings_appearance">Darstellung</string>
+    <string name="settings_remote">Fernbedienung</string>
+    <string name="settings_recording">Aufnahme und Timeshift</string>
+    <string name="settings_parental">Jugendschutz</string>
+    <string name="settings_backup">Sicherung und Wiederherstellung</string>
+    <string name="settings_about">Über die App</string>
+    <string name="settings_planned">Geplant</string>
+    <string name="settings_not_ready">Dieser Bereich ist geplant und noch nicht implementiert.</string>
+    <string name="settings_build_info">Kotlin · Media3 · Android TV</string>
 </resources>

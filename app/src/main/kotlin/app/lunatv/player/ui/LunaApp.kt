@@ -10,7 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.lunatv.player.ui.settings.PlaybackSettingsScreen
+import app.lunatv.player.ui.settings.SettingsHub
+import app.lunatv.player.ui.settings.SettingsPage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -71,12 +72,12 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val editing by sourceVm.editing.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
-    var playerSettings by remember { mutableStateOf(false) }
+    var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
     fun goBack() { if (!busy) {
-        if (playerSettings) playerSettings = false
+        if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else { sourceVm.clear(); vm.back() }
     } }
-    BackHandler(enabled = busy || playerSettings || nav.back() != null) { goBack() }
+    BackHandler(enabled = busy || settingsPage != SettingsPage.ROOT || nav.back() != null) { goBack() }
 
     Row(
         Modifier.fillMaxSize().background(C.Background).padding(24.dp).testTag("luna_shell"),
@@ -104,7 +105,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             Section.entries.forEach { section ->
                 TvButton(
                     stringResource(section.label()),
-                    { playerSettings = false; sourceVm.clear(); vm.select(section) },
+                    { settingsPage = SettingsPage.ROOT; sourceVm.clear(); vm.select(section) },
                     Modifier.fillMaxWidth()
                         .then(if (section == nav.section) Modifier.focusRequester(rail) else Modifier)
                         .testTag("nav_" + section.name.lowercase()),
@@ -128,21 +129,22 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     nav.choosingSource && kind != null -> SourceForm(
                         kind, editing, busy, error, content,
                         onSave = { name, connection, live, movies, series ->
-                            sourceVm.save(kind, name, connection, live, movies, series, vm::manageSources)
+                            sourceVm.save(kind, name, connection, live, movies, series) { settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() }
                         }, onBack = ::goBack,
                     )
                     nav.choosingSource -> SourcePicker(nav, content, vm::choose, ::goBack)
-                    nav.section == Section.SETTINGS && playerSettings -> PlaybackSettingsScreen { playerSettings = false }
-                    nav.section == Section.SETTINGS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(stringResource(R.string.playback_settings), { playerSettings = true }, enabled = !busy)
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                    nav.section == Section.SETTINGS -> SettingsHub(
+                        page = settingsPage,
+                        onPage = { settingsPage = it },
+                        busy = busy,
+                        playlists = {
                             SourceList(sources, busy, error,
                                 onAdd = { sourceVm.clear(); vm.addSource() },
                                 onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
                                 onToggle = sourceVm::toggle,
                                 onDelete = sourceVm::delete)
                         }
-                    }
+                    )
                     else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })
                 }
             }

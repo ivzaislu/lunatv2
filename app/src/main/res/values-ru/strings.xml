@@ -81,4 +81,14 @@
     <string name="play_paused">Пауза</string>
     <string name="play_ended">Завершено</string>
     <string name="play_error">Ошибка воспроизведения</string>
+    <string name="settings_guide">Телегид</string>
+    <string name="settings_appearance">Внешний вид</string>
+    <string name="settings_remote">Пульт управления</string>
+    <string name="settings_recording">Запись и Timeshift</string>
+    <string name="settings_parental">Родительский контроль</string>
+    <string name="settings_backup">Резервное копирование</string>
+    <string name="settings_about">О приложении</string>
+    <string name="settings_planned">В планах</string>
+    <string name="settings_not_ready">Этот раздел предусмотрен в дорожной карте и пока не реализован.</string>
+    <string name="settings_build_info">Kotlin · Media3 · Android TV</string>
 </resources>

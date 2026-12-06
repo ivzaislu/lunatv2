@@ -81,4 +81,14 @@
     <string name="play_paused">Paused</string>
     <string name="play_ended">Ended</string>
     <string name="play_error">Playback error</string>
+    <string name="settings_guide">TV guide</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_remote">Remote control</string>
+    <string name="settings_recording">Recording and timeshift</string>
+    <string name="settings_parental">Parental control</string>
+    <string name="settings_backup">Backup and restore</string>
+    <string name="settings_about">About</string>
+    <string name="settings_planned">Planned</string>
+    <string name="settings_not_ready">This section is reserved for a later implementation.</string>
+    <string name="settings_build_info">Kotlin · Media3 · Android TV</string>
 </resources>
