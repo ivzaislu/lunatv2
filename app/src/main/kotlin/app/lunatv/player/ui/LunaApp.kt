@@ -77,9 +77,14 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     ) {
         val rail = remember { FocusRequester() }
         val content = remember { FocusRequester() }
-        LaunchedEffect(nav.choosingSource, nav.source, nav.section) {
+        LaunchedEffect(nav.choosingSource, nav.source, nav.section, busy) {
+            if (busy) return@LaunchedEffect
             // Restore focus to the rail on return; new picker/detail gets its own focus.
-            if (nav.choosingSource) runCatching { content.requestFocus() } else runCatching { rail.requestFocus() }
+            val target = if (nav.choosingSource) content else rail
+            repeat(10) {
+                if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                kotlinx.coroutines.delay(16)
+            }
         }
         Column(
             Modifier.width(170.dp).fillMaxHeight().background(C.Navigation, RoundedCornerShape(14.dp)).padding(14.dp),
