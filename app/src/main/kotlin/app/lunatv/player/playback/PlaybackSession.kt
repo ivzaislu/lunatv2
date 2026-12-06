@@ -99,7 +99,18 @@ class PlaybackSession(
     fun retryNow() { if (!released) launch?.let { connect(it) } }
     fun pause() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.pause() }
     fun resume() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.resume() }
-    fun seekTo(ms: Long) { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.seekTo(ms) }
+    fun seekTo(ms: Long) {
+        if (mutable.value.stage != ConnectionStage.ACTIVE) return
+        val playback = engine.state.value
+        if (!playback.seekable) return
+        val target = ms.coerceAtLeast(0).let { pos ->
+            playback.durationMs?.takeIf { it > 0 }?.let { pos.coerceAtMost(it) } ?: pos
+        }
+        engine.seekTo(target)
+        if (playback.kind != PlaybackKind.LIVE) lastPosition = target
+        engine.refreshState()
+        mutable.value = mutable.value.copy(playback = engine.state.value)
+    }
 
     fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
         if (mutable.value.stage == ConnectionStage.ACTIVE) engine.selectTrack(kind, choice)
