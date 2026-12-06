@@ -20,8 +20,8 @@ internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids
     fun scope(ref: PlaylistRef?): String = if (shared) GLOBAL_EPG_SCOPE else requireNotNull(ref).sourceId
     fun fingerprint(ref: PlaylistRef?): String =
         if (shared) PlaylistIdentity.digest("epg.global.v1", *urls.toTypedArray())
-        else PlaylistIdentity.digest("epg.cache.v2", requireNotNull(ref).sourceId, ref.generation,
-            shiftMinutes.toString(), *urls.toTypedArray())
+        else requireNotNull(ref).let { PlaylistIdentity.digest("epg.cache.v2", it.sourceId, it.generation,
+            shiftMinutes.toString(), *urls.toTypedArray()) }
     fun rawWindow(window: GuideWindow) = GuideWindow(
         (window.startMs - offsetMs).coerceAtLeast(0),
         (window.endMs - offsetMs).coerceAtLeast(1))

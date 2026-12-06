@@ -14,10 +14,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.GuideFeeds
-import app.lunatv.core.SourceKind
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
-import app.lunatv.player.data.GuideFeedConfiguration
 import app.lunatv.player.ui.sources.Field
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
@@ -25,7 +23,7 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun GuideFeedsScreen(onPlaylists: () -> Unit, onBack: () -> Unit) {
+internal fun GuideFeedsScreen(onBack: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val saved by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()

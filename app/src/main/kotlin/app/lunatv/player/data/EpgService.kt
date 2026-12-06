@@ -37,7 +37,7 @@ internal class EpgService(
 
     suspend fun refreshAll(): GuideCacheStatus {
         val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
-        if (feeds.first().isNotEmpty()) return repo.refreshGlobal(force = true)
+        if (reader.globalGuideInput() != null) return repo.refreshGlobal(force = true)
         var result = GuideCacheStatus.NO_SOURCE
         for (source in sources.first()) {
             val status = repo.refreshSource(source, force = true)
