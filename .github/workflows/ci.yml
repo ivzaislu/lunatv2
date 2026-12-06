@@ -1,11 +1,8 @@
-name: Java unit tests
+name: Kotlin unit tests
 on:
   push:
   pull_request:
   workflow_dispatch:
-concurrency:
-  group: java-tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -21,30 +18,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: false
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Prepare cached Robolectric runtime SDKs
-        run: |
-          for attempt in 1 2 3; do
-            if gradle :app:prepareRobolectricSdkJars --no-daemon --stacktrace; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            sleep $((attempt * 15))
-          done
-      - name: Compile and run Java unit tests (no APK)
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Compile and run tests (no APK)
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
-      - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: java-unit-test-reports
-          path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/
-          if-no-files-found: ignore

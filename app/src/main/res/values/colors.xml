@@ -1,8 +1,0 @@
-<resources>
-    <color name="background">#121619</color>
-    <color name="panel">#20282D</color>
-    <color name="card">#303B42</color>
-    <color name="accent">#00B8A9</color>
-    <color name="text_primary">#F1F4F5</color>
-    <color name="text_secondary">#8C9BA5</color>
-</resources>
