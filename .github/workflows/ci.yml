@@ -28,13 +28,4 @@ jobs:
       - name: Verify committed Room schemas
         run: |
           git diff --exit-code -- app/schemas
-          # One-time development schema reset: capture the real Room-generated v4
-          # baseline for committing after CI. Existing tracked schemas remain verified.
-          schema=app/schemas/app.lunatv.player.data.LunaDatabase/4.json
-          test -f "$schema"
-          if ! git ls-files --error-unmatch "$schema" >/dev/null 2>&1; then
-            echo "ROOM_SCHEMA_V4_BEGIN"
-            cat "$schema"
-            echo "ROOM_SCHEMA_V4_END"
-          fi
-          test -z "$(git ls-files --others --exclude-standard app/schemas | grep -v -Fx "$schema" || true)"
+          test -z "$(git ls-files --others --exclude-standard app/schemas)"
