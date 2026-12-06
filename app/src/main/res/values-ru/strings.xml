@@ -70,4 +70,15 @@
     <string name="decoder_fallback">Резервный декодер</string>
     <string name="osd_pending">OSD и AFR будут подключены на следующем этапе плеера.</string>
     <string name="reset_playback">Сбросить настройки плеера</string>
+    <string name="test_playback">Тест плеера</string>
+    <string name="test_stream_hint">Введи разрешённую HTTP(S)-ссылку на поток. Она не сохраняется.</string>
+    <string name="test_play">Запустить</string>
+    <string name="test_pause">Пауза</string>
+    <string name="test_stop">Стоп</string>
+    <string name="play_idle">Ожидание</string>
+    <string name="play_buffering">Буферизация</string>
+    <string name="play_playing">Воспроизведение</string>
+    <string name="play_paused">Пауза</string>
+    <string name="play_ended">Завершено</string>
+    <string name="play_error">Ошибка воспроизведения</string>
 </resources>

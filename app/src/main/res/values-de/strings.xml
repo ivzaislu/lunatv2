@@ -70,4 +70,15 @@
     <string name="decoder_fallback">Decoder-Fallback</string>
     <string name="osd_pending">OSD und AFR folgen später.</string>
     <string name="reset_playback">Wiedergabeeinstellungen zurücksetzen</string>
+    <string name="test_playback">Wiedergabetest</string>
+    <string name="test_stream_hint">Erlaubte HTTP(S)-Streamadresse eingeben. Sie wird nicht gespeichert.</string>
+    <string name="test_play">Starten</string>
+    <string name="test_pause">Pause</string>
+    <string name="test_stop">Stopp</string>
+    <string name="play_idle">Bereit</string>
+    <string name="play_buffering">Puffern</string>
+    <string name="play_playing">Wiedergabe</string>
+    <string name="play_paused">Pausiert</string>
+    <string name="play_ended">Beendet</string>
+    <string name="play_error">Wiedergabefehler</string>
 </resources>

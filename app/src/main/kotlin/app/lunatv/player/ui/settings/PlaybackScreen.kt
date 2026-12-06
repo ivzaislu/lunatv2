@@ -40,10 +40,15 @@ internal fun PlaybackSettingsScreen(onBack: () -> Unit) {
             catch (_: Exception) { error = true }
         }
     }
-    BackHandler { onBack() }
+    var test by remember { mutableStateOf(false) }
+    BackHandler { if (test) test = false else onBack() }
     val p = saved
     if (p == null) {
         Column { Text(stringResource(R.string.settings_loading), color = C.Secondary); TvButton(stringResource(R.string.back), onBack) }
+        return
+    }
+    if (test) {
+        PlaybackTestScreen(p) { test = false }
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -86,6 +91,7 @@ internal fun PlaybackSettingsScreen(onBack: () -> Unit) {
             { change { it.copy(decoderFallback = !it.decoderFallback) } }, Modifier.fillMaxWidth())
         Text(stringResource(R.string.osd_pending), color = C.Secondary, fontSize = 13.sp)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
+        TvButton(stringResource(R.string.test_playback), { test = true })
         TvButton(stringResource(R.string.reset_playback), { change { PlaybackPreferences() } })
         TvButton(stringResource(R.string.back), onBack)
     }

@@ -70,4 +70,15 @@
     <string name="decoder_fallback">Decoder fallback</string>
     <string name="osd_pending">OSD and AFR will be added to the player later.</string>
     <string name="reset_playback">Reset playback settings</string>
+    <string name="test_playback">Test playback</string>
+    <string name="test_stream_hint">Enter your authorized HTTP or HTTPS stream URL. It is not saved.</string>
+    <string name="test_play">Play</string>
+    <string name="test_pause">Pause</string>
+    <string name="test_stop">Stop</string>
+    <string name="play_idle">Idle</string>
+    <string name="play_buffering">Buffering</string>
+    <string name="play_playing">Playing</string>
+    <string name="play_paused">Paused</string>
+    <string name="play_ended">Ended</string>
+    <string name="play_error">Playback error</string>
 </resources>
