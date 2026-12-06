@@ -121,5 +121,6 @@ class XmltvParserTest {
         assertEquals("das erste hd", GuideChannelNames.normalize(" DAS-Erste  HD "))
         assertNotEquals(GuideChannelNames.normalize("Das Erste HD"), GuideChannelNames.normalize("Das Erste"))
         assertNotEquals(GuideChannelNames.normalize("News DE"), GuideChannelNames.normalize("News UK"))
+        assertNotEquals(GuideChannelNames.normalize("News +1"), GuideChannelNames.normalize("News 1"))
     }
 }

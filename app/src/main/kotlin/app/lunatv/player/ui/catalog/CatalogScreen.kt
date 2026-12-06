@@ -48,6 +48,7 @@ import app.lunatv.core.LibraryItem
 import app.lunatv.core.LibraryKey
 import app.lunatv.player.ui.library.LibraryViewModel
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -88,6 +89,17 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         mutableStateOf<ContextTarget<PlaylistListing>?>(null)
     }
     var mappingRow by remember(state.sourceId, state.revision) { mutableStateOf<PlaylistListing?>(null) }
+    var mappingFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
+    val mappingWindow = LocalWindowInfo.current
+    LaunchedEffect(mappingRow, mappingFocus) {
+        if (mappingRow == null) {
+            val focus = mappingFocus ?: return@LaunchedEffect
+            snapshotFlow { mappingWindow.isWindowFocused }.first { it }
+            withFrameNanos {}
+            runCatching { focus.requestFocus() }
+            mappingFocus = null
+        }
+    }
     var focusedChannel by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<PlaylistListing?>(null) }
     var suppressAuto by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<String?>(null) }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -280,7 +292,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
             add(ContextAction(stringResource(R.string.guide_title), { vm.focus(row.ref.stableId); guide = true }, false))
-            add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingRow = row }, false))
+            add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingFocus = target?.focus; mappingRow = row }, false))
         }, onClosed = { contextTarget = null })
     mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
 }

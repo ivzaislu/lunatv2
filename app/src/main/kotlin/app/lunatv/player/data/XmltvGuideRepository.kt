@@ -181,9 +181,16 @@ internal class XmltvGuideRepository(
                         if (!continuation.isActive) load.cancel()
                         val matched = hashSetOf<String>()
                         val declared = linkedMapOf<String, List<String>>()
+                        var metadataChars = 0L
                         try {
                             val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes,
-                                onChannel = { c -> if (input.shared && c.id !in covered) declared[c.id] = c.names }) { p ->
+                                onChannel = { c ->
+                                    if (input.shared && c.id !in covered && c.id !in declared) {
+                                        metadataChars += c.id.length + c.names.sumOf { it.length }.toLong()
+                                        if (metadataChars > 8_000_000L) throw IllegalStateException("EPG channel metadata limit")
+                                        declared[c.id] = c.names
+                                    }
+                                }) { p ->
                                 if (p.channelId in covered) return@execute
                                 matched.add(p.channelId)
                                 val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
