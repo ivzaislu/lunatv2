@@ -292,4 +292,21 @@
     <string name="guide_stale">Не удалось обновить. Показаны сохранённые данные.</string>
     <string name="guide_no_source">Для этого плейлиста не настроен URL телегида.</string>
     <string name="guide_now_next_empty">Нет данных о текущих передачах.</string>
+    <string name="guide_auto_refresh">Автоматически обновлять EPG</string>
+    <string name="guide_auto_hint">Обновление при открытой LunaTV. При отключении доступны ручное обновление и загрузка по запросу.</string>
+    <string name="guide_interval">Интервал обновления</string>
+    <string name="guide_interval_hours">%1$d ч</string>
+    <string name="guide_show_now_next">Показывать текущую и следующую передачу</string>
+    <string name="guide_show_progress">Показывать прогресс передачи</string>
+    <string name="guide_select_source">Выбрать плейлист</string>
+    <string name="guide_last_update">Последнее успешное обновление: %1$s</string>
+    <string name="guide_update_done">EPG обновлён</string>
+    <string name="guide_clear_cache">Очистить кеш EPG</string>
+    <string name="guide_clear_confirm">Удалить сохранённую программу этого плейлиста? Каналы и избранное сохранятся.</string>
+    <string name="guide_clear_yes">Очистить</string>
+    <string name="guide_clear_no">Отмена</string>
+    <string name="guide_cache_cleared">Кеш EPG очищен</string>
+    <string name="guide_no_catalog">Импортируйте M3U-плейлист с телеканалами для управления EPG.</string>
+    <string name="guide_manage_sources">Управление источниками EPG</string>
+    <string name="guide_manage_sources_hint">URL XMLTV и сдвиг времени изменяются в настройках плейлиста.</string>
 </resources>

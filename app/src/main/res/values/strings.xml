@@ -292,4 +292,21 @@
     <string name="guide_stale">Refresh failed. Showing saved programme data.</string>
     <string name="guide_no_source">No EPG URL configured for this playlist.</string>
     <string name="guide_now_next_empty">No current programme information.</string>
+    <string name="guide_auto_refresh">Automatic EPG refresh</string>
+    <string name="guide_auto_hint">Refreshes while LunaTV is open. Manual refresh and on-demand loading remain available when disabled.</string>
+    <string name="guide_interval">Refresh interval</string>
+    <string name="guide_interval_hours">%1$d h</string>
+    <string name="guide_show_now_next">Show current and next programme</string>
+    <string name="guide_show_progress">Show programme progress</string>
+    <string name="guide_select_source">Select playlist</string>
+    <string name="guide_last_update">Last successful update: %1$s</string>
+    <string name="guide_update_done">EPG updated</string>
+    <string name="guide_clear_cache">Clear EPG cache</string>
+    <string name="guide_clear_confirm">Delete saved programme data for this playlist? Channels and favourites are retained.</string>
+    <string name="guide_clear_yes">Clear</string>
+    <string name="guide_clear_no">Cancel</string>
+    <string name="guide_cache_cleared">EPG cache cleared</string>
+    <string name="guide_no_catalog">Import a live M3U playlist to manage its EPG.</string>
+    <string name="guide_manage_sources">Manage playlist EPG sources</string>
+    <string name="guide_manage_sources_hint">Edit the XMLTV URL and time shift in playlist settings.</string>
 </resources>

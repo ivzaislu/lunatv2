@@ -292,4 +292,21 @@
     <string name="guide_stale">Aktualisierung fehlgeschlagen. Gespeicherte Programmdaten werden angezeigt.</string>
     <string name="guide_no_source">Keine EPG-URL für diese Wiedergabeliste eingerichtet.</string>
     <string name="guide_now_next_empty">Keine aktuellen Programminformationen.</string>
+    <string name="guide_auto_refresh">EPG automatisch aktualisieren</string>
+    <string name="guide_auto_hint">Aktualisierung bei geöffneter LunaTV-App. Manuelles Aktualisieren und Laden bei Bedarf bleiben möglich.</string>
+    <string name="guide_interval">Aktualisierungsintervall</string>
+    <string name="guide_interval_hours">%1$d Std.</string>
+    <string name="guide_show_now_next">Aktuelle und nächste Sendung anzeigen</string>
+    <string name="guide_show_progress">Sendungsfortschritt anzeigen</string>
+    <string name="guide_select_source">Wiedergabeliste auswählen</string>
+    <string name="guide_last_update">Letzte erfolgreiche Aktualisierung: %1$s</string>
+    <string name="guide_update_done">EPG aktualisiert</string>
+    <string name="guide_clear_cache">EPG-Cache leeren</string>
+    <string name="guide_clear_confirm">Gespeicherte Programmdaten dieser Wiedergabeliste löschen? Sender und Favoriten bleiben erhalten.</string>
+    <string name="guide_clear_yes">Leeren</string>
+    <string name="guide_clear_no">Abbrechen</string>
+    <string name="guide_cache_cleared">EPG-Cache geleert</string>
+    <string name="guide_no_catalog">Importiere eine Live-M3U-Wiedergabeliste, um deren EPG zu verwalten.</string>
+    <string name="guide_manage_sources">EPG-Quellen verwalten</string>
+    <string name="guide_manage_sources_hint">XMLTV-URL und Zeitverschiebung in den Wiedergabelisteneinstellungen bearbeiten.</string>
 </resources>

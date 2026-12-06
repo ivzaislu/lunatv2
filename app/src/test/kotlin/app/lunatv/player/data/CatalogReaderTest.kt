@@ -289,4 +289,37 @@ class CatalogReaderTest {
             assertEquals(4, server.requestCount)
         }
     }
+    @Test fun configuredFreshnessManualRefreshAndCacheClear() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            val body = """<tv><programme channel="id-0" start="20261206120000" stop="20261206150000"><title>Show</title></programme></tv>"""
+            repeat(3) { server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(body)) }
+            val ticket = publish(listOf(entry(0)), CatalogPayload.header(M3uHeader(
+                listOf(server.url("/xmltv").toString()), emptyMap())))
+            val reader = reader()
+            val source = CatalogSource(source.id, source.name, ticket.generation, 1)
+            val rows = reader.index(source).page(null, 0)
+            val cache = EpgCacheStore(epgDb)
+            var now = from
+            var prefs = GuidePreferences(automaticRefresh = false, refreshHours = 1)
+            val repo = XmltvGuideRepository(reader, rows, cache, preferences = { prefs }, clock = { now })
+            assertEquals(GuideCacheStatus.READY, repo.refreshSource(source))
+            now += 3600000L
+            prefs = prefs.copy(refreshHours = 3)
+            assertEquals(GuideCacheStatus.READY, repo.refreshSource(source))
+            assertEquals(1, server.requestCount)
+            prefs = prefs.copy(refreshHours = 1)
+            assertEquals(GuideCacheStatus.READY, repo.refreshSource(source))
+            assertEquals(2, server.requestCount)
+            assertEquals(GuideCacheStatus.READY, repo.refreshSource(source, force = true))
+            assertEquals(3, server.requestCount)
+            val service = EpgService(reader, cache, kotlinx.coroutines.flow.flowOf(prefs))
+            assertEquals(now, service.lastUpdated(source))
+            assertNotNull(service.nowNext(rows.single().ref, now))
+            service.clearCache(source.sourceId)
+            assertNull(service.lastUpdated(source))
+            assertNull(service.nowNext(rows.single().ref, now))
+            assertEquals(1, reader.index(source).count)
+        }
+    }
 }
