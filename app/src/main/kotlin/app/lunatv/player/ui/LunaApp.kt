@@ -74,7 +74,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
     fun goBack() { if (!busy) {
-        if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
+        if (nav.choosingSource) {
+            val wasEditing = editing != null
+            sourceVm.clear()
+            if (wasEditing) vm.manageSources() else vm.back()
+        } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else { sourceVm.clear(); vm.back() }
     } }
     BackHandler(enabled = busy || settingsPage != SettingsPage.ROOT || nav.back() != null) { goBack() }
