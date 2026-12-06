@@ -221,4 +221,14 @@
     <string name="ui_confirm_clear_history">Löschen bestätigen</string>
     <string name="ui_unknown_title">Ohne Titel</string>
     <string name="ui_remove">Entfernen</string>
+    <string name="guide_title">Programmführer</string>
+    <string name="guide_now">Jetzt</string>
+    <string name="guide_no_data">Keine Programmdaten für diesen Zeitraum.</string>
+    <string name="guide_demo_programme">Beispielsendung %1$d</string>
+    <string name="guide_demo_description">Nur eine Beispielsendung.</string>
+    <string name="guide_demo_banner">DEMO · fiktiver Programmplan</string>
+    <string name="guide_current">Jetzt: %1$s</string>
+    <string name="guide_next">Danach: %1$s</string>
+    <string name="guide_archive_pending">Archiv noch nicht verbunden</string>
+    <string name="guide_watch_live">Live ansehen</string>
 </resources>

@@ -338,3 +338,10 @@
 - [x] Favorites/History sections, add/remove selected M3U channel, remove individual entries/confirm clear history, live playback from saved reference via fresh published index. История только после PLAYING; test stream без LibraryItem не записывается. RU/DE/EN.
 - [x] Общий optional LibraryItem в PlaybackLaunch, HistoryTracker и VOD resume policy. Реальный VOD ещё не подключён; debug demo не пишет библиотеку. Resume launch и VOD favorites wiring — после реального provider integration, не выдавать за готовые функции.
 - [ ] CI, migration/Keystore/device validation, rail sizing and focus on 720p/1080p, performance on big playlists. Следом EPG skeleton.
+
+
+## EPG skeleton
+- Baseline 4fe577f: CI 47674391278 success, включая Room schema/migrations.
+- [x] GuideRepository/GuideChannelKey/GuideProgramme/GuideWindow, UTC timestamps, half-open intervals, overlap clipping and explicit gaps, current/next and tests. Archive capability is false by default.
+- [x] TV guide opens from current M3U page, timeline two-hour window, previous/next day (±7), current slot, vertical channels and proportional programme cells, detail panel, D-pad focus/Back, real Watch live action. Production missing EPG shown honestly; explicit debug fixture only. RU/DE/EN.
+- [ ] XMLTV parser/import/matching and per-provider EPG integration, real archive capability/resolution, cross-page guide navigation, hardware D-pad/layout checks. Next: preview and zap design. CI new commit pending.

@@ -221,4 +221,14 @@
     <string name="ui_confirm_clear_history">Подтвердить очистку истории</string>
     <string name="ui_unknown_title">Без названия</string>
     <string name="ui_remove">Удалить</string>
+    <string name="guide_title">Телегид</string>
+    <string name="guide_now">Сейчас</string>
+    <string name="guide_no_data">Нет передач для выбранного интервала.</string>
+    <string name="guide_demo_programme">Пример передачи %1$d</string>
+    <string name="guide_demo_description">Условная передача для проверки интерфейса.</string>
+    <string name="guide_demo_banner">ДЕМО · условная телепрограмма</string>
+    <string name="guide_current">Сейчас: %1$s</string>
+    <string name="guide_next">Далее: %1$s</string>
+    <string name="guide_archive_pending">Архив пока не подключён</string>
+    <string name="guide_watch_live">Смотреть эфир</string>
 </resources>

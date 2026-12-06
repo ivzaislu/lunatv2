@@ -27,6 +27,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.CatalogQuery
 import app.lunatv.core.LibraryItem
@@ -51,6 +52,12 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
     val selectedRow = state.rows.firstOrNull { it.ref.stableId == state.focusedId } ?: state.rows.firstOrNull()
     DisposableEffect(vm) { vm.activate(); onDispose { vm.deactivate() } }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
+    var guide by remember(state.sourceId, state.revision, state.page, state.groupId, state.query) { mutableStateOf(false) }
+    if (guide && state.rows.isNotEmpty() && !state.loading && !state.filtering) {
+        GuideScreen(state.rows, state.focusedId, onClose = { guide = false },
+            onWatch = { row -> vm.focus(row.ref.stableId); vm.play(row, onPlayback) })
+        return
+    }
     BackHandler(enabled = searching || state.query.text.isNotEmpty() || state.groupId != null || state.page > 0) {
         when {
             searching -> searching = false
@@ -87,8 +94,11 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                 }
                 selectedRow?.let { row ->
                     val key = LibraryKey.live(row)
-                    TvButton(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
-                        { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { TvButton(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                            { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites) }
+                        item { TvButton(stringResource(R.string.guide_title), { guide = true }) }
+                    }
                 }
                 if (libraryError) {
                     Text(stringResource(R.string.ui_library_error), color = C.Secondary)
