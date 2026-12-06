@@ -234,4 +234,5 @@
     <string name="ui_start_preview">Preview</string>
     <string name="ui_close_preview">Stop preview</string>
     <string name="ui_fullscreen">Full screen</string>
+    <string name="ui_main_menu">Menu</string>
 </resources>

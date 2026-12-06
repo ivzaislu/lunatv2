@@ -354,3 +354,9 @@
 - [ ] Hardware preview surface transfer, audio focus, D-pad, connection limits and actual zap latency; cross-page zap, preview from favorites/EPG, settings for zap/preview, optimized ExoPlayer reuse only after measurements. CI new commit pending.
 
 - [x] PlaybackOwner tests cover preview promotion, no preview history, adjacent zap and generation change (fake engine, Robolectric API 30). Actual device still unverified.
+
+
+## UI correction after Android Studio screenshot
+- User requested sliding main navigation, not permanent rail. MainMenu is a modal left drawer, hidden by default; Menu button/remote MENU or left from explicit category edge opens it; Right/Back dismisses. Selection closes it, same section retains its state. Catalog composition remains in place. Small top header replaces permanent sidebar.
+- Rectangular shared ButtonShape and PosterShape, smaller buttons, single scrolling VOD toolbar, stable title height and focused poster border. Guide/channel buttons use common shape. Category lists stay visible for now (not main navigation).
+- CI 00b0668 run 47675690691 compile error CatalogScreen nested BoxWithConstraints receiver maxWidth: fixed by capturing wideLayout before Row. New CI pending. Drawer focus/animation and layout require emulator/TV review.

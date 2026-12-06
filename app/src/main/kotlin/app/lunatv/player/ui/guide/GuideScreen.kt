@@ -26,6 +26,7 @@ import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.vod.VodLoad
 import app.lunatv.player.ui.vod.loadVod
 import kotlinx.coroutines.delay
@@ -146,6 +147,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             if (it.isFocused) { selected = row.ref.stableId; programme = null }
                         }, colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
                             focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+                        shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
                         Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
                             fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -161,7 +163,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                     },
                                 colors = ButtonDefaults.colors(containerColor = if (live) C.Focus else C.Surface,
                                     contentColor = C.Text, focusedContainerColor = C.Accent, focusedContentColor = C.Background),
-                                scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
+                                shape = ButtonDefaults.shape(shape = D.ButtonShape),
+                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
                                 Text(entry?.title ?: "—", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }

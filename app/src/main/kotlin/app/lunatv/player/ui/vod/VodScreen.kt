@@ -33,6 +33,11 @@ import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
 import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.openMenuOnLeft
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
@@ -64,6 +69,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
 @Composable
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
                         onPlay: ((VodKey) -> Unit)? = null) {
+    val openMenu = LocalOpenMainMenu.current
     var category by remember(repository, kind) { mutableStateOf<String?>(null) }
     var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
     var searching by remember(repository, kind) { mutableStateOf(false) }
@@ -95,19 +101,11 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            TvButton(stringResource(R.string.back), ::back)
-            val page = when (pageLoad) {
-                is VodLoad.Ready -> pageLoad.data
-                else -> null
-            }
-            val next = page?.next?.takeUnless { n -> cursors.any { it?.opaque == n.opaque } }
-            TvButton("‹", { cursors = cursors.dropLast(1); restore = null }, enabled = cursors.size > 1)
-            Text(stringResource(R.string.ui_page_number, cursors.size), color = C.Secondary, fontSize = 13.sp)
-            TvButton("›", { if (next != null) { cursors = cursors + next; restore = null } }, enabled = next != null)
-            page?.total?.let { Text(stringResource(R.string.ui_catalog_total, it), color = C.Secondary, fontSize = 13.sp) }
+        val page = when (pageLoad) {
+            is VodLoad.Ready -> pageLoad.data
+            else -> null
         }
+        val next = page?.next?.takeUnless { n -> cursors.any { it?.opaque == n.opaque } }
         if (searching) {
             CatalogSearch(query.text, onApply = { query = query.copy(text = it); restore = null; searching = false },
                 onCancel = { searching = false })
@@ -115,7 +113,12 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             YearFilter(query.year, onApply = { query = query.copy(year = it); restore = null; yearPicker = false },
                 onCancel = { yearPicker = false })
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                item { TvButton(stringResource(R.string.back), ::back, Modifier.openMenuOnLeft(openMenu)) }
+                item { TvButton("‹", { cursors = cursors.dropLast(1); restore = null }, enabled = cursors.size > 1) }
+                item { Text(stringResource(R.string.ui_page_number, cursors.size), color = C.Secondary, fontSize = 12.sp) }
+                item { TvButton("›", { if (next != null) { cursors = cursors + next; restore = null } }, enabled = next != null) }
+                page?.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
                 if (repository.supportsSearch) item {
                     TvButton(stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
                 }
@@ -145,14 +148,14 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
                 item {
                     TvButton(stringResource(R.string.ui_all), { category = null; restore = null },
-                        Modifier.fillMaxWidth(), selected = category == null)
+                        Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = category == null)
                 }
                 when (val load = categoryLoad) {
                     VodLoad.Loading -> item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
                     VodLoad.Failed -> item { TvButton(stringResource(R.string.catalog_reload), { revision++ }) }
                     is VodLoad.Ready -> items(load.data.distinctBy { it.id }, key = { it.id }) { row ->
                         TvButton(row.title.take(100), { category = row.id; restore = null },
-                            Modifier.fillMaxWidth(), selected = category == row.id)
+                            Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = category == row.id)
                     }
                 }
             }
@@ -201,14 +204,18 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) ->
 
 @Composable
 private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = modifier.fillMaxWidth().testTag("vod_" + item.key.mediaId),
+    var focused by remember { mutableStateOf(false) }
+    Button(onClick = onClick, modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+        .border(2.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape).testTag("vod_" + item.key.mediaId),
+        shape = ButtonDefaults.shape(shape = D.PosterShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
             focusedContainerColor = C.Focus, focusedContentColor = C.Text),
-        scale = ButtonDefaults.scale(focusedScale = 1.03f), contentPadding = PaddingValues(6.dp)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-            item.year?.let { Text(it.toString(), color = C.Secondary, fontSize = 12.sp) }
+            Text(item.title, modifier = Modifier.height(34.dp), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 17.sp)
+            Text(item.year?.toString().orEmpty(), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

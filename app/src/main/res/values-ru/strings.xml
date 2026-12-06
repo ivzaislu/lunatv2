@@ -234,4 +234,5 @@
     <string name="ui_start_preview">Предпросмотр</string>
     <string name="ui_close_preview">Закрыть предпросмотр</string>
     <string name="ui_fullscreen">На весь экран</string>
+    <string name="ui_main_menu">Меню</string>
 </resources>

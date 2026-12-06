@@ -5,6 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.key.*
+import android.view.KeyEvent as NativeKey
+import androidx.compose.ui.text.style.TextOverflow
+import app.lunatv.player.ui.components.MainMenu
+import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.openMenuOnLeft
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,7 +67,9 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 46.dp),
+        modifier = modifier.heightIn(min = D.ButtonHeight),
+        shape = ButtonDefaults.shape(shape = D.ButtonShape),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) C.Focus else C.Surface,
             contentColor = if (selected) C.Text else C.Secondary,
@@ -67,7 +78,8 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
         ),
         scale = ButtonDefaults.scale(focusedScale = 1.02f),
     ) {
-        Text(label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
     }
 }
 
@@ -96,6 +108,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
     val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context))) { item, progress ->
@@ -128,50 +141,37 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else { sourceVm.clear(); vm.back() }
     } }
-    BackHandler(enabled = busy || settingsPage != SettingsPage.ROOT || nav.back() != null) { goBack() }
+    BackHandler(enabled = !menuOpen && (busy || settingsPage != SettingsPage.ROOT || nav.back() != null)) { goBack() }
 
-    Row(
-        Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell"),
-        horizontalArrangement = Arrangement.spacedBy(D.PanelGap),
-    ) {
-        val rail = remember { FocusRequester() }
-        val content = remember { FocusRequester() }
-        LaunchedEffect(nav.choosingSource, nav.source, nav.section, busy) {
-            if (busy) return@LaunchedEffect
-            // Restore focus to the rail on return; new picker/detail gets its own focus.
-            val target = if (nav.choosingSource) content else rail
-            repeat(10) {
-                // Compose UI 1.7 requestFocus returns Unit, not Boolean.
-                if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
-                kotlinx.coroutines.delay(16)
-            }
+    val menuButton = remember { FocusRequester() }
+    val content = remember { FocusRequester() }
+    val openMenu: (() -> Unit)? = if (busy || nav.choosingSource) null else ({ menuOpen = true })
+    LaunchedEffect(nav.choosingSource, nav.source, nav.section, busy) {
+        if (busy) return@LaunchedEffect
+        val target = if (nav.choosingSource) content else menuButton
+        repeat(10) {
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
         }
-        Column(
-            Modifier.width(D.RailWidth).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(stringResource(R.string.brand), color = C.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.preview), color = C.Secondary, fontSize = 11.sp)
-            Spacer(Modifier.height(8.dp))
-            Section.entries.forEach { section ->
-                TvButton(
-                    stringResource(section.label()),
-                    { settingsPage = SettingsPage.ROOT; sourceVm.clear(); vm.select(section) },
-                    Modifier.fillMaxWidth()
-                        .then(if (section == nav.section) Modifier.focusRequester(rail) else Modifier)
-                        .testTag("nav_" + section.name.lowercase()),
-                    selected = section == nav.section && !nav.choosingSource,
-                    enabled = !busy,
-                )
+    }
+    CompositionLocalProvider(LocalOpenMainMenu provides openMenu) {
+        Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
+            .onPreviewKeyEvent { event ->
+                if (openMenu == null || event.nativeKeyEvent.keyCode != NativeKey.KEYCODE_MENU) false
+                else {
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) openMenu()
+                    true
+                }
+            }, verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!nav.choosingSource) TvButton("☰ " + stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
+                    Modifier.focusRequester(menuButton).openMenuOnLeft(openMenu).testTag("open_main_menu"), enabled = openMenu != null)
+                Text(stringResource(if (nav.choosingSource) R.string.choose_source else nav.section.label()),
+                    color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text(stringResource(R.string.brand), color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.weight(1f))
-            Text(if (sources.isEmpty()) stringResource(R.string.no_source) else stringResource(R.string.saved_count, sources.size), color = C.Secondary, fontSize = 12.sp)
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                stringResource(if (nav.choosingSource) R.string.choose_source else nav.section.label()),
-                color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
-            )
             Box(
                 Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding),
             ) {
@@ -212,9 +212,19 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     }
                 }
             }
-            Text(stringResource(R.string.remote_hint), color = C.Secondary, fontSize = 12.sp)
         }
     }
+    if (menuOpen && !busy && !nav.choosingSource) MainMenu(nav.section, sources.size,
+        label = { stringResource(it.label()) }, onDismiss = { menuOpen = false },
+        onSelect = { section ->
+            menuOpen = false
+            if (section != nav.section) {
+                owner.closePreview()
+                settingsPage = SettingsPage.ROOT
+                sourceVm.clear()
+                vm.select(section)
+            }
+        })
 }
 
 @Composable

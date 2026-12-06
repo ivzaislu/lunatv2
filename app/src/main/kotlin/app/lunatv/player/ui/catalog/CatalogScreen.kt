@@ -27,6 +27,8 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.CatalogQuery
@@ -47,6 +49,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
                            vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val openMenu = LocalOpenMainMenu.current
     val favoritesFlow = remember(libraryVm) { libraryVm.entries.map { rows ->
         rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
     }.catch { emit(emptySet()) } }
@@ -74,7 +77,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             else -> vm.group(null)
         }
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.sources.isEmpty()) {
             Text(stringResource(R.string.catalog_empty), color = C.Secondary, fontSize = 17.sp)
             TvButton(stringResource(R.string.playlists), onManage)
@@ -129,19 +132,20 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             }
             if (!searching && !state.loading && !state.filtering && state.rows.isNotEmpty()) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val showInfo = maxWidth >= 620.dp || preview
+                val wideLayout = maxWidth >= 620.dp
+                val showInfo = wideLayout || preview
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                    if (!preview || maxWidth >= 620.dp) LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
+                    if (!preview || wideLayout) LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
                         item {
                             TvButton(stringResource(R.string.catalog_all), { vm.group(null) },
-                                Modifier.fillMaxWidth(), selected = state.groupId == null)
+                                Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = state.groupId == null)
                         }
                         items(state.groups, key = { it.id }) { group ->
                             val name = group.name.ifBlank { stringResource(R.string.catalog_ungrouped) }
                             TvButton(name.take(80) + " (" + group.count + ")", { vm.group(group.id) },
-                                Modifier.fillMaxWidth(), selected = state.groupId == group.id)
+                                Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = state.groupId == group.id)
                         }
                     }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,7 +218,8 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
 @Composable
 private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel,
                           onClick: () -> Unit, modifier: Modifier) {
-    Button(onClick = onClick, modifier = modifier.heightIn(min = 46.dp),
+    Button(onClick = onClick, modifier = modifier.heightIn(min = 40.dp),
+        shape = ButtonDefaults.shape(shape = D.ButtonShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
             focusedContainerColor = C.Accent, focusedContentColor = C.Background),
         scale = ButtonDefaults.scale(focusedScale = 1.02f),
