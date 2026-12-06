@@ -67,7 +67,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             overlay = Overlay.NONE
         }
     }
-    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline, canSeek) {
+    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline) {
         if (picker != null) return@LaunchedEffect
         val target = if (focusTimeline && canSeek && options) timeline else if (showControls && !waiting) controls else screen
         runCatching { target.requestFocus() }
@@ -145,8 +145,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     }.focusRequester(screen).focusable()) {
         VideoHost(session.engine, state, picture, Modifier.fillMaxSize())
         if (!waiting && !terminal && overlay != Overlay.NONE) {
-            OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter)) {
-                OsdInfo(state)
+            OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
+                if (finite) Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
+                else OsdInfo(state)
                 if (options && picker == null) {
                     val playing = state.phase == PlayPhase.PLAYING || state.phase == PlayPhase.BUFFERING
                     val transportLabel = stringResource(if (playing) R.string.test_pause else R.string.test_play)
@@ -180,12 +181,14 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         add(OsdItem("stats", statsLabel, if (stats) on else off, OsdIcon.INFO) { stats = !stats; interaction++ })
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
-                    OsdCards(items, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    if (finite) VodActions(items, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    else OsdCards(items, controls, lastCard) { lastCard = it; focusTimeline = false }
                 }
                 if (canSeek) {
                     PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
+                        val wasFocused = timelineFocused
                         timelineFocused = focused
-                        if (!focused) { pendingSeek = null; focusTimeline = false }
+                        if (wasFocused && !focused) { pendingSeek = null; focusTimeline = false }
                     }
                     if (pendingSeek != null) Text(stringResource(R.string.seek_confirm_hint), color = C.Secondary, fontSize = 12.sp)
                     else if (timelineFocused) Text(stringResource(R.string.seek_arrow_hint), color = C.Secondary, fontSize = 12.sp)

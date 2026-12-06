@@ -88,16 +88,16 @@ internal fun OsdProgress(state: PlaybackState) {
 
 /** OSD dimensions use the same reference TV canvas (960 dp wide) at different display densities. */
 @Composable
-internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val scaled = Density((widthPx / 960f).coerceAtLeast(0.5f), density.fontScale)
         CompositionLocalProvider(LocalDensity provides scaled) {
             Column(Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f)))
-                .padding(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
+                .then(if (vod) Modifier.background(Color.Black.copy(alpha = opacity / 100f)) else Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f))))
+                .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 64.dp, bottom = if (vod) 16.dp else 32.dp),
+                verticalArrangement = Arrangement.spacedBy(if (vod) 10.dp else 20.dp), content = content)
         }
     }
 }
@@ -195,4 +195,28 @@ private fun osdTime(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
     else "%02d:%02d".format(s / 60, s % 60)
+}
+
+@Composable
+internal fun VodActions(items: List<OsdItem>, first: FocusRequester, lastId: String?, onFocus: (String) -> Unit) {
+    val index = items.indexOfFirst { it.id == lastId }.coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (index - 3).coerceAtLeast(0))
+    val shape = RoundedCornerShape(10.dp)
+    LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(4.dp), modifier = Modifier.fillMaxWidth()) {
+        itemsIndexed(items, key = { _, item -> item.id }) { i, item ->
+            Surface(onClick = item.action, modifier = Modifier.height(44.dp)
+                .then(if (i == index) Modifier.focusRequester(first) else Modifier)
+                .onFocusChanged { if (it.isFocused) onFocus(item.id) }.testTag("vod_" + item.id),
+                shape = ClickableSurfaceDefaults.shape(shape),
+                colors = ClickableSurfaceDefaults.colors(containerColor = if (i == 0) C.Focus else C.Raised,
+                    focusedContainerColor = C.Focus, contentColor = C.Text, focusedContentColor = C.Text),
+                border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, C.Accent), shape = shape)),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)) {
+                Box(Modifier.fillMaxHeight().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Text(item.title, fontSize = 14.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
 }
