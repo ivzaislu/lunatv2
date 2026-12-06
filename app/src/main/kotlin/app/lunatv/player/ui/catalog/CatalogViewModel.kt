@@ -40,21 +40,22 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
         val url = reader.logo(ref) ?: return null
         return graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128)
     }
+    suspend fun prepare(row: PlaylistListing): PlaybackLaunch? {
+        val preferences = graph.settings.playback.first()
+        val snapshot = state.value
+        val source = snapshot.sources.firstOrNull { it.sourceId == row.ref.sourceId } ?: return null
+        val rows = snapshot.allRows
+        val index = rows.indexOfFirst { it.ref === row.ref }
+        if (index < 0) return null
+        return LiveZap(rows, source.name, reader::resolve, browser::focus, snapshot.groups).launch(index, preferences)
+    }
     fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
         if (state.value.allRows.none { it.ref === row.ref }) return
         launchJob?.cancel()
         launchJob = viewModelScope.launch {
-            try {
-                val source = state.value.sources.firstOrNull { it.sourceId == row.ref.sourceId } ?: return@launch
-                val preferences = graph.settings.playback.first()
-                val rows = state.value.allRows
-                val index = rows.indexOfFirst { it.ref === row.ref }
-                if (index < 0) return@launch
-                val start = (index - 25).coerceAtLeast(0)
-                val queue = rows.subList(start, minOf(rows.size, start + 50)).toList()
-                LiveZap(queue, source.name, reader::resolve, browser::focus).launch(index - start, preferences)?.let(launch)
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { browser.failed() }
+            try { prepare(row)?.let(launch) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { browser.failed() }
         }
     }
 }

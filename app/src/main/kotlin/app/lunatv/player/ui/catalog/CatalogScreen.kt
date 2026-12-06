@@ -46,6 +46,10 @@ import app.lunatv.core.LibraryItem
 import app.lunatv.core.LibraryKey
 import app.lunatv.player.ui.library.LibraryViewModel
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.platform.LocalWindowInfo
+import app.lunatv.core.PreviewMode
 import kotlinx.coroutines.flow.map
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackLaunch
@@ -71,13 +75,36 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val selectedRow = state.rows.firstOrNull { it.ref.stableId == state.focusedId } ?: state.rows.firstOrNull()
     DisposableEffect(vm, owner) { vm.activate(); onDispose { owner.closePreview(); vm.deactivate() } }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
-    var guide by remember(state.sourceId, state.revision, state.page, state.groupId, state.query) { mutableStateOf(false) }
+    var guide by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf(false) }
     DisposableEffect(state.sourceId, state.revision, state.groupId, state.query, searching, guide) {
         onDispose { vm.cancelLaunch(); owner.closePreview() }
     }
     val preview = owner.mode == PlaybackMode.PREVIEW
     var contextTarget by remember(state.sourceId, state.revision, state.groupId, state.query) {
         mutableStateOf<ContextTarget<PlaylistListing>?>(null)
+    }
+    var focusedChannel by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<PlaylistListing?>(null) }
+    var suppressAuto by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<String?>(null) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val autoRow = focusedChannel
+    LaunchedEffect(autoRow?.ref, appearance.previewMode, appearance.previewDelayMs, windowFocused,
+        searching, guide, drawer?.level, contextTarget != null, suppressAuto, state.loading, state.filtering) {
+        if (appearance.previewMode != PreviewMode.AUTOMATIC || !windowFocused || searching || guide ||
+            drawer?.level != null || contextTarget != null || state.loading || state.filtering ||
+            autoRow == null || suppressAuto == autoRow.ref.stableId) return@LaunchedEffect
+        if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === autoRow.ref) return@LaunchedEffect
+        delay(appearance.previewDelayMs.toLong())
+        try {
+            val launch = vm.prepare(autoRow) ?: return@LaunchedEffect
+            if (owner.mode != PlaybackMode.FULLSCREEN && focusedChannel?.ref === autoRow.ref)
+                owner.open(launch, PlaybackMode.PREVIEW)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { /* optional preview must not break browsing */ }
+    }
+    fun stopPreview() {
+        suppressAuto = focusedChannel?.ref?.stableId ?: state.focusedId
+        vm.cancelLaunch()
+        owner.closePreview()
     }
     LaunchedEffect(appearance.previewEnabled) {
         if (!appearance.previewEnabled) {
@@ -86,7 +113,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         }
     }
     fun startPreview(row: PlaylistListing) {
-        if (appearance.previewEnabled) vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) }
+        if (appearance.previewEnabled) { suppressAuto = row.ref.stableId; vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) } }
     }
     val groupRows = state.groups.map { group -> DrawerCategory(group.id,
         group.name.ifBlank { stringResource(R.string.catalog_ungrouped) } + " (" + group.count + ")") }
@@ -96,13 +123,13 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         state.groupId, { id -> if (id != state.groupId) vm.group(id) },
         loading = state.loading, failed = state.failed, retry = vm::refresh) else null)
     if (guide && state.rows.isNotEmpty() && !state.loading && !state.filtering) {
-        GuideScreen(state.rows, state.focusedId, onClose = { guide = false },
+        GuideScreen(state.allRows, state.focusedId, onClose = { guide = false },
             onWatch = { row -> vm.focus(row.ref.stableId); vm.play(row, onPlayback) })
         return
     }
     BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null) {
         when {
-            preview -> owner.closePreview()
+            preview -> stopPreview()
             searching -> searching = false
             state.query.text.isNotEmpty() -> vm.query(state.query.copy(text = ""))
             else -> vm.group(null)
@@ -133,20 +160,10 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
                     }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) })
                     if (state.query.text.isNotEmpty()) CompactAction("×", stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
+                    CompactAction("▦", stringResource(R.string.guide_title), { guide = true }, enabled = selectedRow != null)
                     Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp)
                 }
-                selectedRow?.let { row ->
-                    val key = LibraryKey.live(row)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { TvButton(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
-                            { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites) }
-                        item { TvButton(stringResource(R.string.guide_title), { guide = true }) }
-                        if (appearance.previewEnabled) item {
-                            TvButton(stringResource(R.string.ui_start_preview), { startPreview(row) })
-                        }
-                        if (preview) item { TvButton(stringResource(R.string.ui_close_preview), owner::closePreview) }
-                    }
-                }
+
                 if (libraryError) {
                     Text(stringResource(R.string.ui_library_error), color = C.Secondary)
                     TvButton(stringResource(R.string.ui_clear), libraryVm::dismissError)
@@ -185,18 +202,24 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                             }
                         }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(state.allRows, key = { it.ref.stableId }) { channel ->
                                 val title = channel.title.ifBlank {
                                     stringResource(R.string.catalog_channel, channel.ref.ordinal + 1)
                                 }.take(160)
-                                val label = channel.number?.takeIf { it.isNotBlank() }?.take(12)?.let { "$it  $title" } ?: title
-                                ChannelButton(label, channel, vm, appearance.showChannelLogos, { vm.play(channel, onPlayback) },
+                                val label = channel.number?.takeIf { appearance.showChannelNumbers && it.isNotBlank() }?.take(12)?.let { "$it  $title" } ?: title
+                                ChannelButton(label, channel, vm, appearance.showChannelLogos, LibraryKey.live(channel) in favorites, { vm.play(channel, onPlayback) },
                                     onContext = { node -> contextTarget = ContextTarget(channel, node) }, modifier =
                                     Modifier.fillMaxWidth().then(if (channel.ref.stableId == target)
                                         Modifier.focusRequester(focus) else Modifier)
                                         .openMenuOnLeft { openGroups() }
-                                        .onFocusChanged { if (it.isFocused) vm.focus(channel.ref.stableId) }
+                                        .onFocusChanged {
+                                            if (it.isFocused) {
+                                                if (focusedChannel?.ref !== channel.ref && suppressAuto != channel.ref.stableId) suppressAuto = null
+                                                focusedChannel = channel
+                                                vm.focus(channel.ref.stableId)
+                                            } else if (focusedChannel?.ref === channel.ref) focusedChannel = null
+                                        }
                                         .testTag("channel_" + channel.ref.stableId))
                             }
                         }
@@ -218,7 +241,15 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                             Text(state.sources.firstOrNull { it.sourceId == row.ref.sourceId }?.name.orEmpty(),
                                 color = C.Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 13.sp)
-                            TvButton(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }, Modifier.fillMaxWidth())
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                item { TvButton(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }) }
+                                if (!preview) item { CompactAction("▶", stringResource(R.string.ui_start_preview), { startPreview(row) }) }
+                                if (preview) item { CompactAction("■", stringResource(R.string.ui_close_preview), ::stopPreview) }
+                                val key = LibraryKey.live(row)
+                                item { CompactAction(if (key in favorites) "★" else "☆",
+                                    stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                                    { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites) }
+                            }
                         }
                     }
                 }
@@ -232,7 +263,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         target?.focus, if (row == null) emptyList() else buildList {
             add(ContextAction(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }, false))
             if (appearance.previewEnabled) add(ContextAction(stringResource(R.string.ui_start_preview), { startPreview(row) }))
-            if (preview) add(ContextAction(stringResource(R.string.ui_close_preview), owner::closePreview))
+            if (preview) add(ContextAction(stringResource(R.string.ui_close_preview), ::stopPreview))
             val key = LibraryKey.live(row)
             add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
@@ -241,7 +272,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
 }
 
 @Composable
-private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel, showLogo: Boolean,
+private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel, showLogo: Boolean, favorite: Boolean,
                           onClick: () -> Unit, onContext: (FocusRequester) -> Unit, modifier: Modifier) {
     val contextFocus = remember(channel.ref) { FocusRequester() }
     Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus)
@@ -256,7 +287,8 @@ private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListin
             if (showLogo) ArtworkImage(channel.ref, Modifier.width(42.dp).height(30.dp), load = { vm.logo(channel.ref) }) {
                 Text("TV", color = C.Secondary, fontSize = 10.sp)
             }
-            Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(label, modifier = Modifier.weight(1f), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (favorite) Text("★", color = C.Accent, fontSize = 13.sp)
         }
     }
 }

@@ -206,7 +206,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     val remote = browseRemote(prefs, !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
     if (fullscreen && currentPlayback != null) {
-        FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onExit = owner::stop)
+        FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onNavigate = { section ->
+            if (section == Section.SETTINGS) openSettings()
+            else { owner.stop(); vm.select(section) }
+        }, onExit = owner::stop)
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
         Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
             .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {

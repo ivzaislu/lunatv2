@@ -12,6 +12,14 @@ class AppearancePreferencesTest {
         assertTrue(AppearancePreferences().previewEnabled)
         assertEquals(5, AppearancePreferences(1).normalized().posterColumns)
     }
+    @Test fun previewModePreservesLegacyDefaultsAndNormalizesDelay() {
+        assertEquals(PreviewMode.MANUAL, AppearancePreferences().previewMode)
+        assertEquals(PreviewMode.OFF, AppearancePreferences(previewEnabled = false).previewMode)
+        val automatic = AppearancePreferences().withPreviewMode(PreviewMode.AUTOMATIC)
+        assertEquals(PreviewMode.AUTOMATIC, automatic.previewMode)
+        assertEquals(1500, automatic.copy(previewDelayMs = -1).normalized().previewDelayMs)
+        assertFalse(automatic.withPreviewMode(PreviewMode.OFF).previewAutomatic)
+    }
     @Test fun resettingPlaybackPreservesRemoteAssignments() {
         val p = PlaybackPreferences(buffer = BufferProfile.FAST, autoFrameRate = true,
             menuAction = RemoteBindingAction.SETTINGS,

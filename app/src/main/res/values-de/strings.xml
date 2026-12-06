@@ -254,4 +254,18 @@
     <string name="settings_preview_hint">Aus: Senderliste nutzt die gesamte Breite.</string>
     <string name="ui_library_watched">Angesehen</string>
     <string name="ui_library_progress">Fortschritt: %1$d%%</string>
+    <string name="osd_channels">Sender</string>
+    <string name="osd_last_channel">Letzter Sender</string>
+    <string name="osd_reconnect">Neu verbinden</string>
+    <string name="stats_display">Anzeige</string>
+    <string name="stats_refresh_rate">Bildwiederholrate: %1$.2f Hz</string>
+    <string name="stats_connection">Verbindung</string>
+    <string name="stats_retry_attempt">Wiederholungsversuch: %1$d</string>
+    <string name="settings_show_numbers">Sendernummern</string>
+    <string name="preview_manual">Manuell</string>
+    <string name="preview_delay">Verzögerung der automatischen Vorschau</string>
+    <string name="preview_delay_value">%1$.1f s</string>
+    <string name="settings_osd_clock">Uhr im Player-OSD</string>
+    <string name="settings_osd_technical">Technische Angaben im OSD</string>
+    <string name="osd_remaining">Verbleibend: %1$s</string>
 </resources>

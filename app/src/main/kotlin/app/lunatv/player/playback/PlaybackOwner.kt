@@ -16,10 +16,16 @@ internal class PlaybackOwner(val session: PlaybackSession,
     var mode by mutableStateOf<PlaybackMode?>(null)
         private set
     private var tracker: HistoryTracker? = null
+    var previousLive by mutableStateOf<LiveTarget?>(null)
+        private set
 
     fun open(value: PlaybackLaunch, destination: PlaybackMode) {
         require(destination != PlaybackMode.PREVIEW || value.request.kind == PlaybackKind.LIVE)
         val current = launch
+        val oldTarget = current?.liveTarget
+        val newTarget = value.liveTarget
+        if (destination == PlaybackMode.FULLSCREEN && mode == PlaybackMode.FULLSCREEN &&
+            oldTarget != null && newTarget != null && !oldTarget.sameChannel(newTarget)) previousLive = oldTarget
         val reusable = mode == PlaybackMode.PREVIEW && current?.liveTarget?.sameChannel(value.liveTarget) == true &&
             session.state.value.stage != ConnectionStage.FINISHED
         if (!reusable) {
@@ -45,12 +51,28 @@ internal class PlaybackOwner(val session: PlaybackSession,
         open(next, PlaybackMode.FULLSCREEN)
         return true
     }
+    fun selectLive(index: Int, preferences: PlaybackPreferences): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN) return false
+        val current = launch?.liveTarget ?: return false
+        if (current.index == index && session.state.value.stage != ConnectionStage.FINISHED) return true
+        val next = current.queue.launch(index, preferences) ?: return false
+        open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
+    fun lastLive(preferences: PlaybackPreferences): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN) return false
+        val previous = previousLive ?: return false
+        val next = previous.queue.launch(previous.index, preferences) ?: return false
+        open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
     fun closePreview() { if (mode == PlaybackMode.PREVIEW) stop() }
     fun stop() {
         tracker?.close()
         tracker = null
         mode = null
         launch = null
+        previousLive = null
         session.stop()
     }
     fun release() { stop(); session.release() }

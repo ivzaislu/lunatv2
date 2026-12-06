@@ -80,6 +80,9 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                     stringResource(when (action) {
                         RemoteBindingAction.OPTIONS -> R.string.remote_options
                         RemoteBindingAction.SETTINGS -> R.string.nav_settings
+                        RemoteBindingAction.CHANNEL_LIST -> R.string.osd_channels
+                        RemoteBindingAction.GUIDE -> R.string.guide_title
+                        RemoteBindingAction.LAST_CHANNEL -> R.string.osd_last_channel
                         RemoteBindingAction.INFO -> R.string.remote_information
                         RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
                         RemoteBindingAction.STATISTICS -> R.string.osd_stats

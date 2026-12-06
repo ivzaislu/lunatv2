@@ -1,6 +1,6 @@
 package app.lunatv.core
 
-enum class RemoteBindingAction { OPTIONS, INFO, PLAY_PAUSE, STATISTICS, AUDIO, SUBTITLES, NONE, SETTINGS }
+enum class RemoteBindingAction { OPTIONS, INFO, PLAY_PAUSE, STATISTICS, AUDIO, SUBTITLES, NONE, SETTINGS, CHANNEL_LIST, GUIDE, LAST_CHANNEL }
 enum class RemoteButton(val defaultAction: RemoteBindingAction) { MENU(RemoteBindingAction.OPTIONS), INFO(RemoteBindingAction.INFO),
     RED(RemoteBindingAction.NONE), GREEN(RemoteBindingAction.NONE), YELLOW(RemoteBindingAction.NONE), BLUE(RemoteBindingAction.NONE),
     AUDIO(RemoteBindingAction.AUDIO), SUBTITLES(RemoteBindingAction.SUBTITLES)

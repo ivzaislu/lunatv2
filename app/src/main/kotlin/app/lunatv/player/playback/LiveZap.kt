@@ -2,12 +2,16 @@ package app.lunatv.player.playback
 
 import app.lunatv.core.*
 
-/** Transient snapshot of one catalog page. Resolves the selected ref afresh for every attempt. */
-internal class LiveZap(private val rows: List<PlaylistListing>, private val sourceName: String,
+/** Transient snapshot of the active filtered catalog. Resolves the selected ref afresh for every attempt. */
+internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: String,
     private val resolve: suspend (PlaylistRef) -> PlayableStream,
-    private val onSelected: (String) -> Unit = {}) {
-    init { require(rows.size in 1..50 && rows.map { it.ref.stableId }.distinct().size == rows.size &&
+    private val onSelected: (String) -> Unit = {}, val groups: List<PlaylistGroup> = emptyList()) {
+    init { require(rows.size in 1..100_000 && rows.map { it.ref.stableId }.distinct().size == rows.size &&
         rows.all { it.ref.sourceId == rows.first().ref.sourceId && it.ref.generation == rows.first().ref.generation }) }
+    fun nearby(index: Int): List<PlaylistListing> {
+        val start = (index - 25).coerceIn(0, (rows.size - 50).coerceAtLeast(0))
+        return rows.subList(start, minOf(rows.size, start + 50))
+    }
     fun launch(index: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
         val row = rows.getOrNull(index) ?: return null
         onSelected(row.ref.stableId)

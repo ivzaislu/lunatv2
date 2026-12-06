@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.AppearancePreferences
+import app.lunatv.core.PreviewMode
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -50,10 +51,25 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
         SettingRow(stringResource(R.string.settings_show_logos), { change { it.copy(showChannelLogos = !it.showChannelLogos) } },
             value = stringResource(if (p.showChannelLogos) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showChannelLogos) "●" else "○")
-        SettingRow(stringResource(R.string.settings_preview_enabled), { change { it.copy(previewEnabled = !it.previewEnabled) } },
-            value = stringResource(if (p.previewEnabled) R.string.source_enabled else R.string.source_disabled),
-            hint = stringResource(R.string.settings_preview_hint),
-            symbol = if (p.previewEnabled) "●" else "○")
+        SettingRow(stringResource(R.string.settings_show_numbers), { change { it.copy(showChannelNumbers = !it.showChannelNumbers) } },
+            value = stringResource(if (p.showChannelNumbers) R.string.source_enabled else R.string.source_disabled),
+            symbol = if (p.showChannelNumbers) "●" else "○")
+        SettingChoice(stringResource(R.string.settings_preview_enabled), PreviewMode.entries.toList(), p.previewMode,
+            { mode -> stringResource(when (mode) {
+                PreviewMode.OFF -> R.string.play_off
+                PreviewMode.MANUAL -> R.string.preview_manual
+                PreviewMode.AUTOMATIC -> R.string.play_auto
+            }) }) { mode -> change { it.withPreviewMode(mode) } }
+        if (p.previewMode == PreviewMode.AUTOMATIC)
+            SettingChoice(stringResource(R.string.preview_delay), listOf(1000, 1500, 2000), p.previewDelayMs,
+                { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms -> change { it.copy(previewDelayMs = ms) } }
+        SettingsHeading(stringResource(R.string.settings_group_osd))
+        SettingRow(stringResource(R.string.settings_osd_clock), { change { it.copy(showOsdClock = !it.showOsdClock) } },
+            value = stringResource(if (p.showOsdClock) R.string.source_enabled else R.string.source_disabled),
+            symbol = if (p.showOsdClock) "●" else "○")
+        SettingRow(stringResource(R.string.settings_osd_technical), { change { it.copy(showOsdTechnical = !it.showOsdTechnical) } },
+            value = stringResource(if (p.showOsdTechnical) R.string.source_enabled else R.string.source_disabled),
+            symbol = if (p.showOsdTechnical) "●" else "○")
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

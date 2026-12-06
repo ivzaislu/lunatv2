@@ -69,6 +69,33 @@ class PlaybackOwnerTest {
         assertEquals(1, engine.releases)
     }
 
+    @Test fun lastChannelTogglesAndZapCrossesOldPageBoundary() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { _, _ -> }
+        val queue = LiveZap((0..100).map { row(it) }, "Source",
+            { ref -> PlayableStream("https://test.example/${ref.ordinal}") })
+        try {
+            owner.open(queue.launch(49, PlaybackPreferences())!!, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertTrue(owner.zap(1, PlaybackPreferences()))
+            runCurrent()
+            assertEquals(50, owner.launch?.liveTarget?.index)
+            assertTrue(owner.lastLive(PlaybackPreferences()))
+            runCurrent()
+            assertEquals(49, owner.launch?.liveTarget?.index)
+            assertTrue(owner.lastLive(PlaybackPreferences()))
+            runCurrent()
+            assertEquals(50, owner.launch?.liveTarget?.index)
+            assertTrue(owner.selectLive(100, PlaybackPreferences()))
+            runCurrent()
+            assertFalse(owner.zap(1, PlaybackPreferences()))
+            assertEquals(50, queue.nearby(100).size)
+            assertEquals(listOf(49, 50, 49, 50, 100).map { "https://test.example/$it" }, engine.streams)
+        } finally { owner.release() }
+    }
+
     @Test fun generationChangeDoesNotPromoteStaleStream() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

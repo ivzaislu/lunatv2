@@ -14,9 +14,14 @@ import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
+import app.lunatv.player.navigation.Section
+import app.lunatv.player.R
+import app.lunatv.core.LibraryKey
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 
 @Composable
-internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOpenSettings: (() -> Unit)? = null, onExit: () -> Unit) {
+internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOpenSettings: (() -> Unit)? = null, onNavigate: ((Section) -> Unit)? = null, onExit: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = owner.session
@@ -25,6 +30,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val graph = (context.applicationContext as LunaApplication).graph
     val settings = graph.settings
     val prefs by settings.playback.collectAsStateWithLifecycle(initialValue = launch.preferences)
+    val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
     val scope = rememberCoroutineScope()
     var saveFailed by remember { mutableStateOf(false) }
     val activity = context as? Activity
@@ -52,7 +58,29 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
+    val live = launch.liveTarget
+    val favoriteKeys = remember(graph) { graph.library.entries.map { rows ->
+        rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
+    }.catch { emit(emptySet()) } }
+    val favorites by favoriteKeys.collectAsStateWithLifecycle(initialValue = emptySet())
+    val item = launch.libraryItem?.takeIf { launch.request.kind == app.lunatv.core.PlaybackKind.LIVE }
+    var favoriteBusy by remember { mutableStateOf(false) }
     PlayerSurface(session, state, prefs, info = launch.info, onOpenSettings = onOpenSettings,
+        liveTarget = live, onSelectLive = { owner.selectLive(it, prefs) }, onNavigate = onNavigate,
+        onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
+        isFavorite = item != null && item.key in favorites,
+        appearance = appearance,
+        onFavorite = item?.let { current -> {
+            if (!favoriteBusy) {
+                favoriteBusy = true
+                scope.launch {
+                    try { graph.library.toggle(current); saveFailed = false }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { saveFailed = true }
+                    finally { favoriteBusy = false }
+                }
+            }
+        } },
         onZap = if (launch.liveTarget != null) { direction -> owner.zap(direction, prefs) } else null, onSettings = { update ->
         scope.launch {
             try { settings.updatePlayback(update); saveFailed = false }

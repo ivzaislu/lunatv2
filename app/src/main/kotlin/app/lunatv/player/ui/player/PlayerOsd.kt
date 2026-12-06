@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.tv.material3.Text
 import app.lunatv.core.PlaybackKind
+import app.lunatv.core.AppearancePreferences
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackState
 import app.lunatv.player.playback.PlaybackInfo
@@ -41,39 +42,39 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 import java.util.Date
 
-internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INFO, AUDIO, SUBTITLE, QUALITY }
+internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INFO, AUDIO, SUBTITLE, QUALITY, CHANNELS, GUIDE, FAVORITE, RECONNECT, SETTINGS }
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
-internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null) {
+internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences()) {
     val context = LocalContext.current
     val clock by produceState(initialValue = System.currentTimeMillis()) {
         while (true) { value = System.currentTimeMillis(); delay(1000) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Box(Modifier.size(88.dp).background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (compact) 44.dp else 58.dp).background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(info?.sourceName?.takeIf { it.isNotBlank() }?.take(120) ?: stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(listOfNotNull(info?.number?.takeIf { it.isNotBlank() }?.take(12),
+                Text(listOfNotNull(info?.number?.takeIf { appearance.showChannelNumbers && it.isNotBlank() }?.take(12),
                     info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(
                         if (info == null) R.string.test_playback else R.string.catalog_channel_title)).joinToString("  "),
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    color = C.Text, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.SemiBold)
                 val badges = listOfNotNull(
                     state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
                     state.frameRate?.let { "%.0f fps".format(it) },
                     state.audioCodec?.substringAfter('/')
                 )
-                badges.forEach { badge ->
+                if (appearance.showOsdTechnical) badges.forEach { badge ->
                     Text(badge, modifier = Modifier.background(C.Raised, RoundedCornerShape(4.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
                 }
             }
         }
-        Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        if (appearance.showOsdClock) Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -101,8 +102,8 @@ internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean
         CompositionLocalProvider(LocalDensity provides scaled) {
             Column(Modifier.fillMaxWidth()
                 .then(if (vod) Modifier.background(Color.Black.copy(alpha = opacity / 100f)) else Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f))))
-                .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 64.dp, bottom = if (vod) 16.dp else 32.dp),
-                verticalArrangement = Arrangement.spacedBy(if (vod) 10.dp else 20.dp), content = content)
+                .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 40.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
     }
 }
@@ -111,15 +112,15 @@ internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean
 internal fun OsdCards(items: List<OsdItem>, first: FocusRequester, lastId: String?, onFocus: (String) -> Unit) {
     val index = items.indexOfFirst { it.id == lastId }.coerceAtLeast(0)
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (index - 5).coerceAtLeast(0))
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(5.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = (maxWidth - 12.dp - 72.dp) / 10
+        val width = 92.dp
         LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(6.dp), modifier = Modifier.fillMaxWidth()) {
             itemsIndexed(items, key = { _, item -> item.id }) { i, item ->
                 Surface(
                     onClick = item.action,
-                    modifier = Modifier.width(width).height(76.dp)
+                    modifier = Modifier.width(width).height(64.dp)
                         .then(if (i == index) Modifier.focusRequester(first) else Modifier)
                         .onFocusChanged { if (it.isFocused) onFocus(item.id) }.testTag("osd_" + item.id),
                     shape = ClickableSurfaceDefaults.shape(shape),
@@ -156,6 +157,36 @@ private fun OsdGlyph(icon: OsdIcon, color: Color, modifier: Modifier) {
             drawPath(p, color)
         }
         when (icon) {
+            OsdIcon.CHANNELS, OsdIcon.GUIDE -> {
+                for (i in 0..2) {
+                    val y = h * (.22f + .28f * i)
+                    drawLine(color, Offset(w*.1f,y),Offset(w*.9f,y),w*.07f)
+                }
+                if (icon == OsdIcon.GUIDE) drawLine(color,Offset(w*.42f,h*.12f),Offset(w*.42f,h*.9f),w*.07f)
+            }
+            OsdIcon.FAVORITE -> {
+                val p = Path()
+                for (i in 0..9) {
+                    val angle = -Math.PI/2 + i*Math.PI/5
+                    val radius = w * if (i%2 == 0) .45f else .20f
+                    val x = w/2 + (kotlin.math.cos(angle)*radius).toFloat()
+                    val y = h/2 + (kotlin.math.sin(angle)*radius).toFloat()
+                    if (i==0) p.moveTo(x,y) else p.lineTo(x,y)
+                }
+                p.close(); drawPath(p,color,style=Stroke(w*.06f))
+            }
+            OsdIcon.RECONNECT -> {
+                drawArc(color,-65f,300f,false,Offset(w*.16f,h*.16f),Size(w*.68f,h*.68f),style=Stroke(w*.09f))
+                triangle(w*.66f,h*.05f,w*.27f,h*.34f,true)
+            }
+            OsdIcon.SETTINGS -> {
+                drawCircle(color,w*.32f,style=Stroke(w*.12f))
+                for(i in 0..7) {
+                    val angle = i*Math.PI/4
+                    fun point(r:Float) = Offset(w/2+(kotlin.math.cos(angle)*r).toFloat(),h/2+(kotlin.math.sin(angle)*r).toFloat())
+                    drawLine(color,point(w*.32f),point(w*.46f),w*.09f)
+                }
+            }
             OsdIcon.PLAY -> triangle(w * 0.25f, h * 0.12f, w * 0.62f, h * 0.76f, true)
             OsdIcon.PAUSE -> {
                 drawRect(color, Offset(w*0.2f,h*0.12f), Size(w*0.2f,h*0.76f))

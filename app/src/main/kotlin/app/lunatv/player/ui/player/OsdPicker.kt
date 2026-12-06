@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.lunatv.player.ui.components.SidePanel
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -28,14 +29,14 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
     val focus = remember { FocusRequester() }
     val start = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
     val shape = RoundedCornerShape(8.dp)
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(.65f).background(C.Surface, RoundedCornerShape(14.dp)).padding(24.dp),
+    SidePanel(right = true, width = 360.dp, onClosed = close) { dismiss ->
+        Column(Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = C.Text, fontSize = 20.sp)
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEachIndexed { index, choice ->
-                    Surface(onClick = { choice.choose(); if (choice.closeAfterChoose) close() },
+                    Surface(onClick = { choice.choose(); if (choice.closeAfterChoose) dismiss() },
                         modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier),
                         shape = ClickableSurfaceDefaults.shape(shape),
                         colors = ClickableSurfaceDefaults.colors(containerColor = C.Raised, focusedContainerColor = C.Focus,
@@ -50,6 +51,6 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
                 }
             }
         }
-        LaunchedEffect(start) { runCatching { focus.requestFocus() } }
+        LaunchedEffect(start) { repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect } }
     }
 }

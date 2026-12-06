@@ -42,10 +42,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (key.kind != MediaKind.LIVE) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val row = reader.index(source).find(key.mediaId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val index = reader.index(source)
+                val rows = index.filtered(null, CatalogQuery())
+                val position = rows.indexOfFirst { it.ref.stableId == key.mediaId }
+                if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val preferences = graph.settings.playback.first()
-                launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.LIVE) { reader.resolve(row.ref) },
-                    preferences, PlaybackInfo(row.title, source.name, row.number), LibraryItem(key, row.title)))
+                LiveZap(rows, source.name, reader::resolve, groups = index.groups).launch(position, preferences)?.let(launch)
                 mutableError.value = false
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { mutableError.value = true }

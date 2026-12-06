@@ -14,6 +14,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import app.lunatv.player.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -56,7 +58,10 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
                 drawCircle(if (target != null) C.Text else C.Accent, if (focused || target != null) radius else 3.dp.toPx(), Offset(left+length*fraction,y))
             }
         }
-        Text(timelineTime(duration), color = C.Secondary, fontSize = 14.sp)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(timelineTime(duration), color = C.Secondary, fontSize = 14.sp)
+            Text(stringResource(R.string.osd_remaining, timelineTime(duration - position)), color = C.Secondary, fontSize = 10.sp)
+        }
     }
 }
 

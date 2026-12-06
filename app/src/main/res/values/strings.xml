@@ -254,4 +254,18 @@
     <string name="settings_preview_hint">Off: channel list uses the full width.</string>
     <string name="ui_library_watched">Watched</string>
     <string name="ui_library_progress">Progress: %1$d%%</string>
+    <string name="osd_channels">Channels</string>
+    <string name="osd_last_channel">Last channel</string>
+    <string name="osd_reconnect">Reconnect</string>
+    <string name="stats_display">Display</string>
+    <string name="stats_refresh_rate">Display refresh: %1$.2f Hz</string>
+    <string name="stats_connection">Connection</string>
+    <string name="stats_retry_attempt">Retry attempt: %1$d</string>
+    <string name="settings_show_numbers">Channel numbers</string>
+    <string name="preview_manual">Manual</string>
+    <string name="preview_delay">Automatic preview delay</string>
+    <string name="preview_delay_value">%1$.1f s</string>
+    <string name="settings_osd_clock">Clock in player OSD</string>
+    <string name="settings_osd_technical">Technical badges in OSD</string>
+    <string name="osd_remaining">Remaining: %1$s</string>
 </resources>

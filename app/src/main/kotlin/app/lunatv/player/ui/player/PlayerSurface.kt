@@ -22,14 +22,21 @@ import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.playback.*
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.navigation.Section
+import androidx.compose.ui.platform.LocalContext
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private enum class Overlay { NONE, INFO, OPTIONS }
 private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null, onExit: () -> Unit) {
+internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null,
+                           liveTarget: LiveTarget? = null, onSelectLive: (Int) -> Unit = {},
+                           onNavigate: ((Section) -> Unit)? = null, onLastLive: (() -> Boolean)? = null,
+                           isFavorite: Boolean = false, onFavorite: (() -> Unit)? = null,
+                           appearance: AppearancePreferences = AppearancePreferences(), onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -37,6 +44,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     var interaction by remember { mutableIntStateOf(0) }
     var picker by remember { mutableStateOf<Picker?>(null) }
     var stats by remember { mutableStateOf(false) }
+    var channels by remember { mutableStateOf(false) }
+    var guide by remember { mutableStateOf(false) }
+    fun openChannels() { if (liveTarget != null) { channels = true; overlay = Overlay.NONE } }
+    fun openGuide() { if (liveTarget != null) { guide = true; overlay = Overlay.NONE } }
     val picture = prefs.picture
     var lastCard by remember { mutableStateOf<String?>(null) }
     val screen = remember { FocusRequester() }
@@ -55,6 +66,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     fun show(mode: Overlay) { overlay = mode; interaction++ }
     fun back() {
         gestures.cancel()
+        if (channels) { channels = false; show(Overlay.INFO); return }
+        if (guide) { guide = false; show(Overlay.INFO); return }
         if (pendingSeek != null) { pendingSeek = null; interaction++; return }
         if (picker != null) { picker = null; interaction++; return }
         if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE else onExit()
@@ -63,16 +76,19 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (state.phase == PlayPhase.PLAYING || state.phase == PlayPhase.BUFFERING) session.pause() else session.resume()
         interaction++
     }
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    val windowFocused = window.isWindowFocused
     BackHandler { back() }
-    LaunchedEffect(overlay, interaction, state.phase, prefs.osdSeconds, picker, pendingSeek, timelineFocused) {
-        if (picker == null && pendingSeek == null && !timelineFocused && overlay != Overlay.NONE && state.phase == PlayPhase.PLAYING) {
+    LaunchedEffect(overlay, interaction, state.phase, prefs.osdSeconds, picker, pendingSeek, timelineFocused, windowFocused) {
+        if (windowFocused && picker == null && pendingSeek == null && !timelineFocused && overlay != Overlay.NONE && state.phase == PlayPhase.PLAYING) {
             delay(prefs.osdSeconds * 1000L)
             overlay = Overlay.NONE
         }
     }
-    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline, canSeek) {
-        if (picker != null) return@LaunchedEffect
+    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline, canSeek, channels, guide, windowFocused) {
+        if (picker != null || channels || guide || !windowFocused) return@LaunchedEffect
         val target = if (focusTimeline && canSeek && options) timeline else if (showControls && !waiting) controls else screen
+        withFrameNanos { }
         runCatching { target.requestFocus() }
     }
     LaunchedEffect(canSeek, overlay, picker) {
@@ -80,12 +96,14 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             pendingSeek = null; focusTimeline = false; timelineFocused = false
         }
     }
-    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    val allowGestures = windowFocused && overlay == Overlay.NONE && picker == null && pendingSeek == null && !waiting && !terminal
+    val allowGestures = windowFocused && !channels && !guide && overlay == Overlay.NONE && picker == null && pendingSeek == null && !waiting && !terminal
     fun executeRemote(action: RemoteBindingAction) {
         when (action) {
             RemoteBindingAction.OPTIONS -> show(Overlay.OPTIONS)
             RemoteBindingAction.SETTINGS -> onOpenSettings?.invoke()
+            RemoteBindingAction.CHANNEL_LIST -> openChannels()
+            RemoteBindingAction.GUIDE -> openGuide()
+            RemoteBindingAction.LAST_CHANNEL -> { if (onLastLive?.invoke() == true) show(Overlay.INFO) }
             RemoteBindingAction.INFO -> show(Overlay.INFO)
             RemoteBindingAction.PLAY_PAUSE -> { toggle(); show(Overlay.INFO) }
             RemoteBindingAction.STATISTICS -> { stats = !stats; interaction++ }
@@ -204,6 +222,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val action: (() -> Unit)? = when {
+            code == NativeKey.KEYCODE_GUIDE && liveTarget != null && !terminal -> ({ openGuide() })
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             code == NativeKey.KEYCODE_SETTINGS && onOpenSettings != null -> onOpenSettings
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
@@ -214,7 +233,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             event.key == Key.MediaPause -> ({ session.pause(); if (!options) show(Overlay.INFO) })
             options -> null
             event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.DirectionDown -> ({ show(Overlay.OPTIONS) })
-            event.key == Key.DirectionUp -> ({ show(Overlay.INFO) })
+            event.key == Key.DirectionUp -> ({ if (liveTarget != null) openChannels() else show(Overlay.INFO) })
             event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> ({
                 show(Overlay.INFO)
             })
@@ -231,8 +250,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         VideoHost(session.engine, state, picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
-                if (finite) Text(info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
-                else OsdInfo(state, info)
+                OsdInfo(state, info, compact = finite, appearance = appearance)
+                if (state.kind == PlaybackKind.LIVE && liveTarget != null)
+                    Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
                 if (canSeek) {
                     PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
                         val wasFocused = timelineFocused
@@ -268,6 +288,13 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                             add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(state.positionMs - 10000); interaction++ })
                             add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
                         }
+                        if (liveTarget != null) {
+                            add(OsdItem("channels", stringResource(R.string.osd_channels), null, OsdIcon.CHANNELS) { openChannels() })
+                            add(OsdItem("guide", stringResource(R.string.guide_title), null, OsdIcon.GUIDE) { openGuide() })
+                            if (onLastLive != null) add(OsdItem("last", stringResource(R.string.osd_last_channel), null, OsdIcon.BACKWARD) {
+                                if (onLastLive.invoke()) show(Overlay.INFO)
+                            })
+                        }
                         add(OsdItem("audio", audioLabel, selectedAudio ?: automatic, OsdIcon.AUDIO) { picker = Picker.AUDIO })
                         add(OsdItem("subtitles", subtitleLabel, selectedSubtitle ?: off, OsdIcon.SUBTITLE) { picker = Picker.SUBTITLE })
                         add(OsdItem("picture", pictureTitle, pictureLabel, OsdIcon.PICTURE) { picker = Picker.PICTURE })
@@ -276,6 +303,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         if (state.canSetSpeed) add(OsdItem("speed", speedLabel,
                             java.text.NumberFormat.getInstance().format(state.speed.toDouble()) + "×", OsdIcon.PLAY) { picker = Picker.SPEED })
                         add(OsdItem("stats", statsLabel, if (stats) on else off, OsdIcon.INFO) { stats = !stats; interaction++ })
+                        if (onFavorite != null) add(OsdItem("favorite", stringResource(if (isFavorite) R.string.ui_remove_favorite else R.string.ui_add_favorite), null, OsdIcon.FAVORITE, onFavorite))
+                        if (liveTarget != null) add(OsdItem("reconnect", stringResource(R.string.osd_reconnect), null, OsdIcon.RECONNECT) { session.retryNow(); show(Overlay.INFO) })
+                        if (onOpenSettings != null) add(OsdItem("settings", stringResource(R.string.nav_settings), null, OsdIcon.SETTINGS, onOpenSettings))
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
                     if (finite) VodActions(items, controls, lastCard) { lastCard = it; focusTimeline = false }
@@ -285,22 +315,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             }
         }
         if (stats && !waiting && !terminal) {
-            Column(Modifier.align(Alignment.TopStart).padding(24.dp).background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(8.dp)).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.osd_stats), color = C.Text, fontSize = 16.sp)
-                Text(listOfNotNull(state.width.takeIf { it > 0 }?.let { it.toString() + " × " + state.height },
-                    state.frameRate?.let { stringResource(R.string.stats_declared_fps, it) }).joinToString(" · ").ifBlank { "—" }, color = C.Text)
-                Text(listOfNotNull(state.videoCodec, state.audioCodec).joinToString(" · ").ifBlank { "—" }, color = C.Secondary)
-                state.videoDecoder?.let { Text(stringResource(R.string.stats_video_decoder, it), color = C.Secondary) }
-                state.audioDecoder?.let { Text(stringResource(R.string.stats_audio_decoder, it), color = C.Secondary) }
-                state.videoBitrate?.let { Text(stringResource(R.string.stats_video_bitrate, it / 1_000_000.0), color = C.Secondary) }
-                state.droppedFrames?.let { Text(stringResource(R.string.stats_dropped_frames, it), color = C.Secondary) }
-                if (state.audioSampleRate != null && state.audioChannels != null) {
-                    Text(stringResource(R.string.stats_audio_format, state.audioSampleRate, state.audioChannels), color = C.Secondary)
-                }
-                Text(stringResource(R.string.osd_buffered, state.bufferedMs / 1000.0), color = C.Secondary)
-            }
+            PlayerStatistics(state, sessionState.attempt, prefs.autoFrameRate,
+                Modifier.align(Alignment.TopStart).padding(16.dp))
         }
+
         val activePicker = picker
         if (activePicker != null && !terminal && !waiting) {
             val auto = stringResource(R.string.play_auto)
@@ -391,7 +409,13 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 }
             }
         }
-        LaunchedEffect(waiting, terminal) { if (waiting || terminal) picker = null }
+        if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { index ->
+            onSelectLive(index); show(Overlay.INFO)
+        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) })
+        if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
+            onSelectLive(index); show(Overlay.INFO)
+        }, onClosed = { guide = false; show(Overlay.INFO) })
+        LaunchedEffect(waiting, terminal) { if (waiting || terminal) { picker = null; if (terminal) { channels = false; guide = false } } }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {
             val message = when (sessionState.stage) {
                 ConnectionStage.RESOLVING -> stringResource(R.string.play_connecting)

@@ -254,4 +254,18 @@
     <string name="settings_preview_hint">Выкл.: список каналов на всю ширину.</string>
     <string name="ui_library_watched">Просмотрено</string>
     <string name="ui_library_progress">Просмотрено: %1$d%%</string>
+    <string name="osd_channels">Каналы</string>
+    <string name="osd_last_channel">Последний канал</string>
+    <string name="osd_reconnect">Переподключение</string>
+    <string name="stats_display">Дисплей</string>
+    <string name="stats_refresh_rate">Частота дисплея: %1$.2f Гц</string>
+    <string name="stats_connection">Соединение</string>
+    <string name="stats_retry_attempt">Попытка переподключения: %1$d</string>
+    <string name="settings_show_numbers">Номера телеканалов</string>
+    <string name="preview_manual">Вручную</string>
+    <string name="preview_delay">Задержка автопредпросмотра</string>
+    <string name="preview_delay_value">%1$.1f с</string>
+    <string name="settings_osd_clock">Часы в OSD плеера</string>
+    <string name="settings_osd_technical">Технические параметры в OSD</string>
+    <string name="osd_remaining">Осталось: %1$s</string>
 </resources>

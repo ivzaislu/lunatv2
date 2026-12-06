@@ -7,6 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -83,9 +87,21 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var slot by remember { mutableIntStateOf(currentSlot(now)) }
     var revision by remember { mutableIntStateOf(0) }
     val window = remember(day, slot, now) { dayWindow(now, day, slot) }
+    fun moveTime(direction: Int) {
+        if (direction < 0) {
+            if (slot > 0) slot-- else if (day > -7) { day--; slot = slots(now, day) - 1 }
+        } else if (slot + 1 < slots(now, day)) slot++
+        else if (day < 7) { day++; slot = 0 }
+    }
     val demoRepo = remember(context) { DemoGuideRepository(context) }
     val activeRepository = if (debug && demo) demoRepo else repository
-    val keys = remember(channels) { channels.map(GuideChannelKey::live) }
+    val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
+    val batchStart by remember(list) { derivedStateOf { (list.firstVisibleItemIndex / 25) * 25 } }
+    val keys = remember(channels, batchStart) {
+        val from = batchStart.coerceIn(0, channels.size)
+        channels.subList(from, minOf(channels.size, from + 50)).map(GuideChannelKey::live)
+    }
     val data = loadVod(activeRepository, keys, window, revision) {
         GuidePolicy.validate(keys, activeRepository?.schedules(keys, window).orEmpty())
     }
@@ -93,8 +109,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         is VodLoad.Ready -> data.data.associateBy { it.channel }
         else -> emptyMap()
     }
-    var selected by remember(keys, window) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
-    var programme by remember(keys, window, activeRepository) { mutableStateOf<GuideProgramme?>(null) }
+    var selected by remember(channels, initialId) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
+    var programme by remember(window, activeRepository, keys) { mutableStateOf<GuideProgramme?>(null) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     BackHandler { onClose() }
@@ -108,9 +124,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             TvButton(stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) }, Modifier.focusRequester(first))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton("‹", { slot-- }, enabled = slot > 0)
+            TvButton("‹", { moveTime(-1) }, enabled = slot > 0 || day > -7)
             Text(time(window.startMs) + " – " + time(window.endMs), color = C.Text, fontSize = 14.sp)
-            TvButton("›", { slot++ }, enabled = slot + 1 < slots(now, day))
+            TvButton("›", { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
             if (debug) TvButton(stringResource(if (demo) R.string.ui_demo_close else R.string.ui_demo_open),
                 { demo = !demo }, selected = demo)
         }
@@ -124,52 +140,6 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             }
             is VodLoad.Ready -> if (activeRepository != null && schedules.values.all { it.programmes.isEmpty() })
                 Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.nav_tv), color = C.Secondary, modifier = Modifier.width(116.dp), fontSize = 12.sp)
-            Row(Modifier.weight(1f)) {
-                var tick = window.startMs
-                while (tick < window.endMs) {
-                    val width = (minOf(tick + HALF_HOUR, window.endMs) - tick).toFloat() / window.durationMs
-                    Text(time(tick), color = C.Secondary, modifier = Modifier.weight(width), fontSize = 11.sp, maxLines = 1)
-                    tick += HALF_HOUR
-                }
-            }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(channels, key = { it.ref.stableId }) { row ->
-                val channel = GuideChannelKey.live(row)
-                val cells = GuidePolicy.cells(window, schedules[channel])
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { selected = row.ref.stableId; programme = null },
-                        modifier = Modifier.width(116.dp).height(44.dp).onFocusChanged {
-                            if (it.isFocused) { selected = row.ref.stableId; programme = null }
-                        }, colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
-                            focusedContainerColor = C.Accent, focusedContentColor = C.Background),
-                        shape = ButtonDefaults.shape(shape = D.ButtonShape),
-                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
-                        Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
-                            fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(Modifier.weight(1f)) {
-                        cells.forEach { cell ->
-                            val entry = cell.programme
-                            val live = now >= cell.startMs && now < cell.endMs
-                            Button(onClick = { selected = row.ref.stableId; programme = entry },
-                                modifier = Modifier.weight(cell.durationMs.toFloat() / window.durationMs)
-                                    .height(44.dp).padding(horizontal = 1.dp).onFocusChanged {
-                                        if (it.isFocused) { selected = row.ref.stableId; programme = entry }
-                                    },
-                                colors = ButtonDefaults.colors(containerColor = if (live) C.Focus else C.Surface,
-                                    contentColor = C.Text, focusedContainerColor = C.Accent, focusedContentColor = C.Background),
-                                shape = ButtonDefaults.shape(shape = D.ButtonShape),
-                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
-                                Text(entry?.title ?: "—", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
         }
         val row = channels.firstOrNull { it.ref.stableId == selected }
         val schedule = row?.let { schedules[GuideChannelKey.live(it)] }
@@ -189,6 +159,66 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             }
             if (programme?.endMs?.let { it <= now } == true)
                 Text(stringResource(R.string.guide_archive_pending), color = C.Secondary, fontSize = 11.sp)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.nav_tv), color = C.Secondary, modifier = Modifier.width(116.dp), fontSize = 12.sp)
+            Row(Modifier.weight(1f)) {
+                var tick = window.startMs
+                while (tick < window.endMs) {
+                    val width = (minOf(tick + HALF_HOUR, window.endMs) - tick).toFloat() / window.durationMs
+                    Text(time(tick), color = C.Secondary, modifier = Modifier.weight(width), fontSize = 11.sp, maxLines = 1)
+                    tick += HALF_HOUR
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(channels, key = { it.ref.stableId }) { row ->
+                val channel = GuideChannelKey.live(row)
+                val cells = GuidePolicy.cells(window, schedules[channel])
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { selected = row.ref.stableId; programme = null },
+                        modifier = Modifier.width(116.dp).height(44.dp).onFocusChanged {
+                            if (it.isFocused) { selected = row.ref.stableId; programme = null }
+                        }, colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
+                            focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+                        shape = ButtonDefaults.shape(shape = D.ButtonShape),
+                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
+                        Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
+                            fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(Modifier.weight(1f).drawWithContent {
+                        drawContent()
+                        if (now >= window.startMs && now < window.endMs) {
+                            val x = size.width * ((now - window.startMs).toDouble() / window.durationMs).toFloat()
+                            drawLine(C.Accent, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                        }
+                    }) {
+                        cells.forEachIndexed { index, cell ->
+                            val entry = cell.programme
+                            val live = now >= cell.startMs && now < cell.endMs
+                            Button(onClick = { selected = row.ref.stableId; programme = entry },
+                                modifier = Modifier.weight(cell.durationMs.toFloat() / window.durationMs)
+                                    .height(44.dp).padding(horizontal = 1.dp).onPreviewKeyEvent { event ->
+                                        val direction = when {
+                                            event.key == Key.DirectionRight && index == cells.lastIndex -> 1
+                                            event.key == Key.DirectionLeft && index == 0 -> -1
+                                            else -> 0
+                                        }
+                                        if (direction != 0 && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) moveTime(direction)
+                                        direction != 0
+                                    }.onFocusChanged {
+                                        if (it.isFocused) { selected = row.ref.stableId; programme = entry }
+                                    },
+                                colors = ButtonDefaults.colors(containerColor = if (live) C.Focus else C.Surface,
+                                    contentColor = C.Text, focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+                                shape = ButtonDefaults.shape(shape = D.ButtonShape),
+                        scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
+                                Text(entry?.title ?: "—", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (row != null) TvButton(stringResource(R.string.guide_watch_live), { onWatch(row) })
     }
