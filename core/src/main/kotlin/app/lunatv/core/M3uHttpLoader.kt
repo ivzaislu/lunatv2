@@ -41,7 +41,8 @@ data class M3uHttpLimits(
 
 /** No logging or automatic retries. Each operation is single-use, blocking and must run off main.
  * The future coroutine/SAF/catalog adapter owns scheduling and must call cancel on cancellation. */
-class M3uHttpLoader(client: OkHttpClient = OkHttpClient(), private val limits: M3uHttpLimits = M3uHttpLimits()) {
+class M3uHttpLoader internal constructor(client: OkHttpClient, private val limits: M3uHttpLimits) {
+    constructor(limits: M3uHttpLimits = M3uHttpLimits()) : this(OkHttpClient(), limits)
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
         .retryOnConnectionFailure(false).connectTimeout(limits.connectTimeoutMs, TimeUnit.MILLISECONDS)

@@ -146,4 +146,15 @@
     <string name="subtitle_text_size">Untertitel-Textgröße</string>
     <string name="subtitle_text_size_value">Textgröße: %1$d%%</string>
     <string name="subtitle_text_size_hint">100% erhält die Größenangaben des Streams. Andere Werte ändern nur Text. Bilduntertitel und Text im Videobild bleiben unverändert.</string>
+    <string name="source_check_action">M3U prüfen</string>
+    <string name="source_check_running">Wiedergabeliste wird geprüft…</string>
+    <string name="source_check_verified">Wiedergabeliste gelesen</string>
+    <string name="source_check_partial">Wiedergabeliste mit Auslassungen gelesen</string>
+    <string name="source_check_error">Prüfung fehlgeschlagen</string>
+    <string name="source_check_hint">Die M3U-Prüfung liest die gespeicherte Liste ohne Import. Ergebnisse gelten bis zum Neustart. Wiedergabe, EPG und Archivzugriff werden nicht geprüft.</string>
+    <string name="source_check_counts">Akzeptiert: %1$d · Übersprungen: %2$d · Nicht unterstützt: %3$d</string>
+    <string name="source_check_access_error">Zugriff verweigert. Gespeicherte Adresse und Zugangsdaten prüfen.</string>
+    <string name="source_check_network_error">Die vollständige Liste konnte nicht geladen werden. Verbindung prüfen und erneut versuchen.</string>
+    <string name="source_check_playlist_error">Die Antwort ist keine unterstützte vollständige M3U-Liste.</string>
+    <string name="source_check_limit_error">Die Liste überschreitet die zulässige Downloadgröße.</string>
 </resources>

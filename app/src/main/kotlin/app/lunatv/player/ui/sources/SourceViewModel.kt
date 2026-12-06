@@ -26,9 +26,16 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     private val _error = MutableStateFlow<SourceError?>(null)
     val error = _error.asStateFlow()
 
-    fun clear() { if (!_busy.value) { _editing.value = null; _error.value = null } }
+    private val checker = M3uSourceChecker(viewModelScope)
+    private val checks = SourceCheckController(viewModelScope, repo::open, checker::check)
+    internal val checkStates = checks.states
+    internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
+    fun cancelCheck() = checks.cancel()
+
+    fun clear() { checks.cancel(); if (!_busy.value) { _editing.value = null; _error.value = null } }
     private fun perform(action: suspend () -> Unit) {
         if (_busy.value) return
+        checks.cancel()
         _busy.value = true
         _error.value = null
         viewModelScope.launch {
@@ -49,10 +56,10 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
              movies: Boolean, series: Boolean, onSaved: () -> Unit) = perform {
         val id = _editing.value?.source?.id
         if (id == null) repo.add(name, kind, connection, live, movies, series)
-        else repo.edit(id, kind, name, connection, live, movies, series)
+        else { repo.edit(id, kind, name, connection, live, movies, series); checks.invalidate(id) }
         _editing.value = null
         onSaved()
     }
     fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled) }
-    fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); onDeleted() }
+    fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); checks.invalidate(source.id); onDeleted() }
 }

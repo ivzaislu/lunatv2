@@ -71,6 +71,7 @@ internal fun SourceKind.label() = when (this) {
 fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
     val sources by sourceVm.sources.collectAsStateWithLifecycle()
+    val checkStates by sourceVm.checkStates.collectAsStateWithLifecycle()
     val editing by sourceVm.editing.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
@@ -155,7 +156,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                                 onAdd = { sourceVm.clear(); vm.addSource() },
                                 onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
                                 onToggle = sourceVm::toggle,
-                                onDelete = sourceVm::delete)
+                                onDelete = sourceVm::delete,
+                                checks = checkStates, onCheck = sourceVm::check, onCancelCheck = sourceVm::cancelCheck)
                         }
                     )
                     else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })

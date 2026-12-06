@@ -42,13 +42,15 @@ private fun ErrorLine(error: SourceError?) {
 @Composable
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
                         onAdd: () -> Unit, onEdit: (Source) -> Unit, onToggle: (Source) -> Unit,
-                        onDelete: (Source, () -> Unit) -> Unit) {
+                        onDelete: (Source, () -> Unit) -> Unit,
+                        checks: Map<String, SourceCheck>, onCheck: (Source) -> Unit, onCancelCheck: () -> Unit) {
+    DisposableEffect(Unit) { onDispose { onCancelCheck() } }
     var selected by remember { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text(stringResource(R.string.playlists), color = C.Text, fontSize = 23.sp)
-            Text(stringResource(R.string.sources_unverified), color = C.Secondary, fontSize = 14.sp)
+            Text(stringResource(R.string.source_check_hint), color = C.Secondary, fontSize = 14.sp)
             Spacer(Modifier.height(12.dp))
             TvButton(stringResource(R.string.add_source), onAdd, enabled = !busy)
             ErrorLine(error)
@@ -60,8 +62,34 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     Modifier.fillMaxWidth(), selected = selected == source.id, enabled = !busy)
                 Text(stringResource(source.kind.label()) + " · " +
                     stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
-                    " · " + stringResource(R.string.unverified), color = C.Secondary, fontSize = 13.sp)
+                    " · " + stringResource(when (checks[source.id]?.phase) {
+                        CheckPhase.CHECKING -> R.string.source_check_running
+                        CheckPhase.VERIFIED -> R.string.source_check_verified
+                        CheckPhase.PARTIAL -> R.string.source_check_partial
+                        CheckPhase.ERROR -> R.string.source_check_error
+                        null -> R.string.unverified
+                    }), color = C.Secondary, fontSize = 13.sp)
                 if (selected == source.id) {
+                    val check = checks[source.id]
+                    if (source.kind == SourceKind.M3U) {
+                        TvButton(stringResource(if (check?.phase == CheckPhase.CHECKING) R.string.cancel
+                            else R.string.source_check_action),
+                            { if (check?.phase == CheckPhase.CHECKING) onCancelCheck() else onCheck(source) },
+                            enabled = !busy)
+                        check?.counts?.let { counts ->
+                            Text(stringResource(R.string.source_check_counts, counts.entries, counts.skipped, counts.unsupported),
+                                color = C.Secondary, fontSize = 13.sp)
+                        }
+                        check?.failure?.let { failure ->
+                            Text(stringResource(when (failure) {
+                                CheckFailure.STORAGE -> R.string.source_storage_error
+                                CheckFailure.ACCESS -> R.string.source_check_access_error
+                                CheckFailure.NETWORK -> R.string.source_check_network_error
+                                CheckFailure.PLAYLIST -> R.string.source_check_playlist_error
+                                CheckFailure.LIMIT -> R.string.source_check_limit_error
+                            }), color = C.Text, fontSize = 13.sp)
+                        }
+                    }
                     TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)
                     TvButton(stringResource(if (source.enabled) R.string.disable_source else R.string.enable_source), { onToggle(source) }, enabled = !busy)
                     TvButton(stringResource(R.string.delete_source), { confirming = source.id }, enabled = !busy)

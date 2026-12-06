@@ -146,4 +146,15 @@
     <string name="subtitle_text_size">Размер текста субтитров</string>
     <string name="subtitle_text_size_value">Размер текста: %1$d%%</string>
     <string name="subtitle_text_size_hint">100% сохраняет размеры, заданные потоком. Другие значения меняют только текст. Графические субтитры и текст внутри самого видео не изменяются.</string>
+    <string name="source_check_action">Проверить M3U</string>
+    <string name="source_check_running">Проверка плейлиста…</string>
+    <string name="source_check_verified">Плейлист прочитан</string>
+    <string name="source_check_partial">Плейлист прочитан с пропусками</string>
+    <string name="source_check_error">Ошибка проверки плейлиста</string>
+    <string name="source_check_hint">Проверка M3U читает сохранённый плейлист без импорта. Результат действует до перезапуска. Воспроизведение потоков, EPG и доступ к архиву не проверяются.</string>
+    <string name="source_check_counts">Принято: %1$d · Пропущено: %2$d · Не поддерживается: %3$d</string>
+    <string name="source_check_access_error">Доступ запрещён. Проверьте сохранённый адрес и данные доступа.</string>
+    <string name="source_check_network_error">Не удалось загрузить полный плейлист. Проверьте соединение и повторите попытку.</string>
+    <string name="source_check_playlist_error">Ответ не является поддерживаемым полным M3U-плейлистом.</string>
+    <string name="source_check_limit_error">Плейлист превышает допустимый размер загрузки.</string>
 </resources>

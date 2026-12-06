@@ -146,4 +146,15 @@
     <string name="subtitle_text_size">Subtitle text size</string>
     <string name="subtitle_text_size_value">Subtitle text size: %1$d%%</string>
     <string name="subtitle_text_size_hint">100% preserves sizes supplied by the stream. Other sizes override text only. Image subtitles and text embedded in the video are unaffected.</string>
+    <string name="source_check_action">Check M3U playlist</string>
+    <string name="source_check_running">Checking playlist…</string>
+    <string name="source_check_verified">Playlist read</string>
+    <string name="source_check_partial">Playlist read with skipped entries</string>
+    <string name="source_check_error">Playlist check failed</string>
+    <string name="source_check_hint">M3U checks read the saved playlist without importing it. Results last until restart. Stream playback, EPG and archive access are not checked.</string>
+    <string name="source_check_counts">Accepted: %1$d · Skipped: %2$d · Unsupported: %3$d</string>
+    <string name="source_check_access_error">Access denied. Check the saved address and credentials.</string>
+    <string name="source_check_network_error">Could not download the full playlist. Check the connection and try again.</string>
+    <string name="source_check_playlist_error">The response is not a supported complete M3U playlist.</string>
+    <string name="source_check_limit_error">The playlist exceeds the download size limit.</string>
 </resources>
