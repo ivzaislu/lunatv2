@@ -12,8 +12,9 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
     /** Metadata and encrypted payload are inserted in one database transaction. */
-    suspend fun add(name: String, kind: SourceKind, connection: Connection): Source = withContext(Dispatchers.IO) {
-        val source = Source.create(name, kind)
+    suspend fun add(name: String, kind: SourceKind, connection: Connection,
+                    live: Boolean = kind != SourceKind.VPORTAL, movies: Boolean = true, series: Boolean = true): Source = withContext(Dispatchers.IO) {
+        val source = SourceInput.selection(Source.create(name, kind), live, movies, series)
         val validated = SourceInput.validate(kind, connection)
         val encrypted = cipher.seal(source.id, validated)
         db.withTransaction {
@@ -29,6 +30,19 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
             source.model() to row
         } ?: return@withContext null
         pair.first to cipher.open(pair.second)
+    }
+    suspend fun edit(id: String, kind: SourceKind, name: String, connection: Connection,
+                     live: Boolean, movies: Boolean, series: Boolean) = withContext(Dispatchers.IO) {
+        val validated = SourceInput.validate(kind, connection)
+        val label = SourceInput.name(name)
+        val encrypted = cipher.seal(id, validated)
+        db.withTransaction {
+            val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
+            require(current.kind == kind)
+            val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
+            check(dao.update(SourceRow.from(updated)) == 1)
+            check(dao.updateConnection(encrypted) == 1)
+        }
     }
     suspend fun setEnabled(id: String, enabled: Boolean) { dao.setEnabled(id, enabled) }
     suspend fun delete(id: String) { dao.delete(id) }

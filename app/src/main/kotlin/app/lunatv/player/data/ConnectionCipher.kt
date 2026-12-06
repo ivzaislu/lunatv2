@@ -35,6 +35,13 @@ internal class ConnectionCipher {
             put("mac", connection.mac)
             put("portalKey", connection.portalKey)
             put("userAgent", connection.userAgent)
+            put("epgUrl", connection.epgUrl)
+            put("serial", connection.serial)
+            put("deviceId", connection.deviceId)
+            put("deviceId2", connection.deviceId2)
+            put("signature", connection.signature)
+            put("liveFormat", connection.liveFormat)
+            put("epgShiftMinutes", connection.epgShiftMinutes)
         }.toString().toByteArray(Charsets.UTF_8)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -52,7 +59,10 @@ internal class ConnectionCipher {
         try {
             val json = JSONObject(data.toString(Charsets.UTF_8))
             return Connection(json.getString("endpoint"), json.getString("username"), json.getString("password"),
-                json.getString("mac"), json.getString("portalKey"), json.getString("userAgent"))
+                json.getString("mac"), json.getString("portalKey"), json.getString("userAgent"),
+                json.optString("epgUrl"), json.optString("serial"), json.optString("deviceId"),
+                json.optString("deviceId2"), json.optString("signature"), json.optString("liveFormat", "AUTO"),
+                json.optInt("epgShiftMinutes", 0))
         } finally { data.fill(0) }
     }
 }

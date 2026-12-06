@@ -41,6 +41,10 @@ interface SourceDao {
     suspend fun insert(source: SourceRow)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertConnection(connection: ConnectionRow)
+    @Update
+    suspend fun update(source: SourceRow): Int
+    @Update
+    suspend fun updateConnection(connection: ConnectionRow): Int
     @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: String, enabled: Boolean): Int
     @Query("DELETE FROM sources WHERE id = :id")
