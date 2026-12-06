@@ -139,10 +139,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 overlay != Overlay.NONE || picker != null || pendingSeek != null, waiting || terminal)
         }
         val customAction: (() -> Unit)? = when (mapped) {
-            RemoteAction.OPTIONS -> ({ show(Overlay.OPTIONS) })
-            RemoteAction.INFO -> ({ show(Overlay.INFO) })
-            RemoteAction.PLAY_PAUSE -> ({ toggle(); show(Overlay.INFO) })
-            RemoteAction.STATISTICS -> ({ stats = !stats; interaction++ })
+            RemoteBindingAction.OPTIONS -> ({ show(Overlay.OPTIONS) })
+            RemoteBindingAction.INFO -> ({ show(Overlay.INFO) })
+            RemoteBindingAction.PLAY_PAUSE -> ({ toggle(); show(Overlay.INFO) })
+            RemoteBindingAction.STATISTICS -> ({ stats = !stats; interaction++ })
             null -> null
         }
         val action: (() -> Unit)? = when {

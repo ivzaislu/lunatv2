@@ -48,15 +48,15 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                 val selected = if (button == RemoteButton.MENU) saved.menuAction else saved.infoAction
                 val label = stringResource(if (button == RemoteButton.MENU) R.string.remote_menu else R.string.remote_info)
                 val actionLabel = stringResource(when (selected) {
-                    RemoteAction.OPTIONS -> R.string.remote_options
-                    RemoteAction.INFO -> R.string.remote_information
-                    RemoteAction.PLAY_PAUSE -> R.string.remote_play_pause
-                    RemoteAction.STATISTICS -> R.string.osd_stats
+                    RemoteBindingAction.OPTIONS -> R.string.remote_options
+                    RemoteBindingAction.INFO -> R.string.remote_information
+                    RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
+                    RemoteBindingAction.STATISTICS -> R.string.osd_stats
                 })
                 TvButton(label + ": " + actionLabel, {
                     change { current ->
                         val actual = if (button == RemoteButton.MENU) current.menuAction else current.infoAction
-                        val next = RemoteAction.entries[(actual.ordinal + 1) % RemoteAction.entries.size]
+                        val next = RemoteBindingAction.entries[(actual.ordinal + 1) % RemoteBindingAction.entries.size]
                         if (button == RemoteButton.MENU) current.copy(menuAction = next) else current.copy(infoAction = next)
                     }
                 }, Modifier.fillMaxWidth().then(if (button == RemoteButton.MENU) Modifier.focusRequester(first) else Modifier))
