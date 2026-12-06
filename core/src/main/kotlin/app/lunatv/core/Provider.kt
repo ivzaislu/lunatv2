@@ -27,7 +27,7 @@ class PageCursor(val opaque: String) {
     override fun toString() = "PageCursor(redacted)"
 }
 data class CatalogPage(val entries: List<CatalogEntry>, val next: PageCursor?, val total: Long? = null)
-class PlayableStream(val url: String, val headers: Map<String, String> = emptyMap()) {
+class PlayableStream(val url: String, val headers: Map<String, String> = emptyMap(), val mimeType: String? = null) {
     override fun toString() = "PlayableStream(redacted)"
 }
 

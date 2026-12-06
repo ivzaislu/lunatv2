@@ -1,8 +1,8 @@
 package app.lunatv.player.data
 
 import android.content.Context
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.*
+import app.lunatv.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.map
 
@@ -15,6 +15,39 @@ class SettingsRepository(context: Context) {
     private val start = stringPreferencesKey("start_section")
     val startSection = store.data.map { prefs ->
         StartSection.entries.firstOrNull { it.name == prefs[start] } ?: StartSection.TV
+    }
+    private object P {
+        val buffer = stringPreferencesKey("play_buffer")
+        val picture = stringPreferencesKey("play_picture")
+        val quality = stringPreferencesKey("play_quality")
+        val audio = stringPreferencesKey("play_audio_language")
+        val subtitles = stringPreferencesKey("play_subtitles")
+        val fallback = booleanPreferencesKey("play_decoder_fallback")
+        val osd = intPreferencesKey("play_osd_seconds")
+    }
+    val playback = store.data.map { decode(it) }
+    private inline fun <reified T : Enum<T>> enum(value: String?, fallback: T): T =
+        enumValues<T>().firstOrNull { it.name == value } ?: fallback
+    private fun decode(p: Preferences) = PlaybackPreferences(
+        buffer = enum(p[P.buffer], BufferProfile.BALANCED),
+        picture = enum(p[P.picture], PictureMode.FIT),
+        quality = enum(p[P.quality], VideoQuality.AUTO),
+        audioLanguage = enum(p[P.audio], AudioLanguage.AUTO),
+        subtitleLanguage = enum(p[P.subtitles], SubtitleLanguage.OFF),
+        decoderFallback = p[P.fallback] ?: true,
+        osdSeconds = p[P.osd] ?: 5
+    ).normalized()
+    suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
+        store.edit { p ->
+            val next = change(decode(p)).normalized()
+            p[P.buffer] = next.buffer.name
+            p[P.picture] = next.picture.name
+            p[P.quality] = next.quality.name
+            p[P.audio] = next.audioLanguage.name
+            p[P.subtitles] = next.subtitleLanguage.name
+            p[P.fallback] = next.decoderFallback
+            p[P.osd] = next.osdSeconds
+        }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }
 }
