@@ -45,24 +45,44 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
         Text(stringResource(R.string.remote_mapping_hint), color = C.Secondary)
         if (saved != null) {
             RemoteButton.entries.forEach { button ->
-                val selected = if (button == RemoteButton.MENU) saved.menuAction else saved.infoAction
-                val label = stringResource(if (button == RemoteButton.MENU) R.string.remote_menu else R.string.remote_info)
-                val actionLabel = stringResource(when (selected) {
-                    RemoteBindingAction.OPTIONS -> R.string.remote_options
-                    RemoteBindingAction.INFO -> R.string.remote_information
-                    RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
-                    RemoteBindingAction.STATISTICS -> R.string.osd_stats
-                })
-                TvButton(label + ": " + actionLabel, {
-                    change { current ->
-                        val actual = if (button == RemoteButton.MENU) current.menuAction else current.infoAction
-                        val next = RemoteBindingAction.entries[(actual.ordinal + 1) % RemoteBindingAction.entries.size]
-                        if (button == RemoteButton.MENU) current.copy(menuAction = next) else current.copy(infoAction = next)
+                RemoteGesture.entries.forEach { gesture ->
+                    val actions = saved.remoteActions(button)
+                    val selected = when (gesture) {
+                        RemoteGesture.SINGLE -> actions.single
+                        RemoteGesture.DOUBLE -> actions.double
+                        RemoteGesture.HOLD -> actions.hold
                     }
-                }, Modifier.fillMaxWidth().then(if (button == RemoteButton.MENU) Modifier.focusRequester(first) else Modifier))
+                    val label = stringResource(if (button == RemoteButton.MENU) R.string.remote_menu else R.string.remote_info)
+                    val pressLabel = stringResource(when (gesture) {
+                        RemoteGesture.SINGLE -> R.string.remote_single
+                        RemoteGesture.DOUBLE -> R.string.remote_double
+                        RemoteGesture.HOLD -> R.string.remote_hold
+                    })
+                    val actionLabel = stringResource(when (selected) {
+                        RemoteBindingAction.OPTIONS -> R.string.remote_options
+                        RemoteBindingAction.INFO -> R.string.remote_information
+                        RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
+                        RemoteBindingAction.STATISTICS -> R.string.osd_stats
+                        null -> R.string.remote_unassigned
+                    })
+                    TvButton(label + " · " + pressLabel + ": " + actionLabel, {
+                        change { current ->
+                            val currentActions = current.remoteActions(button)
+                            val actual = when (gesture) {
+                                RemoteGesture.SINGLE -> currentActions.single
+                                RemoteGesture.DOUBLE -> currentActions.double
+                                RemoteGesture.HOLD -> currentActions.hold
+                            }
+                            val choices = if (gesture == RemoteGesture.SINGLE) RemoteBindingAction.entries.toList()
+                                else listOf(null) + RemoteBindingAction.entries
+                            current.withRemoteAction(button, gesture, choices[(choices.indexOf(actual) + 1) % choices.size])
+                        }
+                    }, Modifier.fillMaxWidth().then(if (button == RemoteButton.MENU && gesture == RemoteGesture.SINGLE) Modifier.focusRequester(first) else Modifier))
+                }
             }
             TvButton(stringResource(R.string.remote_reset), {
-                change { it.copy(menuAction = RemoteButton.MENU.defaultAction, infoAction = RemoteButton.INFO.defaultAction) }
+                change { it.copy(menuAction = RemoteButton.MENU.defaultAction, infoAction = RemoteButton.INFO.defaultAction,
+                    menuDoubleAction = null, menuHoldAction = null, infoDoubleAction = null, infoHoldAction = null) }
             })
         } else Text(stringResource(R.string.settings_loading), color = C.Secondary)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)

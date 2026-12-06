@@ -27,6 +27,10 @@ data class PlaybackPreferences(
     val audioOutput: AudioOutput = AudioOutput.AUTO,
     val menuAction: RemoteBindingAction = RemoteBindingAction.OPTIONS,
     val infoAction: RemoteBindingAction = RemoteBindingAction.INFO,
+    val menuDoubleAction: RemoteBindingAction? = null,
+    val menuHoldAction: RemoteBindingAction? = null,
+    val infoDoubleAction: RemoteBindingAction? = null,
+    val infoHoldAction: RemoteBindingAction? = null,
 ) {
     fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }

@@ -131,5 +131,9 @@
     <string name="remote_information">Information</string>
     <string name="remote_play_pause">Play / Pause</string>
     <string name="remote_reset">Reset remote buttons</string>
-    <string name="remote_mapping_hint">Menu and Info actions apply when the player overlays are closed. OK, Back, arrows and media keys keep their navigation. Hold and double press settings are planned.</string>
+    <string name="remote_mapping_hint">Menu and Info act with player overlays closed. Hold: 0.6 s; double press: within 0.3 s. A single press waits only if a double action is assigned. OK, Back, arrows and media keys keep their navigation.</string>
+    <string name="remote_single">Single press</string>
+    <string name="remote_double">Double press</string>
+    <string name="remote_hold">Hold</string>
+    <string name="remote_unassigned">Not assigned</string>
 </resources>

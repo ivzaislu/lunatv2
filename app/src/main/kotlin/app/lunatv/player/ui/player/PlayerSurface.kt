@@ -50,8 +50,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     val finite = state.kind == PlaybackKind.VOD || state.kind == PlaybackKind.RECORDING
     val options = overlay == Overlay.OPTIONS
     val showControls = options || terminal
+    val gestures = remember { RemoteGestures() }
+    val gestureKeys = remember { mutableSetOf<Key>() }
     fun show(mode: Overlay) { overlay = mode; interaction++ }
     fun back() {
+        gestures.cancel()
         if (pendingSeek != null) { pendingSeek = null; interaction++; return }
         if (picker != null) { picker = null; interaction++; return }
         if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE else onExit()
@@ -77,8 +80,50 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             pendingSeek = null; focusTimeline = false; timelineFocused = false
         }
     }
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val allowGestures = windowFocused && overlay == Overlay.NONE && picker == null && pendingSeek == null && !waiting && !terminal
+    fun executeRemote(action: RemoteBindingAction) {
+        when (action) {
+            RemoteBindingAction.OPTIONS -> show(Overlay.OPTIONS)
+            RemoteBindingAction.INFO -> show(Overlay.INFO)
+            RemoteBindingAction.PLAY_PAUSE -> { toggle(); show(Overlay.INFO) }
+            RemoteBindingAction.STATISTICS -> { stats = !stats; interaction++ }
+        }
+    }
+    val dispatchRemote by rememberUpdatedState<(RemoteBindingAction) -> Unit> { executeRemote(it) }
+    LaunchedEffect(allowGestures, prefs.menuAction, prefs.infoAction, prefs.menuDoubleAction, prefs.infoDoubleAction, prefs.menuHoldAction, prefs.infoHoldAction) {
+        gestures.cancel()
+        if (allowGestures) {
+            while (true) {
+                gestures.tick(android.os.SystemClock.uptimeMillis()).forEach { dispatchRemote(it) }
+                delay(25L)
+            }
+        }
+    }
+    DisposableEffect(gestures) { onDispose { gestures.cancel() } }
     val captured = remember { mutableSetOf<Key>() }
     Box(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
+        val gestureButton = when (event.nativeKeyEvent.keyCode) {
+            NativeKey.KEYCODE_MENU -> RemoteButton.MENU
+            NativeKey.KEYCODE_INFO -> RemoteButton.INFO
+            else -> null
+        }
+        if (event.key in gestureKeys) {
+            if (event.type == KeyEventType.KeyUp) {
+                gestureKeys.remove(event.key)
+                if (gestureButton != null && !event.nativeKeyEvent.isCanceled && allowGestures)
+                    gestures.up(gestureButton, android.os.SystemClock.uptimeMillis()).forEach { executeRemote(it) }
+                else gestures.cancel()
+            }
+            return@onPreviewKeyEvent true
+        }
+        if (gestureButton != null && allowGestures && event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+        if (gestureButton != null && allowGestures && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            gestureKeys.add(event.key)
+            gestures.down(gestureButton, android.os.SystemClock.uptimeMillis(), prefs.remoteActions(gestureButton)).forEach { executeRemote(it) }
+            return@onPreviewKeyEvent true
+        }
+        if (event.type == KeyEventType.KeyDown) gestures.cancel()
         val horizontal = event.key == Key.DirectionLeft || event.key == Key.DirectionRight
         val seekKey = horizontal && canSeek && picker == null && (timelineFocused || focusTimeline || !options)
         if (seekKey) {
@@ -134,19 +179,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             NativeKey.KEYCODE_INFO -> RemoteButton.INFO
             else -> null
         }
-        val mapped = remoteButton?.let {
-            RemoteBindings.resolve(it, if (it == RemoteButton.MENU) prefs.menuAction else prefs.infoAction,
-                overlay != Overlay.NONE || picker != null || pendingSeek != null, waiting || terminal)
-        }
-        val customAction: (() -> Unit)? = when (mapped) {
-            RemoteBindingAction.OPTIONS -> ({ show(Overlay.OPTIONS) })
-            RemoteBindingAction.INFO -> ({ show(Overlay.INFO) })
-            RemoteBindingAction.PLAY_PAUSE -> ({ toggle(); show(Overlay.INFO) })
-            RemoteBindingAction.STATISTICS -> ({ stats = !stats; interaction++ })
-            null -> null
-        }
         val action: (() -> Unit)? = when {
-            customAction != null -> customAction
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
             code == NativeKey.KEYCODE_MEDIA_STOP -> onExit

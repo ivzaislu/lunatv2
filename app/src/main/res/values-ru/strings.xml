@@ -131,5 +131,9 @@
     <string name="remote_information">Информация</string>
     <string name="remote_play_pause">Пауза / Продолжить</string>
     <string name="remote_reset">Сбросить настройки пульта</string>
-    <string name="remote_mapping_hint">Действия Menu и Info применяются при закрытых панелях плеера. OK, Back, стрелки и медиакнопки сохраняют управление. Настройки удержания и двойного нажатия запланированы.</string>
+    <string name="remote_mapping_hint">Menu и Info действуют при закрытых панелях плеера. Удержание: 0,6 с; двойное нажатие: в пределах 0,3 с. Одиночное действие ожидает только при назначенном двойном. OK, Back, стрелки и медиакнопки сохраняют управление.</string>
+    <string name="remote_single">Одно нажатие</string>
+    <string name="remote_double">Двойное нажатие</string>
+    <string name="remote_hold">Удержание</string>
+    <string name="remote_unassigned">Не назначено</string>
 </resources>

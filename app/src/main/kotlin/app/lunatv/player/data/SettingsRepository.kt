@@ -19,6 +19,10 @@ class SettingsRepository(context: Context) {
     private object P {
         val menuAction = stringPreferencesKey("remote_menu_action")
         val infoAction = stringPreferencesKey("remote_info_action")
+        val menuDoubleAction = stringPreferencesKey("remote_menuDoubleAction")
+        val menuHoldAction = stringPreferencesKey("remote_menuHoldAction")
+        val infoDoubleAction = stringPreferencesKey("remote_infoDoubleAction")
+        val infoHoldAction = stringPreferencesKey("remote_infoHoldAction")
         val buffer = stringPreferencesKey("play_buffer")
         val picture = stringPreferencesKey("play_picture")
         val quality = stringPreferencesKey("play_quality")
@@ -47,7 +51,11 @@ class SettingsRepository(context: Context) {
         autoFrameRate = p[P.afr] ?: false,
         audioOutput = enum(p[P.output], AudioOutput.AUTO),
         menuAction = RemoteBindings.decode(RemoteButton.MENU, p[P.menuAction]),
-        infoAction = RemoteBindings.decode(RemoteButton.INFO, p[P.infoAction])
+        infoAction = RemoteBindings.decode(RemoteButton.INFO, p[P.infoAction]),
+        menuDoubleAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.menuDoubleAction] },
+        menuHoldAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.menuHoldAction] },
+        infoDoubleAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.infoDoubleAction] },
+        infoHoldAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.infoHoldAction] }
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
         store.edit { p ->
@@ -65,6 +73,10 @@ class SettingsRepository(context: Context) {
             p[P.output] = next.audioOutput.name
             p[P.menuAction] = next.menuAction.name
             p[P.infoAction] = next.infoAction.name
+            next.menuDoubleAction?.let { p[P.menuDoubleAction] = it.name } ?: p.remove(P.menuDoubleAction)
+            next.menuHoldAction?.let { p[P.menuHoldAction] = it.name } ?: p.remove(P.menuHoldAction)
+            next.infoDoubleAction?.let { p[P.infoDoubleAction] = it.name } ?: p.remove(P.infoDoubleAction)
+            next.infoHoldAction?.let { p[P.infoHoldAction] = it.name } ?: p.remove(P.infoHoldAction)
         }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }
