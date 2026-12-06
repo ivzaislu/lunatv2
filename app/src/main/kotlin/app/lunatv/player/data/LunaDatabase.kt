@@ -1,0 +1,52 @@
+package app.lunatv.player.data
+
+import androidx.room.*
+import app.lunatv.core.Source
+import app.lunatv.core.SourceKind
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "sources")
+data class SourceRow(
+    @PrimaryKey val id: String,
+    val name: String,
+    val kind: String,
+    val enabled: Boolean,
+    val loadLive: Boolean,
+    val loadMovies: Boolean,
+    val loadSeries: Boolean,
+) {
+    fun model() = Source(id, name, SourceKind.valueOf(kind), enabled, loadLive, loadMovies, loadSeries)
+    companion object {
+        fun from(source: Source) = with(source) {
+            SourceRow(id, name, kind.name, enabled, loadLive, loadMovies, loadSeries)
+        }
+    }
+}
+
+@Entity(
+    tableName = "connections",
+    foreignKeys = [ForeignKey(entity = SourceRow::class, parentColumns = ["id"], childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE)],
+)
+class ConnectionRow(@PrimaryKey val sourceId: String, val nonce: ByteArray, val ciphertext: ByteArray)
+
+@Dao
+interface SourceDao {
+    @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE, id")
+    fun observe(): Flow<List<SourceRow>>
+    @Query("SELECT * FROM sources WHERE id = :id")
+    suspend fun get(id: String): SourceRow?
+    @Query("SELECT * FROM connections WHERE sourceId = :id")
+    suspend fun connection(id: String): ConnectionRow?
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(source: SourceRow)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertConnection(connection: ConnectionRow)
+    @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean): Int
+    @Query("DELETE FROM sources WHERE id = :id")
+    suspend fun delete(id: String): Int
+}
+@Database(entities = [SourceRow::class, ConnectionRow::class], version = 1, exportSchema = true)
+abstract class LunaDatabase : RoomDatabase() {
+    abstract fun sources(): SourceDao
+}
