@@ -1,0 +1,57 @@
+package app.lunatv.core
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.CancellationException
+import java.util.zip.GZIPOutputStream
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class XmltvHttpLoaderTest {
+    private val from = XmltvTime.parse("20261206120000")!!
+    private val xml = """<tv><programme channel="one" start="20261206120000" stop="20261206130000"><title>News</title></programme></tv>"""
+
+    @Test fun gzipByMagicAndRelativeRedirect() {
+        MockWebServer().use { server ->
+            val bytes = ByteArrayOutputStream()
+            GZIPOutputStream(bytes).use { it.write(xml.toByteArray()) }
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/guide"))
+            server.enqueue(MockResponse().setBody(Buffer().write(bytes.toByteArray())))
+            val result = mutableListOf<XmltvProgramme>()
+            val stats = XmltvHttpLoader().newLoad(server.url("/first").toString())
+                .execute(setOf("one"), from, from + 7200000L, onProgramme = { result.add(it) })
+            assertEquals(1, stats.emitted)
+            assertEquals("News", result.single().title)
+            assertEquals("/guide", server.takeRequest().let { server.takeRequest().path })
+        }
+    }
+
+    @Test fun rejectsPartialResponseAndWireLimit() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(206).setBody(xml))
+            server.enqueue(MockResponse().setBody(xml))
+            val url = server.url("/guide").toString()
+            assertThrows(IOException::class.java) {
+                XmltvHttpLoader().newLoad(url).execute(setOf("one"), from, from + 7200000L) {}
+            }
+            assertThrows(IOException::class.java) {
+                XmltvHttpLoader(XmltvHttpLimits(maxWireBytes = 10)).newLoad(url)
+                    .execute(setOf("one"), from, from + 7200000L) {}
+            }
+        }
+    }
+
+    @Test fun preCanceledDoesNotFetch() {
+        MockWebServer().use { server ->
+            val load = XmltvHttpLoader().newLoad(server.url("/guide").toString())
+            load.cancel()
+            assertThrows(CancellationException::class.java) {
+                load.execute(setOf("one"), from, from + 7200000L) {}
+            }
+            assertEquals(0, server.requestCount)
+        }
+    }
+}
