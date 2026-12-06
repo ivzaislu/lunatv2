@@ -291,4 +291,5 @@
     <string name="guide_refresh">EPG aktualisieren</string>
     <string name="guide_stale">Aktualisierung fehlgeschlagen. Gespeicherte Programmdaten werden angezeigt.</string>
     <string name="guide_no_source">Keine EPG-URL für diese Wiedergabeliste eingerichtet.</string>
+    <string name="guide_now_next_empty">Keine aktuellen Programminformationen.</string>
 </resources>

@@ -89,6 +89,14 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     }
     fun programmes(snapshot: EpgSnapshot, channel: String, from: Long, to: Long) =
         dao.programmes(snapshot.sourceId, snapshot.generation, channel, from, to)
+    /** Read a compatible published snapshot atomically, even while another generation imports. */
+    fun readPublished(source: String, fingerprint: String, channel: String, from: Long, to: Long): List<EpgProgrammeRow> =
+        transaction {
+            val snapshot = dao.snapshot(source)?.takeIf { it.covers(fingerprint, from, to) }
+                ?: return@transaction emptyList()
+            dao.programmes(source, snapshot.generation, channel, from, to)
+        }
+
     fun prune(keep: Set<String>) = transaction {
         failures.keys.retainAll(keep)
         dao.sourceIds().filterNot { it in keep }.forEach {

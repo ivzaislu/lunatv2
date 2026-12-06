@@ -1,0 +1,50 @@
+package app.lunatv.player.ui.guide
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import app.lunatv.core.PlaylistRef
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.R
+import app.lunatv.player.data.EpgNowNext
+import app.lunatv.player.ui.theme.LunaColors as C
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false) {
+    val service = (LocalContext.current.applicationContext as LunaApplication).graph.epg
+    // A changed channel must immediately clear metadata from the previous stream.
+    var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal) {
+        mutableStateOf<EpgNowNext?>(null)
+    }
+    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal) {
+        while (true) {
+            value = try { service.nowNext(ref) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            delay(15_000)
+        }
+    }
+    val data = value
+    if (data == null) {
+        if (showEmpty) Text(stringResource(R.string.guide_now_next_empty), color = C.Secondary, fontSize = 12.sp)
+        return
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        data.current?.let {
+            Text(stringResource(R.string.guide_current, it.title), color = C.Text,
+                fontSize = if (compact) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        data.next?.let {
+            Text(stringResource(R.string.guide_next, it.title), color = C.Secondary,
+                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

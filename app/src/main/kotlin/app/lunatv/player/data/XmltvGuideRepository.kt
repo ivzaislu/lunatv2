@@ -50,36 +50,7 @@ internal class XmltvGuideRepository(
                     mutableStatus.value = GuideCacheStatus.NO_SOURCE
                     return@withLock channels.map { GuideSchedule(it, emptyList()) }
                 }
-                val fingerprint = input.fingerprint(first)
-                val old = cache.snapshot(first.sourceId)?.takeIf {
-                    it.covers(fingerprint, window.startMs, window.endMs)
-                }
-                val force = refresh.getAndSet(false)
-                val snapshot = if (!force && old != null && cache.backoff(first.sourceId, fingerprint)) {
-                    mutableStatus.value = GuideCacheStatus.STALE
-                    old
-                } else if (!force && old?.fresh(clock()) == true) {
-                    mutableStatus.value = GuideCacheStatus.READY
-                    old
-                } else {
-                    mutableStatus.value = GuideCacheStatus.UPDATING
-                    try {
-                        val updated = import(first, requested, input, fingerprint, window, old)
-                        cache.succeeded(first.sourceId)
-                        mutableStatus.value = GuideCacheStatus.READY
-                        updated
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        currentCoroutineContext().ensureActive()
-                        val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
-                        if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids) throw CatalogChanged()
-                        cache.failed(first.sourceId, fingerprint)
-                        if (old == null) throw e
-                        mutableStatus.value = GuideCacheStatus.STALE
-                        old
-                    }
-                }
+                val snapshot = ensureSnapshot(first, requested, input, window, refresh.getAndSet(false))
                 channels.map { channel ->
                     val id = input.ids[channel]
                     val rows = if (id == null) emptyList() else cache.programmes(snapshot, id, window.startMs, window.endMs)
@@ -89,6 +60,56 @@ internal class XmltvGuideRepository(
                 }.let { GuidePolicy.validate(channels, it) }
             }
         }
+
+    /** Source-wide refresh without constructing a catalog index or reading UI schedules. */
+    suspend fun refreshSource(source: CatalogSource) = withContext(Dispatchers.IO) {
+        // Only used to resolve source configuration against the published generation.
+        val ref = PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")
+        val requested = listOf(ref)
+        val now = clock()
+        val window = GuideWindow(now, now + 2 * 3600000L)
+        cache.mutex.withLock {
+            val input = reader.guideInput(requested) ?: return@withLock
+            ensureSnapshot(ref, requested, input, window, false)
+            Unit
+        }
+    }
+
+    private suspend fun ensureSnapshot(
+        first: PlaylistRef, requested: List<PlaylistRef>, input: GuideInput,
+        window: GuideWindow, force: Boolean
+    ): EpgSnapshot {
+        val fingerprint = input.fingerprint(first)
+        val old = cache.snapshot(first.sourceId)?.takeIf {
+            it.covers(fingerprint, window.startMs, window.endMs)
+        }
+        return if (!force && cache.backoff(first.sourceId, fingerprint)) {
+            mutableStatus.value = GuideCacheStatus.STALE
+            old ?: throw IllegalStateException("EPG retry deferred")
+        } else if (!force && old?.fresh(clock()) == true) {
+            mutableStatus.value = GuideCacheStatus.READY
+            old
+        } else {
+            mutableStatus.value = GuideCacheStatus.UPDATING
+            try {
+                val updated = import(first, requested, input, fingerprint, window,
+                    cache.snapshot(first.sourceId)?.takeIf { it.fingerprint == fingerprint })
+                cache.succeeded(first.sourceId)
+                mutableStatus.value = GuideCacheStatus.READY
+                updated
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
+                if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids) throw CatalogChanged()
+                cache.failed(first.sourceId, fingerprint)
+                if (old == null) throw e
+                mutableStatus.value = GuideCacheStatus.STALE
+                old
+            }
+        }
+    }
 
     private suspend fun import(
         ref: PlaylistRef, requested: List<PlaylistRef>, input: GuideInput,

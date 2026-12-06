@@ -35,6 +35,7 @@ import app.lunatv.core.PlaybackKind
 import app.lunatv.core.AppearancePreferences
 import app.lunatv.core.PlaylistRef
 import app.lunatv.player.ui.components.LiveLogo
+import app.lunatv.player.ui.guide.GuideNowNextBlock
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackState
 import app.lunatv.player.playback.PlaybackInfo
@@ -79,6 +80,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                         .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
                 }
             }
+            if (liveRef != null) GuideNowNextBlock(liveRef, compact = true)
         }
         if (appearance.showOsdClock) Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }

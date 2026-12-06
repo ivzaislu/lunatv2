@@ -40,6 +40,7 @@ import app.lunatv.player.ui.components.DrawerCategory
 import app.lunatv.player.ui.components.RegisterDrawerCategories
 import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
+import app.lunatv.player.ui.guide.GuideNowNextBlock
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.CatalogQuery
 import app.lunatv.core.LibraryItem
@@ -237,6 +238,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 ChannelPreview(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                                 Text(owner.launch?.info?.title.orEmpty(), color = C.Accent, fontSize = 13.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val previewRef = owner.launch?.liveTarget?.ref
+                                if (previewRef != null && previewRef.stableId != row.ref.stableId)
+                                    GuideNowNextBlock(previewRef, compact = true)
                                 TvButton(stringResource(R.string.ui_fullscreen), owner::promote, Modifier.fillMaxWidth())
                             } else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                                 .background(C.Background, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
@@ -246,7 +250,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 color = C.Text, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(state.sources.firstOrNull { it.sourceId == row.ref.sourceId }?.name.orEmpty(),
                                 color = C.Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 13.sp)
+                            GuideNowNextBlock(row.ref, showEmpty = true)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 item { TvButton(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }) }
                                 if (!preview) item { CompactAction("▶", stringResource(R.string.ui_start_preview), { startPreview(row) }) }
