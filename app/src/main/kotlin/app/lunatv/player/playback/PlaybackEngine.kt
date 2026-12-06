@@ -26,6 +26,7 @@ data class PlaybackState(
     val audioCodec: String? = null,
     val videoCodec: String? = null,
     val bufferedMs: Long = 0,
+    val playbackExpected: Boolean = false,
 )
 
 /** Main-thread interface, one instance per playback session/pane.

@@ -21,6 +21,7 @@ class PlaybackSession(
     val engine: PlaybackEngine,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val resolveDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val mutable = MutableStateFlow(SessionState())
@@ -31,6 +32,7 @@ class PlaybackSession(
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
     private var quality: VideoQuality? = null
+    private var watchdog: StreamWatchdog? = null
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
@@ -56,6 +58,9 @@ class PlaybackSession(
                     if (ticket != generation) return@launch
                     engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality),
                         SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs))
+                    val monitor = StreamWatchdog(maxOf(30_000L, launch.preferences.buffer.maxMs.toLong() + 15_000L))
+                    watchdog = monitor
+                    var observed = engine.state.value
                     while (isActive && ticket == generation) {
                         engine.refreshState()
                         val playback = engine.state.value
@@ -63,11 +68,17 @@ class PlaybackSession(
                             (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
                             if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
                         }
+                        observed = playback
+                        if (monitor.expired(nowMs(), playback.playbackExpected,
+                                playback.phase == PlayPhase.BUFFERING, playback.phase == PlayPhase.PLAYING, playback.positionMs)) {
+                            observed = playback.copy(phase = PlayPhase.ERROR, error = PlayError.NETWORK)
+                            break
+                        }
                         mutable.value = SessionState(ConnectionStage.ACTIVE, playback, attempts)
                         if (playback.phase == PlayPhase.ERROR || playback.phase == PlayPhase.ENDED) break
                         delay(300)
                     }
-                    engine.state.value
+                    observed
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ProviderException) {
@@ -97,7 +108,7 @@ class PlaybackSession(
     }
 
     fun retryNow() { if (!released) launch?.let { connect(it) } }
-    fun pause() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.pause() }
+    fun pause() { if (mutable.value.stage == ConnectionStage.ACTIVE) { watchdog?.reset(); engine.pause() } }
     fun resume() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.resume() }
     fun seekTo(ms: Long) {
         if (mutable.value.stage != ConnectionStage.ACTIVE) return
@@ -106,6 +117,7 @@ class PlaybackSession(
         val target = ms.coerceAtLeast(0).let { pos ->
             playback.durationMs?.takeIf { it > 0 }?.let { pos.coerceAtMost(it) } ?: pos
         }
+        watchdog?.reset()
         engine.seekTo(target)
         if (playback.kind != PlaybackKind.LIVE) lastPosition = target
         engine.refreshState()
@@ -127,6 +139,7 @@ class PlaybackSession(
         launch = null
         lastPosition = null
         quality = null
+        watchdog = null
         engine.stop()
         mutable.value = SessionState()
     }

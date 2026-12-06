@@ -67,7 +67,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             overlay = Overlay.NONE
         }
     }
-    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline) {
+    LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline, canSeek) {
         if (picker != null) return@LaunchedEffect
         val target = if (focusTimeline && canSeek && options) timeline else if (showControls && !waiting) controls else screen
         runCatching { target.requestFocus() }
@@ -98,6 +98,14 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         if (event.type == KeyEventType.KeyUp && captured.remove(event.key)) return@onPreviewKeyEvent true
         if (event.key in captured) return@onPreviewKeyEvent true
+        if (options && canSeek && picker == null && !timelineFocused && event.key == Key.DirectionDown) {
+            if (event.type == KeyEventType.KeyDown) {
+                focusTimeline = true
+                interaction++
+                captured.add(event.key)
+            }
+            return@onPreviewKeyEvent true
+        }
         if (timelineFocused && (event.key == Key.DirectionCenter || event.key == Key.Enter)) {
             if (event.type == KeyEventType.KeyDown) {
                 captured.add(event.key)

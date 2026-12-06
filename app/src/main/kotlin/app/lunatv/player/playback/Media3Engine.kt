@@ -201,7 +201,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             frameRate = p.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 },
             audioCodec = p.audioFormat?.sampleMimeType,
             videoCodec = p.videoFormat?.sampleMimeType,
-            bufferedMs = p.totalBufferedDuration.coerceAtLeast(0))
+            bufferedMs = p.totalBufferedDuration.coerceAtLeast(0),
+            playbackExpected = p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
     }
     private fun disposePlayer() {
         val p = player

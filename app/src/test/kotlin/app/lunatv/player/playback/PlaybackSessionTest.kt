@@ -17,10 +17,10 @@ class PlaybackSessionTest {
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
             starts.add(startMs)
-            state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE)
+            state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true)
         }
-        override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED) }
-        override fun resume() { state.value = state.value.copy(phase = PlayPhase.PLAYING) }
+        override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED, playbackExpected = false) }
+        override fun resume() { state.value = state.value.copy(phase = PlayPhase.PLAYING, playbackExpected = true) }
         override fun seekTo(positionMs: Long) { state.value = state.value.copy(positionMs = positionMs) }
         override fun refreshState() = Unit
         override fun stop() { state.value = PlaybackState() }
@@ -101,6 +101,42 @@ class PlaybackSessionTest {
             runCurrent()
             advanceTimeBy(11000); runCurrent()
             assertEquals(listOf(2000L), engine.starts)
+        } finally { session.release() }
+    }
+
+    @Test fun watchdogUsesFreshResolveResumeAndBoundedBudget() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher, { testScheduler.currentTime })
+        var resolves = 0
+        try {
+            session.start(launch(start = 7000) { resolves++ })
+            runCurrent()
+            advanceTimeBy(16_000); runCurrent()
+            assertEquals(2, resolves)
+            assertEquals(listOf(7000L, 7000L), engine.starts)
+            advanceTimeBy(200_000); runCurrent()
+            assertEquals(6, resolves) // initial connection + five retries, never reset by brief PLAYING
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            assertEquals(PlayError.NETWORK, session.state.value.playback.error)
+        } finally { session.release() }
+    }
+
+    @Test fun watchdogIgnoresPauseAndStopCancelsRecovery() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher, { testScheduler.currentTime })
+        try {
+            session.start(launch(PlaybackKind.LIVE)); runCurrent()
+            session.pause()
+            advanceTimeBy(100_000); runCurrent()
+            assertEquals(1, engine.starts.size)
+            session.resume()
+            advanceTimeBy(16_000); runCurrent()
+            session.stop()
+            val count = engine.starts.size
+            advanceTimeBy(100_000); runCurrent()
+            assertEquals(count, engine.starts.size)
         } finally { session.release() }
     }
 
