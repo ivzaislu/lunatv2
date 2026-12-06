@@ -7,6 +7,8 @@ import app.lunatv.player.data.artwork.ArtworkLoader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import app.lunatv.core.PlaylistListing
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 
@@ -25,7 +27,9 @@ class AppGraph(app: Application) {
             .fallbackToDestructiveMigration().build()
     }
     internal val epgCache by lazy { EpgCacheStore(epgDatabase) }
-    internal val epg by lazy { EpgService(catalogReader, epgCache) }
+    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide) }
+    internal fun guideRepository(rows: List<PlaylistListing>) =
+        XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() })
     internal val artwork by lazy { ArtworkLoader() }
     internal val library by lazy { LibraryRepository(database) }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)

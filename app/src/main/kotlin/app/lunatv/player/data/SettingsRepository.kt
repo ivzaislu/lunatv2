@@ -12,6 +12,25 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val guideAutoKey = booleanPreferencesKey("guide_auto_refresh")
+    private val guideHoursKey = intPreferencesKey("guide_refresh_hours")
+    private val guideNowNextKey = booleanPreferencesKey("guide_show_now_next")
+    private val guideProgressKey = booleanPreferencesKey("guide_show_progress")
+    private fun decodeGuide(p: Preferences) = GuidePreferences(
+        p[guideAutoKey] ?: true, p[guideHoursKey] ?: 6,
+        p[guideNowNextKey] ?: true, p[guideProgressKey] ?: true
+    ).normalized()
+    val guide = store.data.map(::decodeGuide)
+    suspend fun updateGuide(change: (GuidePreferences) -> GuidePreferences) {
+        store.edit { p ->
+            val next = change(decodeGuide(p)).normalized()
+            p[guideAutoKey] = next.automaticRefresh
+            p[guideHoursKey] = next.refreshHours
+            p[guideNowNextKey] = next.showNowNext
+            p[guideProgressKey] = next.showProgress
+        }
+    }
+
     private val diagnosticsKey = booleanPreferencesKey("diagnostics_enabled")
     val diagnosticsEnabled = store.data.map { it[diagnosticsKey] ?: false }
     suspend fun setDiagnosticsEnabled(enabled: Boolean) {

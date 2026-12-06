@@ -7,6 +7,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 
@@ -17,7 +24,26 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
 /** Read-only now/next queries never trigger networking or wait for the import mutex.
  * Auto refresh runs only while the host activity is STARTED, once per source per pass.
  */
-internal class EpgService(private val reader: CatalogReader, private val cache: EpgCacheStore) {
+internal class EpgService(
+    private val reader: CatalogReader, private val cache: EpgCacheStore,
+    private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences())
+) {
+    val sources = reader.sources
+
+    suspend fun refresh(source: CatalogSource): GuideCacheStatus =
+        XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
+            .refreshSource(source, force = true)
+
+    suspend fun clearCache(source: String? = null) = withContext(Dispatchers.IO) {
+        cache.mutex.withLock { cache.clear(source) }
+    }
+
+    suspend fun lastUpdated(source: CatalogSource): Long? = withContext(Dispatchers.IO) {
+        val ref = PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")
+        val input = reader.guideInput(listOf(ref)) ?: return@withContext null
+        cache.snapshot(source.sourceId)?.takeIf { it.fingerprint == input.fingerprint(ref) }?.loadedMs
+    }
+
     suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis()): EpgNowNext? =
         withContext(Dispatchers.IO) {
             val input = try { reader.guideInput(listOf(ref)) }
@@ -44,10 +70,13 @@ internal class EpgService(private val reader: CatalogReader, private val cache: 
         }
 
     suspend fun refreshWhileStarted() = withContext(Dispatchers.IO) {
-        val repository = XmltvGuideRepository(reader, emptyList(), cache)
+        val repository = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
         reader.sources.retryWhen { cause, _ ->
             if (cause is CancellationException) false else { delay(60_000); true }
-        }.collectLatest { sources ->
+        }.combine(preferences.map { it.automaticRefresh to it.refreshHours }.distinctUntilChanged()) { sources, policy ->
+            sources to policy
+        }.collectLatest { (sources, policy) ->
+            if (!policy.first) return@collectLatest
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.
             delay(3000)

@@ -27,6 +27,7 @@ internal class XmltvGuideRepository(
     private val reader: CatalogReader,
     private val channels: List<PlaylistListing>,
     private val cache: EpgCacheStore,
+    private val preferences: suspend () -> GuidePreferences = { GuidePreferences() },
     private val clock: () -> Long = System::currentTimeMillis
 ) : GuideRepository {
     private val refs by lazy { channels.associate { GuideChannelKey.live(it) to it.ref } }
@@ -59,16 +60,16 @@ internal class XmltvGuideRepository(
         }
 
     /** Source-wide refresh without constructing a catalog index or reading UI schedules. */
-    suspend fun refreshSource(source: CatalogSource) = withContext(Dispatchers.IO) {
+    suspend fun refreshSource(source: CatalogSource, force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
         // Only used to resolve source configuration against the published generation.
         val ref = PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")
         val requested = listOf(ref)
         val now = clock()
         val window = GuideWindow(now, now + 2 * 3600000L)
         cache.mutex.withLock {
-            val input = reader.guideInput(requested) ?: return@withLock
-            ensureSnapshot(ref, requested, input, window, false)
-            Unit
+            val input = reader.guideInput(requested) ?: return@withLock GuideCacheStatus.NO_SOURCE
+            ensureSnapshot(ref, requested, input, window, force)
+            mutableStatus.value
         }
     }
 
@@ -76,6 +77,7 @@ internal class XmltvGuideRepository(
         first: PlaylistRef, requested: List<PlaylistRef>, input: GuideInput,
         window: GuideWindow, force: Boolean
     ): EpgSnapshot {
+        val prefs = preferences().normalized()
         val fingerprint = input.fingerprint(first)
         val old = cache.snapshot(first.sourceId)?.takeIf {
             it.covers(fingerprint, window.startMs, window.endMs)
@@ -83,7 +85,7 @@ internal class XmltvGuideRepository(
         return if (!force && cache.backoff(first.sourceId, fingerprint)) {
             mutableStatus.value = GuideCacheStatus.STALE
             old ?: throw IllegalStateException("EPG retry deferred")
-        } else if (!force && old?.fresh(clock()) == true) {
+        } else if (!force && old?.fresh(clock(), prefs.refreshMs) == true) {
             mutableStatus.value = GuideCacheStatus.READY
             old
         } else {

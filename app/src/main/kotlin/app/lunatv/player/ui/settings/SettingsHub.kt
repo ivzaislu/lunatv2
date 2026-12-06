@@ -24,7 +24,7 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
     ROOT(R.string.nav_settings, true),
     PLAYLISTS(R.string.playlists, true),
     PLAYBACK(R.string.playback_settings, true),
-    GUIDE(R.string.settings_guide),
+    GUIDE(R.string.settings_guide, true),
     APPEARANCE(R.string.settings_appearance, true),
     TMDB(R.string.settings_tmdb),
     REMOTE(R.string.settings_remote, true),
@@ -44,7 +44,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
 
     when (page) {
         SettingsPage.ROOT -> {
-            val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.PLAYBACK, SettingsPage.APPEARANCE, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
+            val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.PLAYBACK, SettingsPage.GUIDE, SettingsPage.APPEARANCE, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
             val planned = SettingsPage.entries.filter { !it.implemented }
             LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 item { SettingsHeading(stringResource(R.string.settings_group_general)) }
@@ -69,6 +69,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
+        SettingsPage.GUIDE -> GuideSettingsScreen(onPlaylists = { onPage(SettingsPage.PLAYLISTS) })
         SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()

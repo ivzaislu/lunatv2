@@ -16,7 +16,7 @@ internal class EpgSnapshot(
 ) {
     fun covers(key: String, from: Long, to: Long) =
         fingerprint == key && startMs <= from && endMs >= to
-    fun fresh(now: Long) = now >= loadedMs && now - loadedMs < 6L * 60 * 60 * 1000
+    fun fresh(now: Long, ttlMs: Long = 6L * 60 * 60 * 1000) = now >= loadedMs && now - loadedMs < ttlMs
 }
 
 @Entity(tableName = "epg_programmes",
@@ -96,6 +96,15 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
                 ?: return@transaction emptyList()
             dao.programmes(source, snapshot.generation, channel, from, to)
         }
+
+    fun clear(source: String? = null) = transaction {
+        val ids = if (source == null) dao.sourceIds() else listOf(source)
+        if (source == null) failures.clear() else failures.remove(source)
+        ids.forEach {
+            dao.deleteProgrammes(it)
+            dao.deleteSnapshot(it)
+        }
+    }
 
     fun prune(keep: Set<String>) = transaction {
         failures.keys.retainAll(keep)
