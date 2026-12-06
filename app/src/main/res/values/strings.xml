@@ -91,4 +91,8 @@
     <string name="settings_planned">Planned</string>
     <string name="settings_not_ready">This section is reserved for a later implementation.</string>
     <string name="settings_build_info">Kotlin · Media3 · Android TV</string>
+    <string name="osd_timeout">OSD timeout</string>
+    <string name="seconds_value">%1$d s</string>
+    <string name="osd_opacity">OSD opacity</string>
+    <string name="osd_on_start">Show OSD on playback start</string>
 </resources>

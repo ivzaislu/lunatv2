@@ -20,8 +20,10 @@ data class PlaybackPreferences(
     val subtitleLanguage: SubtitleLanguage = SubtitleLanguage.OFF,
     val decoderFallback: Boolean = true,
     val osdSeconds: Int = 5,
+    val osdOpacity: Int = 90,
+    val osdOnStart: Boolean = true,
 ) {
-    fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20))
+    fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }
 
 /** Pure recovery policy. The controller must re-resolve provider locators before retries. */

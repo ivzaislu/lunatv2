@@ -91,4 +91,8 @@
     <string name="settings_planned">В планах</string>
     <string name="settings_not_ready">Этот раздел предусмотрен в дорожной карте и пока не реализован.</string>
     <string name="settings_build_info">Kotlin · Media3 · Android TV</string>
+    <string name="osd_timeout">Время показа OSD</string>
+    <string name="seconds_value">%1$d сек.</string>
+    <string name="osd_opacity">Непрозрачность OSD</string>
+    <string name="osd_on_start">Показывать OSD при запуске</string>
 </resources>

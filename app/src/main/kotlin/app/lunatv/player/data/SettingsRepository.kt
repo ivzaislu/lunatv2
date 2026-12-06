@@ -24,6 +24,8 @@ class SettingsRepository(context: Context) {
         val subtitles = stringPreferencesKey("play_subtitles")
         val fallback = booleanPreferencesKey("play_decoder_fallback")
         val osd = intPreferencesKey("play_osd_seconds")
+        val opacity = intPreferencesKey("play_osd_opacity")
+        val showOsd = booleanPreferencesKey("play_osd_on_start")
     }
     val playback = store.data.map { decode(it) }
     private inline fun <reified T : Enum<T>> enum(value: String?, fallback: T): T =
@@ -35,7 +37,9 @@ class SettingsRepository(context: Context) {
         audioLanguage = enum(p[P.audio], AudioLanguage.AUTO),
         subtitleLanguage = enum(p[P.subtitles], SubtitleLanguage.OFF),
         decoderFallback = p[P.fallback] ?: true,
-        osdSeconds = p[P.osd] ?: 5
+        osdSeconds = p[P.osd] ?: 5,
+        osdOpacity = p[P.opacity] ?: 90,
+        osdOnStart = p[P.showOsd] ?: true
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
         store.edit { p ->
@@ -47,6 +51,8 @@ class SettingsRepository(context: Context) {
             p[P.subtitles] = next.subtitleLanguage.name
             p[P.fallback] = next.decoderFallback
             p[P.osd] = next.osdSeconds
+            p[P.opacity] = next.osdOpacity
+            p[P.showOsd] = next.osdOnStart
         }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }

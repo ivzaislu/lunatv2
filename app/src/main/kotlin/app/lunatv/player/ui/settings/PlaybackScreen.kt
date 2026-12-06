@@ -89,7 +89,14 @@ internal fun PlaybackSettingsScreen(onBack: () -> Unit) {
         }) { value -> change { it.copy(subtitleLanguage = value) } }
         TvButton(stringResource(R.string.decoder_fallback) + ": " + stringResource(if (p.decoderFallback) R.string.source_enabled else R.string.source_disabled),
             { change { it.copy(decoderFallback = !it.decoderFallback) } }, Modifier.fillMaxWidth())
-        Text(stringResource(R.string.osd_pending), color = C.Secondary, fontSize = 13.sp)
+        Choice(stringResource(R.string.osd_timeout), listOf(2, 3, 5, 7, 10, 15, 20), p.osdSeconds, { value ->
+            stringResource(R.string.seconds_value, value)
+        }) { value -> change { it.copy(osdSeconds = value) } }
+        Choice(stringResource(R.string.osd_opacity), listOf(50, 60, 70, 80, 90, 100), p.osdOpacity, { value ->
+            value.toString() + "%"
+        }) { value -> change { it.copy(osdOpacity = value) } }
+        TvButton(stringResource(R.string.osd_on_start) + ": " + stringResource(if (p.osdOnStart) R.string.source_enabled else R.string.source_disabled),
+            { change { it.copy(osdOnStart = !it.osdOnStart) } }, Modifier.fillMaxWidth())
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
         TvButton(stringResource(R.string.test_playback), { test = true })
         TvButton(stringResource(R.string.reset_playback), { change { PlaybackPreferences() } })
