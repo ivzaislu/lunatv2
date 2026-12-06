@@ -69,6 +69,7 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                     })
                     val actionLabel = stringResource(when (selected) {
                         RemoteBindingAction.OPTIONS -> R.string.remote_options
+                        RemoteBindingAction.SETTINGS -> R.string.nav_settings
                         RemoteBindingAction.INFO -> R.string.remote_information
                         RemoteBindingAction.PLAY_PAUSE -> R.string.remote_play_pause
                         RemoteBindingAction.STATISTICS -> R.string.osd_stats

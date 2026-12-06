@@ -12,6 +12,8 @@ import androidx.compose.ui.input.key.*
 import android.view.KeyEvent as NativeKey
 import androidx.compose.ui.text.style.TextOverflow
 import app.lunatv.player.ui.components.MainMenu
+import app.lunatv.player.ui.components.SidePanel
+import app.lunatv.player.ui.components.browseRemote
 import app.lunatv.player.ui.components.LocalOpenMainMenu
 import app.lunatv.player.ui.components.openMenuOnLeft
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +111,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
     val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context))) { item, progress ->
@@ -129,102 +133,128 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     LaunchedEffect(owner) { owner.session.state.collect { owner.observe(owner.session.state.value) } }
     val currentPlayback = owner.launch
-    if (owner.mode == PlaybackMode.FULLSCREEN && currentPlayback != null) {
-        FullscreenPlayer(currentPlayback, owner, onExit = owner::stop)
-        return
+    val fullscreen = owner.mode == PlaybackMode.FULLSCREEN && currentPlayback != null
+    val prefs by graph.settings.playback.collectAsStateWithLifecycle(initialValue = null)
+    fun openSettings(page: SettingsPage = SettingsPage.ROOT) {
+        if (busy) return
+        menuOpen = false
+        sourcePicker = null
+        settingsPage = page
+        settingsOpen = true
     }
-    fun goBack() { if (!busy) {
-        if (nav.choosingSource) {
-            val wasEditing = editing != null
+    fun closeSettings() {
+        if (busy) return
+        sourceVm.clear()
+        sourcePicker = null
+        settingsPage = SettingsPage.ROOT
+        settingsOpen = false
+    }
+    fun settingsBack() {
+        if (busy) return
+        val picker = sourcePicker
+        if (picker != null) {
             sourceVm.clear()
-            if (wasEditing) vm.manageSources() else vm.back()
+            sourcePicker = if (editing != null || picker.source == null) null else picker.copy(source = null)
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
-        else { sourceVm.clear(); vm.back() }
-    } }
-    BackHandler(enabled = !menuOpen && (busy || settingsPage != SettingsPage.ROOT || nav.back() != null)) { goBack() }
+        else closeSettings()
+    }
+    BackHandler(enabled = !menuOpen && !settingsOpen && !fullscreen && nav.back() != null) { vm.back() }
 
     val menuButton = remember { FocusRequester() }
     val content = remember { FocusRequester() }
-    val openMenu: (() -> Unit)? = if (busy || nav.choosingSource) null else ({ menuOpen = true })
-    LaunchedEffect(nav.choosingSource, nav.source, nav.section, busy) {
-        if (busy) return@LaunchedEffect
-        val target = if (nav.choosingSource) content else menuButton
+    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ menuOpen = true })
+    LaunchedEffect(nav.section, fullscreen) {
+        if (fullscreen || settingsOpen || busy) return@LaunchedEffect
+        val target = menuButton
         repeat(10) {
             withFrameNanos { }
             if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
         }
     }
-    CompositionLocalProvider(LocalOpenMainMenu provides openMenu) {
+    val remote = browseRemote(prefs, !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
+    if (fullscreen && currentPlayback != null) {
+        FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onExit = owner::stop)
+    } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu) {
         Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
-            .onPreviewKeyEvent { event ->
-                if (openMenu == null || event.nativeKeyEvent.keyCode != NativeKey.KEYCODE_MENU) false
-                else {
-                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) openMenu()
-                    true
-                }
-            }, verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+            .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!nav.choosingSource) TvButton("☰ " + stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
+                TvButton("☰ " + stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
                     Modifier.focusRequester(menuButton).openMenuOnLeft(openMenu).testTag("open_main_menu"), enabled = openMenu != null)
                 Text(stringResource(if (nav.choosingSource) R.string.choose_source else nav.section.label()),
                     color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
+                TvButton("⚙ " + stringResource(R.string.nav_settings), { openSettings() }, enabled = !busy)
                 Text(stringResource(R.string.brand), color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding),
             ) {
-                val kind = nav.source
                 when {
-                    nav.choosingSource && kind != null -> SourceForm(
-                        kind, editing, busy, error, content,
-                        onSave = { name, connection, live, movies, series ->
-                            sourceVm.save(kind, name, connection, live, movies, series) { settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() }
-                        }, onBack = ::goBack,
-                    )
-                    nav.choosingSource -> SourcePicker(nav, content, vm::choose, ::goBack)
-                    nav.section == Section.SETTINGS -> SettingsHub(
-                        page = settingsPage,
-                        onPage = { settingsPage = it },
-                        busy = busy,
-                        onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
-                        playlists = {
-                            SourceList(sources, busy, error,
-                                onAdd = { sourceVm.clear(); vm.addSource() },
-                                onEdit = { source -> sourceVm.edit(source) { vm.editSource(source.kind) } },
-                                onToggle = sourceVm::toggle,
-                                onDelete = sourceVm::delete,
-                                checks = checkStates, onCheck = sourceVm::check, onCancelCheck = sourceVm::cancelCheck,
-                                catalogs = catalogs, onImport = sourceVm::importCatalog)
-                        }
-                    )
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
                         onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
-                        onManage = { sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() })
+                        onManage = { openSettings(SettingsPage.PLAYLISTS) })
                     nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
                         favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     else -> androidx.compose.runtime.key(nav.section) {
                         VodScreen(nav.section, onManage = {
-                            sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources()
+                            openSettings(SettingsPage.PLAYLISTS)
                         })
                     }
                 }
             }
         }
     }
-    if (menuOpen && !busy && !nav.choosingSource) MainMenu(nav.section, sources.size,
+    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(nav.section, sources.size,
         label = { stringResource(it.label()) }, onDismiss = { menuOpen = false },
         onSelect = { section ->
             menuOpen = false
-            if (section != nav.section) {
+            if (section == Section.SETTINGS) openSettings()
+            else if (section != nav.section) {
                 owner.closePreview()
                 settingsPage = SettingsPage.ROOT
                 sourceVm.clear()
                 vm.select(section)
             }
         })
+    if (settingsOpen) SidePanel(right = true, width = 352.dp, onClosed = ::closeSettings,
+        onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null) ::settingsBack else null, dismissEnabled = !busy) { close ->
+        Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.nav_settings), color = C.Text, fontSize = 21.sp,
+                    modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                TvButton("×", close, enabled = !busy)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val picker = sourcePicker
+                val kind = picker?.source
+                when {
+                    picker != null && kind != null -> {
+                        LaunchedEffect(kind) { withFrameNanos {}; runCatching { content.requestFocus() } }
+                        SourceForm(kind, editing, busy, error, content,
+                            onSave = { name, connection, live, movies, series ->
+                                sourceVm.save(kind, name, connection, live, movies, series) { sourcePicker = null }
+                            }, onBack = ::settingsBack)
+                    }
+                    picker != null -> {
+                        LaunchedEffect(picker) { withFrameNanos {}; runCatching { content.requestFocus() } }
+                        SourcePicker(picker, content, { sourcePicker = picker.choose(it) }, ::settingsBack)
+                    }
+                    else -> SettingsHub(settingsPage, { settingsPage = it }, busy,
+                        onPlayback = { value -> closeSettings(); owner.open(value, PlaybackMode.FULLSCREEN) },
+                        playlists = {
+                            SourceList(sources, busy, error,
+                                onAdd = { sourceVm.clear(); sourcePicker = Navigation(Section.SETTINGS).addSource() },
+                                onEdit = { source -> sourceVm.edit(source) { sourcePicker = Navigation(Section.SETTINGS).addSource().choose(source.kind) } },
+                                onToggle = sourceVm::toggle, onDelete = sourceVm::delete,
+                                checks = checkStates, onCheck = sourceVm::check, onCancelCheck = sourceVm::cancelCheck,
+                                catalogs = catalogs, onImport = sourceVm::importCatalog)
+                        })
+                }
+            }
+        }
+    }
 }
 
 @Composable

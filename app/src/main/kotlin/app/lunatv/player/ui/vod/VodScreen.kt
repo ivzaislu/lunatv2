@@ -34,9 +34,12 @@ import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
 import app.lunatv.player.ui.components.CatalogSearch
 import app.lunatv.player.ui.components.LocalOpenMainMenu
+import app.lunatv.player.ui.components.SidePanel
+import androidx.compose.foundation.lazy.rememberLazyListState
 import app.lunatv.player.ui.components.openMenuOnLeft
 import androidx.compose.foundation.border
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -70,6 +73,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
                         onPlay: ((VodKey) -> Unit)? = null) {
     val openMenu = LocalOpenMainMenu.current
+    var categoriesOpen by remember(repository, kind) { mutableStateOf(false) }
     var category by remember(repository, kind) { mutableStateOf<String?>(null) }
     var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
     var searching by remember(repository, kind) { mutableStateOf(false) }
@@ -85,7 +89,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     fun back() {
-        if (selected != null) { restore = selected; selected = null }
+        if (categoriesOpen) categoriesOpen = false
+        else if (selected != null) { restore = selected; selected = null }
         else if (searching) searching = false
         else if (yearPicker) yearPicker = false
         else if (cursors.size > 1) { cursors = cursors.dropLast(1); restore = null }
@@ -114,7 +119,14 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 onCancel = { yearPicker = false })
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                item { TvButton(stringResource(R.string.back), ::back, Modifier.openMenuOnLeft(openMenu)) }
+                item {
+                    val label = when (categoryLoad) {
+                        is VodLoad.Ready -> categoryLoad.data.firstOrNull { it.id == category }?.title
+                        else -> null
+                    } ?: stringResource(R.string.ui_all)
+                    TvButton(stringResource(R.string.ui_categories) + " · " + label.take(32),
+                        { categoriesOpen = true }, Modifier.openMenuOnLeft { categoriesOpen = true })
+                }
                 item { TvButton("‹", { cursors = cursors.dropLast(1); restore = null }, enabled = cursors.size > 1) }
                 item { Text(stringResource(R.string.ui_page_number, cursors.size), color = C.Secondary, fontSize = 12.sp) }
                 item { TvButton("›", { if (next != null) { cursors = cursors + next; restore = null } }, enabled = next != null) }
@@ -142,32 +154,54 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             }
             if (query.text.isNotEmpty()) Text(query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (!searching && !yearPicker) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-            LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
-                item {
-                    TvButton(stringResource(R.string.ui_all), { category = null; restore = null },
-                        Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = category == null)
-                }
-                when (val load = categoryLoad) {
-                    VodLoad.Loading -> item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
-                    VodLoad.Failed -> item { TvButton(stringResource(R.string.catalog_reload), { revision++ }) }
-                    is VodLoad.Ready -> items(load.data.distinctBy { it.id }, key = { it.id }) { row ->
-                        TvButton(row.title.take(100), { category = row.id; restore = null },
-                            Modifier.fillMaxWidth().openMenuOnLeft(openMenu), selected = category == row.id)
-                    }
+        if (!searching && !yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (val load = pageLoad) {
+                VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
+                VodLoad.Failed -> RetryVod { revision++ }
+                is VodLoad.Ready -> {
+                    if (load.data.items.isEmpty()) Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
+                    else VodGrid(load.data.items, restore, onSelect = { selected = it }, onCategories = { categoriesOpen = true })
                 }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                when (val load = pageLoad) {
-                    VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
-                    VodLoad.Failed -> RetryVod { revision++ }
-                    is VodLoad.Ready -> {
-                        if (load.data.items.isEmpty()) Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
-                        else VodGrid(load.data.items, restore, onSelect = { selected = it })
-                    }
+        }
+    }
+    if (categoriesOpen) {
+        var nextMenu by remember { mutableStateOf(false) }
+        SidePanel(right = false, width = 236.dp, dismissOnRightKey = true, onClosed = {
+            categoriesOpen = false
+            if (nextMenu) openMenu?.invoke()
+        }) { close ->
+            val rows = when (categoryLoad) {
+                is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
+                else -> emptyList()
+            }
+            val focus = remember { FocusRequester() }
+            val list = rememberLazyListState()
+            val active = rows.indexOfFirst { it.id == category } + 1
+            fun main() { if (openMenu != null) { nextMenu = true; close() } }
+            Text(stringResource(R.string.ui_categories), color = C.Text, fontSize = 21.sp)
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                item {
+                    TvButton(stringResource(R.string.ui_all), {
+                        if (category != null) { category = null; restore = null }; close()
+                    }, Modifier.fillMaxWidth().then(if (active == 0) Modifier.focusRequester(focus) else Modifier)
+                        .openMenuOnLeft(::main), selected = category == null)
                 }
+                items(rows, key = { it.id }) { row ->
+                    TvButton(row.title.take(100), {
+                        if (category != row.id) { category = row.id; restore = null }; close()
+                    }, Modifier.fillMaxWidth().then(if (row.id == category) Modifier.focusRequester(focus) else Modifier)
+                        .openMenuOnLeft(::main), selected = category == row.id)
+                }
+                if (categoryLoad == VodLoad.Loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
+                if (categoryLoad == VodLoad.Failed) item { TvButton(stringResource(R.string.catalog_reload), { revision++ }) }
+                item { TvButton(stringResource(R.string.back), close, Modifier.fillMaxWidth().openMenuOnLeft(::main)) }
+            }
+            LaunchedEffect(active) {
+                list.scrollToItem(active)
+                repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
             }
         }
     }
@@ -182,7 +216,7 @@ private fun RetryVod(retry: () -> Unit) {
 }
 
 @Composable
-private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) -> Unit) {
+private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) -> Unit, onCategories: () -> Unit) {
     val grid = rememberLazyGridState()
     val focus = remember { FocusRequester() }
     val target = rows.firstOrNull { it.key == restore }?.key ?: rows.first().key
@@ -190,7 +224,13 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, onSelect: (VodKey) ->
         state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
         verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
         items(rows, key = { it.key.mediaId }) { item ->
-            PosterCard(item, if (item.key == target) Modifier.focusRequester(focus) else Modifier) { onSelect(item.key) }
+            PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
+                .onPreviewKeyEvent { event ->
+                    val leftEdge = event.key == Key.DirectionLeft &&
+                        grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key.mediaId }?.column == 0
+                    if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
+                    leftEdge
+                }) { onSelect(item.key) }
         }
     }
     LaunchedEffect(target) {
@@ -215,7 +255,11 @@ private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
             VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             Text(item.title, modifier = Modifier.height(34.dp), maxLines = 2,
                 overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 17.sp)
-            Text(item.year?.toString().orEmpty(), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
+            val facts = listOfNotNull(item.year?.toString(),
+                item.rating?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
+                    "★ " + java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
+                })
+            Text(facts.joinToString(" · "), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

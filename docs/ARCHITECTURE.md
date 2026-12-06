@@ -182,3 +182,7 @@ LunaApp owns one PlaybackSession/Media3Engine, mode PREVIEW or FULLSCREEN. Expli
 
 ## Main navigation drawer
 MainMenu uses modal Dialog for input/focus isolation with slide animation, rather than consuming permanent width. Top menu button and hardware MENU open it; explicit left-edge category buttons use LocalOpenMainMenu, not a global intercept of horizontal D-pad moves. Right/Back closes; selection switches section only after closing. Underlying catalog remains composed while drawer is visible. No new data or playback architecture changes. ButtonShape/PosterShape remove TV Material default pill clipping, with compact dimensions and focused border for VOD. Hardware focus restoration and sizing still need validation.
+
+
+## Side panels
+SidePanel modal Dialog slides from right/left, bounded width, focus isolation. Settings is local UI state independent of Navigation.section; source picker/edit form uses local Navigation value and existing SourceViewModel. Opening settings retains catalog/player composition. RemoteBindingAction.SETTINGS stored through existing name-based preferences; hardware SETTINGS opens directly; other player actions unchanged. VOD categories use modal panel, no fixed column; first-column left key only, second left enters main menu after closing category dialog. Category selection changes query only when different. Dialog/device focus restoration and remote/IME behavior require validation.

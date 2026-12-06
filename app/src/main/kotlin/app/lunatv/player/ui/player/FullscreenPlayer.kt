@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onExit: () -> Unit) {
+internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOpenSettings: (() -> Unit)? = null, onExit: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = owner.session
@@ -52,7 +52,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onEx
     LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
-    PlayerSurface(session, state, prefs, info = launch.info,
+    PlayerSurface(session, state, prefs, info = launch.info, onOpenSettings = onOpenSettings,
         onZap = if (launch.liveTarget != null) { direction -> owner.zap(direction, prefs) } else null, onSettings = { update ->
         scope.launch {
             try { settings.updatePlayback(update); saveFailed = false }

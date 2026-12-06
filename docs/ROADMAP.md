@@ -360,3 +360,10 @@
 - User requested sliding main navigation, not permanent rail. MainMenu is a modal left drawer, hidden by default; Menu button/remote MENU or left from explicit category edge opens it; Right/Back dismisses. Selection closes it, same section retains its state. Catalog composition remains in place. Small top header replaces permanent sidebar.
 - Rectangular shared ButtonShape and PosterShape, smaller buttons, single scrolling VOD toolbar, stable title height and focused poster border. Guide/channel buttons use common shape. Category lists stay visible for now (not main navigation).
 - CI 00b0668 run 47675690691 compile error CatalogScreen nested BoxWithConstraints receiver maxWidth: fixed by capturing wideLayout before Row. New CI pending. Drawer focus/animation and layout require emulator/TV review.
+
+
+## Sliding settings and VOD categories
+- Baseline b15ab49: CI 47676574332 success.
+- Settings opens modal right panel from main menu/header/hardware SETTINGS or configurable SETTINGS remote action, including player; root and nested settings/source forms share the panel, no section change. Back traverses subpages then closes. Existing OSD OPTIONS remains separate.
+- Movies/Series: full-width grid, categories modal left; left from first grid column opens categories, left again on category opens main menu; choose category closes drawer. No fixed sidebar. Selected category in toolbar, year/rating line. Underlying screens remain composed during panels.
+- [ ] Hardware focus, remote gestures, IME in dialogs, 720p/1080p layout; VOD info panel and further visual tuning. CI pending.

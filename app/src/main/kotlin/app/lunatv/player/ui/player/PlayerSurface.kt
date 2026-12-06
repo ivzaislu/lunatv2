@@ -29,7 +29,7 @@ private enum class Overlay { NONE, INFO, OPTIONS }
 private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onExit: () -> Unit) {
+internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -85,6 +85,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     fun executeRemote(action: RemoteBindingAction) {
         when (action) {
             RemoteBindingAction.OPTIONS -> show(Overlay.OPTIONS)
+            RemoteBindingAction.SETTINGS -> onOpenSettings?.invoke()
             RemoteBindingAction.INFO -> show(Overlay.INFO)
             RemoteBindingAction.PLAY_PAUSE -> { toggle(); show(Overlay.INFO) }
             RemoteBindingAction.STATISTICS -> { stats = !stats; interaction++ }
@@ -204,6 +205,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         val action: (() -> Unit)? = when {
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
+            code == NativeKey.KEYCODE_SETTINGS && onOpenSettings != null -> onOpenSettings
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
             code == NativeKey.KEYCODE_MEDIA_STOP -> onExit
             terminal || waiting -> null
