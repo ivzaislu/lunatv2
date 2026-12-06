@@ -10,6 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.lunatv.player.playback.PlaybackLaunch
+import app.lunatv.player.ui.player.FullscreenPlayer
 import app.lunatv.player.ui.settings.SettingsHub
 import app.lunatv.player.ui.settings.SettingsPage
 import androidx.compose.ui.Alignment
@@ -73,6 +75,12 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
+    var playback by remember { mutableStateOf<PlaybackLaunch?>(null) }
+    val currentPlayback = playback
+    if (currentPlayback != null) {
+        FullscreenPlayer(currentPlayback) { playback = null }
+        return
+    }
     fun goBack() { if (!busy) {
         if (nav.choosingSource) {
             val wasEditing = editing != null
@@ -141,6 +149,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         page = settingsPage,
                         onPage = { settingsPage = it },
                         busy = busy,
+                        onPlayback = { playback = it },
                         playlists = {
                             SourceList(sources, busy, error,
                                 onAdd = { sourceVm.clear(); vm.addSource() },

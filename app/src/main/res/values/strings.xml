@@ -95,4 +95,11 @@
     <string name="seconds_value">%1$d s</string>
     <string name="osd_opacity">OSD opacity</string>
     <string name="osd_on_start">Show OSD on playback start</string>
+    <string name="play_connecting">Connecting…</string>
+    <string name="play_retrying">Reconnecting · attempt %1$d</string>
+    <string name="play_retry">Retry</string>
+    <string name="play_auth_error">Access denied. Check the source credentials.</string>
+    <string name="play_network_error">Network connection failed.</string>
+    <string name="play_invalid_error">Invalid stream address.</string>
+    <string name="play_decoder_error">Decoder error. Check playback settings.</string>
 </resources>

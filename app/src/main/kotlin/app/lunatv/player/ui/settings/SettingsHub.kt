@@ -15,7 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
-import app.lunatv.player.data.StartSection
+import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
 
@@ -34,7 +34,7 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
 
 @Composable
 internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, busy: Boolean,
-                         playlists: @Composable () -> Unit) {
+                         onPlayback: (PlaybackLaunch) -> Unit, playlists: @Composable () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(page, busy) {
         if (!busy && page == SettingsPage.ROOT) runCatching { first.requestFocus() }
@@ -54,7 +54,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             TvButton(stringResource(R.string.back), { onPage(SettingsPage.ROOT) }, enabled = !busy)
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
-        SettingsPage.PLAYBACK -> PlaybackSettingsScreen { onPage(SettingsPage.ROOT) }
+        SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("LunaTV", color = C.Text, fontSize = 24.sp)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, fontSize = 15.sp)

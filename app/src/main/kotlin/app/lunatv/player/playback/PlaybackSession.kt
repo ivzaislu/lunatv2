@@ -79,7 +79,7 @@ class PlaybackSession(val engine: PlaybackEngine) {
                 val delayMs = SessionPolicy.retryDelay(attempts, result.error == PlayError.NETWORK, liveEnded)
                 if (delayMs == null) {
                     engine.stop()
-                    mutable.value = SessionState(ConnectionStage.FINISHED, result, attempts)
+                    mutable.value = SessionState(ConnectionStage.FINISHED, if (liveEnded) result.copy(phase = PlayPhase.ERROR, error = PlayError.NETWORK) else result, attempts)
                     return@launch
                 }
                 attempts++

@@ -95,4 +95,11 @@
     <string name="seconds_value">%1$d сек.</string>
     <string name="osd_opacity">Непрозрачность OSD</string>
     <string name="osd_on_start">Показывать OSD при запуске</string>
+    <string name="play_connecting">Подключение…</string>
+    <string name="play_retrying">Переподключение · попытка %1$d</string>
+    <string name="play_retry">Повторить</string>
+    <string name="play_auth_error">Доступ отклонён. Проверь данные источника.</string>
+    <string name="play_network_error">Ошибка сетевого подключения.</string>
+    <string name="play_invalid_error">Неверный адрес потока.</string>
+    <string name="play_decoder_error">Ошибка декодера. Проверь настройки воспроизведения.</string>
 </resources>

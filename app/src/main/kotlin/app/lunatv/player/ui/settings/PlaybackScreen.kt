@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
+import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -27,7 +28,7 @@ private fun <T> Choice(label: String, values: List<T>, selected: T, title: @Comp
 }
 
 @Composable
-internal fun PlaybackSettingsScreen(onBack: () -> Unit) {
+internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = (context.applicationContext as LunaApplication).graph.settings
     val saved by settings.playback.collectAsStateWithLifecycle(initialValue = null)
@@ -48,7 +49,7 @@ internal fun PlaybackSettingsScreen(onBack: () -> Unit) {
         return
     }
     if (test) {
-        PlaybackTestScreen(p) { test = false }
+        PlaybackTestScreen(p, onPlayback) { test = false }
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
