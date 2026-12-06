@@ -76,6 +76,8 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import app.lunatv.player.ui.library.LibraryScreen
 import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -83,18 +85,13 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.returnFocus().heightIn(min = D.ButtonHeight),
+        modifier = modifier.returnFocus().heightIn(min = D.ButtonHeight).lunaFocusFrame(enabled = enabled),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-        colors = ButtonDefaults.colors(
-            containerColor = if (selected) C.Focus else C.Surface,
-            contentColor = if (selected) C.Text else C.Secondary,
-            focusedContainerColor = C.Accent,
-            focusedContentColor = C.Background,
-        ),
-        scale = ButtonDefaults.scale(focusedScale = 1.02f),
+        colors = lunaButtonColors(selected, normalText = C.Secondary),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
     ) {
-        Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(if (selected) "✓ $label" else label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
     }
 }

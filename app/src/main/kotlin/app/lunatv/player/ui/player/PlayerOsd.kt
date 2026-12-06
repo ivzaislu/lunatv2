@@ -24,9 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.BorderStroke
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -40,6 +38,7 @@ import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackState
 import app.lunatv.player.playback.PlaybackInfo
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 import java.util.Date
@@ -129,13 +128,12 @@ internal fun OsdCards(items: List<OsdItem>, first: FocusRequester, lastId: Strin
                     onClick = item.action,
                     modifier = Modifier.width(width).height(64.dp)
                         .then(if (i == index) Modifier.focusRequester(first) else Modifier)
-                        .onFocusChanged { if (it.isFocused) onFocus(item.id) }.testTag("osd_" + item.id),
+                        .onFocusChanged { if (it.isFocused) onFocus(item.id) }.lunaFocusFrame(shape).testTag("osd_" + item.id),
                     shape = ClickableSurfaceDefaults.shape(shape),
                     colors = ClickableSurfaceDefaults.colors(containerColor = C.Raised.copy(alpha = 0.85f),
                         contentColor = C.Text, focusedContainerColor = C.Focus, focusedContentColor = C.Text,
                         pressedContainerColor = C.Focus),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
-                    border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, C.Accent), shape = shape)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
                 ) {
                     Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
@@ -250,12 +248,12 @@ internal fun VodActions(items: List<OsdItem>, first: FocusRequester, lastId: Str
         itemsIndexed(items, key = { _, item -> item.id }) { i, item ->
             Surface(onClick = item.action, modifier = Modifier.height(44.dp)
                 .then(if (i == index) Modifier.focusRequester(first) else Modifier)
-                .onFocusChanged { if (it.isFocused) onFocus(item.id) }.testTag("vod_" + item.id),
+                .onFocusChanged { if (it.isFocused) onFocus(item.id) }.lunaFocusFrame(shape).testTag("vod_" + item.id),
                 shape = ClickableSurfaceDefaults.shape(shape),
-                colors = ClickableSurfaceDefaults.colors(containerColor = if (i == 0) C.Focus else C.Raised,
-                    focusedContainerColor = C.Focus, contentColor = C.Text, focusedContentColor = C.Text),
-                border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, C.Accent), shape = shape)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)) {
+                colors = ClickableSurfaceDefaults.colors(containerColor = C.Surface,
+                    focusedContainerColor = C.Focus, contentColor = C.Text, focusedContentColor = C.Text,
+                    pressedContainerColor = C.Focus),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
                 Box(Modifier.fillMaxHeight().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                     Text(item.title, fontSize = 14.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

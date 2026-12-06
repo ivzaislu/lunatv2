@@ -1,7 +1,6 @@
 package app.lunatv.player.ui.player
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.playback.PlaybackState
+import app.lunatv.player.ui.theme.lunaFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -41,7 +41,7 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
             onFocused(it.isFocused)
         }.focusable() else Modifier
         Box(Modifier.weight(1f).height(36.dp).then(input)
-            .then(if (focused || target != null) Modifier.border(2.dp, C.Accent, shape) else Modifier)
+            .lunaFrame(shape, focused || target != null)
             .padding(horizontal = 12.dp).testTag("seek_line"), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                 val y = size.height / 2f

@@ -60,6 +60,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.layout.ContentScale
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 
@@ -278,13 +280,10 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
 @Composable
 private fun PosterCard(item: VodItem, modifier: Modifier, appearance: AppearancePreferences, onContext: (ContextTarget<VodItem>) -> Unit, onClick: () -> Unit) {
     val contextFocus = remember(item.key) { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
     Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus).contextPress(onClick) { onContext(ContextTarget(item, contextFocus)) }
-        .returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }
-        .border(2.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape).testTag("vod_" + item.key.mediaId),
+        .returnFocus().fillMaxWidth().lunaFocusFrame(D.PosterShape).testTag("vod_" + item.key.mediaId),
         shape = ButtonDefaults.shape(shape = D.PosterShape),
-        colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
-            focusedContainerColor = C.Focus, focusedContentColor = C.Text),
+        colors = lunaButtonColors(),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
@@ -349,10 +348,8 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
 @Composable
 private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifier = Modifier) {
     val movie = item.key.kind == MediaKind.MOVIE
-    var focused by remember { mutableStateOf(false) }
-    Box(modifier.returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
-        .border(1.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape)
-        .background(C.Background, RoundedCornerShape(6.dp))) {
+    Box(modifier.returnFocus().fillMaxWidth().lunaFocusFrame(D.PosterShape).focusable()
+        .background(C.Background, D.PosterShape)) {
         if (item.backdrop != null) {
             RemoteArtwork("vod:${item.key.sourceId}", listOf(item.enrichment?.backdrop, item.providerMetadata.backdrop),
                 768, Modifier.matchParentSize(), ContentScale.Crop)
@@ -464,10 +461,10 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                         modifier = Modifier.width(150.dp).returnFocus()
                             .then(if (episode.key == target) Modifier.focusRequester(episodeFocus) else Modifier)
                             .focusProperties { up = seasonFocus }
-                            .onFocusChanged { if (it.isFocused) focusedEpisode = episode.key },
+                            .onFocusChanged { if (it.isFocused) focusedEpisode = episode.key }
+                            .lunaFocusFrame(D.PosterShape),
                         shape = ButtonDefaults.shape(shape = D.PosterShape),
-                        colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
-                            focusedContainerColor = C.Focus, focusedContentColor = C.Text),
+                        colors = lunaButtonColors(selected = episode.key == selectedEpisode),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             RemoteArtwork("vod:${episode.key.sourceId}", listOf(episode.enrichment?.backdrop, episode.providerMetadata.backdrop,

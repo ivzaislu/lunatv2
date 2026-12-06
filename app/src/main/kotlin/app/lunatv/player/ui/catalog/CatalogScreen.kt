@@ -57,6 +57,8 @@ import app.lunatv.player.playback.PlaybackOwner
 import app.lunatv.player.playback.PlaybackMode
 import app.lunatv.player.ui.player.ChannelPreview
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -276,11 +278,10 @@ private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListin
                           onClick: () -> Unit, onContext: (FocusRequester) -> Unit, modifier: Modifier) {
     val contextFocus = remember(channel.ref) { FocusRequester() }
     Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus)
-        .contextPress(onClick) { onContext(contextFocus) }.returnFocus().heightIn(min = 40.dp),
+        .contextPress(onClick) { onContext(contextFocus) }.returnFocus().heightIn(min = 40.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
-        colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
-            focusedContainerColor = C.Accent, focusedContentColor = C.Background),
-        scale = ButtonDefaults.scale(focusedScale = 1.02f),
+        colors = lunaButtonColors(),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {

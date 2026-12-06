@@ -29,6 +29,8 @@ import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.vod.VodLoad
@@ -179,8 +181,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     Button(onClick = { selected = row.ref.stableId; programme = null },
                         modifier = Modifier.width(116.dp).height(44.dp).onFocusChanged {
                             if (it.isFocused) { selected = row.ref.stableId; programme = null }
-                        }, colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
-                            focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+                        }.lunaFocusFrame(), colors = lunaButtonColors(),
                         shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
                         Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
@@ -208,9 +209,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                         direction != 0
                                     }.onFocusChanged {
                                         if (it.isFocused) { selected = row.ref.stableId; programme = entry }
-                                    },
-                                colors = ButtonDefaults.colors(containerColor = if (live) C.Focus else C.Surface,
-                                    contentColor = C.Text, focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+                                    }.lunaFocusFrame(),
+                                colors = lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
                                 Text(entry?.title ?: "—", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

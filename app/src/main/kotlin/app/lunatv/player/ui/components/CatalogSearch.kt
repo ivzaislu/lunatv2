@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 
 /** Explicit apply avoids reordering results and stealing focus during IME typing. */
@@ -32,8 +33,8 @@ internal fun CatalogSearch(initial: String, onApply: (String) -> Unit, onCancel:
         Text(stringResource(R.string.ui_search), color = C.Text, fontSize = 17.sp)
         BasicTextField(value = draft, onValueChange = { value ->
             if (value.length <= 120 && value.none { it.isISOControl() }) draft = value
-        }, modifier = Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(6.dp))
-            .padding(12.dp).focusRequester(focus),
+        }, modifier = Modifier.fillMaxWidth().focusRequester(focus).lunaFocusFrame(RoundedCornerShape(6.dp), idleColor = C.Divider)
+            .background(C.Surface, RoundedCornerShape(6.dp)).padding(12.dp),
             singleLine = true, textStyle = TextStyle(color = C.Text, fontSize = 17.sp),
             cursorBrush = SolidColor(C.Accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

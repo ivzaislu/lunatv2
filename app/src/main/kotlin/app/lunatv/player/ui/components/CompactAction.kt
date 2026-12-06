@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 
@@ -18,11 +20,11 @@ import app.lunatv.player.ui.theme.LunaDimensions as D
 internal fun CompactAction(symbol: String, label: String, onClick: () -> Unit,
                            modifier: Modifier = Modifier, selected: Boolean = false, enabled: Boolean = true) {
     Button(onClick = onClick, enabled = enabled,
-        modifier = modifier.returnFocus().size(width = 40.dp, height = 36.dp).semantics { contentDescription = label },
+        modifier = modifier.returnFocus().size(width = 40.dp, height = 36.dp).lunaFocusFrame(enabled = enabled).semantics { contentDescription = label },
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
-        colors = ButtonDefaults.colors(containerColor = if (selected) C.Focus else C.Surface,
-            contentColor = C.Text, focusedContainerColor = C.Accent, focusedContentColor = C.Background),
+        colors = lunaButtonColors(selected),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
-        Text(symbol, fontSize = 19.sp, maxLines = 1)
+        if (selected && enabled) Text(symbol, color = C.Accent, fontSize = 19.sp, maxLines = 1)
+        else Text(symbol, fontSize = 19.sp, maxLines = 1)
     }
 }

@@ -1,6 +1,5 @@
 package app.lunatv.player.ui.player
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,10 +15,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lunatv.player.ui.components.SidePanel
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 
 internal class OsdChoice(val label: String, val selected: Boolean, val closeAfterChoose: Boolean = true, val choose: () -> Unit)
@@ -37,11 +36,11 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEachIndexed { index, choice ->
                     Surface(onClick = { choice.choose(); if (choice.closeAfterChoose) dismiss() },
-                        modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier),
+                        modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier).lunaFocusFrame(shape),
                         shape = ClickableSurfaceDefaults.shape(shape),
-                        colors = ClickableSurfaceDefaults.colors(containerColor = C.Raised, focusedContainerColor = C.Focus,
-                            contentColor = C.Text, focusedContentColor = C.Text),
-                        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, C.Accent), shape = shape)),
+                        colors = ClickableSurfaceDefaults.colors(containerColor = if (choice.selected) C.Raised else C.Surface,
+                            focusedContainerColor = C.Focus, contentColor = C.Text, focusedContentColor = C.Text,
+                            pressedContainerColor = C.Focus),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(choice.label, Modifier.weight(1f), color = C.Text, fontSize = 15.sp)

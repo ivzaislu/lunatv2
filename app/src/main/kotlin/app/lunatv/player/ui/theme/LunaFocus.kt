@@ -1,0 +1,41 @@
+package app.lunatv.player.ui.theme
+
+import androidx.compose.foundation.border
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.ButtonDefaults
+
+/** One TV focus treatment, independent of selection and of layout size.
+ * The border is drawn inside the existing bounds, so lazy rows do not shift or clip
+ * a scaled neighbor. No shadow layers or per-frame animation on low-power TVs.
+ */
+internal fun Modifier.lunaFrame(shape: Shape, highlighted: Boolean,
+                                idleColor: Color = Color.Transparent): Modifier =
+    if (highlighted) border(2.dp, LunaColors.Accent, shape)
+    else if (idleColor != Color.Transparent) border(1.dp, idleColor, shape)
+    else this
+
+/** Install before the component's focus target; preserves caller key/focus modifiers. */
+@Composable
+internal fun Modifier.lunaFocusFrame(shape: Shape = LunaDimensions.ButtonShape,
+                                     enabled: Boolean = true,
+                                     idleColor: Color = Color.Transparent): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged { focused = it.isFocused }
+        .lunaFrame(shape, enabled && focused, idleColor)
+}
+
+@Composable
+internal fun lunaButtonColors(selected: Boolean = false, base: Color = LunaColors.Surface,
+                              normalText: Color = LunaColors.Text) = ButtonDefaults.colors(
+    containerColor = if (selected) LunaColors.Raised else base,
+    contentColor = if (selected) LunaColors.Text else normalText,
+    focusedContainerColor = LunaColors.Focus,
+    focusedContentColor = LunaColors.Text,
+    pressedContainerColor = LunaColors.Focus,
+    pressedContentColor = LunaColors.Text,
+)

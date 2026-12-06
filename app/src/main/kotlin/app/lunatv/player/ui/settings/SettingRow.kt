@@ -2,20 +2,19 @@ package app.lunatv.player.ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.border
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
+import app.lunatv.player.ui.theme.lunaFocusFrame
+import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 
@@ -23,12 +22,10 @@ import app.lunatv.player.ui.theme.LunaDimensions as D
 internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                         value: String? = null, hint: String? = null, symbol: String = "›",
                         selected: Boolean = false, enabled: Boolean = true) {
-    var focused by remember { mutableStateOf(false) }
     Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 40.dp)
-        .onFocusChanged { focused = it.isFocused }.border(2.dp, if (focused) C.Accent else Color.Transparent, D.ButtonShape),
+        .lunaFocusFrame(enabled = enabled),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
-        colors = ButtonDefaults.colors(containerColor = if (selected) C.Focus else C.Surface,
-            contentColor = C.Text, focusedContainerColor = C.Focus, focusedContentColor = C.Text),
+        colors = lunaButtonColors(selected),
         scale = ButtonDefaults.scale(focusedScale = 1f),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -38,7 +35,7 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
                 if (value != null) Text(value, color = C.Accent, fontSize = 12.sp)
                 if (hint != null) Text(hint, color = C.Secondary, fontSize = 11.sp)
             }
-            if (symbol.isNotEmpty()) Text(symbol, color = C.Text, fontSize = 16.sp)
+            if (symbol.isNotEmpty()) Text(if (selected && symbol == "›") "✓" else symbol, color = C.Text, fontSize = 16.sp)
         }
     }
 }

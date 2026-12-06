@@ -1,7 +1,6 @@
 package app.lunatv.player.ui.sources
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -33,6 +31,7 @@ import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.label
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -123,7 +122,6 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
 @Composable
 private fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
                   secret: Boolean = false, enabled: Boolean = true) {
-    var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, color = C.Secondary, fontSize = 13.sp)
         BasicTextField(
@@ -133,8 +131,7 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, modi
             cursorBrush = SolidColor(C.Accent),
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-                .border(1.dp, if (focused) C.Accent else C.Divider, RoundedCornerShape(7.dp))
+            modifier = modifier.fillMaxWidth().lunaFocusFrame(RoundedCornerShape(7.dp), enabled = enabled, idleColor = C.Divider)
                 .background(C.Surface, RoundedCornerShape(7.dp)).padding(12.dp),
         )
     }
