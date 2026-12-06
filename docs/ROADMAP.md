@@ -281,3 +281,5 @@
 - Собственная Kotlin-реализация. Сравнение Luna Java ChannelDb (transaction/current connection), Tiviate PlaylistSyncer (bounded writer/stale cleanup), Tuneline SyncManager (generation/complete-sync cleanup); GPL-код не переносился.
 - Baseline 2be03e9: CI 47663554852 success. CI v2 и новой схемы проверяется после push; APK не собирается. Устройство/миграция установленного приложения/пульт ещё не проверены агентом.
 - [ ] Следом: читать страницы опубликованного каталога, показать группы/каналы, стабильные IDs и открыть существующий плеер с сохранёнными headers. Пока импорт не создаёт рабочий экран каналов, не проверяет каждый stream, не запускает EPG/архив/Timeshift и не включает Xtream/Stalker/VPortal.
+
+- Schema v2 сгенерирована KSP (identity ae9f82e915affe881aa09a1a7a7c1f2a) и сохранена. Первый CI 47664139810 остановился на устаревшем вызове cipher в header writer; вызов исправлен на общий seam seal. Тесты app в том прогоне не запускались, итоговый CI проверяется отдельно.

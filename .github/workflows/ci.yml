@@ -25,9 +25,6 @@ jobs:
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile and run tests (no APK)
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
-      - name: Export Room v2 schema for review
-        if: always()
-        run: cat app/schemas/app.lunatv.player.data.LunaDatabase/2.json
       - name: Verify committed Room schemas
         run: |
           git diff --exit-code -- app/schemas

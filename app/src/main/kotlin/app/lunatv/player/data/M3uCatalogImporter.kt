@@ -55,7 +55,7 @@ internal class M3uCatalogImporter(
                 flush()
                 checkCanceled()
                 val header = CatalogPayload.header(parsed.header)
-                val encryptedHeader = try { cipher.sealBytes(current.headerAad(), header) }
+                val encryptedHeader = try { seal(current.headerAad(), header) }
                     finally { header.fill(0) }
                 if (encryptedHeader.ciphertext.size > 256 * 1024) throw CatalogImportLimit()
                 Result.success(store.publish(current, parsed.entries, parsed.skipped, parsed.unsupported,
