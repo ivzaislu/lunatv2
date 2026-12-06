@@ -252,3 +252,8 @@ Actual KSP schema v5 сохранена рядом с historical v4; CI внов
 ## Реальный XMLTV для M3U (первый срез)
 
 Заменяет исторические заметки о GuideScreen без сети: CatalogReader разрешает override или первый допустимый URL из опубликованного M3U header и точные tvg-id. XmltvHttpLoader/XmltvParser выполняют ограниченный отменяемый plain/gzip разбор, XmltvGuideRepository атомарно заменяет один bounded memory snapshot после полного успешного EOF и перепроверки конфигурации. GuideScreen отображает реальный EPG; debug demo остаётся opt-in. Room v5 не изменена, постоянный кеш и Now/Next вне GuideScreen пока не реализованы. Ссылки на изученные исходники, ограничения и следующие шаги: [EPG_REVIEW.md](EPG_REVIEW.md).
+
+
+## Постоянный EPG cache
+
+Заменяет первый memory-only snapshot: отдельная воспроизводимая Room база luna-epg.db (v1, schema export disabled только для disposable cache; основная luna.db v5 без изменений). Импорт выбирает все tvg-id опубликованного источника, не группу UI, ограничен окном 16 дней и лимитами XMLTV. Пишет staging generation пакетами до 500 передач, общий source snapshot указывает только на успешно опубликованное поколение; switch/delete old в одной транзакции. Ключ включает source ID, catalog generation, URL hash и shift. UI читает только до 50 каналов, максимум 512 пересекающих окно записей на канал. TTL 6 часов при следующем запросе, ручной refresh, compatible stale fallback с видимым статусом и 15 min retry backoff. При удалении источника app scope очищает cache; при смене generation старые данные не выдаются. Нет background scheduler и OSD integration. Подробности и аппаратные ограничения: EPG_REVIEW.md.

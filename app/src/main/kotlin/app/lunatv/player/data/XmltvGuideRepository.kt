@@ -55,11 +55,11 @@ internal class XmltvGuideRepository(
                     it.covers(fingerprint, window.startMs, window.endMs)
                 }
                 val force = refresh.getAndSet(false)
-                val snapshot = if (!force && old?.fresh(clock()) == true) {
-                    mutableStatus.value = GuideCacheStatus.READY
-                    old
-                } else if (!force && old != null && cache.backoff(first.sourceId, fingerprint)) {
+                val snapshot = if (!force && old != null && cache.backoff(first.sourceId, fingerprint)) {
                     mutableStatus.value = GuideCacheStatus.STALE
+                    old
+                } else if (!force && old?.fresh(clock()) == true) {
+                    mutableStatus.value = GuideCacheStatus.READY
                     old
                 } else {
                     mutableStatus.value = GuideCacheStatus.UPDATING

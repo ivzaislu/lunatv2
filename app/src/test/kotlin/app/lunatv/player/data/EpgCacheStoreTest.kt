@@ -16,9 +16,12 @@ class EpgCacheStoreTest {
     private fun row(source: String, generation: String, title: String) =
         EpgProgrammeRow(source, generation, "channel", 100, title, 200, title, null)
 
+    private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
+        try { block(this) } finally { close() }
+
     @Test fun stagingIsInvisibleAndFailedPublishPreservesLastGoodGeneration() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
-            .allowMainThreadQueries().build().use { db ->
+            .allowMainThreadQueries().build().closing { db ->
                 val cache = EpgCacheStore(db)
                 val first = cache.begin("source")
                 cache.append(listOf(row("source", first, "first")))
@@ -52,7 +55,7 @@ class EpgCacheStoreTest {
         fun open() = Room.databaseBuilder(context, EpgCacheDatabase::class.java, name)
             .allowMainThreadQueries().build()
         try {
-            open().use { db ->
+            open().closing { db ->
                 val cache = EpgCacheStore(db)
                 for (source in listOf("keep", "remove")) {
                     val generation = cache.begin(source)
@@ -60,7 +63,7 @@ class EpgCacheStoreTest {
                     cache.publish(EpgSnapshot(source, "key", generation, 0, 1000, 100)) {}
                 }
             }
-            open().use { db ->
+            open().closing { db ->
                 val cache = EpgCacheStore(db)
                 val old = cache.snapshot("keep")!!
                 assertEquals("keep", cache.programmes(old, "channel", 100, 200).single().title)
