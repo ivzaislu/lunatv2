@@ -176,11 +176,11 @@ class CatalogReaderTest {
         val ticket = publish(listOf(entry(0)), header)
         val reader = reader()
         val ref = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single().ref
-        assertEquals("https://guide.test/header", reader.guideInput(listOf(ref))?.url)
+        assertEquals("https://guide.test/header", reader.guideInput(listOf(ref))?.urls?.single())
         db.sources().updateConnection(ConnectionRow(source.id, "https://list.test/m3u",
             epgUrl = "https://guide.test/override", epgShiftMinutes = 60))
         val input = reader.guideInput(listOf(ref))!!
-        assertEquals("https://guide.test/override", input.url)
+        assertEquals("https://guide.test/override", input.urls.single())
         assertEquals(60, input.shiftMinutes)
         assertEquals("id-0", input.ids[GuideChannelKey(source.id, ref.stableId)])
         publish(listOf(entry(999)), header)
@@ -255,4 +255,38 @@ class CatalogReaderTest {
         }
     }
 
+    @Test fun multipleFeedsFillMissingChannelsWithFirstFeedPriorityAndAtomicFailure() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            val one = """<tv><programme channel="id-0" start="20261206120000" stop="20261206130000"><title>First feed</title></programme></tv>"""
+            val two = """<tv>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>Conflicting feed</title></programme>
+                <programme channel="id-1" start="20261206120000" stop="20261206130000"><title>Second feed</title></programme>
+            </tv>"""
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(one))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(two))
+            val first = server.url("/one").toString()
+            val second = server.url("/two").toString()
+            val header = CatalogPayload.header(M3uHeader(listOf(first, first, second), emptyMap()))
+            val ticket = publish(listOf(entry(0), entry(1)), header)
+            val reader = reader()
+            val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+            val keys = rows.map(GuideChannelKey::live)
+            assertEquals(listOf(first, second), reader.guideInput(rows.map { it.ref })!!.urls)
+            val guide = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb)) { from }
+            val window = GuideWindow(from, from + 3600000)
+            val data = guide.schedules(keys, window)
+            assertEquals("First feed", data[0].programmes.single().title)
+            assertEquals("Second feed", data[1].programmes.single().title)
+            assertEquals(2, server.requestCount)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(one.replace("First feed", "New first feed")))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+            guide.requestRefresh()
+            val saved = guide.schedules(keys, window)
+            assertEquals("First feed", saved[0].programmes.single().title)
+            assertEquals("Second feed", saved[1].programmes.single().title)
+            assertEquals(GuideCacheStatus.STALE, guide.status.value)
+            assertEquals(4, server.requestCount)
+        }
+    }
 }

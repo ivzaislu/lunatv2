@@ -12,9 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal class GuideInput(val url: String, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>) {
+internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>) {
     fun fingerprint(ref: PlaylistRef) = PlaylistIdentity.digest(
-        "epg.cache.v1", ref.sourceId, ref.generation, url, shiftMinutes.toString())
+        "epg.cache.v2", ref.sourceId, ref.generation, shiftMinutes.toString(), *urls.toTypedArray())
     override fun toString() = "GuideInput(redacted)"
 }
 
@@ -30,9 +30,6 @@ internal class XmltvGuideRepository(
     private val clock: () -> Long = System::currentTimeMillis
 ) : GuideRepository {
     private val refs by lazy { channels.associate { GuideChannelKey.live(it) to it.ref } }
-    private val loader = XmltvHttpLoader(XmltvHttpLimits(
-        xml = XmltvLimits(maxMatched = 500_000, maxTextChars = 2048)
-    ))
     private val refresh = AtomicBoolean()
     private val mutableStatus = MutableStateFlow(GuideCacheStatus.READY)
     val status = mutableStatus.asStateFlow()
@@ -122,10 +119,10 @@ internal class XmltvGuideRepository(
         val end = anchor + 8 * day
         val ids = reader.guideIds(ref)
         val generation = cache.begin(ref.sourceId)
-        val load = loader.newLoad(input.url)
         try {
             val emitted = if (ids.isEmpty()) 0 else suspendCancellableCoroutine<Int> { continuation ->
-                continuation.invokeOnCancellation { load.cancel() }
+                val active = java.util.concurrent.atomic.AtomicReference<XmltvHttpLoad?>()
+                continuation.invokeOnCancellation { active.get()?.cancel() }
                 val result = runCatching {
                     val batch = ArrayList<EpgProgrammeRow>(500)
                     fun flush() {
@@ -134,15 +131,42 @@ internal class XmltvGuideRepository(
                         cache.append(batch)
                         batch.clear()
                     }
-                    val result = load.execute(ids, start, end, input.shiftMinutes) { p ->
-                        val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
-                            p.endMs.toString(), p.title)
-                        batch.add(EpgProgrammeRow(ref.sourceId, generation, p.channelId, p.startMs,
-                            id, p.endMs, p.title, p.description))
-                        if (batch.size >= 500) flush()
+                    val remainingIds = ids.toMutableSet()
+                    val started = System.nanoTime()
+                    var total = 0
+                    // Earlier feeds own a channel if they provide at least one programme in the
+                    // import window. Later feeds fill only missing channels, never interleave schedules.
+                    // All needed feeds must finish successfully before publishing the generation.
+                    for (url in input.urls) {
+                        if (remainingIds.isEmpty()) break
+                        if (!continuation.isActive) throw CancellationException("EPG canceled")
+                        val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                        val remainingTime = 300_000L - elapsed
+                        if (remainingTime <= 0 || total >= 500_000)
+                            throw IllegalStateException("EPG aggregate limit")
+                        val load = XmltvHttpLoader(XmltvHttpLimits(totalTimeoutMs = remainingTime,
+                            xml = XmltvLimits(maxMatched = 500_000 - total, maxTextChars = 2048))).newLoad(url)
+                        active.set(load)
+                        if (!continuation.isActive) load.cancel()
+                        val matched = hashSetOf<String>()
+                        try {
+                            val stats = load.execute(remainingIds, start, end, input.shiftMinutes) { p ->
+                                matched.add(p.channelId)
+                                val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
+                                    p.endMs.toString(), p.title)
+                                batch.add(EpgProgrammeRow(ref.sourceId, generation, p.channelId, p.startMs,
+                                    id, p.endMs, p.title, p.description))
+                                if (batch.size >= 500) flush()
+                            }
+                            total += stats.emitted
+                            remainingIds.removeAll(matched)
+                            flush()
+                        } finally {
+                            active.compareAndSet(load, null)
+                            load.cancel()
+                        }
                     }
-                    flush()
-                    result.emitted
+                    total
                 }
                 continuation.resumeWith(result)
             }
@@ -156,7 +180,6 @@ internal class XmltvGuideRepository(
             cache.publish(snapshot) { context.ensureActive() }
             return snapshot
         } finally {
-            load.cancel()
             cache.discard(ref.sourceId, generation)
         }
     }

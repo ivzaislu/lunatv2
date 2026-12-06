@@ -93,21 +93,22 @@ internal class CatalogReader(
         transaction {
             val run = validate(first.sourceId, first.generation)
             val connection = dao.connection(first.sourceId) ?: throw CatalogUnreadable()
-            val url = connection.epgUrl.takeIf { it.isNotBlank() }
-                ?: run.headerJson?.let { json ->
-                    val urls = JSONObject(json).optJSONArray("epgUrls")
-                    if (urls == null) null else (0 until urls.length()).asSequence()
-                        .map { urls.optString(it) }.firstOrNull { PlaylistStreamPolicy.validUrl(it) }
-                }
-            if (url == null) return@transaction null
-            require(PlaylistStreamPolicy.validUrl(url))
+            val urls = if (connection.epgUrl.isNotBlank()) listOf(connection.epgUrl)
+                else run.headerJson?.let { json ->
+                    val values = JSONObject(json).optJSONArray("epgUrls")
+                    if (values == null) emptyList() else (0 until values.length()).asSequence()
+                        .map { values.optString(it) }.filter { PlaylistStreamPolicy.validUrl(it) }
+                        .distinct().toList()
+                }.orEmpty()
+            if (urls.isEmpty()) return@transaction null
+            require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
             val ids = refs.mapNotNull { ref ->
                 val row = dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
                 row.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     GuideChannelKey(ref.sourceId, ref.stableId) to it
                 }
             }.toMap()
-            GuideInput(url, connection.epgShiftMinutes, ids)
+            GuideInput(urls, connection.epgShiftMinutes, ids)
         }
     }
 
