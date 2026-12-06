@@ -163,5 +163,16 @@
     <string name="source_import_partial">Каталог сохранён с пропусками</string>
     <string name="source_import_error">Ошибка импорта каталога</string>
     <string name="source_import_saved">Сохранённый каталог: %1$d записей · Пропущено: %2$d</string>
-    <string name="source_import_hint">Импорт сохраняет записи плейлиста на устройстве. Полная загрузка заменяет прежний каталог. Просмотр списка и запуск из него будут добавлены следующим этапом; архив и EPG не включаются.</string>
+    <string name="source_import_hint">Импорт сохраняет записи плейлиста на устройстве. Полная загрузка заменяет прежний каталог. Включённые M3U-источники с выбранным TV доступны в разделе TV. Архив и EPG не включаются.</string>
+    <string name="catalog_empty">Добавьте M3U-источник и импортируйте его каталог в настройках плейлистов, чтобы увидеть каналы.</string>
+    <string name="catalog_loading">Чтение каталога каналов…</string>
+    <string name="catalog_read_error">Не удалось открыть каталог. Повторите попытку или импортируйте плейлист заново.</string>
+    <string name="catalog_reload">Перечитать каталог</string>
+    <string name="catalog_all">Все каналы</string>
+    <string name="catalog_ungrouped">Без группы</string>
+    <string name="catalog_previous">Назад</string>
+    <string name="catalog_next">Далее</string>
+    <string name="catalog_page">Страница %1$d из %2$d</string>
+    <string name="catalog_channel">Канал %1$d</string>
+    <string name="catalog_channel_title">Канал</string>
 </resources>

@@ -1,0 +1,90 @@
+package app.lunatv.player.ui.catalog
+
+import app.lunatv.core.*
+import app.lunatv.player.data.CatalogSource
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CatalogBrowserTest {
+    private fun source(id: String = "one", generation: String = "gen", count: Int = 101) =
+        CatalogSource(id, id, generation, count)
+    private fun index(source: CatalogSource) = PlaylistIndex.build(source.sourceId, source.generation,
+        (0 until source.entries).map { PlaylistSeed(it, "Channel $it", if (it % 2 == 0) "Even" else null,
+            null, "tvg-$it", "key-$it") })
+
+    @Test fun sourceGroupPageAndFocusAreRestoredAcrossPlayerExit() = runTest {
+        val browser = CatalogBrowser(this) { index(it) }
+        browser.sources(listOf(source()))
+        assertFalse(browser.state.value.loading)
+        browser.activate(); runCurrent()
+        browser.page(1)
+        val row = browser.state.value.rows[20]
+        browser.focus(row.ref.stableId)
+        browser.deactivate(); browser.activate(); runCurrent()
+        assertEquals(1, browser.state.value.page)
+        assertEquals(row.ref.stableId, browser.state.value.focusedId)
+        browser.group(browser.state.value.groups.first().id)
+        assertEquals(0, browser.state.value.page)
+        assertEquals(2, browser.state.value.pages)
+        assertTrue(browser.state.value.rows.all { it.ref.ordinal % 2 == 0 })
+    }
+
+    @Test fun lateLoadCannotReplaceNewSourceAndDisabledSelectionFallsBack() = runTest {
+        val old = CompletableDeferred<PlaylistIndex>()
+        val first = source()
+        val second = source("two")
+        val browser = CatalogBrowser(this) {
+            if (it.sourceId == "one") withContext(NonCancellable) { old.await() } else index(it)
+        }
+        browser.sources(listOf(first, second)); browser.activate(); runCurrent()
+        browser.source("two"); runCurrent()
+        old.complete(index(first)); runCurrent()
+        assertEquals("two", browser.state.value.sourceId)
+        assertTrue(browser.state.value.rows.all { it.ref.sourceId == "two" })
+        browser.sources(emptyList()); runCurrent()
+        assertTrue(browser.state.value.rows.isEmpty())
+        assertNull(browser.state.value.sourceId)
+    }
+
+    @Test fun newGenerationRestoresStableFocusWhileReplacingOpaqueReference() = runTest {
+        val browser = CatalogBrowser(this) { index(it) }
+        browser.sources(listOf(source())); browser.activate(); runCurrent()
+        browser.page(2)
+        val old = browser.state.value.rows.single()
+        browser.focus(old.ref.stableId)
+        browser.sources(listOf(source(generation = "new"))); runCurrent()
+        assertEquals(2, browser.state.value.page)
+        val next = browser.state.value.rows.single()
+        assertEquals(old.ref.stableId, next.ref.stableId)
+        assertEquals("new", next.ref.generation)
+    }
+
+
+    @Test fun closingDuringLoadDiscardsEvenNonCooperativeCompletion() = runTest {
+        val pending = CompletableDeferred<PlaylistIndex>()
+        val source = source()
+        val browser = CatalogBrowser(this) { withContext(NonCancellable) { pending.await() } }
+        browser.sources(listOf(source)); browser.activate(); runCurrent()
+        browser.deactivate()
+        pending.complete(index(source)); runCurrent()
+        assertTrue(browser.state.value.rows.isEmpty())
+        assertFalse(browser.state.value.loading)
+    }
+
+    @Test fun failuresAndLeavingDuringLoadNeverExposeLateRows() = runTest {
+        var fail = true
+        val browser = CatalogBrowser(this) { if (fail) error("private URL") else index(it) }
+        browser.sources(listOf(source())); browser.activate(); runCurrent()
+        assertTrue(browser.state.value.failed)
+        assertTrue(browser.state.value.rows.isEmpty())
+        fail = false; browser.refresh(); runCurrent()
+        assertFalse(browser.state.value.failed)
+        assertEquals(50, browser.state.value.rows.size)
+        browser.page(999)
+        assertEquals(0, browser.state.value.page)
+        browser.deactivate()
+    }
+}

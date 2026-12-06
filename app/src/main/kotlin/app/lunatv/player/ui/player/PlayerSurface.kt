@@ -29,7 +29,7 @@ private enum class Overlay { NONE, INFO, OPTIONS }
 private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, onExit: () -> Unit) {
+internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -215,8 +215,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         VideoHost(session.engine, state, picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
-                if (finite) Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
-                else OsdInfo(state)
+                if (finite) Text(info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(R.string.test_playback), color = C.Text, fontSize = 18.sp)
+                else OsdInfo(state, info)
                 if (canSeek) {
                     PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
                         val wasFocused = timelineFocused

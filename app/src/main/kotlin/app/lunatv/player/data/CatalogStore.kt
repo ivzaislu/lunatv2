@@ -33,6 +33,16 @@ data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: I
 
 @Dao
 interface CatalogDao {
+    @Query("""SELECT s.id AS sourceId, s.name, r.publishedGeneration AS generation, r.entries
+        FROM sources s JOIN catalog_runs r ON r.sourceId = s.id
+        WHERE s.enabled = 1 AND s.loadLive = 1 AND s.kind = 'M3U'
+        AND r.publishedGeneration IS NOT NULL AND r.entries > 0
+        ORDER BY s.name COLLATE NOCASE, s.id""")
+    fun available(): Flow<List<CatalogSource>>
+    @Query("""SELECT e.* FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId
+        AND r.publishedGeneration = e.generation
+        WHERE e.sourceId = :id AND e.generation = :generation AND e.ordinal = :ordinal""")
+    fun publishedEntry(id: String, generation: String, ordinal: Int): CatalogEntryRow?
     @Query("SELECT * FROM sources WHERE id = :id") fun source(id: String): SourceRow?
     @Query("SELECT * FROM connections WHERE sourceId = :id") fun connection(id: String): ConnectionRow?
     @Query("SELECT * FROM catalog_runs WHERE sourceId = :id") fun run(id: String): CatalogRunRow?

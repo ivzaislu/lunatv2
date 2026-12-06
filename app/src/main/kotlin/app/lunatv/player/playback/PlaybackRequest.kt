@@ -23,6 +23,10 @@ class PlaybackRequest(
     }
 }
 
-class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences) {
+class PlaybackInfo(val title: String, val sourceName: String, val number: String? = null) {
+    override fun toString() = "PlaybackInfo(redacted)"
+}
+
+class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences, val info: PlaybackInfo? = null) {
     override fun toString() = "PlaybackLaunch(redacted)"
 }

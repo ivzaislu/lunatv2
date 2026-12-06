@@ -53,7 +53,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
     LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
-    PlayerSurface(session, state, prefs, onSettings = { update ->
+    PlayerSurface(session, state, prefs, info = launch.info, onSettings = { update ->
         scope.launch {
             try { settings.updatePlayback(update); saveFailed = false }
             catch (e: CancellationException) { throw e }

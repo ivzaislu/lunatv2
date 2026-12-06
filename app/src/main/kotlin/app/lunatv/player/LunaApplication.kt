@@ -13,5 +13,6 @@ class AppGraph(app: Application) {
     val sources by lazy { SourceRepository(database, cipher) }
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope)
+    internal val catalogReader by lazy { CatalogReader(database, cipher) }
     val settings by lazy { SettingsRepository(app) }
 }

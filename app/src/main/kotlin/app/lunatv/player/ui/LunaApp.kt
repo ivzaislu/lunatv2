@@ -34,6 +34,7 @@ import app.lunatv.player.navigation.Navigation
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.navigation.SourceKind
 import app.lunatv.player.ui.sources.*
+import app.lunatv.player.ui.catalog.CatalogScreen
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -162,6 +163,9 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                                 catalogs = catalogs, onImport = sourceVm::importCatalog)
                         }
                     )
+                    nav.section == Section.TV -> CatalogScreen(
+                        onPlayback = { playback = it },
+                        onManage = { sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() })
                     else -> EmptySection(nav.section, { sourceVm.clear(); vm.addSource() })
                 }
             }

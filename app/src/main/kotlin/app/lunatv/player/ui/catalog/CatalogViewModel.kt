@@ -1,0 +1,47 @@
+package app.lunatv.player.ui.catalog
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.lunatv.core.PlaybackKind
+import app.lunatv.core.PlaylistListing
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.R
+import app.lunatv.player.playback.PlaybackInfo
+import app.lunatv.player.playback.PlaybackLaunch
+import app.lunatv.player.playback.PlaybackRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+
+internal class CatalogViewModel(application: Application) : AndroidViewModel(application) {
+    private val graph = (application as LunaApplication).graph
+    private val reader = graph.catalogReader
+    private val browser = CatalogBrowser(viewModelScope, reader::index)
+    val state = browser.state
+    private var launchJob: Job? = null
+    init { viewModelScope.launch { reader.sources.collect { browser.sources(it) } } }
+    fun activate() = browser.activate()
+    fun deactivate() { launchJob?.cancel(); browser.deactivate() }
+    fun source(id: String) { launchJob?.cancel(); browser.source(id) }
+    fun group(id: String?) { launchJob?.cancel(); browser.group(id) }
+    fun page(page: Int) { launchJob?.cancel(); browser.page(page) }
+    fun refresh() { launchJob?.cancel(); browser.refresh() }
+    fun focus(id: String) = browser.focus(id)
+    fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
+        if (state.value.rows.none { it.ref === row.ref }) return
+        launchJob?.cancel()
+        launchJob = viewModelScope.launch {
+            try {
+                val source = state.value.sources.firstOrNull { it.sourceId == row.ref.sourceId } ?: return@launch
+                val preferences = graph.settings.playback.first()
+                launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.LIVE) { reader.resolve(row.ref) },
+                    preferences, PlaybackInfo(row.title.ifBlank { getApplication<Application>().getString(
+                        R.string.catalog_channel, row.ref.ordinal + 1) }, source.name, row.number)))
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { browser.failed() }
+        }
+    }
+}

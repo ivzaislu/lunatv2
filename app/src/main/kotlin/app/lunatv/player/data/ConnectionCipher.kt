@@ -62,11 +62,15 @@ internal class ConnectionCipher {
         return EncryptedPayload(cipher.iv, cipher.doFinal(data))
     }
 
-    fun open(row: ConnectionRow): Connection {
+    fun openBytes(aad: String, nonce: ByteArray, ciphertext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, row.nonce))
-        cipher.updateAAD(row.sourceId.toByteArray(Charsets.UTF_8))
-        val data = cipher.doFinal(row.ciphertext)
+        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(ciphertext)
+    }
+
+    fun open(row: ConnectionRow): Connection {
+        val data = openBytes(row.sourceId, row.nonce, row.ciphertext)
         try {
             val json = JSONObject(data.toString(Charsets.UTF_8))
             return Connection(json.getString("endpoint"), json.getString("username"), json.getString("password"),

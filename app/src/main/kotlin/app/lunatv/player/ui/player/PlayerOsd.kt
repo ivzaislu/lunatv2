@@ -36,6 +36,7 @@ import androidx.tv.material3.Text
 import app.lunatv.core.PlaybackKind
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackState
+import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 import java.util.Date
@@ -44,7 +45,7 @@ internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INF
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
-internal fun OsdInfo(state: PlaybackState) {
+internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null) {
     val context = LocalContext.current
     val clock by produceState(initialValue = System.currentTimeMillis()) {
         while (true) { value = System.currentTimeMillis(); delay(1000) }
@@ -54,9 +55,13 @@ internal fun OsdInfo(state: PlaybackState) {
             OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp)
+            Text(info?.sourceName?.takeIf { it.isNotBlank() }?.take(120) ?: stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                Text(listOfNotNull(info?.number?.takeIf { it.isNotBlank() }?.take(12),
+                    info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(
+                        if (info == null) R.string.test_playback else R.string.catalog_channel_title)).joinToString("  "),
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                 val badges = listOfNotNull(
                     state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
                     state.frameRate?.let { "%.0f fps".format(it) },

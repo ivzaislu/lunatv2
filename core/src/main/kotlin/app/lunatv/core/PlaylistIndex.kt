@@ -1,0 +1,105 @@
+package app.lunatv.core
+
+import java.security.MessageDigest
+import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+class PlaylistRef(val sourceId: String, val generation: String, val ordinal: Int, val stableId: String) {
+    override fun toString() = "PlaylistRef(redacted)"
+}
+class PlaylistSeed(val ordinal: Int, val title: String, val group: String?, val number: String?,
+                   val tvgId: String?, val streamKey: String) {
+    override fun toString() = "PlaylistSeed(redacted)"
+}
+class PlaylistListing(val ref: PlaylistRef, val title: String, val number: String?, val groupId: String) {
+    override fun toString() = "PlaylistListing(redacted)"
+}
+class PlaylistGroup(val id: String, val name: String, val count: Int) {
+    override fun toString() = "PlaylistGroup(redacted)"
+}
+
+/** Length-delimited hashing; no URL/header value is kept in navigation or index metadata. */
+object PlaylistIdentity {
+    fun digest(vararg parts: String): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        parts.forEach { part ->
+            val bytes = part.toByteArray(Charsets.UTF_8)
+            val size = bytes.size
+            hash.update(byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(),
+                (size ushr 8).toByte(), size.toByte()))
+            hash.update(bytes)
+        }
+        val alphabet = "0123456789abcdef"
+        val bytes = hash.digest()
+        return CharArray(bytes.size * 2).also { chars ->
+            bytes.forEachIndexed { i, byte ->
+                val value = byte.toInt() and 255
+                chars[i * 2] = alphabet[value ushr 4]
+                chars[i * 2 + 1] = alphabet[value and 15]
+            }
+        }.concatToString()
+    }
+    fun streamKey(url: String, headers: Map<String, String>): String {
+        val canonical = headers.entries.map { it.key.lowercase(Locale.ROOT) to it.value }.sortedBy { it.first }
+        return digest("stream.v1", url, *canonical.flatMap { listOf(it.first, it.second) }.toTypedArray())
+    }
+}
+
+class PlaylistIndex private constructor(
+    val sourceId: String, val generation: String, val groups: List<PlaylistGroup>,
+    private val all: List<PlaylistListing>, private val grouped: Map<String, List<PlaylistListing>>
+) {
+    val count get() = all.size
+    fun count(groupId: String?) = if (groupId == null) all.size else grouped[groupId]?.size ?: 0
+    fun page(groupId: String?, page: Int, size: Int = 50): List<PlaylistListing> {
+        require(page >= 0 && size in 1..100)
+        val rows = if (groupId == null) all else grouped[groupId].orEmpty()
+        val start = page.toLong() * size
+        if (start >= rows.size) return emptyList()
+        return rows.subList(start.toInt(), minOf(rows.size, start.toInt() + size)).toList()
+    }
+    fun pageOf(groupId: String?, stableId: String, size: Int = 50): Int? {
+        require(size in 1..100)
+        val rows = if (groupId == null) all else grouped[groupId].orEmpty()
+        return rows.indexOfFirst { it.ref.stableId == stableId }.takeIf { it >= 0 }?.div(size)
+    }
+    companion object {
+        fun build(sourceId: String, generation: String, seeds: List<PlaylistSeed>, checkCanceled: () -> Unit = {}): PlaylistIndex {
+            require(seeds.size in 1..100_000 && seeds.withIndex().all { it.index == it.value.ordinal })
+            val bases = seeds.mapIndexed { i, seed ->
+                if (i % 128 == 0) checkCanceled()
+                seed.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    PlaylistIdentity.digest("tvg.v1", sourceId, it)
+                } ?: PlaylistIdentity.digest("url.v1", sourceId, seed.streamKey)
+            }
+            val frequencies = bases.groupingBy { it }.eachCount()
+            val occurrences = HashMap<String, Int>()
+            val buckets = linkedMapOf<String, MutableList<PlaylistListing>>()
+            val names = HashMap<String, String>()
+            val all = seeds.mapIndexed { i, seed ->
+                if (i % 128 == 0) checkCanceled()
+                val base = bases[i]
+                val key = if (frequencies[base] == 1) base else PlaylistIdentity.digest(
+                    "duplicate.v1", base, seed.streamKey, seed.title, seed.group?.trim().orEmpty(), seed.number.orEmpty())
+                val occurrence = occurrences.getOrDefault(key, 0)
+                occurrences[key] = occurrence + 1
+                val id = if (frequencies[base] == 1) base else PlaylistIdentity.digest(key, occurrence.toString())
+                val name = seed.group?.trim().orEmpty()
+                val group = names.getOrPut(name) { PlaylistIdentity.digest("group.v1", sourceId, name) }
+                PlaylistListing(PlaylistRef(sourceId, generation, seed.ordinal, id), seed.title, seed.number, group)
+                    .also { buckets.getOrPut(group) { arrayListOf() }.add(it) }
+            }
+            val labels = names.entries.associate { it.value to it.key }
+            return PlaylistIndex(sourceId, generation,
+                buckets.map { (id, rows) -> PlaylistGroup(id, labels.getValue(id), rows.size) }, all, buckets)
+        }
+    }
+}
+
+object PlaylistStreamPolicy {
+    fun validUrl(value: String): Boolean {
+        if (value.length > 256 * 1024 || value.any { it.isISOControl() }) return false
+        val parsed = value.toHttpUrlOrNull() ?: return false
+        return parsed.username.isEmpty() && parsed.password.isEmpty() && parsed.fragment == null
+    }
+}

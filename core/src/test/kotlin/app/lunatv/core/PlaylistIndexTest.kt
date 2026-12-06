@@ -1,0 +1,76 @@
+package app.lunatv.core
+
+import java.util.concurrent.CancellationException
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaylistIndexTest {
+    private fun seed(i: Int, title: String = "Channel $i", group: String? = "Group",
+                     tvg: String? = null, url: String = "https://stream.test/$i") =
+        PlaylistSeed(i, title, group, null, tvg, PlaylistIdentity.streamKey(url, emptyMap()))
+
+    @Test fun groupsAndPageBoundariesKeepPlaylistOrder() {
+        val index = PlaylistIndex.build("source", "generation",
+            (0..100).map { seed(it, group = if (it % 2 == 0) "Even" else null) })
+        assertEquals(101, index.count)
+        assertEquals(listOf("Even", ""), index.groups.map { it.name })
+        assertEquals(50, index.page(null, 0).size)
+        assertEquals(100, index.page(null, 2).single().ref.ordinal)
+        assertTrue(index.page(null, 3).isEmpty())
+        val even = index.groups.first().id
+        assertEquals(100, index.page(even, 1).single().ref.ordinal)
+        assertEquals(1, index.pageOf(even, index.page(even, 1).single().ref.stableId))
+    }
+
+    @Test fun stableUniqueTvgSurvivesOrderTitleAndTokenChanges() {
+        val first = PlaylistIndex.build("source", "old", listOf(seed(0, tvg = "id"),
+            seed(1, tvg = "other")))
+        val next = PlaylistIndex.build("source", "new", listOf(seed(0, tvg = "other"),
+            seed(1, title = "Renamed", tvg = "id", url = "https://stream.test/new?token=changed")))
+        assertEquals(first.page(null, 0)[0].ref.stableId, next.page(null, 0)[1].ref.stableId)
+        assertNotEquals(first.page(null, 0)[0].ref.generation, next.page(null, 0)[1].ref.generation)
+    }
+
+    @Test fun collisionsAndIdenticalDuplicatesRemainDistinct() {
+        val seeds = listOf(seed(0, "One", tvg = "same", url = "https://stream.test/a"),
+            seed(1, "Two", tvg = "same", url = "https://stream.test/b"),
+            seed(2, "Two", tvg = "same", url = "https://stream.test/b"))
+        val rows = PlaylistIndex.build("source", "gen", seeds).page(null, 0)
+        assertEquals(3, rows.map { it.ref.stableId }.distinct().size)
+        val reordered = PlaylistIndex.build("source", "gen2", listOf(
+            seed(0, "Two", tvg = "same", url = "https://stream.test/b"),
+            seed(1, "One", tvg = "same", url = "https://stream.test/a"),
+            seed(2, "Two", tvg = "same", url = "https://stream.test/b"))).page(null, 0)
+        assertEquals(rows[0].ref.stableId, reordered[1].ref.stableId)
+        assertEquals(rows[1].ref.stableId, reordered[0].ref.stableId)
+        assertEquals(rows[2].ref.stableId, reordered[2].ref.stableId)
+    }
+
+    @Test fun identitiesAreSourceScopedCanonicalAndRedacted() {
+        assertEquals(PlaylistIdentity.streamKey("https://s.test/x", mapOf("User-Agent" to "a", "Cookie" to "b")),
+            PlaylistIdentity.streamKey("https://s.test/x", mapOf("cookie" to "b", "user-agent" to "a")))
+        assertNotEquals(PlaylistIdentity.digest("ab", "c"), PlaylistIdentity.digest("a", "bc"))
+        val row = PlaylistIndex.build("one", "gen", listOf(seed(0))).page(null, 0).single()
+        val other = PlaylistIndex.build("two", "gen", listOf(seed(0))).page(null, 0).single()
+        assertNotEquals(row.ref.stableId, other.ref.stableId)
+        assertFalse(row.toString().contains("Channel"))
+        assertEquals("PlaylistRef(redacted)", row.ref.toString())
+    }
+
+    @Test fun cancellationAndInvalidPagingDoNotProducePartialIndex() {
+        assertThrows(CancellationException::class.java) {
+            PlaylistIndex.build("s", "g", (0..1000).map { seed(it) }) { throw CancellationException() }
+        }
+        val index = PlaylistIndex.build("s", "g", listOf(seed(0)))
+        assertThrows(IllegalArgumentException::class.java) { index.page(null, -1) }
+        assertThrows(IllegalArgumentException::class.java) { index.page(null, 0, 1000) }
+    }
+
+    @Test fun resolveAcceptsOnlySafeHttpUrlsWithoutChangingQuery() {
+        assertTrue(PlaylistStreamPolicy.validUrl("https://s.test/x?token=secret"))
+        assertFalse(PlaylistStreamPolicy.validUrl("https://user:pass@s.test/x"))
+        assertFalse(PlaylistStreamPolicy.validUrl("file:///private"))
+        assertFalse(PlaylistStreamPolicy.validUrl("https://s.test/x#fragment"))
+        assertFalse(PlaylistStreamPolicy.validUrl("https://s.test/x\r\nHeader: value"))
+    }
+}
