@@ -140,3 +140,5 @@
 - Выбор применяется при следующем запуске воспроизведения и сохраняется при reconnect (unit test). Изменение аудиовыхода внутри текущего сеанса и отдельный выбор HDMI-устройства пока не реализованы.
 - Сравнены Luna Java IptvRenderersFactory/AudioOutputMode, Tiviate Media3Engine, Tuneline PlayerController. Собственный Kotlin, GPL-исходники не переносились. Сигнатуры проверены по официальным исходникам androidx/media tag 1.5.1.
 - CI AFR b40c035: [47595074828](https://github.com/ivzaislu/lunatv2/actions/runs/47595074828) success: компиляция и unit tests. CI аудио и аппаратная проверка не подтверждены.
+
+- Дополнительная проверка API теста: PlaybackLaunch — обычный class, не data class; тест аудио использует конструктор вместо copy. CI исходного a3f4913 не считается подтверждением исправленного HEAD.

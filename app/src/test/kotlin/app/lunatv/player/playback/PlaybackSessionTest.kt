@@ -147,7 +147,7 @@ class PlaybackSessionTest {
         val engine = FakeEngine()
         val session = PlaybackSession(engine, dispatcher, dispatcher)
         try {
-            session.start(launch().copy(preferences = PlaybackPreferences(audioOutput = AudioOutput.PCM)))
+            session.start(PlaybackLaunch(launch().request, PlaybackPreferences(audioOutput = AudioOutput.PCM)))
             runCurrent()
             engine.fail(PlayError.NETWORK)
             advanceTimeBy(1300); runCurrent()
