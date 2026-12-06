@@ -17,12 +17,16 @@ internal data class CatalogBrowseState(
     val pages: Int = 0,
     val loading: Boolean = false,
     val failed: Boolean = false,
-    val focusedId: String? = null
+    val focusedId: String? = null,
+    val query: CatalogQuery = CatalogQuery(),
+    val resultCount: Int = 0,
+    val filtering: Boolean = false
 )
 
 /** Main-thread owner. Late loads cannot overwrite a newer source/generation or a closed screen. */
 internal class CatalogBrowser(
     private val scope: CoroutineScope,
+    private val filterDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val load: suspend (CatalogSource) -> PlaylistIndex
 ) {
     private val mutable = MutableStateFlow(CatalogBrowseState())
@@ -31,11 +35,23 @@ internal class CatalogBrowser(
     private var job: Job? = null
     private var epoch = 0L
     private var active = false
+    private var filterJob: Job? = null
+    private var filterEpoch = 0L
+    private var filtered: List<PlaylistListing>? = null
 
-    fun activate() { active = true; if (index == null && !mutable.value.loading) refresh() }
+    private fun invalidateFilter() {
+        filterEpoch++; filterJob?.cancel(); filterJob = null; filtered = null
+    }
+
+    fun activate() {
+        active = true
+        if (index == null && !mutable.value.loading) refresh()
+        else if (filtered == null) rebuild(mutable.value.page, preserveFocus = true)
+    }
     fun deactivate() {
         active = false; epoch++; job?.cancel(); job = null
-        mutable.value = mutable.value.copy(loading = false)
+        if (mutable.value.filtering) invalidateFilter()
+        mutable.value = mutable.value.copy(loading = false, filtering = false)
     }
     fun sources(sources: List<CatalogSource>) {
         val old = mutable.value
@@ -43,26 +59,26 @@ internal class CatalogBrowser(
         val previous = old.sources.firstOrNull { it.sourceId == old.sourceId }
         mutable.value = old.copy(sources = sources)
         if (selected == null) {
-            epoch++; job?.cancel(); index = null
+            epoch++; job?.cancel(); index = null; invalidateFilter()
             mutable.value = CatalogBrowseState(sources = sources)
         } else if (previous == null || selected.sourceId != previous.sourceId || selected.generation != previous.generation ||
             selected.entries != previous.entries) {
             if (selected.sourceId != old.sourceId)
-                mutable.value = mutable.value.copy(groupId = null, focusedId = null, page = 0)
+                mutable.value = mutable.value.copy(groupId = null, focusedId = null, page = 0, query = CatalogQuery())
             mutable.value = mutable.value.copy(sourceId = selected.sourceId)
             refresh()
         }
     }
     fun source(id: String) {
         if (id == mutable.value.sourceId || mutable.value.sources.none { it.sourceId == id }) return
-        mutable.value = mutable.value.copy(sourceId = id, groupId = null, page = 0, focusedId = null)
+        mutable.value = mutable.value.copy(sourceId = id, groupId = null, page = 0, focusedId = null, query = CatalogQuery())
         refresh()
     }
     fun refresh() {
-        epoch++; job?.cancel(); index = null
+        epoch++; job?.cancel(); index = null; invalidateFilter()
         val source = mutable.value.sources.firstOrNull { it.sourceId == mutable.value.sourceId } ?: return
         val ticket = epoch
-        mutable.value = mutable.value.copy(rows = emptyList(), groups = emptyList(), loading = active, failed = false)
+        mutable.value = mutable.value.copy(rows = emptyList(), groups = emptyList(), loading = active, failed = false, filtering = false, resultCount = 0, pages = 0)
         if (!active) return
         job = scope.launch {
             try {
@@ -72,9 +88,8 @@ internal class CatalogBrowser(
                 index = result
                 val old = mutable.value
                 val group = old.groupId?.takeIf { id -> result.groups.any { it.id == id } }
-                val page = old.focusedId?.let { result.pageOf(group, it) } ?: old.page
                 mutable.value = old.copy(groups = result.groups, loading = false, failed = false, groupId = group, revision = result.generation)
-                render(page)
+                rebuild(old.page, preserveFocus = true)
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) {
                 if (epoch == ticket && active)
@@ -82,19 +97,50 @@ internal class CatalogBrowser(
             }
         }
     }
-    private fun render(requested: Int) {
+    private fun rebuild(requested: Int, preserveFocus: Boolean = false) {
         val current = index ?: return
+        invalidateFilter()
+        val snapshot = mutable.value
+        val ticket = filterEpoch
+        // Default source order is a cheap immutable list lookup; search/sort goes off the main thread.
+        if (snapshot.query == CatalogQuery()) {
+            filtered = current.filtered(snapshot.groupId, snapshot.query)
+            val page = if (preserveFocus) snapshot.focusedId?.let { current.pageOf(snapshot.groupId, it) } ?: requested else requested
+            render(page)
+            return
+        }
+        mutable.value = snapshot.copy(rows = emptyList(), filtering = true, resultCount = 0, pages = 0)
+        if (!active) return
+        filterJob = scope.launch {
+            val rows = withContext(filterDispatcher) { current.filtered(snapshot.groupId, snapshot.query) }
+            ensureActive()
+            if (!active || ticket != filterEpoch || current !== index) return@launch
+            filtered = rows
+            val focusPage = if (preserveFocus) snapshot.focusedId?.let { id ->
+                rows.indexOfFirst { it.ref.stableId == id }.takeIf { it >= 0 }?.div(50)
+            } else null
+            render(focusPage ?: requested)
+        }
+    }
+    private fun render(requested: Int) {
+        val current = filtered ?: return
         val old = mutable.value
-        val pages = (current.count(old.groupId) + 49) / 50
+        val pages = (current.size + 49) / 50
         val page = requested.coerceIn(0, (pages - 1).coerceAtLeast(0))
-        val rows = current.page(old.groupId, page)
-        mutable.value = old.copy(rows = rows, page = page, pages = pages,
+        val start = page * 50
+        val rows = current.subList(start, minOf(current.size, start + 50)).toList()
+        mutable.value = old.copy(rows = rows, page = page, pages = pages, filtering = false, resultCount = current.size,
             focusedId = old.focusedId?.takeIf { id -> rows.any { it.ref.stableId == id } })
     }
     fun group(id: String?) {
         if (id != null && mutable.value.groups.none { it.id == id }) return
-        mutable.value = mutable.value.copy(groupId = id, focusedId = null)
-        render(0)
+        mutable.value = mutable.value.copy(groupId = id, focusedId = null, page = 0)
+        rebuild(0)
+    }
+    fun query(value: CatalogQuery) {
+        if (value == mutable.value.query) return
+        mutable.value = mutable.value.copy(query = value, focusedId = null, page = 0)
+        rebuild(0)
     }
     fun page(page: Int) {
         if (page !in 0 until mutable.value.pages) return

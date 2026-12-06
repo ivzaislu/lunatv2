@@ -202,4 +202,13 @@
     <string name="ui_runtime">%1$d мин</string>
     <string name="ui_rating">Рейтинг %1$.1f</string>
     <string name="settings_tmdb">Метаданные TMDB</string>
+    <string name="ui_search">Поиск</string>
+    <string name="ui_apply">Применить</string>
+    <string name="ui_clear">Сбросить</string>
+    <string name="ui_order_source">По порядку</string>
+    <string name="ui_order_asc">А–Я</string>
+    <string name="ui_order_desc">Я–А</string>
+    <string name="ui_order_year">По году выпуска</string>
+    <string name="ui_order_rating">По рейтингу</string>
+    <string name="ui_year">Год</string>
 </resources>

@@ -202,4 +202,13 @@
     <string name="ui_runtime">%1$d min</string>
     <string name="ui_rating">Rating %1$.1f</string>
     <string name="settings_tmdb">TMDB metadata</string>
+    <string name="ui_search">Search</string>
+    <string name="ui_apply">Apply</string>
+    <string name="ui_clear">Clear</string>
+    <string name="ui_order_source">Source order</string>
+    <string name="ui_order_asc">A–Z</string>
+    <string name="ui_order_desc">Z–A</string>
+    <string name="ui_order_year">Newest year</string>
+    <string name="ui_order_rating">Rating</string>
+    <string name="ui_year">Year</string>
 </resources>

@@ -9,6 +9,9 @@ import app.lunatv.player.R
 internal class DemoVodRepository(private val context: Context) : VodCatalogRepository {
     init { check(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) }
     override val sourceId = "debug-preview"
+    override val supportedOrders = VodOrder.entries.toSet()
+    override val supportsSearch = true
+    override val supportsYearFilter = true
 
     override suspend fun categories(kind: MediaKind): List<VodCategory> =
         (1..3).map { VodCategory(it.toString(), context.getString(R.string.ui_demo_category, it)) }
@@ -18,7 +21,8 @@ internal class DemoVodRepository(private val context: Context) : VodCatalogRepos
         return (1..36).map { n ->
             VodItem(VodKey(sourceId, kind, n.toString()),
                 context.getString(if (kind == MediaKind.SERIES) R.string.ui_demo_series else R.string.ui_demo_movie, n),
-                providerMetadata = VodMetadata(overview = context.getString(R.string.ui_demo_description)),
+                providerMetadata = VodMetadata(overview = context.getString(R.string.ui_demo_description),
+                    year = 2020 + n % 6, rating = (50 + n % 45) / 10.0),
                 categoryId = ((n - 1) % 3 + 1).toString())
         }
     }
@@ -33,6 +37,9 @@ internal class DemoVodRepository(private val context: Context) : VodCatalogRepos
 
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage =
         pageOf(catalog(kind).filter { categoryId == null || it.categoryId == categoryId }, cursor, 12)
+
+    override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage =
+        pageOf(CatalogQueryPolicy.vod(catalog(kind).filter { categoryId == null || it.categoryId == categoryId }, query), cursor, 12)
 
     override suspend fun details(key: VodKey): VodItem {
         require(key.sourceId == sourceId)

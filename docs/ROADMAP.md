@@ -322,3 +322,11 @@
 - [x] M3U logos из encrypted published row по требованию; stale generation не разрешается. Общий ArtworkImage в TV rows и VOD posters/backdrops/episodes, fallback provider image после неудачи enrichment. Demo по-прежнему без сетевых URL.
 - [x] Unit tests URL/limits, MockWebServer transport, CatalogReader logo generation. CI нового коммита отдельно.
 - [ ] Проверка реальных логотипов и аппаратного decode/памяти; SVG, редиректы, авторизованные картинки, устойчивый disk cache (только после privacy design), TMDB API/matching — отдельно. Следом поиск/сортировка и каркас favorites/history.
+
+
+## Поиск и сортировка каталогов TV/VOD
+- [x] Общие CatalogQuery/VodQuery и правила поиска/сортировки. TV: поиск по названию/номеру в выбранной группе всего M3U-индекса, порядок источника/А–Я/Я–А, reset, результаты до pagination, сортировка на Default dispatcher, отмена и epoch. VOD: search/title/original/year/rating order, фильтр года, контракт queryPage до pagination и capability gating. Реализовано только в DemoVodRepository, реальные VOD adapters не подключены.
+- [x] Общая форма поиска с явным Apply, RU/DE/EN; категории и сброс, empty state без вымышленных результатов. Unit tests на полный индекс и порядок. UI/IME/D-pad на ТВ и CI нового этапа отдельно.
+- [ ] Следом favorites/history models and storage. Серверный поиск, глобальный поиск всех источников и locale collation — позже.
+
+- Baseline artwork af7ff3a: CI 47672793257 success; аппаратная проверка не выполнена.

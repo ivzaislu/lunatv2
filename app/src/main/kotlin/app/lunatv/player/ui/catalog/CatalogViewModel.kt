@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 internal class CatalogViewModel(application: Application) : AndroidViewModel(application) {
     private val graph = (application as LunaApplication).graph
     private val reader = graph.catalogReader
-    private val browser = CatalogBrowser(viewModelScope, reader::index)
+    private val browser = CatalogBrowser(viewModelScope, load = reader::index)
     val state = browser.state
     private var launchJob: Job? = null
     init { viewModelScope.launch { reader.sources.collect { browser.sources(it) } } }
@@ -28,6 +28,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     fun deactivate() { launchJob?.cancel(); browser.deactivate() }
     fun source(id: String) { launchJob?.cancel(); browser.source(id) }
     fun group(id: String?) { launchJob?.cancel(); browser.group(id) }
+    fun query(value: app.lunatv.core.CatalogQuery) { launchJob?.cancel(); browser.query(value) }
     fun page(page: Int) { launchJob?.cancel(); browser.page(page) }
     fun refresh() { launchJob?.cancel(); browser.refresh() }
     fun focus(id: String) = browser.focus(id)

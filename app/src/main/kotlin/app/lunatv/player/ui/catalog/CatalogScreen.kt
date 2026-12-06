@@ -26,6 +26,9 @@ import androidx.tv.material3.Text
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
+import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.core.CatalogOrder
+import app.lunatv.core.CatalogQuery
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
@@ -36,8 +39,14 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                            vm: CatalogViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     DisposableEffect(vm) { vm.activate(); onDispose { vm.deactivate() } }
-    BackHandler(enabled = state.groupId != null || state.page > 0) {
-        if (state.page > 0) vm.page(0) else vm.group(null)
+    var searching by remember(state.sourceId) { mutableStateOf(false) }
+    BackHandler(enabled = searching || state.query.text.isNotEmpty() || state.groupId != null || state.page > 0) {
+        when {
+            searching -> searching = false
+            state.page > 0 -> vm.page(0)
+            state.query.text.isNotEmpty() -> vm.query(state.query.copy(text = ""))
+            else -> vm.group(null)
+        }
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.sources.isEmpty()) {
@@ -51,12 +60,32 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                 }
                 item { TvButton(stringResource(R.string.playlists), onManage) }
             }
-            if (state.loading) Text(stringResource(R.string.catalog_loading), color = C.Secondary)
+            if (searching) {
+                CatalogSearch(state.query.text, onApply = { vm.query(state.query.copy(text = it)); searching = false },
+                    onCancel = { searching = false })
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvButton(stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty())
+                    TvButton(stringResource(when (state.query.order) {
+                        CatalogOrder.SOURCE -> R.string.ui_order_source
+                        CatalogOrder.TITLE_ASC -> R.string.ui_order_asc
+                        CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
+                    }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) })
+                    if (state.query.text.isNotEmpty()) TvButton(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
+                    Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp)
+                }
+                if (state.query.text.isNotEmpty()) Text(state.query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (state.loading || state.filtering) Text(stringResource(R.string.catalog_loading), color = C.Secondary)
             if (state.failed) {
                 Text(stringResource(R.string.catalog_read_error), color = C.Text)
                 TvButton(stringResource(R.string.catalog_reload), vm::refresh)
             }
-            if (!state.loading && state.rows.isNotEmpty()) {
+            if (!searching && !state.loading && !state.filtering && !state.failed && state.rows.isEmpty()) {
+                Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
+                if (state.groupId != null) TvButton(stringResource(R.string.catalog_all), { vm.group(null) })
+            }
+            if (!searching && !state.loading && !state.filtering && state.rows.isNotEmpty()) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val showInfo = maxWidth >= 620.dp
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
@@ -85,10 +114,10 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                         val list = rememberLazyListState()
                         val focus = remember { FocusRequester() }
                         // A remembered target avoids moving focus while D-pad updates focusedId.
-                        val target = remember(state.sourceId, state.revision, state.groupId, state.page, state.loading) {
+                        val target = remember(state.sourceId, state.revision, state.groupId, state.page, state.loading, state.query) {
                             state.focusedId ?: state.rows.firstOrNull()?.ref?.stableId
                         }
-                        LaunchedEffect(state.sourceId, state.revision, state.groupId, state.page, state.loading) {
+                        LaunchedEffect(state.sourceId, state.revision, state.groupId, state.page, state.loading, state.query) {
                             val position = state.rows.indexOfFirst { it.ref.stableId == target }
                             if (position >= 0) {
                                 list.scrollToItem(position)

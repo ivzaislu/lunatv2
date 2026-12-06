@@ -7,8 +7,16 @@ data class VodSeason(val number: Int, val title: String? = null)
 
 interface VodCatalogRepository {
     val sourceId: String
+    val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
+    val supportsSearch: Boolean get() = false
+    val supportsYearFilter: Boolean get() = false
     suspend fun categories(kind: MediaKind): List<VodCategory>
     suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage
+    /** Query applies to the whole selected catalog BEFORE pagination. Unsupported queries must fail. */
+    suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
+        if (query != VodQuery()) throw ProviderException(ProviderFailure.UNSUPPORTED)
+        return page(kind, categoryId, cursor)
+    }
     suspend fun details(key: VodKey): VodItem
     suspend fun seasons(series: VodKey): List<VodSeason>
     suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage

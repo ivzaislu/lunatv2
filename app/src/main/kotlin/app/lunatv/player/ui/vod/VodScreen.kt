@@ -32,6 +32,7 @@ import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
+import app.lunatv.player.ui.components.CatalogSearch
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
@@ -64,19 +65,25 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
                         onPlay: ((VodKey) -> Unit)? = null) {
     var category by remember(repository, kind) { mutableStateOf<String?>(null) }
-    var cursors by remember(repository, kind, category) { mutableStateOf(listOf<PageCursor?>(null)) }
+    var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
+    var searching by remember(repository, kind) { mutableStateOf(false) }
+    var yearPicker by remember(repository, kind) { mutableStateOf(false) }
+    var cursors by remember(repository, kind, category, query) { mutableStateOf(listOf<PageCursor?>(null)) }
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
     var selected by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
     val cursor = cursors.last()
-    val pageLoad = loadVod(repository, kind, category, cursor, revision) {
-        VodPagePolicy.catalog(repository.sourceId, kind, repository.page(kind, category, cursor))
+    val pageLoad = loadVod(repository, kind, category, query, cursor, revision) {
+        VodPagePolicy.catalog(repository.sourceId, kind, repository.queryPage(kind, category, query, cursor))
     }
 
     fun back() {
         if (selected != null) { restore = selected; selected = null }
+        else if (searching) searching = false
+        else if (yearPicker) yearPicker = false
         else if (cursors.size > 1) { cursors = cursors.dropLast(1); restore = null }
+        else if (query != VodQuery()) { query = VodQuery(); restore = null }
         else if (category != null) { category = null; restore = null }
         else onExit()
     }
@@ -101,7 +108,38 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             TvButton("›", { if (next != null) { cursors = cursors + next; restore = null } }, enabled = next != null)
             page?.total?.let { Text(stringResource(R.string.ui_catalog_total, it), color = C.Secondary, fontSize = 13.sp) }
         }
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+        if (searching) {
+            CatalogSearch(query.text, onApply = { query = query.copy(text = it); restore = null; searching = false },
+                onCancel = { searching = false })
+        } else if (yearPicker) {
+            YearFilter(query.year, onApply = { query = query.copy(year = it); restore = null; yearPicker = false },
+                onCancel = { yearPicker = false })
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (repository.supportsSearch) item {
+                    TvButton(stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
+                }
+                if (repository.supportedOrders.size > 1) item {
+                    val orders = VodOrder.entries.filter { it in repository.supportedOrders }
+                    TvButton(stringResource(when (query.order) {
+                        VodOrder.SOURCE -> R.string.ui_order_source
+                        VodOrder.TITLE_ASC -> R.string.ui_order_asc
+                        VodOrder.TITLE_DESC -> R.string.ui_order_desc
+                        VodOrder.YEAR_DESC -> R.string.ui_order_year
+                        VodOrder.RATING_DESC -> R.string.ui_order_rating
+                    }), { query = query.copy(order = orders[(orders.indexOf(query.order) + 1) % orders.size]); restore = null })
+                }
+                if (repository.supportsYearFilter) item {
+                    TvButton(query.year?.toString() ?: stringResource(R.string.ui_year), { yearPicker = true },
+                        selected = query.year != null)
+                }
+                if (query != VodQuery()) item {
+                    TvButton(stringResource(R.string.ui_clear), { query = VodQuery(); restore = null })
+                }
+            }
+            if (query.text.isNotEmpty()) Text(query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!searching && !yearPicker) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             LazyColumn(Modifier.width(D.GroupWidth).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Text(stringResource(R.string.ui_groups), color = C.Secondary, fontSize = 12.sp) }
@@ -290,6 +328,25 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                     TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) }, enabled = onPlay != null)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun YearFilter(initial: Int?, onApply: (Int?) -> Unit, onCancel: () -> Unit) {
+    var draft by remember(initial) { mutableIntStateOf(initial ?: java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).coerceIn(1800, 2200)) }
+    BackHandler { onCancel() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.ui_year), color = C.Text)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TvButton("−", { draft-- }, enabled = draft > 1800)
+            Text(draft.toString(), color = C.Text)
+            TvButton("+", { draft++ }, enabled = draft < 2200)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvButton(stringResource(R.string.ui_apply), { onApply(draft) })
+            TvButton(stringResource(R.string.ui_all), { onApply(null) })
+            TvButton(stringResource(R.string.back), onCancel)
         }
     }
 }

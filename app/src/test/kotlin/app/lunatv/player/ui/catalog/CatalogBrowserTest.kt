@@ -74,6 +74,20 @@ class CatalogBrowserTest {
         assertFalse(browser.state.value.loading)
     }
 
+    @Test fun searchAcrossPagesAndClearRestoreOriginalRows() = runTest {
+        val browser = CatalogBrowser(this, StandardTestDispatcher(testScheduler)) { index(it) }
+        browser.sources(listOf(source())); browser.activate(); runCurrent()
+        browser.query(CatalogQuery("Channel 100")); runCurrent()
+        assertEquals(1, browser.state.value.resultCount)
+        assertEquals(100, browser.state.value.rows.single().ref.ordinal)
+        browser.query(CatalogQuery("not found")); runCurrent()
+        assertTrue(browser.state.value.rows.isEmpty())
+        assertEquals(0, browser.state.value.pages)
+        browser.query(CatalogQuery()); runCurrent()
+        assertEquals(101, browser.state.value.resultCount)
+        assertEquals(50, browser.state.value.rows.size)
+    }
+
     @Test fun failuresAndLeavingDuringLoadNeverExposeLateRows() = runTest {
         var fail = true
         val browser = CatalogBrowser(this) { if (fail) error("private URL") else index(it) }
