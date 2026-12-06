@@ -76,6 +76,33 @@ internal class CatalogReader(
           catch (_: Exception) { Diagnostics.event(DiagnosticEvent.INDEX_FAILED); throw CatalogUnreadable() }
     }
 
+    /** Resolve XMLTV configuration and exact tvg-id from the published catalog. */
+    suspend fun guideInput(refs: List<PlaylistRef>): GuideInput? = withContext(Dispatchers.IO) {
+        if (refs.isEmpty()) return@withContext null
+        require(refs.size <= 50)
+        val first = refs.first()
+        require(refs.all { it.sourceId == first.sourceId && it.generation == first.generation })
+        transaction {
+            val run = validate(first.sourceId, first.generation)
+            val connection = dao.connection(first.sourceId) ?: throw CatalogUnreadable()
+            val url = connection.epgUrl.takeIf { it.isNotBlank() }
+                ?: run.headerJson?.let { json ->
+                    val urls = JSONObject(json).optJSONArray("epgUrls")
+                    if (urls == null) null else (0 until urls.length()).asSequence()
+                        .map { urls.optString(it) }.firstOrNull { PlaylistStreamPolicy.validUrl(it) }
+                }
+            if (url == null) return@transaction null
+            require(PlaylistStreamPolicy.validUrl(url))
+            val ids = refs.mapNotNull { ref ->
+                val row = dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+                row.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    GuideChannelKey(ref.sourceId, ref.stableId) to it
+                }
+            }.toMap()
+            GuideInput(url, connection.epgShiftMinutes, ids)
+        }
+    }
+
     /** Read the logo on demand, never keep its URL in the channel index. */
     suspend fun logo(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
         try {
