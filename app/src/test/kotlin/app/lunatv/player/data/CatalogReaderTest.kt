@@ -114,11 +114,23 @@ class CatalogReaderTest {
             open = { _, _, _ -> throw IllegalStateException("https://private.test/?token=secret") })
         try { reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)); fail("Unreadable") }
         catch (e: CatalogUnreadable) {
-            assertFalse(e.toString().contains("secret")); assertNull(e.cause)
+            // Coroutines can attach a recovered copy of the sanitized exception as a cause.
+            // Verify the whole diagnostic, not just the outer exception.
+            assertEquals("Catalog unreadable", e.message)
+            assertFalse(e.stackTraceToString().contains("private.test"))
+            assertFalse(e.stackTraceToString().contains("token=secret"))
+            assertTrue(generateSequence<Throwable>(e) { it.cause }.all {
+                it is CatalogUnreadable && it.message == "Catalog unreadable"
+            })
         }
         try { reader.resolve(PlaylistRef(source.id, ticket.generation, 0, "id")); fail("Unreadable") }
         catch (e: ProviderException) {
-            assertEquals(ProviderFailure.STORAGE, e.reason); assertFalse(e.toString().contains("secret"))
+            assertEquals(ProviderFailure.STORAGE, e.reason)
+            assertFalse(e.stackTraceToString().contains("private.test"))
+            assertFalse(e.stackTraceToString().contains("token=secret"))
+            assertTrue(generateSequence<Throwable>(e) { it.cause }.all {
+                it is ProviderException && it.reason == ProviderFailure.STORAGE
+            })
         }
         val invalid = JSONObject(CatalogPayload.entry(entry(0)).toString(Charsets.UTF_8))
         invalid.getJSONObject("headers").put("Host", "other.test")
