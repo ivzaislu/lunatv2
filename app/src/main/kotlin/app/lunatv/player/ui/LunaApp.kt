@@ -11,6 +11,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.lunatv.player.playback.PlaybackLaunch
+import app.lunatv.player.playback.PlaybackOwner
+import app.lunatv.player.playback.PlaybackMode
+import app.lunatv.player.playback.PlaybackSession
+import app.lunatv.player.playback.Media3Engine
+import app.lunatv.player.LunaApplication
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.CancellationException
 import app.lunatv.player.ui.player.FullscreenPlayer
 import app.lunatv.player.ui.settings.SettingsHub
 import app.lunatv.player.ui.settings.SettingsPage
@@ -83,10 +96,28 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
-    var playback by remember { mutableStateOf<PlaybackLaunch?>(null) }
-    val currentPlayback = playback
-    if (currentPlayback != null) {
-        FullscreenPlayer(currentPlayback) { playback = null }
+    val context = LocalContext.current
+    val graph = (context.applicationContext as LunaApplication).graph
+    val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context))) { item, progress ->
+        val at = System.currentTimeMillis()
+        graph.historyScope.launch {
+            try { graph.library.record(item, progress, at) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* history must not interrupt playback */ }
+        }
+    } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(owner, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) owner.stop()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); owner.release() }
+    }
+    LaunchedEffect(owner) { owner.session.state.collect { owner.observe(owner.session.state.value) } }
+    val currentPlayback = owner.launch
+    if (owner.mode == PlaybackMode.FULLSCREEN && currentPlayback != null) {
+        FullscreenPlayer(currentPlayback, owner, onExit = owner::stop)
         return
     }
     fun goBack() { if (!busy) {
@@ -157,7 +188,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         page = settingsPage,
                         onPage = { settingsPage = it },
                         busy = busy,
-                        onPlayback = { playback = it },
+                        onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
                         playlists = {
                             SourceList(sources, busy, error,
                                 onAdd = { sourceVm.clear(); vm.addSource() },
@@ -169,10 +200,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         }
                     )
                     nav.section == Section.TV -> CatalogScreen(
-                        onPlayback = { playback = it },
+                        owner = owner,
+                        onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
                         onManage = { sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() })
                     nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
-                        favorite = nav.section == Section.FAVORITES, onPlayback = { playback = it })
+                        favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     else -> androidx.compose.runtime.key(nav.section) {
                         VodScreen(nav.section, onManage = {
                             sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources()

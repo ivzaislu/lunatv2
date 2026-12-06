@@ -29,7 +29,7 @@ private enum class Overlay { NONE, INFO, OPTIONS }
 private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onExit: () -> Unit) {
+internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -188,6 +188,20 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val code = event.nativeKeyEvent.keyCode
+        val channelDirection = when {
+            code == NativeKey.KEYCODE_CHANNEL_UP -> 1
+            code == NativeKey.KEYCODE_CHANNEL_DOWN -> -1
+            !options && event.key == Key.DirectionRight -> 1
+            !options && event.key == Key.DirectionLeft -> -1
+            else -> 0
+        }
+        if (onZap != null && state.kind == PlaybackKind.LIVE && picker == null && !options && channelDirection != 0) {
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                captured.add(event.key)
+                if (onZap(channelDirection)) show(Overlay.INFO)
+            }
+            return@onPreviewKeyEvent true
+        }
         val action: (() -> Unit)? = when {
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })

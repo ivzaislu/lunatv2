@@ -1,0 +1,27 @@
+package app.lunatv.player.playback
+
+import app.lunatv.core.*
+
+/** Transient snapshot of one catalog page. Resolves the selected ref afresh for every attempt. */
+internal class LiveZap(private val rows: List<PlaylistListing>, private val sourceName: String,
+    private val resolve: suspend (PlaylistRef) -> PlayableStream,
+    private val onSelected: (String) -> Unit = {}) {
+    init { require(rows.size in 1..50 && rows.map { it.ref.stableId }.distinct().size == rows.size &&
+        rows.all { it.ref.sourceId == rows.first().ref.sourceId && it.ref.generation == rows.first().ref.generation }) }
+    fun launch(index: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
+        val row = rows.getOrNull(index) ?: return null
+        onSelected(row.ref.stableId)
+        return PlaybackLaunch(PlaybackRequest(PlaybackKind.LIVE) { resolve(row.ref) }, preferences,
+            PlaybackInfo(row.title, sourceName, row.number), LibraryItem(LibraryKey.live(row), row.title),
+            LiveTarget(this, index, row.ref))
+    }
+}
+internal class LiveTarget(val queue: LiveZap, val index: Int, val ref: PlaylistRef) {
+    fun sameChannel(other: LiveTarget?): Boolean = other != null &&
+        ref.sourceId == other.ref.sourceId && ref.generation == other.ref.generation &&
+        ref.ordinal == other.ref.ordinal && ref.stableId == other.ref.stableId
+    fun move(direction: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
+        require(direction == -1 || direction == 1)
+        return queue.launch(index + direction, preferences)
+    }
+}

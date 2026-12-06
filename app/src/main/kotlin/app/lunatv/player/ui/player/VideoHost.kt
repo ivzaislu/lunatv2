@@ -23,7 +23,6 @@ import app.lunatv.player.playback.PlaybackState
 internal fun VideoHost(engine: PlaybackEngine, state: PlaybackState, picture: PictureMode, modifier: Modifier = Modifier, subtitleSize: SubtitleTextSize = SubtitleTextSize.NORMAL) {
     val output = engine as? CaptionOutput
     val cues = if (output != null) output.captions.collectAsStateWithLifecycle().value else emptyList<Cue>()
-    DisposableEffect(engine) { onDispose { engine.attach(null) } }
     AndroidView(
         factory = { context ->
             AspectRatioFrameLayout(context).apply {
@@ -33,6 +32,7 @@ internal fun VideoHost(engine: PlaybackEngine, state: PlaybackState, picture: Pi
                 engine.attach(surface)
             }
         },
+        onRelease = { frame -> engine.detach(frame.getChildAt(0) as SurfaceView) },
         update = { frame ->
             (frame.getChildAt(1) as SubtitleView).apply {
                 setApplyEmbeddedFontSizes(subtitleSize.preserveEmbeddedFontSizes)

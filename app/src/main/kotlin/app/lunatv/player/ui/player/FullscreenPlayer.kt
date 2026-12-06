@@ -16,24 +16,14 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
+internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onExit: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val session = remember(launch) { PlaybackSession(Media3Engine(context)) }
+    val session = owner.session
     val state by session.state.collectAsStateWithLifecycle()
     val exit by rememberUpdatedState(onExit)
     val graph = (context.applicationContext as LunaApplication).graph
     val settings = graph.settings
-    val tracker = remember(launch) { launch.libraryItem?.let { item ->
-        HistoryTracker(item) { progress ->
-            val at = System.currentTimeMillis()
-            graph.historyScope.launch {
-                try { graph.library.record(item, progress, at) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* history must never interrupt playback */ }
-            }
-        }
-    } }
     val prefs by settings.playback.collectAsStateWithLifecycle(initialValue = launch.preferences)
     val scope = rememberCoroutineScope()
     var saveFailed by remember { mutableStateOf(false) }
@@ -47,8 +37,6 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 refresh?.restore()
-                tracker?.close()
-                session.stop()
                 exit()
             }
         }
@@ -56,21 +44,16 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         onDispose {
             lifecycle.removeObserver(observer)
             refresh?.restore()
-            tracker?.close()
-            session.release()
             if (!wasSet) window?.clearFlags(keep)
         }
-    }
-    LaunchedEffect(session) { session.start(launch) }
-    LaunchedEffect(session, tracker) {
-        if (tracker != null) session.state.collect { tracker.observe(it.playback, android.os.SystemClock.elapsedRealtime()) }
     }
     LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(PlaybackSpeedPolicy.allowAfr(prefs.autoFrameRate, state.playback.speed), state) }
     LaunchedEffect(session, prefs.vodSpeed) { session.setPlaybackSpeed(prefs.vodSpeed) }
     LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
-    PlayerSurface(session, state, prefs, info = launch.info, onSettings = { update ->
+    PlayerSurface(session, state, prefs, info = launch.info,
+        onZap = if (launch.liveTarget != null) { direction -> owner.zap(direction, prefs) } else null, onSettings = { update ->
         scope.launch {
             try { settings.updatePlayback(update); saveFailed = false }
             catch (e: CancellationException) { throw e }
@@ -78,8 +61,6 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         }
     }) {
         refresh?.restore()
-        tracker?.close()
-        session.stop()
         exit()
     }
     if (saveFailed) androidx.compose.runtime.LaunchedEffect(saveFailed) {

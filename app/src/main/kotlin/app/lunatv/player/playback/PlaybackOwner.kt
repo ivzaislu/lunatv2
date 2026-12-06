@@ -1,0 +1,57 @@
+package app.lunatv.player.playback
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.lunatv.core.*
+
+internal enum class PlaybackMode { PREVIEW, FULLSCREEN }
+
+/** Single main-thread playback owner across catalog and fullscreen. Preview never records history. */
+internal class PlaybackOwner(val session: PlaybackSession,
+    private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val record: (LibraryItem, WatchProgress) -> Unit) {
+    var launch by mutableStateOf<PlaybackLaunch?>(null)
+        private set
+    var mode by mutableStateOf<PlaybackMode?>(null)
+        private set
+    private var tracker: HistoryTracker? = null
+
+    fun open(value: PlaybackLaunch, destination: PlaybackMode) {
+        require(destination != PlaybackMode.PREVIEW || value.request.kind == PlaybackKind.LIVE)
+        val current = launch
+        val reusable = mode == PlaybackMode.PREVIEW && current?.liveTarget?.sameChannel(value.liveTarget) == true &&
+            session.state.value.stage != ConnectionStage.FINISHED
+        if (!reusable) {
+            tracker?.close()
+            tracker = null
+            session.start(value)
+        }
+        launch = value
+        mode = destination
+        if (destination == PlaybackMode.FULLSCREEN) {
+            tracker = value.libraryItem?.let { item -> HistoryTracker(item) { record(item, it) } }
+            observe(session.state.value)
+        }
+    }
+
+    fun observe(state: SessionState) {
+        if (mode == PlaybackMode.FULLSCREEN) tracker?.observe(state.playback, nowMs())
+    }
+    fun promote() { if (mode == PlaybackMode.PREVIEW) launch?.let { open(it, PlaybackMode.FULLSCREEN) } }
+    fun zap(direction: Int, preferences: PlaybackPreferences): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN) return false
+        val next = launch?.liveTarget?.move(direction, preferences) ?: return false
+        open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
+    fun closePreview() { if (mode == PlaybackMode.PREVIEW) stop() }
+    fun stop() {
+        tracker?.close()
+        tracker = null
+        mode = null
+        launch = null
+        session.stop()
+    }
+    fun release() { stop(); session.release() }
+}

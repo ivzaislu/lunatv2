@@ -13,6 +13,7 @@ import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackRequest
+import app.lunatv.player.playback.LiveZap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -27,6 +28,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     private var launchJob: Job? = null
     init { viewModelScope.launch { reader.sources.collect { browser.sources(it) } } }
     fun activate() = browser.activate()
+    fun cancelLaunch() { launchJob?.cancel() }
     fun deactivate() { launchJob?.cancel(); browser.deactivate() }
     fun source(id: String) { launchJob?.cancel(); browser.source(id) }
     fun group(id: String?) { launchJob?.cancel(); browser.group(id) }
@@ -45,9 +47,10 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
             try {
                 val source = state.value.sources.firstOrNull { it.sourceId == row.ref.sourceId } ?: return@launch
                 val preferences = graph.settings.playback.first()
-                launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.LIVE) { reader.resolve(row.ref) },
-                    preferences, PlaybackInfo(row.title.ifBlank { getApplication<Application>().getString(
-                        R.string.catalog_channel, row.ref.ordinal + 1) }, source.name, row.number), LibraryItem(LibraryKey.live(row), row.title)))
+                val rows = state.value.rows
+                val index = rows.indexOfFirst { it.ref === row.ref }
+                if (index < 0) return@launch
+                LiveZap(rows, source.name, reader::resolve, browser::focus).launch(index, preferences)?.let(launch)
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { browser.failed() }
         }

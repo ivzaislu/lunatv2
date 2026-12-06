@@ -231,4 +231,7 @@
     <string name="guide_next">Next: %1$s</string>
     <string name="guide_archive_pending">Archive playback not connected</string>
     <string name="guide_watch_live">Watch live</string>
+    <string name="ui_start_preview">Preview</string>
+    <string name="ui_close_preview">Stop preview</string>
+    <string name="ui_fullscreen">Full screen</string>
 </resources>

@@ -1,0 +1,87 @@
+package app.lunatv.player.playback
+
+import android.app.Application
+import android.view.SurfaceView
+import app.lunatv.core.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackOwnerTest {
+    private class Engine : PlaybackEngine {
+        override val state = MutableStateFlow(PlaybackState())
+        val streams = mutableListOf<String>()
+        var releases = 0
+        override fun attach(surface: SurfaceView?) = Unit
+        override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
+            streams.add(stream.url)
+            state.value = PlaybackState(PlayPhase.PLAYING, kind, playbackExpected = true)
+        }
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun seekTo(positionMs: Long) = Unit
+        override fun refreshState() = Unit
+        override fun stop() { state.value = PlaybackState() }
+        override fun release() { releases++; stop() }
+    }
+
+    private fun row(i: Int, generation: String = "g") =
+        PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
+
+    @Test fun promotionDoesNotReconnectAndPreviewDoesNotRecordHistory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val saved = mutableListOf<LibraryKey>()
+        val selected = mutableListOf<String>()
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { item, _ -> saved.add(item.key) }
+        val queue = LiveZap(listOf(row(0), row(1)), "Source", { ref -> PlayableStream("https://test.example/${ref.ordinal}") },
+            { selected.add(it) })
+        try {
+            owner.open(queue.launch(0, PlaybackPreferences())!!, PlaybackMode.PREVIEW)
+            runCurrent()
+            owner.observe(session.state.value)
+            assertTrue(saved.isEmpty())
+            owner.promote()
+            runCurrent()
+            assertEquals(PlaybackMode.FULLSCREEN, owner.mode)
+            assertEquals(listOf("https://test.example/0"), engine.streams)
+            assertEquals(listOf("id0"), saved.map { it.mediaId })
+            assertTrue(owner.zap(1, PlaybackPreferences()))
+            runCurrent()
+            owner.observe(session.state.value)
+            assertFalse(owner.zap(1, PlaybackPreferences()))
+            assertEquals(listOf("https://test.example/0", "https://test.example/1"), engine.streams)
+            assertEquals(listOf("id0", "id1"), saved.map { it.mediaId })
+            assertEquals(listOf("id0", "id1"), selected)
+            owner.stop()
+            assertNull(owner.mode)
+            assertNull(owner.launch)
+        } finally { owner.release() }
+        assertEquals(1, engine.releases)
+    }
+
+    @Test fun generationChangeDoesNotPromoteStaleStream() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { _, _ -> }
+        fun launch(generation: String) = LiveZap(listOf(row(0, generation)), "Source",
+            { ref -> PlayableStream("https://test.example/${ref.generation}") }).launch(0, PlaybackPreferences())!!
+        try {
+            owner.open(launch("old"), PlaybackMode.PREVIEW)
+            runCurrent()
+            owner.open(launch("new"), PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertEquals(listOf("https://test.example/old", "https://test.example/new"), engine.streams)
+        } finally { owner.release() }
+    }
+}

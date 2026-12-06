@@ -345,3 +345,12 @@
 - [x] GuideRepository/GuideChannelKey/GuideProgramme/GuideWindow, UTC timestamps, half-open intervals, overlap clipping and explicit gaps, current/next and tests. Archive capability is false by default.
 - [x] TV guide opens from current M3U page, timeline two-hour window, previous/next day (±7), current slot, vertical channels and proportional programme cells, detail panel, D-pad focus/Back, real Watch live action. Production missing EPG shown honestly; explicit debug fixture only. RU/DE/EN.
 - [ ] XMLTV parser/import/matching and per-provider EPG integration, real archive capability/resolution, cross-page guide navigation, hardware D-pad/layout checks. Next: preview and zap design. CI new commit pending.
+
+
+## Preview / Live Zap
+- EPG 3f98560 CI 47675029007: compiled, 19 Robolectric tests failed fetching Android 11 instrumented Maven artifact; attempt 2 success, no test bypass.
+- [x] One PlaybackOwner at LunaApp, explicit live preview with sound, same session and stream promoted to fullscreen; release on exit/stop, preview not recorded in history. Surface detach checks ownership. No parallel player or speculative stream prefetch.
+- [x] LiveZap snapshot of selected page (max 50), CHANNEL_UP/DOWN or left/right outside OSD options (seek takes precedence when available), boundary stops, fresh resolver, latest playback settings, stable focus on return. Media3 still recreates ExoPlayer sequentially on different stream to isolate HTTP headers and renderer settings.
+- [ ] Hardware preview surface transfer, audio focus, D-pad, connection limits and actual zap latency; cross-page zap, preview from favorites/EPG, settings for zap/preview, optimized ExoPlayer reuse only after measurements. CI new commit pending.
+
+- [x] PlaybackOwner tests cover preview promotion, no preview history, adjacent zap and generation change (fake engine, Robolectric API 30). Actual device still unverified.

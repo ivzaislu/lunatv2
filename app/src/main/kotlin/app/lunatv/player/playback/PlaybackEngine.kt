@@ -47,6 +47,7 @@ data class PlaybackState(
 interface PlaybackEngine {
     val state: StateFlow<PlaybackState>
     fun attach(surface: SurfaceView?)
+    fun detach(surface: SurfaceView) { attach(null) }
     fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long = 0)
     fun pause()
     fun resume()

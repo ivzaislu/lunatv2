@@ -231,4 +231,7 @@
     <string name="guide_next">Далее: %1$s</string>
     <string name="guide_archive_pending">Архив пока не подключён</string>
     <string name="guide_watch_live">Смотреть эфир</string>
+    <string name="ui_start_preview">Предпросмотр</string>
+    <string name="ui_close_preview">Закрыть предпросмотр</string>
+    <string name="ui_fullscreen">На весь экран</string>
 </resources>

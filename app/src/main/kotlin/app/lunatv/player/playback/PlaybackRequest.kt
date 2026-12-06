@@ -29,5 +29,11 @@ class PlaybackInfo(val title: String, val sourceName: String, val number: String
 }
 
 class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences, val info: PlaybackInfo? = null, val libraryItem: LibraryItem? = null) {
+    internal var liveTarget: LiveTarget? = null
+        private set
+    internal constructor(request: PlaybackRequest, preferences: PlaybackPreferences, info: PlaybackInfo?,
+                         libraryItem: LibraryItem?, target: LiveTarget) : this(request, preferences, info, libraryItem) {
+        liveTarget = target
+    }
     override fun toString() = "PlaybackLaunch(redacted)"
 }

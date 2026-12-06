@@ -53,6 +53,11 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         surface?.let { player?.setVideoSurfaceView(it) }
     }
 
+    override fun detach(surface: SurfaceView) {
+        main()
+        if (this.surface === surface) attach(null)
+    }
+
     override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
         main()
         check(!released)
