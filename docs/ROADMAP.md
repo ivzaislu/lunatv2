@@ -66,7 +66,8 @@
 - Решение о дополнительных движках/FFmpeg только после измерений, лицензий и реальной необходимости.
 
 ## 4. M3U + Live TV
-- [ ] Сравнить три парсера, тесты M3U/EXTINF/attributes/headers/EPG/catchup, пределы размера, отмена, HTTP и SAF.
+- [x] Сравнить три парсера; собственный потоковый M3U parser core, EXTINF/attributes/VLC/pipe headers/EPG/catchup metadata, пределы размера, cooperative cancellation и unit tests.
+- [ ] Подключить HTTP/SAF транспорт: лимиты байтов, кодировка, таймауты/отмена чтения, стадия проверки/импорта без публикации неполного каталога.
 - [ ] Room каталоги, стабильные ключи, индексированные выборки, миграции, batch, generation/snapshot, неполное обновление без потери старых данных.
 - [ ] Live TV: группы, список каналов, preview, fullscreen, быстрый zap, favorites, история, поиск.
 - [ ] Проверка больших плейлистов, памяти, времени старта, скролла, переключений на Android 11.
@@ -229,3 +230,14 @@
 - Исходный HEAD 39f6895: CI 47656793999 success; CI этого этапа ожидается. APK не собирается.
 - Сравнение: Tuneline PlaybackDialogs имеет subtitle scale picker, в просмотренном Luna Java PlaybackController отдельная настройка размера не найдена; Tiviate VideoSurface ориентируется на системное оформление captions. Реализация Kotlin своя, GPL не переносился. API: androidx/media 1.5.1 SubtitleView.
 - [ ] Проверить SRT/WebVTT/TTML, переносы, 720p/1080p, embedded font sizes, bitmap cues, паузу/reconnect и фокус на Android TV 11/API 30 и API 36.
+
+## M3U: потоковый разбор — 2026-12-06
+- [x] M3uParser в core принимает caller-owned Reader и staging callback; без сети, Room и Android. UTF-8 декодирует будущий транспорт, parser удаляет BOM и принимает CR/LF/CRLF.
+- [x] EXTINF с одинарными/двойными кавычками, escaped quotes, запятыми и пробелами вокруг =; группы/логотипы/tvg-id/name/chno, 32 уникальных EPG URL, относительные HTTP(S) ссылки от конечного URL плейлиста. Абсолютные HTTP(S) URL без EXTINF допустимы; пустое название требует локализованного fallback в будущем UI, URL в название не переносится.
+- [x] Headers: global attrs < entry attrs < EXTVLCOPT < pipe. Разрешены User-Agent/Referer/Origin/Cookie/Authorization (последние через pipe, Cookie также VLC). Header injection/control chars отклоняются, заголовки не переходят к следующей записи. Неизвестный pipe header/HTTP option и EXTHTTP/KODIPROP отмечают запись неподдерживаемой; её нельзя считать доступной.
+- [x] Catchup attributes сохраняются только как метаданные/template; 0 дней не наследует положительное число. Нет resolver/seek/Timeshift/DVR и обещания архива. Дубликаты сохраняются для последующей идентификации в импорте.
+- [x] Лимиты по умолчанию: 16 384 символа строки, 32 Mi символов всего, 100 000 entries, 64 attributes/строку. Это ограничения decoded characters; байты/декомпрессия/HTTP отдельно. Превышение, HLS tags или I/O завершают parse исключением, не truncated success.
+- Unit tests: malformed/input HTML/HLS, BOM/CRLF/relative, quoted attrs/title injection, header precedence/изоляция/CRLF, unsupported DRM/EXTHTTP, metadata/zero days, bare URLs, лимиты, cancellation, ownership, sanitized I/O и 10k callback import.
+- Callback output — только staging до успешного EOF; HLS tag может встретиться поздно. Нынешний этап не меняет каталог на устройстве. Reader не закрывается parser, ответственность у загрузчика.
+- Сравнение Luna Java M3uParser (HLS/relative/header metadata), Tiviate core M3uParser (stream callbacks, attr syntax), Tuneline M3uParser (VLC/pipe/EXTHTTP/DRM). Собственный Kotlin; GPL исходники не переносились. EXTHTTP JSON/DRM пока намеренно не реализованы.
+- Исходный HEAD 291706d: CI 47657682545 success; CI этого этапа ожидается. APK не собирается; реальные плейлисты/Android TV ещё не проверены.
