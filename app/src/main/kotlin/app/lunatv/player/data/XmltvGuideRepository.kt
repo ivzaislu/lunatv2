@@ -58,10 +58,14 @@ internal class XmltvGuideRepository(
                 val snapshot = if (!force && old?.fresh(clock()) == true) {
                     mutableStatus.value = GuideCacheStatus.READY
                     old
+                } else if (!force && old != null && cache.backoff(first.sourceId, fingerprint)) {
+                    mutableStatus.value = GuideCacheStatus.STALE
+                    old
                 } else {
                     mutableStatus.value = GuideCacheStatus.UPDATING
                     try {
                         val updated = import(first, requested, input, fingerprint, window, old)
+                        cache.succeeded(first.sourceId)
                         mutableStatus.value = GuideCacheStatus.READY
                         updated
                     } catch (e: CancellationException) {
@@ -70,6 +74,7 @@ internal class XmltvGuideRepository(
                         currentCoroutineContext().ensureActive()
                         val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
                         if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids) throw CatalogChanged()
+                        cache.failed(first.sourceId, fingerprint)
                         if (old == null) throw e
                         mutableStatus.value = GuideCacheStatus.STALE
                         old
@@ -90,8 +95,10 @@ internal class XmltvGuideRepository(
         fingerprint: String, window: GuideWindow, old: EpgSnapshot?
     ): EpgSnapshot {
         val day = 86_400_000L
-        val start = (minOf(window.startMs, clock()) - 8 * day).coerceAtLeast(0)
-        val end = maxOf(window.endMs, clock()) + 8 * day
+        val now = clock()
+        val anchor = if (window.startMs >= now - 8 * day && window.endMs <= now + 8 * day) now else window.startMs
+        val start = (anchor - 8 * day).coerceAtLeast(0)
+        val end = anchor + 8 * day
         val ids = reader.guideIds(ref)
         val generation = cache.begin(ref.sourceId)
         val load = loader.newLoad(input.url)

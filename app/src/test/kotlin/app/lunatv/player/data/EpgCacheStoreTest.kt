@@ -1,0 +1,73 @@
+package app.lunatv.player.data
+
+import android.app.Application
+import androidx.room.Room
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.util.UUID
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = Application::class)
+class EpgCacheStoreTest {
+    private fun row(source: String, generation: String, title: String) =
+        EpgProgrammeRow(source, generation, "channel", 100, title, 200, title, null)
+
+    @Test fun stagingIsInvisibleAndFailedPublishPreservesLastGoodGeneration() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().use { db ->
+                val cache = EpgCacheStore(db)
+                val first = cache.begin("source")
+                cache.append(listOf(row("source", first, "first")))
+                val old = EpgSnapshot("source", "key", first, 0, 1000, 100)
+                cache.publish(old) {}
+                val next = cache.begin("source")
+                cache.append(listOf(row("source", next, "next")))
+                assertEquals(first, cache.snapshot("source")!!.generation)
+                assertEquals("first", cache.programmes(old, "channel", 100, 200).single().title)
+                var checks = 0
+                assertThrows(IllegalStateException::class.java) {
+                    cache.publish(EpgSnapshot("source", "key", next, 0, 1000, 200)) {
+                        if (++checks == 2) throw IllegalStateException("cancel before commit")
+                    }
+                }
+                cache.discard("source", next)
+                assertEquals(first, cache.snapshot("source")!!.generation)
+                assertEquals("first", cache.programmes(old, "channel", 100, 200).single().title)
+                val last = cache.begin("source")
+                cache.append(listOf(row("source", last, "last"), row("source", last, "last")))
+                cache.publish(EpgSnapshot("source", "key", last, 0, 1000, 300)) {}
+                assertTrue(cache.programmes(old, "channel", 100, 200).isEmpty())
+                assertEquals("last", cache.programmes(cache.snapshot("source")!!, "channel", 100, 200).single().title)
+                assertTrue(cache.programmes(cache.snapshot("source")!!, "channel", 200, 300).isEmpty())
+            }
+    }
+
+    @Test fun cacheSurvivesReopeningAndDeletedSourceCanBePruned() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "epg-test-" + UUID.randomUUID() + ".db"
+        fun open() = Room.databaseBuilder(context, EpgCacheDatabase::class.java, name)
+            .allowMainThreadQueries().build()
+        try {
+            open().use { db ->
+                val cache = EpgCacheStore(db)
+                for (source in listOf("keep", "remove")) {
+                    val generation = cache.begin(source)
+                    cache.append(listOf(row(source, generation, source)))
+                    cache.publish(EpgSnapshot(source, "key", generation, 0, 1000, 100)) {}
+                }
+            }
+            open().use { db ->
+                val cache = EpgCacheStore(db)
+                val old = cache.snapshot("keep")!!
+                assertEquals("keep", cache.programmes(old, "channel", 100, 200).single().title)
+                cache.prune(setOf("keep"))
+                assertNull(cache.snapshot("remove"))
+                assertEquals("keep", cache.programmes(old, "channel", 100, 200).single().title)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+}

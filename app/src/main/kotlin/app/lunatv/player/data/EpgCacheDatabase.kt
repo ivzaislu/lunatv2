@@ -59,6 +59,16 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
 
 internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     val mutex = Mutex() // shared across guide instances, protects staging and publication
+    private val failures = mutableMapOf<String, Pair<String, Long>>()
+    // Access only while holding mutex. Monotonic time avoids wall-clock jumps.
+    fun backoff(source: String, fingerprint: String): Boolean {
+        val failed = failures[source] ?: return false
+        return failed.first == fingerprint && System.nanoTime() - failed.second < 15L * 60 * 1_000_000_000
+    }
+    fun failed(source: String, fingerprint: String) {
+        failures[source] = fingerprint to System.nanoTime()
+    }
+    fun succeeded(source: String) { failures.remove(source) }
     private val dao = db.epg()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
     fun snapshot(source: String) = dao.snapshot(source)
@@ -80,6 +90,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     fun programmes(snapshot: EpgSnapshot, channel: String, from: Long, to: Long) =
         dao.programmes(snapshot.sourceId, snapshot.generation, channel, from, to)
     fun prune(keep: Set<String>) = transaction {
+        failures.keys.retainAll(keep)
         dao.sourceIds().filterNot { it in keep }.forEach {
             dao.deleteProgrammes(it)
             dao.deleteSnapshot(it)

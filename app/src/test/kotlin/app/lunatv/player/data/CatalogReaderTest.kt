@@ -150,11 +150,12 @@ class CatalogReaderTest {
             val reader = reader()
             val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
             val keys = rows.map(GuideChannelKey::live)
-            val guide = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb))
+            val store = EpgCacheStore(epgDb)
+            val guide = XmltvGuideRepository(reader, rows, store) { from }
             val first = guide.schedules(keys, GuideWindow(from, from + 7200000))
             assertEquals("News", first[0].programmes.single().title)
             assertTrue(first[1].programmes.isEmpty())
-            val later = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb)).schedules(listOf(keys[0]), GuideWindow(from + 7200000, from + 14400000))
+            val later = XmltvGuideRepository(reader, rows, store) { from }.schedules(listOf(keys[0]), GuideWindow(from + 7200000, from + 14400000))
             assertEquals("Later", later[0].programmes.single().title)
             assertEquals(1, server.requestCount)
             server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
@@ -162,6 +163,10 @@ class CatalogReaderTest {
             val fallback = guide.schedules(keys, GuideWindow(from, from + 7200000))
             assertEquals("News", fallback[0].programmes.single().title)
             assertEquals(GuideCacheStatus.STALE, guide.status.value)
+            assertEquals(2, server.requestCount)
+            val stale = XmltvGuideRepository(reader, rows, store) { from + 7 * 3600000L }
+            assertEquals("News", stale.schedules(keys, GuideWindow(from, from + 7200000))[0].programmes.single().title)
+            assertEquals(GuideCacheStatus.STALE, stale.status.value)
             assertEquals(2, server.requestCount)
         }
     }
