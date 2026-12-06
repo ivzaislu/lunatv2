@@ -62,6 +62,16 @@ import app.lunatv.player.navigation.SourceKind
 import app.lunatv.player.ui.sources.*
 import app.lunatv.player.ui.catalog.CatalogScreen
 import app.lunatv.player.ui.vod.VodScreen
+import app.lunatv.player.ui.vod.VodBrowseMemory
+import app.lunatv.player.ui.vod.LocalVodBrowseMemory
+import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.FocusReturn
+import app.lunatv.player.ui.components.LocalFocusReturn
+import app.lunatv.player.ui.components.returnFocus
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import app.lunatv.player.ui.library.LibraryScreen
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -71,7 +81,7 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = D.ButtonHeight),
+        modifier = modifier.returnFocus().heightIn(min = D.ButtonHeight),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
         colors = ButtonDefaults.colors(
@@ -113,6 +123,9 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
     val drawer = remember { LeftDrawerState() }
+    val vodMemory = remember { VodBrowseMemory() }
+    val focusReturn = remember { FocusReturn() }
+    val savedSections = rememberSaveableStateHolder()
     val menuOpen = drawer.level != null
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
@@ -166,7 +179,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val menuButton = remember { FocusRequester() }
     val content = remember { FocusRequester() }
     val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ drawer.main() })
-    LaunchedEffect(nav.section, fullscreen) {
+    LaunchedEffect(Unit) {
         if (fullscreen || settingsOpen || busy) return@LaunchedEffect
         val target = menuButton
         repeat(10) {
@@ -174,20 +187,32 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
         }
     }
+    val window = LocalWindowInfo.current
+    val modalOpen = menuOpen || settingsOpen
+    LaunchedEffect(modalOpen, nav.section, fullscreen) {
+        val section = nav.section.name + if (fullscreen) ":player" else ":browse"
+        if (modalOpen) focusReturn.capture(section)
+        else {
+            val target = focusReturn.consume(section) ?: return@LaunchedEffect
+            snapshotFlow { window.isWindowFocused }.first { it }
+            withFrameNanos { }
+            runCatching { target.requestFocus() }
+        }
+    }
     val remote = browseRemote(prefs, !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
     if (fullscreen && currentPlayback != null) {
         FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onExit = owner::stop)
-    } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer) {
+    } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
         Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
             .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvButton("☰ " + stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
+                CompactAction("☰", stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
                     Modifier.focusRequester(menuButton).openMenuOnLeft(openMenu).testTag("open_main_menu"), enabled = openMenu != null)
                 Text(stringResource(if (nav.choosingSource) R.string.choose_source else nav.section.label()),
                     color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                TvButton("⚙ " + stringResource(R.string.nav_settings), { openSettings() }, enabled = !busy)
+                CompactAction("⚙", stringResource(R.string.nav_settings), { openSettings() }, enabled = !busy)
                 Text(stringResource(R.string.brand), color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             Box(
@@ -200,7 +225,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         onManage = { openSettings(SettingsPage.PLAYLISTS) })
                     nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
                         favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
-                    else -> androidx.compose.runtime.key(nav.section) {
+                    else -> savedSections.SaveableStateProvider(nav.section.name) {
                         VodScreen(nav.section, onManage = {
                             openSettings(SettingsPage.PLAYLISTS)
                         })

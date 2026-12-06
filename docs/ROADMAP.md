@@ -381,3 +381,10 @@
 - Removed visible catalog/episode page controls and Back buttons from VOD details, search, guide. Episode cursor feed auto-appends horizontally. TV exposes full local filtered list lazily, retains internal 50-row slices for EPG and bounded zap snapshot around selected item. Settings forms retain explicit cancel/back for now.
 - New CI and hardware focus/scroll testing pending.
 - Settings root subpage Back controls and appearance Back removed; hardware Back handled by settings panel. Hero accepts focus after removing VOD detail Back; series hero reduced to 84dp poster to leave space for episode rail.
+
+## Compact controls and focus correction
+- Baseline a7c013b CI 47682375485 success.
+- Explicit D-pad up/down focus links hero → selected season → episode rail; episode Up returns to selected season, season Left/Right moves normally and OK changes season. Focus requesters only exposed when target rows loaded. User reported inaccessible season row on emulator; device recheck required.
+- Compact accessible menu/settings/search/sort/reset actions. VOD session memory retains category/query, loaded feed, grid and stable focused key across section transitions and recent category changes; bounded two sessions, three views per session, large inactive feeds (>2000 items) dropped. No persistence of content across process restart. Removed shell's repeated focus-to-menu on section/player exit.
+- CI pending; remaining: hardware focus verification, modal return/fallback and detailed appearance settings.
+- FocusReturn tracks actual focused browse buttons/cards, captures on modal open and restores on same-section modal close once the original window regains focus. Disposed targets and section changes are ignored. Added unit tests for capture/consume and invalidation. Fullscreen player remains under its own focus handling.

@@ -19,6 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.returnFocus
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,12 +65,13 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
     val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var demo by rememberSaveable(section) { mutableStateOf(false) }
     val kind = if (section == Section.SERIES) MediaKind.SERIES else MediaKind.MOVIE
+    val memory = LocalVodBrowseMemory.current
     if (debug && demo) {
         val repository = remember(context) { DemoVodRepository(context) }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.ui_demo_banner), color = C.Accent, fontSize = 13.sp)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                VodCatalog(repository, kind, onExit = { demo = false })
+                VodCatalog(repository, kind, onExit = { memory?.clear(repository.sourceId, kind); demo = false })
             }
         }
     } else {
@@ -86,24 +90,28 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     val drawer = LocalLeftDrawer.current
     val categoriesOpen = drawer?.level != null
     fun openCategories() { drawer?.groups() }
-    var category by remember(repository, kind) { mutableStateOf<String?>(null) }
-    var query by remember(repository, kind) { mutableStateOf(VodQuery()) }
+    val memory = LocalVodBrowseMemory.current
+    val session = remember(memory, repository.sourceId, kind) { memory?.session(repository.sourceId, kind) ?: VodBrowseSession() }
+    var category by session::category
+    var query by session::query
     var searching by remember(repository, kind) { mutableStateOf(false) }
     var yearPicker by remember(repository, kind) { mutableStateOf(false) }
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val columns by settings.vodColumns.collectAsStateWithLifecycle(initialValue = 8)
-    var feed by remember(repository, kind, category, query) { mutableStateOf(VodFeed()) }
+    val viewport = remember(session, category, query) { session.view(category, query) }
+    var feed by viewport::feed
     var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
     var failed by remember(repository, kind, category, query) { mutableStateOf(false) }
     var request by remember(repository, kind, category, query) { mutableIntStateOf(0) }
-    val grid = remember(repository, kind, category, query) { androidx.compose.foundation.lazy.grid.LazyGridState() }
-    var focused by remember(repository, kind, category, query) { mutableStateOf<VodKey?>(null) }
+    val grid = viewport.grid
+    var focused by viewport::focused
+    DisposableEffect(session) { onDispose { session.trim() } }
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
     var selected by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
     LaunchedEffect(repository, kind, category, query, request) {
-        if (!feed.hasMore) return@LaunchedEffect
+        if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
         failed = false
         try {
@@ -157,16 +165,16 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         is VodLoad.Ready -> categoryLoad.data.firstOrNull { it.id == category }?.title
                         else -> null
                     } ?: stringResource(R.string.ui_all)
-                    TvButton(stringResource(R.string.ui_categories) + " · " + label.take(32),
+                    TvButton("≡ " + label.take(32),
                         { openCategories() }, Modifier.openMenuOnLeft { openCategories() })
                 }
                 feed.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
                 if (repository.supportsSearch) item {
-                    TvButton(stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
+                    CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
                 }
                 if (repository.supportedOrders.size > 1) item {
                     val orders = VodOrder.entries.filter { it in repository.supportedOrders }
-                    TvButton(stringResource(when (query.order) {
+                    CompactAction("⇅", stringResource(when (query.order) {
                         VodOrder.SOURCE -> R.string.ui_order_source
                         VodOrder.TITLE_ASC -> R.string.ui_order_asc
                         VodOrder.TITLE_DESC -> R.string.ui_order_desc
@@ -179,7 +187,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         selected = query.year != null)
                 }
                 if (query != VodQuery()) item {
-                    TvButton(stringResource(R.string.ui_clear), { query = VodQuery(); restore = null })
+                    CompactAction("×", stringResource(R.string.ui_clear), { query = VodQuery(); restore = null })
                 }
             }
             if (query.text.isNotEmpty()) Text(query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -250,7 +258,7 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
 @Composable
 private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick = onClick, modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    Button(onClick = onClick, modifier = modifier.returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }
         .border(2.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape).testTag("vod_" + item.key.mediaId),
         shape = ButtonDefaults.shape(shape = D.PosterShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
@@ -281,7 +289,9 @@ private fun VodPoster(item: VodItem, modifier: Modifier) {
 private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?) {
     var revision by remember(repository, key) { mutableIntStateOf(0) }
     val load = loadVod(repository, key, revision) { VodPagePolicy.details(key, repository.details(key)) }
-    val first = remember { FocusRequester() }
+    val first = remember(key) { FocusRequester() }
+    val seasonFocus = remember(key) { FocusRequester() }
+    var seasonsReady by remember(key) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (load) {
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
@@ -290,12 +300,16 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                 val item = load.data
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        VodHero(item, onPlay, Modifier.focusRequester(first))
+                        VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
+                            down = if (seasonsReady) seasonFocus else FocusRequester.Default
+                        })
                         LaunchedEffect(key) {
                             repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                         }
                     }
-                    if (key.kind == MediaKind.SERIES) item { EpisodeBrowser(repository, key, onPlay) }
+                    if (key.kind == MediaKind.SERIES) item {
+                        EpisodeBrowser(repository, key, onPlay, first, seasonFocus) { seasonsReady = it }
+                    }
                     val cast = item.enrichment?.cast?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.cast
                     if (cast.isNotEmpty()) item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -313,7 +327,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
 private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifier = Modifier) {
     val movie = item.key.kind == MediaKind.MOVIE
     var focused by remember { mutableStateOf(false) }
-    Box(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
+    Box(modifier.returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
         .border(1.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape)
         .background(C.Background, RoundedCornerShape(6.dp))) {
         if (item.backdrop != null) {
@@ -346,31 +360,50 @@ private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifi
 }
 
 @Composable
-private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?) {
+private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?,
+                           heroFocus: FocusRequester, seasonFocus: FocusRequester, onReady: (Boolean) -> Unit) {
     var revision by remember(repository, series) { mutableIntStateOf(0) }
     val load = loadVod(repository, series, revision) { repository.seasons(series) }
+    val ready = load is VodLoad.Ready && load.data.isNotEmpty()
+    SideEffect { onReady(ready) }
+    DisposableEffect(Unit) { onDispose { onReady(false) } }
     when (load) {
         VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
         VodLoad.Failed -> RetryVod { revision++ }
         is VodLoad.Ready -> {
             val seasons = load.data.distinctBy { it.number }.sortedBy { it.number }
             if (seasons.isEmpty()) { Text(stringResource(R.string.ui_vod_empty), color = C.Secondary); return }
-            var number by remember(repository, series, seasons) { mutableIntStateOf(seasons.first().number) }
+            var number by rememberSaveable(series.sourceId, series.mediaId) { mutableIntStateOf(seasons.first().number) }
+            val active = number.takeIf { saved -> seasons.any { it.number == saved } } ?: seasons.first().number
+            var lastSeasonFocus by remember(series) { mutableIntStateOf(active) }
+            val seasonTarget = lastSeasonFocus.takeIf { saved -> seasons.any { it.number == saved } } ?: active
+            val episodeFocus = remember(active) { FocusRequester() }
+            var episodesReady by remember(active) { mutableStateOf(false) }
+            val seasonList = rememberLazyListState()
+            LaunchedEffect(seasons) { seasonList.scrollToItem(seasons.indexOfFirst { it.number == active }.coerceAtLeast(0)) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(state = seasonList, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 3.dp)) {
                     items(seasons, key = { it.number }) { season ->
                         TvButton(season.title ?: stringResource(R.string.ui_season, season.number),
-                            { number = season.number }, selected = number == season.number)
+                            { number = season.number },
+                            Modifier.then(if (season.number == seasonTarget) Modifier.focusRequester(seasonFocus) else Modifier)
+                                .onFocusChanged { if (it.isFocused) lastSeasonFocus = season.number }
+                                .focusProperties {
+                                    up = FocusRequester.Default
+                                    down = if (episodesReady) episodeFocus else FocusRequester.Default
+                                }, selected = active == season.number)
                     }
                 }
-                key(number) { EpisodePage(repository, series, number, onPlay) }
+                key(active) { EpisodePage(repository, series, active, onPlay, seasonFocus, episodeFocus) { episodesReady = it } }
             }
         }
     }
 }
 
 @Composable
-private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season: Int, onPlay: ((VodKey) -> Unit)?) {
+private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season: Int, onPlay: ((VodKey) -> Unit)?,
+                        seasonFocus: FocusRequester, episodeFocus: FocusRequester, onReady: (Boolean) -> Unit) {
     var feed by remember(repository, series, season) { mutableStateOf(VodFeed()) }
     var loading by remember(repository, series, season) { mutableStateOf(false) }
     var failed by remember(repository, series, season) { mutableStateOf(false) }
@@ -390,6 +423,8 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
           catch (_: Exception) { failed = true }
         finally { loading = false }
     }
+    SideEffect { onReady(feed.items.isNotEmpty()) }
+    DisposableEffect(Unit) { onDispose { onReady(false) } }
     if (feed.items.isEmpty()) {
         when {
             failed -> RetryVod { revision++ }
@@ -398,10 +433,16 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
         }
     } else {
             var selectedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
+            var focusedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
+            val target = focusedEpisode ?: feed.items.first().key
             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
                 items(feed.items, key = { it.key.mediaId }) { episode ->
                     Button(onClick = { selectedEpisode = episode.key },
-                        modifier = Modifier.width(150.dp), shape = ButtonDefaults.shape(shape = D.PosterShape),
+                        modifier = Modifier.width(150.dp).returnFocus()
+                            .then(if (episode.key == target) Modifier.focusRequester(episodeFocus) else Modifier)
+                            .focusProperties { up = seasonFocus }
+                            .onFocusChanged { if (it.isFocused) focusedEpisode = episode.key },
+                        shape = ButtonDefaults.shape(shape = D.PosterShape),
                         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
                             focusedContainerColor = C.Focus, focusedContentColor = C.Text),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
@@ -417,7 +458,8 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
             feed.items.firstOrNull { it.key == selectedEpisode }?.let { episode ->
                 Text(episode.title, color = C.Text)
                 episode.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp) }
-                TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) }, enabled = onPlay != null)
+                TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) },
+                    Modifier.focusProperties { up = episodeFocus }, enabled = onPlay != null)
             }
             if (failed) RetryVod { revision++ }
             else if (loading) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)

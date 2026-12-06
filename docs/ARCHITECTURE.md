@@ -193,3 +193,8 @@ VodFeed accumulates validated cursor pages, deduplicates stable keys, rejects ov
 
 ## Unified left drawer revision
 Single LeftDrawerState and modal SidePanel for main navigation and active catalog categories/groups. Only one level is composed at a time; right/back from main returns to categories if available. Category provider registration uses latest active screen model and unregisters on disposal. TV exposes same filtered list reference to LazyColumn, retains 50-entry slices internally for EPG, and selects bounded 50-entry zap queue around actual selected channel. Episodes append cursor pages horizontally via VodFeed. No database or provider changes. Focus behavior requires device validation.
+
+## Browse focus and session memory
+VOD catalog state is retained in LunaApp-scoped VodBrowseMemory, scoped by provider source and media kind, bounded recent category/query viewports. Each viewport holds VodFeed, LazyGridState and last focused VodKey. Cache is memory-only, and large inactive feeds are dropped. Demo exit clears its session. Compose SaveableStateProvider retains simple per-section UI flags. Hero/season/episode vertical focus is explicitly linked when target rows exist; ordinary horizontal D-pad stays native. CompactAction uses semantic labels. Actual TV focus and window transitions still require device verification.
+
+FocusReturn is scoped to the browse shell: requesters register via returnFocus modifier and invalidate on disposal, modal open captures the last focused node and same-section close restores after the host window regains focus. Focus is not forced into a disposed screen or a different section. Fullscreen player focus is unchanged.

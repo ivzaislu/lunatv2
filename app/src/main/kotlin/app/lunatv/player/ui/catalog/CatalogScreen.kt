@@ -27,6 +27,8 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.returnFocus
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
@@ -105,13 +107,13 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TvButton(state.groups.firstOrNull { it.id == state.groupId }?.name?.take(32) ?: stringResource(R.string.catalog_all), { openGroups() }, Modifier.openMenuOnLeft { openGroups() })
-                    TvButton(stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty())
-                    TvButton(stringResource(when (state.query.order) {
+                    CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty())
+                    CompactAction("⇅", stringResource(when (state.query.order) {
                         CatalogOrder.SOURCE -> R.string.ui_order_source
                         CatalogOrder.TITLE_ASC -> R.string.ui_order_asc
                         CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
                     }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) })
-                    if (state.query.text.isNotEmpty()) TvButton(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
+                    if (state.query.text.isNotEmpty()) CompactAction("×", stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
                     Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp)
                 }
                 selectedRow?.let { row ->
@@ -209,7 +211,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
 @Composable
 private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel,
                           onClick: () -> Unit, modifier: Modifier) {
-    Button(onClick = onClick, modifier = modifier.heightIn(min = 40.dp),
+    Button(onClick = onClick, modifier = modifier.returnFocus().heightIn(min = 40.dp),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         colors = ButtonDefaults.colors(containerColor = C.Surface, contentColor = C.Text,
             focusedContainerColor = C.Accent, focusedContentColor = C.Background),
