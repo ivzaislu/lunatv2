@@ -24,8 +24,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
+import androidx.foundation.BorderStroke
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.tv.material3.Text
 import app.lunatv.core.PlaybackKind
 import app.lunatv.player.R
@@ -34,7 +40,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 import java.util.Date
 
-internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INFO }
+internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INFO, AUDIO, SUBTITLE, QUALITY }
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
@@ -43,20 +49,26 @@ internal fun OsdInfo(state: PlaybackState) {
     val clock by produceState(initialValue = System.currentTimeMillis()) {
         while (true) { value = System.currentTimeMillis(); delay(1000) }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Box(Modifier.size(64.dp).background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Box(Modifier.size(88.dp).background(C.Surface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             OsdGlyph(OsdIcon.PLAY, C.Accent, Modifier.size(30.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-                if (state.height > 0) Text(if (state.height >= 2160) "4K" else state.height.toString() + "p",
-                    modifier = Modifier.background(C.Raised, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
-                    color = C.Text, fontSize = 12.sp)
+                Text(stringResource(R.string.test_playback), color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                val badges = listOfNotNull(
+                    state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
+                    state.frameRate?.let { "%.0f fps".format(it) },
+                    state.audioCodec?.substringAfter('/')
+                )
+                badges.forEach { badge ->
+                    Text(badge, modifier = Modifier.background(C.Raised, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
+                }
             }
         }
-        Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 23.sp)
+        Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -74,29 +86,49 @@ internal fun OsdProgress(state: PlaybackState) {
     }
 }
 
+/** OSD dimensions use the same reference TV canvas (960 dp wide) at different display densities. */
 @Composable
-internal fun OsdCards(items: List<OsdItem>, first: FocusRequester) {
+internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }
+        val scaled = Density((widthPx / 960f).coerceAtLeast(0.5f), density.fontScale)
+        CompositionLocalProvider(LocalDensity provides scaled) {
+            Column(Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f)))
+                .padding(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun OsdCards(items: List<OsdItem>, first: FocusRequester, lastId: String?, onFocus: (String) -> Unit) {
+    val index = items.indexOfFirst { it.id == lastId }.coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (index - 5).coerceAtLeast(0))
+    val shape = RoundedCornerShape(10.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = ((maxWidth - 48.dp) / 7).coerceAtLeast(92.dp)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
-            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                var focused by remember { mutableStateOf(false) }
-                val color = if (focused) C.Background else C.Text
-                Button(
+        val width = (maxWidth - 12.dp - 72.dp) / 10
+        LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(6.dp), modifier = Modifier.fillMaxWidth()) {
+            itemsIndexed(items, key = { _, item -> item.id }) { i, item ->
+                Surface(
                     onClick = item.action,
-                    modifier = Modifier.width(width).height(86.dp)
-                        .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                        .onFocusChanged { focused = it.hasFocus }.testTag("osd_" + item.id),
-                    colors = ButtonDefaults.colors(containerColor = C.Raised.copy(alpha = 0.94f), contentColor = C.Text,
-                        focusedContainerColor = C.Accent, focusedContentColor = C.Background),
-                    scale = ButtonDefaults.scale(focusedScale = 1.03f),
-                    contentPadding = PaddingValues(4.dp),
+                    modifier = Modifier.width(width).height(76.dp)
+                        .then(if (i == index) Modifier.focusRequester(first) else Modifier)
+                        .onFocusChanged { if (it.isFocused) onFocus(item.id) }.testTag("osd_" + item.id),
+                    shape = ClickableSurfaceDefaults.shape(shape),
+                    colors = ClickableSurfaceDefaults.colors(containerColor = C.Raised.copy(alpha = 0.85f),
+                        contentColor = C.Text, focusedContainerColor = C.Focus, focusedContentColor = C.Text,
+                        pressedContainerColor = C.Focus),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+                    border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, C.Accent), shape = shape)),
                 ) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        OsdGlyph(item.icon, color, Modifier.size(22.dp))
-                        Text(item.title, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        item.detail?.let { Text(it, color = color.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1) }
+                    Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                        OsdGlyph(item.icon, C.Text, Modifier.size(22.dp))
+                        Text(item.title, color = C.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        item.detail?.let { Text(it, color = C.Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -130,6 +162,26 @@ private fun OsdGlyph(icon: OsdIcon, color: Color, modifier: Modifier) {
             }
             OsdIcon.STOP -> drawRect(color, Offset(w*0.17f,h*0.17f), Size(w*0.66f,h*0.66f))
             OsdIcon.PICTURE -> drawRect(color, Offset(w*0.06f,h*0.18f), Size(w*0.88f,h*0.64f), style = Stroke(w*0.09f))
+            OsdIcon.AUDIO -> {
+                val p = Path().apply {
+                    moveTo(w*.12f,h*.38f); lineTo(w*.32f,h*.38f); lineTo(w*.58f,h*.14f)
+                    lineTo(w*.58f,h*.86f); lineTo(w*.32f,h*.62f); lineTo(w*.12f,h*.62f); close()
+                }
+                drawPath(p,color)
+                drawArc(color,-55f,110f,false,Offset(w*.25f,h*.1f),Size(w*.65f,h*.8f),style=Stroke(w*.07f))
+            }
+            OsdIcon.SUBTITLE -> {
+                drawRect(color, Offset(w*.08f,h*.2f),Size(w*.84f,h*.6f),style=Stroke(w*.07f))
+                for (y in listOf(.51f,.66f)) {
+                    drawLine(color,Offset(w*.18f,h*y),Offset(w*.44f,h*y),w*.06f)
+                    drawLine(color,Offset(w*.56f,h*y),Offset(w*.82f,h*y),w*.06f)
+                }
+            }
+            OsdIcon.QUALITY -> {
+                drawRect(color,Offset(w*.1f,h*.15f),Size(w*.8f,h*.7f),style=Stroke(w*.07f))
+                drawLine(color,Offset(w*.22f,h*.65f),Offset(w*.5f,h*.38f),w*.08f)
+                drawLine(color,Offset(w*.5f,h*.38f),Offset(w*.78f,h*.65f),w*.08f)
+            }
             OsdIcon.INFO -> {
                 drawCircle(color, w*0.43f, style = Stroke(w*0.08f))
                 drawCircle(color, w*0.055f, Offset(w*0.5f,h*0.3f))

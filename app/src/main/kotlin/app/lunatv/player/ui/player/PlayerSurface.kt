@@ -35,7 +35,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     var overlay by remember { mutableStateOf(if (prefs.osdOnStart) Overlay.INFO else Overlay.NONE) }
     var interaction by remember { mutableIntStateOf(0) }
     var picture by remember(prefs.picture) { mutableStateOf(prefs.picture) }
-    var stats by remember { mutableStateOf(false) }
+    var lastCard by remember { mutableStateOf<String?>(null) }
     val screen = remember { FocusRequester() }
     val controls = remember { FocusRequester() }
     val options = overlay == Overlay.OPTIONS
@@ -91,10 +91,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     }.focusRequester(screen).focusable()) {
         VideoHost(session.engine, state, picture, Modifier.fillMaxSize())
         if (!waiting && !terminal && overlay != Overlay.NONE) {
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = prefs.osdOpacity / 100f)))
-                .padding(start = 32.dp, end = 32.dp, top = 56.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter)) {
                 OsdInfo(state)
                 OsdProgress(state)
                 if (options) {
@@ -118,7 +115,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         })
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
-                    OsdCards(items, controls)
+                    OsdCards(items, controls, lastCard) { lastCard = it }
                 }
             }
         }
