@@ -5,6 +5,9 @@ import androidx.datastore.preferences.core.*
 import app.lunatv.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.lunaSettings by preferencesDataStore(name = "luna_settings")
 
@@ -12,6 +15,34 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val guideFeedsKey = stringPreferencesKey("guide_manual_feeds_v1")
+    private fun decodeFeeds(p: Preferences): Map<String, List<String>> {
+        val json = JSONObject(p[guideFeedsKey] ?: "{}")
+        return json.keys().asSequence().associateWith { id ->
+            val list = json.getJSONArray(id)
+            GuideFeeds.validate((0 until list.length()).map { list.getString(it) })
+        }
+    }
+    internal val guideFeeds = store.data.map(::decodeFeeds).distinctUntilChanged()
+    internal suspend fun setGuideFeeds(id: String, urls: List<String>?) {
+        val validated = urls?.let(GuideFeeds::validate)
+        store.edit { p ->
+            val next = decodeFeeds(p).toMutableMap()
+            if (validated == null) next.remove(id) else next[id] = validated
+            p[guideFeedsKey] = JSONObject().apply {
+                next.forEach { (key, values) -> put(key, JSONArray(values)) }
+            }.toString()
+        }
+    }
+    internal suspend fun pruneGuideFeeds(keep: Set<String>) {
+        store.edit { p ->
+            val current = decodeFeeds(p)
+            val next = current.filterKeys { it in keep }
+            if (next != current) p[guideFeedsKey] = JSONObject().apply {
+                next.forEach { (key, values) -> put(key, JSONArray(values)) }
+            }.toString()
+        }
+    }
     private val guideAutoKey = booleanPreferencesKey("guide_auto_refresh")
     private val guideHoursKey = intPreferencesKey("guide_refresh_hours")
     private val guideNowNextKey = booleanPreferencesKey("guide_show_now_next")

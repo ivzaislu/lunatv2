@@ -29,6 +29,8 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
     val sources by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    var editingFeeds by remember { mutableStateOf(false) }
+    if (editingFeeds) { GuideFeedsScreen(onPlaylists = onPlaylists, onBack = { editingFeeds = false }); return }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -81,8 +83,9 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingsHeading(stringResource(R.string.settings_guide))
+        SettingRow(stringResource(R.string.guide_manage_sources), { editingFeeds = true },
+            Modifier.focusRequester(first), hint = stringResource(R.string.guide_manage_sources_hint))
         SettingRow(stringResource(R.string.guide_auto_refresh), { change { it.copy(automaticRefresh = !it.automaticRefresh) } },
-            Modifier.focusRequester(first),
             value = stringResource(if (p.automaticRefresh) R.string.source_enabled else R.string.source_disabled),
             hint = stringResource(R.string.guide_auto_hint), symbol = if (p.automaticRefresh) "●" else "○")
         SettingChoice(stringResource(R.string.guide_interval), GuidePreferences.HOURS, p.refreshHours,
@@ -125,8 +128,6 @@ internal fun GuideSettingsScreen(onPlaylists: () -> Unit) {
                 SettingRow(stringResource(R.string.guide_clear_no), ::closeConfirm, Modifier.focusRequester(cancelRow))
             }
         } else Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, fontSize = 12.sp)
-        SettingRow(stringResource(R.string.guide_manage_sources), onPlaylists,
-            hint = stringResource(R.string.guide_manage_sources_hint), enabled = !busy)
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
         result?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
     }

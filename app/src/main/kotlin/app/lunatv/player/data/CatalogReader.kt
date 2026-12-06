@@ -17,7 +17,8 @@ data class CatalogSource(val sourceId: String, val name: String, val generation:
 internal class CatalogChanged : IllegalStateException("Catalog unavailable")
 internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
 internal class CatalogReader(
-    private val db: LunaDatabase
+    private val db: LunaDatabase,
+    private val manualFeeds: suspend (String) -> List<String>? = { null }
 ) {
     private val dao = db.catalog()
     val sources = dao.available().distinctUntilChanged()
@@ -84,22 +85,36 @@ internal class CatalogReader(
         }
     }
 
+    private fun headerFeeds(run: CatalogRunRow?): List<String> =
+        run?.headerJson?.let { json ->
+            val values = JSONObject(json).optJSONArray("epgUrls")
+            if (values == null) emptyList() else (0 until values.length()).map { values.optString(it) }
+        }.orEmpty()
+
+    /** Works for a saved M3U before its first catalog import. */
+    suspend fun guideConfiguration(id: String): GuideFeedConfiguration? = withContext(Dispatchers.IO) {
+        val manual = manualFeeds(id)
+        transaction {
+            val source = dao.source(id) ?: return@transaction null
+            if (source.kind != "M3U") return@transaction null
+            val connection = dao.connection(id) ?: return@transaction null
+            val header = GuideFeeds.resolve(emptyList(), "", headerFeeds(dao.run(id)))
+            GuideFeedConfiguration(manual, connection.epgUrl, header,
+                GuideFeeds.resolve(manual, connection.epgUrl, header))
+        }
+    }
+
     /** Resolve XMLTV configuration and exact tvg-id from the published catalog. */
     suspend fun guideInput(refs: List<PlaylistRef>): GuideInput? = withContext(Dispatchers.IO) {
         if (refs.isEmpty()) return@withContext null
         require(refs.size <= 50)
         val first = refs.first()
         require(refs.all { it.sourceId == first.sourceId && it.generation == first.generation })
+        val manual = manualFeeds(first.sourceId)
         transaction {
             val run = validate(first.sourceId, first.generation)
             val connection = dao.connection(first.sourceId) ?: throw CatalogUnreadable()
-            val urls = if (connection.epgUrl.isNotBlank()) listOf(connection.epgUrl)
-                else run.headerJson?.let { json ->
-                    val values = JSONObject(json).optJSONArray("epgUrls")
-                    if (values == null) emptyList() else (0 until values.length()).asSequence()
-                        .map { values.optString(it) }.filter { PlaylistStreamPolicy.validUrl(it) }
-                        .distinct().toList()
-                }.orEmpty()
+            val urls = GuideFeeds.resolve(manual, connection.epgUrl, headerFeeds(run))
             if (urls.isEmpty()) return@transaction null
             require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
             val ids = refs.mapNotNull { ref ->

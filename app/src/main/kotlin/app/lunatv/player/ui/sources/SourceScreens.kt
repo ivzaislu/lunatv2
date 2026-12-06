@@ -142,7 +142,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
 }
 
 @Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
+internal fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
                   secret: Boolean = false, enabled: Boolean = true) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, color = C.Secondary, fontSize = 13.sp)

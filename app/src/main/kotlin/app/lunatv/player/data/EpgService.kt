@@ -26,9 +26,11 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
  */
 internal class EpgService(
     private val reader: CatalogReader, private val cache: EpgCacheStore,
-    private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences())
+    private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences()),
+    private val feeds: Flow<Map<String, List<String>>> = flowOf(emptyMap())
 ) {
     val sources = reader.sources
+    suspend fun configuration(id: String) = reader.guideConfiguration(id)
 
     suspend fun refresh(source: CatalogSource): GuideCacheStatus =
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
@@ -75,7 +77,7 @@ internal class EpgService(
             if (cause is CancellationException) false else { delay(60_000); true }
         }.combine(preferences.map { it.automaticRefresh to it.refreshHours }.distinctUntilChanged()) { sources, policy ->
             sources to policy
-        }.collectLatest { (sources, policy) ->
+        }.combine(feeds) { pair, _ -> pair }.collectLatest { (sources, policy) ->
             if (!policy.first) return@collectLatest
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.

@@ -21,13 +21,13 @@ class AppGraph(app: Application) {
     val sources by lazy { SourceRepository(database, cipher) }
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope)
-    internal val catalogReader by lazy { CatalogReader(database) }
+    internal val catalogReader by lazy { CatalogReader(database) { id -> settings.guideFeeds.first()[id] } }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .fallbackToDestructiveMigration().build()
     }
     internal val epgCache by lazy { EpgCacheStore(epgDatabase) }
-    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide) }
+    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() })
     internal val artwork by lazy { ArtworkLoader() }
@@ -37,7 +37,11 @@ class AppGraph(app: Application) {
     init {
         historyScope.launch {
             sources.sources.collect { current ->
-                try { epgCache.mutex.withLock { epgCache.prune(current.map { it.id }.toSet()) } }
+                try {
+                    val keep = current.map { it.id }.toSet()
+                    settings.pruneGuideFeeds(keep)
+                    epgCache.mutex.withLock { epgCache.prune(keep) }
+                }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { /* Disposable cache cleanup can be retried on next source update. */ }
             }
