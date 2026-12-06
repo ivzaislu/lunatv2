@@ -238,4 +238,14 @@
     <string name="ui_categories">Kategorien</string>
     <string name="ui_poster_columns">Poster pro Reihe</string>
     <string name="ui_cast">Besetzung</string>
+    <string name="settings_group_general">Allgemein</string>
+    <string name="settings_group_vod">Filme und Serien</string>
+    <string name="settings_group_video">Video und Pufferung</string>
+    <string name="settings_group_audio">Audio und Untertitel</string>
+    <string name="settings_group_advanced">Erweitert</string>
+    <string name="settings_group_osd">Bildschirmanzeige</string>
+    <string name="settings_show_year">Jahr auf Postern anzeigen</string>
+    <string name="settings_show_rating">Bewertung auf Postern anzeigen</string>
+    <string name="settings_show_logos">Senderlogos anzeigen</string>
+    <string name="settings_confirm_reset">Zurücksetzen bestätigen</string>
 </resources>

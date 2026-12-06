@@ -238,4 +238,14 @@
     <string name="ui_categories">Категории</string>
     <string name="ui_poster_columns">Постеров в ряду</string>
     <string name="ui_cast">Актёры</string>
+    <string name="settings_group_general">Основные</string>
+    <string name="settings_group_vod">Фильмы и сериалы</string>
+    <string name="settings_group_video">Видео и буферизация</string>
+    <string name="settings_group_audio">Звук и субтитры</string>
+    <string name="settings_group_advanced">Дополнительно</string>
+    <string name="settings_group_osd">Экранное меню плеера</string>
+    <string name="settings_show_year">Год выпуска на постерах</string>
+    <string name="settings_show_rating">Рейтинг на постерах</string>
+    <string name="settings_show_logos">Логотипы телеканалов</string>
+    <string name="settings_confirm_reset">Подтвердить сброс</string>
 </resources>

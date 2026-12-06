@@ -3,6 +3,7 @@ package app.lunatv.player.ui.settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,18 +38,30 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
 internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, busy: Boolean,
                          onPlayback: (PlaybackLaunch) -> Unit, playlists: @Composable () -> Unit) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(page, busy) {
-        if (!busy && page == SettingsPage.ROOT) runCatching { first.requestFocus() }
-    }
+    var last by remember { mutableStateOf(SettingsPage.PLAYLISTS) }
+    val list = rememberLazyListState()
+
     when (page) {
-        SettingsPage.ROOT -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SettingsPage.entries.filter { it != SettingsPage.ROOT }, key = { it.name }) { item ->
-                TvButton(
-                    stringResource(item.label) + if (item.implemented) "" else " · " + stringResource(R.string.settings_planned),
-                    { onPage(item) },
-                    modifier = Modifier.fillMaxWidth().then(if (item == SettingsPage.PLAYLISTS) Modifier.focusRequester(first) else Modifier),
-                    enabled = !busy
-                )
+        SettingsPage.ROOT -> {
+            val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.PLAYBACK, SettingsPage.APPEARANCE, SettingsPage.REMOTE, SettingsPage.ABOUT)
+            val planned = SettingsPage.entries.filter { !it.implemented }
+            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                item { SettingsHeading(stringResource(R.string.settings_group_general)) }
+                items(pages, key = { it.name }) { item ->
+                    SettingRow(stringResource(item.label), { last = item; onPage(item) },
+                        Modifier.then(if (item == last) Modifier.focusRequester(first) else Modifier),
+                        enabled = !busy)
+                }
+                item { SettingsHeading(stringResource(R.string.settings_planned)) }
+                items(planned, key = { it.name }) { item ->
+                    SettingRow(stringResource(item.label), {}, symbol = "", enabled = false)
+                }
+            }
+            LaunchedEffect(busy) {
+                if (!busy) {
+                    list.scrollToItem(pages.indexOf(last).coerceAtLeast(0) + 1)
+                    repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
+                }
             }
         }
         SettingsPage.PLAYLISTS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -13,8 +13,23 @@ enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
     private val columnsKey = intPreferencesKey("vod_grid_columns")
-    val vodColumns = store.data.map { (it[columnsKey] ?: 8).coerceIn(5, 8) }
-    suspend fun setVodColumns(value: Int) { store.edit { it[columnsKey] = value.coerceIn(5, 8) } }
+    private val yearKey = booleanPreferencesKey("appearance_year")
+    private val ratingKey = booleanPreferencesKey("appearance_rating")
+    private val logosKey = booleanPreferencesKey("appearance_logos")
+    private fun decodeAppearance(p: Preferences) = AppearancePreferences(
+        p[columnsKey] ?: 8, p[yearKey] ?: true, p[ratingKey] ?: true, p[logosKey] ?: true).normalized()
+    val appearance = store.data.map(::decodeAppearance)
+    val vodColumns = appearance.map { it.posterColumns }
+    suspend fun setVodColumns(value: Int) = updateAppearance { it.copy(posterColumns = value) }
+    suspend fun updateAppearance(change: (AppearancePreferences) -> AppearancePreferences) {
+        store.edit { p ->
+            val next = change(decodeAppearance(p)).normalized()
+            p[columnsKey] = next.posterColumns
+            p[yearKey] = next.showYear
+            p[ratingKey] = next.showRating
+            p[logosKey] = next.showChannelLogos
+        }
+    }
     private val start = stringPreferencesKey("start_section")
     val startSection = store.data.map { prefs ->
         StartSection.entries.firstOrNull { it.name == prefs[start] } ?: StartSection.TV

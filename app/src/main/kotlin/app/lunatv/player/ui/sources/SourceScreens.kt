@@ -31,6 +31,7 @@ import app.lunatv.core.Source
 import app.lunatv.core.SourceKind
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.label
 import app.lunatv.player.ui.theme.LunaColors as C
 
@@ -49,19 +50,21 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     DisposableEffect(Unit) { onDispose { onCancelCheck() } }
     var selected by remember { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<String?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text(stringResource(R.string.playlists), color = C.Text, fontSize = 23.sp)
             Text(stringResource(R.string.source_check_hint), color = C.Secondary, fontSize = 14.sp)
             Spacer(Modifier.height(12.dp))
-            TvButton(stringResource(R.string.add_source), onAdd, enabled = !busy)
+            SettingRow(stringResource(R.string.add_source), onAdd, Modifier.focusRequester(first), symbol = "+", enabled = !busy)
             ErrorLine(error)
         }
         items(sources, key = { it.id }) { source ->
             Column(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(10.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvButton(source.name, { selected = if (selected == source.id) null else source.id; confirming = null },
-                    Modifier.fillMaxWidth(), selected = selected == source.id, enabled = !busy)
+                SettingRow(source.name, { selected = if (selected == source.id) null else source.id; confirming = null },
+                    value = stringResource(source.kind.label()), symbol = if (selected == source.id) "⌃" else "›",
+                    selected = selected == source.id, enabled = !busy)
                 Text(stringResource(source.kind.label()) + " · " +
                     stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
                     " · " + stringResource(when (checks[source.id]?.phase) {

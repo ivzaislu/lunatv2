@@ -35,6 +35,9 @@ data class PlaybackPreferences(
     val vodSpeed: Float = 1f,
     val extraRemoteActions: Map<RemoteButton, RemotePressActions> = emptyMap(),
 ) {
+    fun resetPlaybackOnly() = PlaybackPreferences().copy(menuAction = menuAction, infoAction = infoAction,
+        menuDoubleAction = menuDoubleAction, menuHoldAction = menuHoldAction,
+        infoDoubleAction = infoDoubleAction, infoHoldAction = infoHoldAction, extraRemoteActions = extraRemoteActions)
     fun normalized() = copy(vodSpeed = PlaybackSpeedPolicy.normalize(vodSpeed), osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }
 

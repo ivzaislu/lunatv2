@@ -97,7 +97,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var searching by remember(repository, kind) { mutableStateOf(false) }
     var yearPicker by remember(repository, kind) { mutableStateOf(false) }
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
-    val columns by settings.vodColumns.collectAsStateWithLifecycle(initialValue = 8)
+    val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
+    val columns = appearance.posterColumns
     val viewport = remember(session, category, query) { session.view(category, query) }
     var feed by viewport::feed
     var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
@@ -200,7 +201,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                 }
             } else Column(Modifier.fillMaxSize()) {
-                VodGrid(feed.items, focused ?: restore, grid, columns, Modifier.weight(1f),
+                VodGrid(feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
                     onCategories = { openCategories() })
                 if (failed) RetryVod { request++ }
@@ -227,11 +228,11 @@ private fun RetryVod(retry: () -> Unit) {
 
 @Composable
 private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
-                    columns: Int, modifier: Modifier, onFocus: (VodKey) -> Unit,
+                    appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
                     onSelect: (VodKey) -> Unit, onCategories: () -> Unit) {
     val focus = remember { FocusRequester() }
     val target = remember(grid) { rows.firstOrNull { it.key == restore }?.key ?: rows.first().key }
-    LazyVerticalGrid(columns = GridCells.Fixed(columns.coerceIn(5, 8)), modifier = modifier.fillMaxWidth(),
+    LazyVerticalGrid(columns = GridCells.Fixed(appearance.posterColumns), modifier = modifier.fillMaxWidth(),
         state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
         verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
         items(rows, key = { it.key.mediaId }) { item ->
@@ -242,7 +243,7 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
                         grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key.mediaId }?.column == 0
                     if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
                     leftEdge
-                }) { onSelect(item.key) }
+                }, appearance) { onSelect(item.key) }
         }
     }
     LaunchedEffect(grid) {
@@ -256,7 +257,7 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
 }
 
 @Composable
-private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
+private fun PosterCard(item: VodItem, modifier: Modifier, appearance: AppearancePreferences, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Button(onClick = onClick, modifier = modifier.returnFocus().fillMaxWidth().onFocusChanged { focused = it.isFocused }
         .border(2.dp, if (focused) C.Accent else Color.Transparent, D.PosterShape).testTag("vod_" + item.key.mediaId),
@@ -268,11 +269,12 @@ private fun PosterCard(item: VodItem, modifier: Modifier, onClick: () -> Unit) {
             VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             Text(item.title, modifier = Modifier.height(34.dp), maxLines = 2,
                 overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 17.sp)
-            val facts = listOfNotNull(item.year?.toString(),
-                item.rating?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
+            val facts = listOfNotNull(item.year?.takeIf { appearance.showYear }?.toString(),
+                item.rating?.takeIf { appearance.showRating }?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
                     "★ " + java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
                 })
-            Text(facts.joinToString(" · "), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
+            if (appearance.showYear || appearance.showRating)
+                Text(facts.joinToString(" · "), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

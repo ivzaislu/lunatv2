@@ -54,6 +54,8 @@ import app.lunatv.player.ui.theme.LunaColors as C
 internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
                            vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val settings = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph.settings
+    val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
     val drawer = LocalLeftDrawer.current
     fun openGroups() { drawer?.groups() }
     val favoritesFlow = remember(libraryVm) { libraryVm.entries.map { rows ->
@@ -172,7 +174,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                     stringResource(R.string.catalog_channel, channel.ref.ordinal + 1)
                                 }.take(160)
                                 val label = channel.number?.takeIf { it.isNotBlank() }?.take(12)?.let { "$it  $title" } ?: title
-                                ChannelButton(label, channel, vm, { vm.play(channel, onPlayback) },
+                                ChannelButton(label, channel, vm, appearance.showChannelLogos, { vm.play(channel, onPlayback) },
                                     Modifier.fillMaxWidth().then(if (channel.ref.stableId == target)
                                         Modifier.focusRequester(focus) else Modifier)
                                         .openMenuOnLeft { openGroups() }
@@ -209,7 +211,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
 }
 
 @Composable
-private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel,
+private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListing, vm: CatalogViewModel, showLogo: Boolean,
                           onClick: () -> Unit, modifier: Modifier) {
     Button(onClick = onClick, modifier = modifier.returnFocus().heightIn(min = 40.dp),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
@@ -219,7 +221,7 @@ private fun ChannelButton(label: String, channel: app.lunatv.core.PlaylistListin
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ArtworkImage(channel.ref, Modifier.width(42.dp).height(30.dp), load = { vm.logo(channel.ref) }) {
+            if (showLogo) ArtworkImage(channel.ref, Modifier.width(42.dp).height(30.dp), load = { vm.logo(channel.ref) }) {
                 Text("TV", color = C.Secondary, fontSize = 10.sp)
             }
             Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
