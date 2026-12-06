@@ -116,6 +116,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val nav by vm.navigation.collectAsStateWithLifecycle()
     val sources by sourceVm.sources.collectAsStateWithLifecycle()
     val catalogs by sourceVm.catalogSummaries.collectAsStateWithLifecycle()
+    val importProgress by sourceVm.importProgress.collectAsStateWithLifecycle()
     val checkStates by sourceVm.checkStates.collectAsStateWithLifecycle()
     val editing by sourceVm.editing.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
@@ -287,7 +288,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                                 onEdit = { source -> sourceVm.edit(source) { sourcePicker = Navigation(Section.SETTINGS).addSource().choose(source.kind) } },
                                 onToggle = sourceVm::toggle, onDelete = sourceVm::delete,
                                 checks = checkStates, onCheck = sourceVm::check, onCancelCheck = sourceVm::cancelCheck,
-                                catalogs = catalogs, onImport = sourceVm::importCatalog)
+                                catalogs = catalogs, onImport = sourceVm::importCatalog, progress = importProgress)
                         })
                 }
             }

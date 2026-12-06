@@ -66,6 +66,9 @@ interface CatalogDao {
         AND r.publishedGeneration = e.generation WHERE e.sourceId = :id
         ORDER BY e.ordinal LIMIT :limit OFFSET :offset""")
     fun publishedPage(id: String, offset: Int, limit: Int): List<CatalogEntryRow>
+    @Query("""SELECT * FROM catalog_entries WHERE sourceId = :id AND generation = :generation
+        AND ordinal >= :start ORDER BY ordinal LIMIT :limit""")
+    fun generationPage(id: String, generation: String, start: Int, limit: Int): List<CatalogEntryRow>
 }
 
 internal class StaleCatalogImport : IllegalStateException("Catalog import superseded")
@@ -111,7 +114,7 @@ internal class CatalogStore(private val db: LunaDatabase) {
     }
 
     fun append(ticket: CatalogTicket, rows: List<CatalogEntryRow>) {
-        require(rows.isNotEmpty() && rows.size <= 100)
+        require(rows.isNotEmpty() && rows.size <= 500)
         val bytes = rows.sumOf { it.ciphertext.size.toLong() }
         if (ticket.nextOrdinal + rows.size > 100_000 || ticket.bytes + bytes > 128L * 1024 * 1024 ||
             rows.any { it.ciphertext.size > 256 * 1024 }) throw CatalogImportLimit()

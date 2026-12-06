@@ -69,7 +69,7 @@ internal class CatalogReader(
                 context.ensureActive()
                 val rows = transaction {
                     validate(source.sourceId, source.generation)
-                    dao.publishedPage(source.sourceId, offset, minOf(100, total - offset))
+                    dao.generationPage(source.sourceId, source.generation, offset, minOf(100, total - offset))
                 }
                 if (rows.size != minOf(100, total - offset)) throw CatalogUnreadable()
                 rows.forEachIndexed { index, row ->

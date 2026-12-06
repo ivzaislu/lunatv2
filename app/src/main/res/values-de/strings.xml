@@ -279,4 +279,10 @@
     <string name="stats_download_rate">Empfangsrate: %1$.2f Mbit/s</string>
     <string name="stats_bandwidth_estimate">Geschätzte Bandbreite: %1$.2f Mbit/s</string>
     <string name="stats_downloaded">Empfangen seit Verbindung: %1$.1f MiB</string>
+    <string name="import_connecting">Verbindung zum Playlist-Server…</string>
+    <string name="import_processing">Sender werden geladen und gespeichert…</string>
+    <string name="import_publishing">Katalog wird bereitgestellt…</string>
+    <string name="import_progress">Sender: %1$d · Empfangen: %2$.2f MiB</string>
+    <string name="import_timings">Zeit: %1$.1f s · Verschlüsselung: %2$.1f s · Speicherung: %3$.1f s</string>
+    <string name="import_hls_manifest">Dies ist ein HLS-Streammanifest, keine Senderliste.</string>
 </resources>

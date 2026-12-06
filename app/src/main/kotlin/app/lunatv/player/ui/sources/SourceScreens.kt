@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
+import app.lunatv.player.data.ImportProgress
+import app.lunatv.player.data.ImportStage
 import app.lunatv.core.Connection
 import app.lunatv.core.ConnectionLinks
 import app.lunatv.core.Source
@@ -45,7 +47,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         onAdd: () -> Unit, onEdit: (Source) -> Unit, onToggle: (Source) -> Unit,
                         onDelete: (Source, () -> Unit) -> Unit,
                         checks: Map<String, SourceCheck>, onCheck: (Source) -> Unit, onCancelCheck: () -> Unit,
-                        catalogs: List<CatalogSummary>, onImport: (Source) -> Unit) {
+                        catalogs: List<CatalogSummary>, onImport: (Source) -> Unit, progress: ImportProgress? = null) {
     DisposableEffect(Unit) { onDispose { onCancelCheck() } }
     var selected by remember { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<String?>(null) }
@@ -89,6 +91,21 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
                             { if (checking) onCancelCheck() else onCheck(source) },
                             enabled = !busy && !importing)
+                        progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
+                            val stage = stringResource(when (p.stage) {
+                                ImportStage.CONNECTING -> R.string.import_connecting
+                                ImportStage.PROCESSING -> R.string.import_processing
+                                ImportStage.PUBLISHING -> R.string.import_publishing
+                                ImportStage.DONE -> R.string.source_import_done
+                                ImportStage.FAILED -> R.string.source_import_error
+                            })
+                            Text(stage, color = C.Accent, fontSize = 13.sp)
+                            Text(stringResource(R.string.import_progress, p.entries, p.bytes / 1048576.0),
+                                color = C.Text, fontSize = 13.sp)
+                            Text(stringResource(R.string.import_timings, p.elapsedMs / 1000.0,
+                                p.encryptionMs / 1000.0, p.storageMs / 1000.0),
+                                color = C.Secondary, fontSize = 12.sp)
+                        }
                         check?.counts?.let { counts ->
                             Text(stringResource(R.string.source_check_counts, counts.entries, counts.skipped, counts.unsupported),
                                 color = C.Secondary, fontSize = 13.sp)
@@ -101,6 +118,11 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                                 CheckFailure.PLAYLIST -> R.string.source_check_playlist_error
                                 CheckFailure.LIMIT -> R.string.source_check_limit_error
                             }), color = C.Text, fontSize = 13.sp)
+                        }
+                        check?.httpCode?.let { Text("HTTP $it", color = C.Secondary, fontSize = 12.sp) }
+                        check?.detail?.let { detail ->
+                            Text(if (detail == "HLS_MANIFEST") stringResource(R.string.import_hls_manifest) else detail,
+                                color = C.Secondary, fontSize = 12.sp)
                         }
                     }
                     TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)

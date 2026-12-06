@@ -29,7 +29,8 @@ internal data class PlaylistCounts(val entries: Int, val skipped: Int, val unsup
 }
 internal data class SourceCheck(
     val phase: CheckPhase, val counts: PlaylistCounts? = null, val failure: CheckFailure? = null,
-    val mode: CheckMode = CheckMode.CHECK
+    val mode: CheckMode = CheckMode.CHECK,
+    val httpCode: Int? = null, val detail: String? = null
 )
 
 /** Counts only: never retains entry URLs, headers, EPG or catch-up templates. */
@@ -121,7 +122,8 @@ internal class SourceCheckController(
                     M3uLoadFailure.WIRE_LIMIT, M3uLoadFailure.DECODED_LIMIT -> CheckFailure.LIMIT
                     else -> CheckFailure.PLAYLIST
                 }
-                SourceCheck(CheckPhase.ERROR, failure = failure)
+                SourceCheck(CheckPhase.ERROR, failure = failure, httpCode = e.httpCode,
+                    detail = e.parseReason?.name ?: e.reason.name)
             } catch (_: CatalogImportLimit) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.LIMIT) }
               catch (_: CatalogStorageFailure) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
               catch (_: StaleCatalogImport) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }

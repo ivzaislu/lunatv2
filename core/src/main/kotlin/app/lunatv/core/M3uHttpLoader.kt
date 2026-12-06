@@ -79,7 +79,10 @@ class M3uHttpLoad internal constructor(
     }
 
     /** Callback entries are staging data, not a committed catalog. Return is successful only at EOF. */
-    fun execute(onEntry: (M3uChannel) -> Unit): M3uParseResult {
+    fun execute(onEntry: (M3uChannel) -> Unit): M3uParseResult = executeWithProgress({}, onEntry)
+
+    /** Counts wire bytes only, without exposing URLs or response bodies. */
+    fun executeWithProgress(onBytes: (Long) -> Unit, onEntry: (M3uChannel) -> Unit): M3uParseResult {
         check(started.compareAndSet(false, true)) { "M3U load is single-use" }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limits.totalTimeoutMs)
         fun checkBudget() {
@@ -127,7 +130,7 @@ class M3uHttpLoad internal constructor(
                             val encoding = response.header("Content-Encoding").orEmpty().trim().lowercase(Locale.ROOT)
                             if (encoding !in listOf("", "identity", "gzip")) throw M3uLoadException(M3uLoadFailure.UNSUPPORTED_ENCODING)
                             val wire = BoundedBytes(body.byteStream(), limits.maxWireBytes,
-                                { exceeded = M3uLoadFailure.WIRE_LIMIT }, { wireFailed = true }, ::checkBudget)
+                                { exceeded = M3uLoadFailure.WIRE_LIMIT }, { wireFailed = true }, ::checkBudget, onBytes)
                             val peek = PushbackInputStream(wire, 2)
                             val first = peek.read()
                             val second = if (first < 0) -1 else peek.read()
@@ -179,7 +182,8 @@ private class StagingFailure(val failure: Exception) : RuntimeException()
 /** Read no more than one byte past the limit, including buffered/GZIP readers. */
 private class BoundedBytes(
     source: InputStream, private val limit: Long, private val overLimit: () -> Unit,
-    private val ioFailure: () -> Unit, private val checkCanceled: () -> Unit
+    private val ioFailure: () -> Unit, private val checkCanceled: () -> Unit,
+    private val progress: (Long) -> Unit = {}
 ) : FilterInputStream(source) {
     private var count = 0L
     override fun read(): Int {
@@ -193,6 +197,7 @@ private class BoundedBytes(
         val read = try { super.read(buffer, offset, maximum) } catch (e: IOException) { ioFailure(); throw e }
         if (read > 0) count += read
         if (count > limit) { overLimit(); throw IOException("M3U byte limit") }
+        if (read > 0) progress(count)
         return read
     }
 }

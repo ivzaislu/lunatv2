@@ -279,4 +279,10 @@
     <string name="stats_download_rate">Received rate: %1$.2f Mbit/s</string>
     <string name="stats_bandwidth_estimate">Bandwidth estimate: %1$.2f Mbit/s</string>
     <string name="stats_downloaded">Received this connection: %1$.1f MiB</string>
+    <string name="import_connecting">Connecting to playlist server…</string>
+    <string name="import_processing">Downloading and saving channels…</string>
+    <string name="import_publishing">Publishing catalog…</string>
+    <string name="import_progress">Channels: %1$d · Received: %2$.2f MiB</string>
+    <string name="import_timings">Elapsed: %1$.1f s · Encryption: %2$.1f s · Storage: %3$.1f s</string>
+    <string name="import_hls_manifest">This is an HLS stream manifest, not a channel catalog.</string>
 </resources>

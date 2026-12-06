@@ -26,6 +26,20 @@ class M3uHttpLoaderTest {
         bytes.toByteArray()
     }
 
+    @Test fun progressReportsActualReceivedBytesAndPreservesParsedEntries() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(playlist))
+            val progress = mutableListOf<Long>()
+            val entries = mutableListOf<M3uChannel>()
+            val result = M3uHttpLoader().newLoad(server.url("/list.m3u8").toString())
+                .executeWithProgress({ progress.add(it) }) { entries.add(it) }
+            assertEquals(1, result.entries)
+            assertEquals(1, entries.size)
+            assertEquals(playlist.toByteArray(Charsets.UTF_8).size.toLong(), progress.last())
+            assertTrue(progress.zipWithNext().all { (a, b) -> b > a })
+        }
+    }
+
     @Test fun followsSameOriginRedirectAndUsesFinalUrlForRelativeEntries() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/final/list.m3u"))

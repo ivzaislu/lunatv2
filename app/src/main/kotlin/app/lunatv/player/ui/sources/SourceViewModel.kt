@@ -27,6 +27,7 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     val error = _error.asStateFlow()
 
     private val catalog = (application as LunaApplication).graph.catalog(viewModelScope)
+    internal val importProgress = catalog.progress
     internal val catalogSummaries = catalog.summaries.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), emptyList())
     internal fun importCatalog(source: Source) {

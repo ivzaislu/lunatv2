@@ -1,6 +1,5 @@
 package app.lunatv.core
 
-import java.io.BufferedReader
 import java.io.IOException
 import java.io.Reader
 import java.net.URLDecoder
@@ -47,14 +46,28 @@ object M3uParser {
         checkCanceled: () -> Unit = {},
         onEntry: (M3uChannel) -> Unit
     ): M3uParseResult {
-        val input = if (source is BufferedReader) source else BufferedReader(source)
+        val buffer = CharArray(8192)
+        var cursor = 0
+        var end = 0
+        var eof = false
+        fun nextChar(): Int {
+            while (cursor == end && !eof) {
+                checkCanceled()
+                val read = try { source.read(buffer, 0, buffer.size) }
+                    catch (_: IOException) { throw M3uParseException(M3uFailure.IO) }
+                cursor = 0
+                end = read.coerceAtLeast(0)
+                eof = read < 0
+            }
+            return if (eof) -1 else buffer[cursor++].code
+        }
         val base = baseUrl?.toHttpUrlOrNull()
         var consumed = 0L
         fun nextLine(): String? {
             checkCanceled()
             val text = StringBuilder()
             while (true) {
-                val code = try { input.read() } catch (_: IOException) { throw M3uParseException(M3uFailure.IO) }
+                val code = nextChar()
                 if (code < 0) return text.toString().takeIf { it.isNotEmpty() }
                 consumed++
                 if (consumed > limits.maxInputChars) throw M3uParseException(M3uFailure.INPUT_LIMIT)
