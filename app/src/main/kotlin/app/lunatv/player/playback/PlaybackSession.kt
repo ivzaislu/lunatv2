@@ -30,11 +30,13 @@ class PlaybackSession(
     private var released = false
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
+    private var quality: VideoQuality? = null
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
         this.launch = launch
         lastPosition = null
+        quality = launch.preferences.quality
         connect(launch)
     }
 
@@ -52,7 +54,7 @@ class PlaybackSession(
                     val stream = withContext(resolveDispatcher) { request.resolve() }
                     ensureActive()
                     if (ticket != generation) return@launch
-                    engine.play(stream, request.kind, launch.preferences,
+                    engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality),
                         SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs))
                     while (isActive && ticket == generation) {
                         engine.refreshState()
@@ -99,12 +101,21 @@ class PlaybackSession(
     fun resume() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.resume() }
     fun seekTo(ms: Long) { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.seekTo(ms) }
 
+    fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
+        if (mutable.value.stage == ConnectionStage.ACTIVE) engine.selectTrack(kind, choice)
+    }
+    fun setQuality(value: VideoQuality) {
+        quality = value
+        if (mutable.value.stage == ConnectionStage.ACTIVE) engine.setQuality(value)
+    }
+
     fun stop() {
         generation++
         job?.cancel()
         job = null
         launch = null
         lastPosition = null
+        quality = null
         engine.stop()
         mutable.value = SessionState()
     }

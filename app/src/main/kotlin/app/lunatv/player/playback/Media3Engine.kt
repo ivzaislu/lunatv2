@@ -10,7 +10,10 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -24,7 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 @OptIn(UnstableApi::class)
-class Media3Engine(context: Context) : PlaybackEngine {
+class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private val app = context.applicationContext
     private val mutable = MutableStateFlow(PlaybackState())
     override val state = mutable.asStateFlow()
@@ -33,6 +36,9 @@ class Media3Engine(context: Context) : PlaybackEngine {
     private var released = false
     private var kind = PlaybackKind.LIVE
     private var failure: PlayError? = null
+    private var trackEpoch = 0L
+    private val captionState = MutableStateFlow<List<Cue>>(emptyList())
+    override val captions = captionState.asStateFlow()
 
     private fun main() { check(Looper.myLooper() == Looper.getMainLooper()) }
     override fun attach(surface: SurfaceView?) {
@@ -84,6 +90,12 @@ class Media3Engine(context: Context) : PlaybackEngine {
             p.trackSelectionParameters = tracks.build()
             surface?.let { p.setVideoSurfaceView(it) }
             p.addListener(object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (this@Media3Engine.player === p) { trackEpoch++; refreshState() }
+                }
+                override fun onCues(cueGroup: CueGroup) {
+                    if (this@Media3Engine.player === p) captionState.value = cueGroup.cues
+                }
                 override fun onEvents(player: Player, events: Player.Events) {
                     if (this@Media3Engine.player === player) refreshState()
                 }
@@ -125,6 +137,51 @@ class Media3Engine(context: Context) : PlaybackEngine {
         })
         refreshState()
     }
+    override fun selectTrack(kind: TrackKind, choice: TrackChoice?) {
+        main()
+        val p = player ?: return
+        val type = if (kind == TrackKind.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+        val builder = p.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
+        if (choice == null) {
+            builder.setTrackTypeDisabled(type, kind == TrackKind.SUBTITLE)
+        } else {
+            if (choice.kind != kind || choice.epoch != trackEpoch) return
+            val group = p.currentTracks.groups.getOrNull(choice.group) ?: return
+            if (group.type != type || choice.index !in 0 until group.length || !group.isTrackSupported(choice.index)) return
+            builder.setTrackTypeDisabled(type, false)
+            builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(choice.index)))
+        }
+        p.trackSelectionParameters = builder.build()
+        if (kind == TrackKind.SUBTITLE && choice == null) captionState.value = emptyList()
+        refreshState()
+    }
+    override fun setQuality(quality: VideoQuality) {
+        main()
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(Int.MAX_VALUE, quality.maxHeight).build()
+        refreshState()
+    }
+
+    private fun choices(p: ExoPlayer): List<TrackChoice> = buildList {
+        p.currentTracks.groups.forEachIndexed { g, group ->
+            val kind = when (group.type) {
+                C.TRACK_TYPE_AUDIO -> TrackKind.AUDIO
+                C.TRACK_TYPE_TEXT -> TrackKind.SUBTITLE
+                else -> return@forEachIndexed
+            }
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val label = listOfNotNull(format.label?.takeIf { it.isNotBlank() },
+                    format.language?.takeIf { it.isNotBlank() && it != "und" },
+                    format.sampleMimeType?.substringAfter('/')).distinct().joinToString(" · ")
+                    .ifBlank { "#"+ (i + 1) }
+                add(TrackChoice(trackEpoch, g, i, kind, label, format.language, group.isTrackSelected(i)))
+            }
+        }
+    }
+
     override fun refreshState() {
         main()
         val p = player ?: return
@@ -139,11 +196,18 @@ class Media3Engine(context: Context) : PlaybackEngine {
         val size = p.videoSize
         mutable.value = PlaybackState(phase, kind, failure, p.currentPosition.coerceAtLeast(0),
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
-            size.width, size.height, size.pixelWidthHeightRatio)
+            size.width, size.height, size.pixelWidthHeightRatio,
+            tracks = choices(p),
+            frameRate = p.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 },
+            audioCodec = p.audioFormat?.sampleMimeType,
+            videoCodec = p.videoFormat?.sampleMimeType,
+            bufferedMs = p.totalBufferedDuration.coerceAtLeast(0))
     }
     private fun disposePlayer() {
         val p = player
         player = null
+        trackEpoch++
+        captionState.value = emptyList()
         p?.release()
     }
     override fun stop() { main(); disposePlayer(); failure = null; mutable.value = PlaybackState() }

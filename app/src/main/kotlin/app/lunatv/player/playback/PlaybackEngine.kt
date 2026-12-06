@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class PlayPhase { IDLE, BUFFERING, PLAYING, PAUSED, ENDED, ERROR }
 enum class PlayError { INVALID_STREAM, NETWORK, AUTHENTICATION, DECODER, OTHER }
+enum class TrackKind { AUDIO, SUBTITLE }
+data class TrackChoice(val epoch: Long, val group: Int, val index: Int, val kind: TrackKind,
+                       val label: String, val language: String?, val selected: Boolean)
 data class PlaybackState(
     val phase: PlayPhase = PlayPhase.IDLE,
     val kind: PlaybackKind = PlaybackKind.LIVE,
@@ -18,6 +21,11 @@ data class PlaybackState(
     val width: Int = 0,
     val height: Int = 0,
     val pixelRatio: Float = 1f,
+    val tracks: List<TrackChoice> = emptyList(),
+    val frameRate: Float? = null,
+    val audioCodec: String? = null,
+    val videoCodec: String? = null,
+    val bufferedMs: Long = 0,
 )
 
 /** Main-thread interface, one instance per playback session/pane.
@@ -30,6 +38,8 @@ interface PlaybackEngine {
     fun pause()
     fun resume()
     fun seekTo(positionMs: Long)
+    fun selectTrack(kind: TrackKind, choice: TrackChoice?) {}
+    fun setQuality(quality: app.lunatv.core.VideoQuality) {}
     fun refreshState()
     fun stop()
     fun release()
