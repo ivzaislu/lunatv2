@@ -21,7 +21,6 @@ class CatalogReaderTest {
     private lateinit var db: LunaDatabase
     private lateinit var store: CatalogStore
     private val source = Source("source", "Playlist", SourceKind.M3U)
-    private var payloadOpens = 0
 
     @Before fun setup() {
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java)
@@ -43,30 +42,24 @@ class CatalogReaderTest {
         entries.chunked(100).forEach { batch ->
             val start = ticket.nextOrdinal
             store.append(ticket, batch.mapIndexed { i, entry ->
-                CatalogPayload.entry(ticket, start + i, entry) { _, bytes -> EncryptedPayload(byteArrayOf(3), bytes.copyOf()) }
+                CatalogPayload.entry(ticket, start + i, entry)
             })
         }
         store.publish(ticket, entries.size, 0, 0)
         return ticket
     }
-    private fun reader() = CatalogReader(db, ConnectionCipher(),
-        open = { aad, _, bytes ->
-            assertTrue(aad.startsWith("catalog.auth.v4\u0000source\u0000"))
-            payloadOpens++
-            bytes.copyOf() // Explicit test codec; Android Keystore is checked separately on devices.
-        })
+    private fun reader() = CatalogReader(db)
 
     @Test fun scansAcrossPagesAndNeverReturnsStagingMetadata() = runBlocking {
         val old = publish((0..100).map { entry(it) })
         val next = store.begin(source.id)
-        store.append(next, listOf(CatalogPayload.entry(next, 0, entry(999)) { _, _ -> error("No credentials") }))
+        store.append(next, listOf(CatalogPayload.entry(next, 0, entry(999))))
         val index = reader().index(CatalogSource(source.id, source.name, old.generation, 101))
         assertEquals(101, index.count)
         assertEquals("Channel 100", index.page(null, 2).single().title)
         assertTrue(index.page(null, 0).all { it.ref.generation == old.generation })
         assertEquals(listOf("Even", ""), index.groups.map { it.name })
         assertFalse(index.page(null, 0).toString().contains("private"))
-        assertEquals(0, payloadOpens)
     }
 
     @Test fun resolvesFreshPayloadAndPreservesEntryHeadersWithUserAgentPrecedence() = runBlocking {
@@ -74,16 +67,13 @@ class CatalogReaderTest {
             entry(1, mapOf("User-Agent" to "Entry UA", "Referer" to "https://referer.test/"))))
         val reader = reader()
         val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
-        val before = payloadOpens
         val first = reader.resolve(rows[0].ref)
         assertEquals("https://stream.test/0?token=private", first.url)
         assertEquals("Bearer private", first.headers["Authorization"])
         assertEquals("Playlist UA", first.headers["User-Agent"])
         reader.resolve(rows[0].ref)
-        assertEquals(before + 2, payloadOpens)
         val second = reader.resolve(rows[1].ref)
         assertEquals("Entry UA", second.headers["User-Agent"])
-        assertEquals(before + 2, payloadOpens)
     }
 
     @Test fun logoIsReadOnDemandAndOldGenerationCannotResolveIt() = runBlocking {
@@ -114,11 +104,11 @@ class CatalogReaderTest {
         catch (_: CatalogChanged) { }
     }
 
-    @Test fun indexNeverDecryptsAndFailedAuthResolutionDoesNotLeakSecrets() = runBlocking {
+    @Test fun indexUsesOnlyMetadataAndMalformedHeadersDoNotLeakSecrets() = runBlocking {
         val ticket = publish(listOf(entry(0, mapOf("Authorization" to "Bearer private"))))
-        val reader = CatalogReader(db, ConnectionCipher(), open = { _, _, _ ->
-            throw IllegalStateException("https://private.test/?token=secret")
-        })
+        db.openHelper.writableDatabase.execSQL("UPDATE catalog_entries SET headersJson = ?",
+            arrayOf("https://private.test/?token=secret"))
+        val reader = CatalogReader(db)
         val index = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1))
         assertEquals(1, index.count)
         try { reader.resolve(index.page(null, 0).single().ref); fail("Unreadable auth") }

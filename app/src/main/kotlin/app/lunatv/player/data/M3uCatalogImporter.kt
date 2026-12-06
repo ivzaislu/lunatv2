@@ -17,11 +17,10 @@ internal enum class ImportStage { CONNECTING, PROCESSING, PUBLISHING, DONE, FAIL
 internal data class ImportProgress(val sourceId: String, val operation: Long, val stage: ImportStage,
     val bytes: Long, val entries: Int, val elapsedMs: Long, val encryptionMs: Long, val storageMs: Long)
 
-/** Bounded SQL batches. Only explicit authorization headers are encrypted. */
+/** Bounded plain SQL catalog batches. Crypto is reserved for source login/password. */
 internal class M3uCatalogImporter(
     private val store: CatalogStore, cipher: ConnectionCipher, private val scope: CoroutineScope,
-    private val openConnection: (ConnectionRow) -> Connection = cipher::open,
-    private val seal: (String, ByteArray) -> EncryptedPayload = cipher::sealBytes
+    private val openConnection: (ConnectionRow) -> Connection = cipher::open
 ) {
     val summaries = store.summaries
     private val loader by lazy { M3uHttpLoader(M3uHttpLimits(totalTimeoutMs = 300_000)) }
@@ -34,12 +33,11 @@ internal class M3uCatalogImporter(
         val started = System.nanoTime()
         var bytes = 0L
         var entries = 0
-        var encryption = 0L
         var storage = 0L
         var lastUpdate = 0L
         var lastLog = 0L
         fun snapshot(stage: ImportStage) = ImportProgress(sourceId, operation, stage, bytes, entries,
-            (System.nanoTime() - started) / 1_000_000, encryption / 1_000_000, storage / 1_000_000)
+            (System.nanoTime() - started) / 1_000_000, 0L, storage / 1_000_000)
         mutableProgress.value = snapshot(ImportStage.CONNECTING)
         Diagnostics.event(DiagnosticEvent.IMPORT_START, DiagnosticField.OPERATION to operation)
         fun report(stage: ImportStage, force: Boolean = false) {
@@ -95,10 +93,7 @@ internal class M3uCatalogImporter(
                 }) { entry ->
                     checkCanceled()
                     val ordinal = current.nextOrdinal + batch.size
-                    val row = CatalogPayload.entry(current, ordinal, entry) { aad, clear ->
-                        val start = System.nanoTime()
-                        try { seal(aad, clear) } finally { encryption += System.nanoTime() - start }
-                    }
+                    val row = CatalogPayload.entry(current, ordinal, entry)
                     batch.add(row)
                     batchBytes += row.sizeBytes()
                     entries++
@@ -143,14 +138,7 @@ internal class M3uCatalogImporter(
 
 /** SQL fields for catalog metadata; JSON only for variable-length header/attribute maps. */
 internal object CatalogPayload {
-    fun entry(ticket: CatalogTicket, ordinal: Int, entry: M3uChannel,
-              seal: (String, ByteArray) -> EncryptedPayload): CatalogEntryRow {
-        val secret = entry.headers.filterKeys { it.equals("Authorization", true) || it.equals("Cookie", true) }
-        val public = entry.headers.filterKeys { key -> key !in secret }
-        val encrypted = if (secret.isEmpty()) null else {
-            val bytes = JSONObject(secret).toString().toByteArray(Charsets.UTF_8)
-            try { seal(ticket.aad(ordinal), bytes) } finally { bytes.fill(0) }
-        }
+    fun entry(ticket: CatalogTicket, ordinal: Int, entry: M3uChannel): CatalogEntryRow {
         // Extra attributes can repeat authorization values; never store those as extra metadata.
         val attributes = entry.attributes.filterKeys {
             !it.contains("authorization", true) && !it.contains("cookie", true) &&
@@ -158,9 +146,9 @@ internal object CatalogPayload {
         }
         return CatalogEntryRow(ticket.source.id, ticket.generation, ordinal,
             entry.name, entry.group, entry.number, entry.tvgId, PlaylistIdentity.streamKey(entry.url, entry.headers),
-            entry.url, entry.logo, entry.tvgName, JSONObject(public).toString(), JSONObject(attributes).toString(),
+            entry.url, entry.logo, entry.tvgName, JSONObject(entry.headers).toString(), JSONObject(attributes).toString(),
             entry.catchup.type, entry.catchup.sourceTemplate, entry.catchup.days, entry.catchup.correction,
-            encrypted?.nonce, encrypted?.ciphertext)
+            null, null)
     }
     fun header(header: M3uHeader): String = JSONObject().apply {
         put("version", 1); put("epgUrls", org.json.JSONArray(header.epgUrls))

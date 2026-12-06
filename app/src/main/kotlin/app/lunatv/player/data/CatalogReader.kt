@@ -17,8 +17,7 @@ data class CatalogSource(val sourceId: String, val name: String, val generation:
 internal class CatalogChanged : IllegalStateException("Catalog unavailable")
 internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
 internal class CatalogReader(
-    private val db: LunaDatabase, cipher: ConnectionCipher,
-    private val open: (String, ByteArray, ByteArray) -> ByteArray = cipher::openBytes
+    private val db: LunaDatabase
 ) {
     private val dao = db.catalog()
     val sources = dao.available().distinctUntilChanged()
@@ -34,18 +33,8 @@ internal class CatalogReader(
     private fun headers(row: CatalogEntryRow): Map<String, String> {
         fun read(json: JSONObject): Map<String, String> =
             json.keys().asSequence().associateWith { json.getString(it) }
-        val values = read(JSONObject(row.headersJson)).toMutableMap()
-        require(values.keys.none { it.equals("Authorization", true) || it.equals("Cookie", true) })
-        require((row.authNonce == null) == (row.authCiphertext == null))
-        if (row.authNonce != null && row.authCiphertext != null) {
-            val bytes = open("catalog.auth.v4\u0000${row.sourceId}\u0000${row.generation}\u0000${row.ordinal}",
-                row.authNonce, row.authCiphertext)
-            try {
-                val secret = read(JSONObject(bytes.toString(Charsets.UTF_8)))
-                require(secret.keys.all { it.equals("Authorization", true) || it.equals("Cookie", true) })
-                values.putAll(secret)
-            } finally { bytes.fill(0) }
-        }
+        require(row.authNonce == null && row.authCiphertext == null)
+        val values = read(JSONObject(row.headersJson))
         val allowed = setOf("user-agent", "referer", "origin", "cookie", "authorization")
         require(values.size <= allowed.size && values.keys.map { it.lowercase(Locale.ROOT) }.distinct().size == values.size)
         require(values.all { (key, value) -> key.lowercase(Locale.ROOT) in allowed &&

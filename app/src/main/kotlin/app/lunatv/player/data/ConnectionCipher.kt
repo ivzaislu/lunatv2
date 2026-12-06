@@ -15,7 +15,10 @@ internal class EncryptedPayload(val nonce: ByteArray, val ciphertext: ByteArray)
 }
 
 /** AAD binds the ciphertext to the source ID. */
-internal class ConnectionCipher {
+internal class ConnectionCipher(
+    private val encryptPayload: ((String, ByteArray) -> EncryptedPayload)? = null,
+    private val decryptPayload: ((String, ByteArray, ByteArray) -> ByteArray)? = null
+) {
     private val alias = "luna.connection.v1"
     private var cachedKey: SecretKey? = null
     @Synchronized private fun key(create: Boolean): SecretKey {
@@ -34,18 +37,19 @@ internal class ConnectionCipher {
     }
 
     fun seal(id: String, connection: Connection): ConnectionRow {
-        val fields = mapOf("username" to connection.username, "password" to connection.password,
-            "mac" to connection.mac, "portalKey" to connection.portalKey, "serial" to connection.serial,
-            "deviceId" to connection.deviceId, "deviceId2" to connection.deviceId2, "signature" to connection.signature)
+        val fields = mapOf("username" to connection.username, "password" to connection.password)
         val encrypted = if (fields.values.all { it.isEmpty() }) null else {
             val bytes = JSONObject(fields).toString().toByteArray(Charsets.UTF_8)
             try { sealBytes("credentials.v4\u0000$id", bytes) } finally { bytes.fill(0) }
         }
         return ConnectionRow(id, connection.endpoint, connection.userAgent, connection.epgUrl,
-            connection.liveFormat, connection.epgShiftMinutes, encrypted?.nonce, encrypted?.ciphertext)
+            connection.liveFormat, connection.epgShiftMinutes, encrypted?.nonce, encrypted?.ciphertext,
+            mac = connection.mac, portalKey = connection.portalKey, serial = connection.serial,
+            deviceId = connection.deviceId, deviceId2 = connection.deviceId2, signature = connection.signature)
     }
 
-    fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
+    private fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
+        encryptPayload?.let { return it(aad, data) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
         cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
@@ -53,6 +57,7 @@ internal class ConnectionCipher {
     }
 
     fun openBytes(aad: String, nonce: ByteArray, ciphertext: ByteArray): ByteArray {
+        decryptPayload?.let { return it(aad, nonce, ciphertext) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, nonce))
         cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
@@ -66,9 +71,9 @@ internal class ConnectionCipher {
         try {
             val json = if (data == null) JSONObject() else JSONObject(data.toString(Charsets.UTF_8))
             return Connection(row.endpoint, json.optString("username"), json.optString("password"),
-                json.optString("mac"), json.optString("portalKey"), row.userAgent, row.epgUrl,
-                json.optString("serial"), json.optString("deviceId"), json.optString("deviceId2"),
-                json.optString("signature"), row.liveFormat, row.epgShiftMinutes)
+                row.mac, row.portalKey, row.userAgent, row.epgUrl,
+                row.serial, row.deviceId, row.deviceId2,
+                row.signature, row.liveFormat, row.epgShiftMinutes)
         } finally { data?.fill(0) }
     }
 }

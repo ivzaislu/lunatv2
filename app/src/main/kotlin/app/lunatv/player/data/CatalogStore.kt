@@ -91,7 +91,6 @@ internal class CatalogImportLimit : IllegalStateException("Catalog import size l
 internal class CatalogTicket(val source: SourceRow, val connection: ConnectionRow, val generation: String) {
     internal var nextOrdinal = 0
     internal var bytes = 0L
-    fun aad(ordinal: Int) = "catalog.auth.v4\u0000${source.id}\u0000$generation\u0000$ordinal"
     override fun toString() = "CatalogTicket(redacted)"
 }
 

@@ -43,7 +43,7 @@ class CatalogStoreTest {
     }
     private fun row(ticket: CatalogTicket, ordinal: Int = ticket.nextOrdinal) =
         CatalogPayload.entry(ticket, ordinal, M3uChannel("Channel $ordinal", "https://stream.test/$ordinal",
-            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap())) { _, _ -> error("No credentials") }
+            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap()))
     private fun publish(entries: Int = 1): CatalogTicket {
         val ticket = store.begin(source.id)
         store.append(ticket, (0 until entries).map { row(ticket, it) })
@@ -117,7 +117,7 @@ class CatalogStoreTest {
         assertThrows(IllegalArgumentException::class.java) { store.publish(ticket, 0, 0, 0) }
         assertThrows(IllegalArgumentException::class.java) { store.append(ticket, listOf(row(ticket, 1))) }
         val huge = CatalogPayload.entry(ticket, 0, M3uChannel("X".repeat(256 * 1024 + 1), "https://stream.test/1",
-            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap())) { _, _ -> error("No credentials") }
+            null, null, null, null, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap()))
         assertThrows(CatalogImportLimit::class.java) { store.append(ticket, listOf(huge)) }
         repeat(3) {
             store.append(ticket, List(100) { index -> row(ticket, ticket.nextOrdinal + index) })
@@ -154,8 +154,7 @@ class CatalogStoreTest {
             server.start()
             runBlocking {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
-                    openConnection = { Connection(server.url("/list").toString()) },
-                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
+                    openConnection = { Connection(server.url("/list").toString()) })
                 try { importer.import(source.id); fail("Late HLS error must fail the whole import") }
                 catch (e: M3uLoadException) { assertEquals(M3uLoadFailure.INVALID_PLAYLIST, e.reason) }
             }
@@ -171,14 +170,12 @@ class CatalogStoreTest {
         MockWebServer().use { server ->
             val playlist = "#EXTM3U url-tvg=\"https://guide.test/epg?key=private\"\n" +
                 (1..105).joinToString("\n") {
-                    "#EXTINF:-1 group-title=\"Group\",Same\nhttps://stream.test/same?token=private"
+                    "#EXTINF:-1 group-title=\"Group\",Same\nhttps://stream.test/same?token=private|Authorization=Bearer%20private&Cookie=session%3Dvalue"
                 }
             server.enqueue(MockResponse().setBody(playlist)); server.start()
             runBlocking {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
-                    openConnection = { Connection(server.url("/list").toString(), userAgent = "Luna test") },
-                    // Test codec isolates the pipeline from Android Keystore; it is not production crypto.
-                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
+                    openConnection = { Connection(server.url("/list").toString(), userAgent = "Luna test") })
                 assertEquals(105, importer.import(source.id).entries)
             }
             assertEquals("Luna test", server.takeRequest().getHeader("User-Agent"))
@@ -189,6 +186,8 @@ class CatalogStoreTest {
             assertNull(payload.authNonce)
             assertNull(payload.authCiphertext)
             assertTrue(payload.url.endsWith("token=private"))
+            assertEquals("Bearer private", JSONObject(payload.headersJson).getString("Authorization"))
+            assertEquals("session=value", JSONObject(payload.headersJson).getString("Cookie"))
         }
     }
 
@@ -198,8 +197,7 @@ class CatalogStoreTest {
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)); server.start()
             runBlocking {
                 val importer = M3uCatalogImporter(store, ConnectionCipher(), this,
-                    openConnection = { Connection(server.url("/blocked").toString()) },
-                    seal = { _, _ -> error("Ordinary import must not use Keystore") })
+                    openConnection = { Connection(server.url("/blocked").toString()) })
                 val pending = async(kotlinx.coroutines.Dispatchers.Default) { importer.import(source.id) }
                 assertNotNull(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS))
                 pending.cancel(); pending.join()
@@ -215,17 +213,14 @@ class CatalogStoreTest {
             null, null, "12", mapOf("Authorization" to "secret"),
             M3uCatchup("default", "https://provider.test/archive", 3, null), mapOf("custom" to "value"))
         val ticket = store.begin(source.id)
-        val row = CatalogPayload.entry(ticket, 0, entry) { aad, bytes ->
-            assertEquals(ticket.aad(0), aad)
-            EncryptedPayload(byteArrayOf(1), bytes.copyOf())
-        }
+        val row = CatalogPayload.entry(ticket, 0, entry)
         assertEquals(entry.url, row.url)
-        assertFalse(row.headersJson.contains("secret"))
-        assertEquals("secret", JSONObject(row.authCiphertext!!.toString(Charsets.UTF_8)).getString("Authorization"))
+        assertEquals("secret", JSONObject(row.headersJson).getString("Authorization"))
+        assertNull(row.authNonce)
+        assertNull(row.authCiphertext)
         assertEquals(3, row.catchupDays)
         assertNull(row.tvgName)
         assertFalse(ticket.toString().contains("private"))
-        assertNotEquals(ticket.aad(0), ticket.aad(1))
 
     }
 }

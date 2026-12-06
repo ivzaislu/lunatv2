@@ -30,7 +30,13 @@ data class SourceRow(
 class ConnectionRow(@PrimaryKey val sourceId: String, val endpoint: String,
     val userAgent: String = "", val epgUrl: String = "", val liveFormat: String = "AUTO",
     val epgShiftMinutes: Int = 0, val nonce: ByteArray? = null, val ciphertext: ByteArray? = null,
-    val revision: String = java.util.UUID.randomUUID().toString()) {
+    val revision: String = java.util.UUID.randomUUID().toString(),
+    @ColumnInfo(defaultValue = "''") val mac: String = "",
+    @ColumnInfo(defaultValue = "''") val portalKey: String = "",
+    @ColumnInfo(defaultValue = "''") val serial: String = "",
+    @ColumnInfo(defaultValue = "''") val deviceId: String = "",
+    @ColumnInfo(defaultValue = "''") val deviceId2: String = "",
+    @ColumnInfo(defaultValue = "''") val signature: String = "") {
     override fun toString() = "ConnectionRow(redacted)"
 }
 
@@ -55,7 +61,7 @@ interface SourceDao {
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun delete(id: String): Int
 }
-@Database(entities = [SourceRow::class, ConnectionRow::class, CatalogRunRow::class, CatalogEntryRow::class, LibraryRow::class], version = 4, exportSchema = true)
+@Database(entities = [SourceRow::class, ConnectionRow::class, CatalogRunRow::class, CatalogEntryRow::class, LibraryRow::class], version = 5, exportSchema = true)
 abstract class LunaDatabase : RoomDatabase() {
     abstract fun sources(): SourceDao
     abstract fun catalog(): CatalogDao
