@@ -24,6 +24,9 @@ import app.lunatv.player.ui.components.SidePanel
 import app.lunatv.player.ui.components.LiveLogo
 import androidx.compose.ui.Alignment
 import app.lunatv.player.ui.guide.GuideScreen
+import androidx.compose.ui.platform.LocalContext
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.data.XmltvGuideRepository
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.theme.LunaColors as C
 
@@ -138,13 +141,15 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
 @Composable
 internal fun PlayerGuidePanel(target: LiveTarget, onSelect: (Int) -> Unit, onClosed: () -> Unit) {
     val rows = target.queue.rows
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val repository = remember(graph, rows) { XmltvGuideRepository(graph.catalogReader, rows, graph.epgCache) }
     Dialog(onDismissRequest = onClosed, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().padding(12.dp).background(C.Background.copy(alpha = .96f)).padding(12.dp)) {
             GuideScreen(rows, target.ref.stableId, onClosed, onWatch = { row ->
                 val index = target.queue.rows.indexOfFirst { it.ref === row.ref }
                 onClosed()
                 if (index >= 0) onSelect(index)
-            })
+            }, repository = repository)
         }
     }
 }

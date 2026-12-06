@@ -188,4 +188,71 @@ class CatalogReaderTest {
         catch (_: CatalogChanged) {}
     }
 
+    @Test fun sourceRefreshPopulatesAllChannelsAndNowNextNeverDownloads() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <programme channel="id-0" start="20261206110000" stop="20261206120000"><title>Previous</title></programme>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>Current</title></programme>
+                <programme channel="id-0" start="20261206130000" stop="20261206140000"><title>Next</title></programme>
+                <programme channel="id-1" start="20261206120000" stop="20261206130000"><title>Other channel</title></programme>
+            </tv>"""))
+            val header = CatalogPayload.header(M3uHeader(listOf(server.url("/xmltv").toString()), emptyMap()))
+            val ticket = publish(listOf(entry(0), entry(1)), header)
+            val reader = reader()
+            val source = CatalogSource(source.id, source.name, ticket.generation, 2)
+            val rows = reader.index(source).page(null, 0)
+            val cache = EpgCacheStore(epgDb)
+            val service = EpgService(reader, cache)
+            assertNull(service.nowNext(rows[0].ref, from))
+            assertEquals(0, server.requestCount)
+            val refresh = XmltvGuideRepository(reader, emptyList(), cache) { from }
+            refresh.refreshSource(source)
+            refresh.refreshSource(source)
+            val now = service.nowNext(rows[0].ref, from)!!
+            assertEquals("Current", now.current?.title)
+            assertEquals("Next", now.next?.title)
+            assertEquals("Next", service.nowNext(rows[0].ref, from + 3600000)?.current?.title)
+            assertEquals("Other channel", service.nowNext(rows[1].ref, from)?.current?.title)
+            assertEquals(1, server.requestCount)
+
+            // Published data remains visible during an unpublished import.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val staging = cache.begin(source.sourceId)
+                cache.append(listOf(EpgProgrammeRow(source.sourceId, staging, "id-0", from,
+                    "staging", from + 3600000L, "Unpublished", null)))
+                assertEquals("Current", service.nowNext(rows[0].ref, from)?.current?.title)
+                cache.discard(source.sourceId, staging)
+            }
+            publish(listOf(entry(0), entry(1)), header)
+            assertNull(service.nowNext(rows[0].ref, from))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun initialRefreshFailureIsThrottledButManualRetryWorks() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>Recovered</title></programme>
+            </tv>"""))
+            val ticket = publish(listOf(entry(0)), CatalogPayload.header(M3uHeader(
+                listOf(server.url("/xmltv").toString()), emptyMap())))
+            val reader = reader()
+            val source = CatalogSource(source.id, source.name, ticket.generation, 1)
+            val rows = reader.index(source).page(null, 0)
+            val cache = EpgCacheStore(epgDb)
+            val guide = XmltvGuideRepository(reader, rows, cache) { from }
+            val keys = rows.map(GuideChannelKey::live)
+            val window = GuideWindow(from, from + 3600000)
+            assertTrue(runCatching { guide.schedules(keys, window) }.isFailure)
+            assertTrue(runCatching { guide.schedules(keys, window) }.isFailure)
+            assertEquals(1, server.requestCount)
+            guide.requestRefresh()
+            assertEquals("Recovered", guide.schedules(keys, window).single().programmes.single().title)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
 }

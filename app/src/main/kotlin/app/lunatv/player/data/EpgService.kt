@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 
 internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme?) {
@@ -19,7 +20,8 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
 internal class EpgService(private val reader: CatalogReader, private val cache: EpgCacheStore) {
     suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis()): EpgNowNext? =
         withContext(Dispatchers.IO) {
-            val input = reader.guideInput(listOf(ref)) ?: return@withContext null
+            val input = try { reader.guideInput(listOf(ref)) }
+            catch (_: CatalogChanged) { null } ?: return@withContext null
             val key = GuideChannelKey(ref.sourceId, ref.stableId)
             val id = input.ids[key] ?: return@withContext null
             val fingerprint = input.fingerprint(ref)
@@ -33,7 +35,8 @@ internal class EpgService(private val reader: CatalogReader, private val cache: 
                 GuideProgramme(key, it.programmeId, it.startMs, it.endMs, it.title, it.description)
             })
             currentCoroutineContext().ensureActive()
-            val fresh = reader.guideInput(listOf(ref)) ?: return@withContext null
+            val fresh = try { reader.guideInput(listOf(ref)) }
+            catch (_: CatalogChanged) { null } ?: return@withContext null
             if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids) return@withContext null
             val current = GuidePolicy.current(schedule, now)
             val next = GuidePolicy.next(schedule, now)
@@ -42,7 +45,9 @@ internal class EpgService(private val reader: CatalogReader, private val cache: 
 
     suspend fun refreshWhileStarted() = withContext(Dispatchers.IO) {
         val repository = XmltvGuideRepository(reader, emptyList(), cache)
-        reader.sources.collectLatest { sources ->
+        reader.sources.retryWhen { cause, _ ->
+            if (cause is CancellationException) false else { delay(60_000); true }
+        }.collectLatest { sources ->
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.
             delay(3000)
