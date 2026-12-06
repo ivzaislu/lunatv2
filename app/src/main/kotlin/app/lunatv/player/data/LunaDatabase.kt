@@ -50,7 +50,8 @@ interface SourceDao {
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun delete(id: String): Int
 }
-@Database(entities = [SourceRow::class, ConnectionRow::class], version = 1, exportSchema = true)
+@Database(entities = [SourceRow::class, ConnectionRow::class, CatalogRunRow::class, CatalogEntryRow::class], version = 2, exportSchema = true)
 abstract class LunaDatabase : RoomDatabase() {
     abstract fun sources(): SourceDao
+    abstract fun catalog(): CatalogDao
 }

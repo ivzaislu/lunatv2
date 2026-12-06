@@ -42,6 +42,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
             val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
             check(dao.update(SourceRow.from(updated)) == 1)
             check(dao.updateConnection(encrypted) == 1)
+            CatalogStore(db).invalidate(id)
         }
     }
     suspend fun setEnabled(id: String, enabled: Boolean) { dao.setEnabled(id, enabled) }

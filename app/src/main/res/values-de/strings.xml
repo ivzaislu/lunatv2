@@ -157,4 +157,11 @@
     <string name="source_check_network_error">Die vollständige Liste konnte nicht geladen werden. Verbindung prüfen und erneut versuchen.</string>
     <string name="source_check_playlist_error">Die Antwort ist keine unterstützte vollständige M3U-Liste.</string>
     <string name="source_check_limit_error">Die Liste überschreitet die zulässige Downloadgröße.</string>
+    <string name="source_import_action">M3U-Katalog importieren</string>
+    <string name="source_import_running">Liste wird importiert…</string>
+    <string name="source_import_done">Katalog gespeichert</string>
+    <string name="source_import_partial">Katalog mit Auslassungen gespeichert</string>
+    <string name="source_import_error">Katalogimport fehlgeschlagen</string>
+    <string name="source_import_saved">Gespeicherter Katalog: %1$d Einträge · Übersprungen: %2$d</string>
+    <string name="source_import_hint">Der Import speichert Listeneinträge lokal. Ein vollständiger Download ersetzt den bisherigen Katalog. Listenansicht und Wiedergabe folgen im nächsten Schritt; Archiv und EPG werden nicht aktiviert.</string>
 </resources>

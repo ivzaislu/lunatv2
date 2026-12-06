@@ -10,12 +10,18 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal class EncryptedPayload(val nonce: ByteArray, val ciphertext: ByteArray) {
+    override fun toString() = "EncryptedPayload(redacted)"
+}
+
 /** AAD binds the ciphertext to the source ID. */
 internal class ConnectionCipher {
     private val alias = "luna.connection.v1"
+    private var cachedKey: SecretKey? = null
     @Synchronized private fun key(create: Boolean): SecretKey {
+        cachedKey?.let { return it }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { cachedKey = it; return it }
         check(create) { "Connection key unavailable" }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -24,7 +30,7 @@ internal class ConnectionCipher {
                 .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .build())
-        }.generateKey()
+        }.generateKey().also { cachedKey = it }
     }
 
     fun seal(id: String, connection: Connection): ConnectionRow {
@@ -44,11 +50,16 @@ internal class ConnectionCipher {
             put("epgShiftMinutes", connection.epgShiftMinutes)
         }.toString().toByteArray(Charsets.UTF_8)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key(true))
-            cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
-            return ConnectionRow(id, cipher.iv, cipher.doFinal(data))
+            val encrypted = sealBytes(id, data)
+            return ConnectionRow(id, encrypted.nonce, encrypted.ciphertext)
         } finally { data.fill(0) }
+    }
+
+    fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(true))
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        return EncryptedPayload(cipher.iv, cipher.doFinal(data))
     }
 
     fun open(row: ConnectionRow): Connection {

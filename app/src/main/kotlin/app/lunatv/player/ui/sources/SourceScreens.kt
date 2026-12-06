@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import app.lunatv.player.data.CatalogSummary
 import app.lunatv.core.Connection
 import app.lunatv.core.ConnectionLinks
 import app.lunatv.core.Source
@@ -43,7 +44,8 @@ private fun ErrorLine(error: SourceError?) {
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
                         onAdd: () -> Unit, onEdit: (Source) -> Unit, onToggle: (Source) -> Unit,
                         onDelete: (Source, () -> Unit) -> Unit,
-                        checks: Map<String, SourceCheck>, onCheck: (Source) -> Unit, onCancelCheck: () -> Unit) {
+                        checks: Map<String, SourceCheck>, onCheck: (Source) -> Unit, onCancelCheck: () -> Unit,
+                        catalogs: List<CatalogSummary>, onImport: (Source) -> Unit) {
     DisposableEffect(Unit) { onDispose { onCancelCheck() } }
     var selected by remember { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<String?>(null) }
@@ -63,19 +65,28 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 Text(stringResource(source.kind.label()) + " · " +
                     stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
                     " · " + stringResource(when (checks[source.id]?.phase) {
-                        CheckPhase.CHECKING -> R.string.source_check_running
-                        CheckPhase.VERIFIED -> R.string.source_check_verified
-                        CheckPhase.PARTIAL -> R.string.source_check_partial
-                        CheckPhase.ERROR -> R.string.source_check_error
+                        CheckPhase.CHECKING -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
+                        CheckPhase.VERIFIED -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
+                        CheckPhase.PARTIAL -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_partial else R.string.source_check_partial
+                        CheckPhase.ERROR -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
                         null -> R.string.unverified
                     }), color = C.Secondary, fontSize = 13.sp)
                 if (selected == source.id) {
                     val check = checks[source.id]
+                    catalogs.firstOrNull { it.sourceId == source.id }?.let { saved ->
+                        Text(stringResource(R.string.source_import_saved, saved.entries, saved.skipped),
+                            color = C.Secondary, fontSize = 13.sp)
+                    }
                     if (source.kind == SourceKind.M3U) {
-                        TvButton(stringResource(if (check?.phase == CheckPhase.CHECKING) R.string.cancel
-                            else R.string.source_check_action),
-                            { if (check?.phase == CheckPhase.CHECKING) onCancelCheck() else onCheck(source) },
-                            enabled = !busy)
+                        Text(stringResource(R.string.source_import_hint), color = C.Secondary, fontSize = 13.sp)
+                        val importing = check?.phase == CheckPhase.CHECKING && check.mode == CheckMode.IMPORT
+                        val checking = check?.phase == CheckPhase.CHECKING && !importing
+                        TvButton(stringResource(if (importing) R.string.cancel else R.string.source_import_action),
+                            { if (importing) onCancelCheck() else onImport(source) },
+                            enabled = !busy && !checking)
+                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
+                            { if (checking) onCancelCheck() else onCheck(source) },
+                            enabled = !busy && !importing)
                         check?.counts?.let { counts ->
                             Text(stringResource(R.string.source_check_counts, counts.entries, counts.skipped, counts.unsupported),
                                 color = C.Secondary, fontSize = 13.sp)

@@ -1,5 +1,8 @@
 package app.lunatv.player.ui.sources
 
+import app.lunatv.player.data.CatalogImportLimit
+import app.lunatv.player.data.CatalogStorageFailure
+import app.lunatv.player.data.StaleCatalogImport
 import app.lunatv.core.Connection
 import app.lunatv.core.M3uHttpLoader
 import app.lunatv.core.M3uLoadException
@@ -18,13 +21,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+internal enum class CheckMode { CHECK, IMPORT }
 internal enum class CheckPhase { CHECKING, VERIFIED, PARTIAL, ERROR }
 internal enum class CheckFailure { STORAGE, ACCESS, NETWORK, PLAYLIST, LIMIT }
 internal data class PlaylistCounts(val entries: Int, val skipped: Int, val unsupported: Int) {
     init { require(entries > 0 && skipped >= 0 && unsupported >= 0) }
 }
 internal data class SourceCheck(
-    val phase: CheckPhase, val counts: PlaylistCounts? = null, val failure: CheckFailure? = null
+    val phase: CheckPhase, val counts: PlaylistCounts? = null, val failure: CheckFailure? = null,
+    val mode: CheckMode = CheckMode.CHECK
 )
 
 /** Counts only: never retains entry URLs, headers, EPG or catch-up templates. */
@@ -88,12 +93,13 @@ internal class SourceCheckController(
         if (activeId == id) cancel()
         mutable.value = mutable.value - id
     }
-    fun start(source: Source) {
+    fun start(source: Source, mode: CheckMode = CheckMode.CHECK,
+              operation: suspend (Connection) -> PlaylistCounts = check) {
         cancel()
         if (source.kind != SourceKind.M3U) return
         val token = generation
         activeId = source.id
-        mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING))
+        mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
         job = scope.launch {
             val result = try {
                 val saved = try { open(source.id) } catch (e: CancellationException) { throw e }
@@ -102,7 +108,7 @@ internal class SourceCheckController(
                 if (saved == null || saved.first.kind != SourceKind.M3U) {
                     SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE)
                 } else {
-                    val counts = check(saved.second)
+                    val counts = operation(saved.second)
                     SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
                         else CheckPhase.VERIFIED, counts)
                 }
@@ -116,9 +122,12 @@ internal class SourceCheckController(
                     else -> CheckFailure.PLAYLIST
                 }
                 SourceCheck(CheckPhase.ERROR, failure = failure)
-            } catch (_: Exception) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.NETWORK) }
+            } catch (_: CatalogImportLimit) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.LIMIT) }
+              catch (_: CatalogStorageFailure) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
+              catch (_: StaleCatalogImport) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
+              catch (_: Exception) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.NETWORK) }
             if (generation == token) {
-                mutable.value = mutable.value + (source.id to result)
+                mutable.value = mutable.value + (source.id to result.copy(mode = mode))
                 activeId = null
                 job = null
             }

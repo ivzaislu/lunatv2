@@ -157,4 +157,11 @@
     <string name="source_check_network_error">Could not download the full playlist. Check the connection and try again.</string>
     <string name="source_check_playlist_error">The response is not a supported complete M3U playlist.</string>
     <string name="source_check_limit_error">The playlist exceeds the download size limit.</string>
+    <string name="source_import_action">Import M3U catalog</string>
+    <string name="source_import_running">Importing playlist…</string>
+    <string name="source_import_done">Catalog saved</string>
+    <string name="source_import_partial">Catalog saved with skipped entries</string>
+    <string name="source_import_error">Catalog import failed</string>
+    <string name="source_import_saved">Saved catalog: %1$d entries · Skipped: %2$d</string>
+    <string name="source_import_hint">Import saves playlist entries locally. A complete download replaces the previous catalog. Browsing and playback from this catalog are coming next; archive and EPG are not activated.</string>
 </resources>

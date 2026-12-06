@@ -26,6 +26,16 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     private val _error = MutableStateFlow<SourceError?>(null)
     val error = _error.asStateFlow()
 
+    private val catalog = (application as LunaApplication).graph.catalog(viewModelScope)
+    internal val catalogSummaries = catalog.summaries.stateIn(viewModelScope,
+        SharingStarted.WhileSubscribed(5000), emptyList())
+    internal fun importCatalog(source: Source) {
+        if (!_busy.value) checks.start(source, CheckMode.IMPORT) {
+            val result = catalog.import(source.id)
+            PlaylistCounts(result.entries, result.skipped, result.unsupported)
+        }
+    }
+
     private val checker = M3uSourceChecker(viewModelScope)
     private val checks = SourceCheckController(viewModelScope, repo::open, checker::check)
     internal val checkStates = checks.states

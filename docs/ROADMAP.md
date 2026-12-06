@@ -11,7 +11,7 @@
 - [x] Пользователь подтвердил запуск оболочки после исправления окружения.
 - [ ] Закрепить Gradle wrapper 8.9 в репозитории и инструкцию по JDK; не коммитить локальные пути.
 - [ ] Проверка D-pad, Back, восстановления фокуса, 720p/1080p, Android TV 11 API 30 и API 36.
-- [ ] Версионировать схему Room v1 до первого изменения БД; тесты миграций.
+- [x] Схема Room v1 версионирована до первого изменения БД; добавлена явная миграция 1→2 с unit test сохранения источников/зашифрованных данных.
 - Никаких APK в CI. Unit tests и компиляция; сборка/проверка устройства пользователем. Не менять main/dev/vod.
 - Своя реализация; сравнивать Tiviate, Tuneline и Luna Java по каждому крупному этапу. Не копировать GPL-код/ресурсы без проверки лицензии и атрибуции.
 
@@ -269,3 +269,15 @@
 - Текущий 4e7159d подтверждён CI 47662054420 success. Перед изменением Room v1 CI экспортирует её фактическую схему для фиксации baseline; версия БД пока не изменена.
 - Следующий коммит должен сохранить этот baseline, добавить явную миграцию без удаления источников и проверить публикацию/откат snapshot. APK не собирается; это ещё не импорт и не проверка устройства.
 - [x] Схема v1 получена из успешного CI 47663139910, сохранена с identity hash d1c8cfd195746ce324bfffa70a16f0b0. CI проверяет отсутствие незакоммиченных изменений/новых схем. Миграция будет отдельным коммитом.
+
+## M3U: атомарный каталог — 2026-12-06
+- [x] Room v2: catalog_runs с указателем опубликованного поколения, catalog_entries с ключом sourceId/generation/ordinal. Явная 1→2 migration добавляет только новые таблицы, без destructive fallback и без изменения sources/connections.
+- [x] Импорт сохранённого M3U отдельной кнопкой в Settings → Playlists; проверка и импорт используют одну отменяемую задачу UI. Сохранённые счётчики видны после перезапуска, временный результат проверки по-прежнему не сохраняется.
+- [x] IO loader → AES-GCM → партии до 100 entries в staging. Только успешный полный EOF с ненулевым числом записей переключает поколение и удаляет прежнее в одной Room-транзакции. При parse/HTTP/storage failure/cancel прежний каталог остаётся; 206/поздний HLS не публикуются.
+- [x] Каждый batch и commit проверяют актуальное поколение, исходную SourceRow и точные encrypted connection nonce/ciphertext. Новая задача, edit/delete не могут получить старый результат. Edit атомарно очищает derived-каталог (нужен повторный импорт), delete использует FK cascade.
+- [x] Stream/logo/guide URL, request headers, атрибуты и catch-up metadata находятся внутри версионированного зашифрованного JSON. AAD включает отдельный namespace, sourceId, generation и ordinal; header имеет отдельный AAD. Дубликаты сохраняются по порядку, без преждевременной классификации URL как VOD.
+- Лимиты staging: 100k entries, 256 KiB encrypted payload на запись/header, 128 MiB ciphertext на поколение; HTTP/parser limits остаются прежними. In-memory buffer ограничен 100 entries. Неполная загрузка не стирает прежний каталог; crash leftovers невидимы и чистятся при следующем импорте источника.
+- Robolectric/JVM tests (API 30 model): реальная Room migration от сохранённой v1, reopen, paging, невидимость staging, commit rollback/cancel, superseded generation, changed connection/delete, размер/порядок/count consistency. MockWebServer→loader→Room проверяет успех через границу batch, дубликаты, поздний HLS и отмену блокирующего HTTP. Test codec заменяет только Keystore: реальный Android AES/аппаратная скорость этим не подтверждены.
+- Собственная Kotlin-реализация. Сравнение Luna Java ChannelDb (transaction/current connection), Tiviate PlaylistSyncer (bounded writer/stale cleanup), Tuneline SyncManager (generation/complete-sync cleanup); GPL-код не переносился.
+- Baseline 2be03e9: CI 47663554852 success. CI v2 и новой схемы проверяется после push; APK не собирается. Устройство/миграция установленного приложения/пульт ещё не проверены агентом.
+- [ ] Следом: читать страницы опубликованного каталога, показать группы/каналы, стабильные IDs и открыть существующий плеер с сохранёнными headers. Пока импорт не создаёт рабочий экран каналов, не проверяет каждый stream, не запускает EPG/архив/Timeshift и не включает Xtream/Stalker/VPortal.

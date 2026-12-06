@@ -24,6 +24,19 @@ class SourceChecksTest {
     private val source = Source("one", "Test", SourceKind.M3U)
     private val connection = Connection("https://provider.test/list?token=secret")
 
+
+    @Test fun importModeUsesItsOwnOperationAndKeepsSafeFailureCategory() = runTest {
+        val controller = SourceCheckController(this, { source to connection }, { error("Check was called") })
+        controller.start(source, CheckMode.IMPORT) { PlaylistCounts(3, 1, 0) }
+        runCurrent()
+        assertEquals(SourceCheck(CheckPhase.PARTIAL, PlaylistCounts(3, 1, 0), mode = CheckMode.IMPORT),
+            controller.states.value[source.id])
+        controller.start(source, CheckMode.IMPORT) { throw app.lunatv.player.data.CatalogStorageFailure() }
+        runCurrent()
+        assertEquals(CheckFailure.STORAGE, controller.states.value[source.id]?.failure)
+        assertEquals(CheckMode.IMPORT, controller.states.value[source.id]?.mode)
+    }
+
     @Test fun completeAndPartialChecksKeepOnlyCounts() = runTest {
         var counts = PlaylistCounts(4, 0, 0)
         val controller = SourceCheckController(this, { source to connection }, { counts })

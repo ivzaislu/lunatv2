@@ -157,4 +157,11 @@
     <string name="source_check_network_error">Не удалось загрузить полный плейлист. Проверьте соединение и повторите попытку.</string>
     <string name="source_check_playlist_error">Ответ не является поддерживаемым полным M3U-плейлистом.</string>
     <string name="source_check_limit_error">Плейлист превышает допустимый размер загрузки.</string>
+    <string name="source_import_action">Импортировать каталог M3U</string>
+    <string name="source_import_running">Импорт плейлиста…</string>
+    <string name="source_import_done">Каталог сохранён</string>
+    <string name="source_import_partial">Каталог сохранён с пропусками</string>
+    <string name="source_import_error">Ошибка импорта каталога</string>
+    <string name="source_import_saved">Сохранённый каталог: %1$d записей · Пропущено: %2$d</string>
+    <string name="source_import_hint">Импорт сохраняет записи плейлиста на устройстве. Полная загрузка заменяет прежний каталог. Просмотр списка и запуск из него будут добавлены следующим этапом; архив и EPG не включаются.</string>
 </resources>
