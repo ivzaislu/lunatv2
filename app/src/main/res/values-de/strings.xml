@@ -268,4 +268,10 @@
     <string name="settings_osd_clock">Uhr im Player-OSD</string>
     <string name="settings_osd_technical">Technische Angaben im OSD</string>
     <string name="osd_remaining">Verbleibend: %1$s</string>
+    <string name="settings_osd_actions">OSD-Tasten</string>
+    <string name="settings_osd_actions_hint">OK schaltet Sichtbarkeit um. Pfeile ändern die Reihenfolge. Nur verfügbare Aktionen werden angezeigt.</string>
+    <string name="settings_osd_required">Immer sichtbar, wenn verfügbar</string>
+    <string name="settings_move_up">Nach oben</string>
+    <string name="settings_move_down">Nach unten</string>
+    <string name="settings_osd_reset">Tastenlayout zurücksetzen</string>
 </resources>

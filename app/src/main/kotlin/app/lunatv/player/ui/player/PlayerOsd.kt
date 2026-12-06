@@ -111,7 +111,7 @@ internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean
 @Composable
 internal fun OsdCards(items: List<OsdItem>, first: FocusRequester, lastId: String?, onFocus: (String) -> Unit) {
     val index = items.indexOfFirst { it.id == lastId }.coerceAtLeast(0)
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (index - 5).coerceAtLeast(0))
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = index)
     val shape = RoundedCornerShape(5.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = 92.dp
@@ -236,7 +236,7 @@ private fun osdTime(ms: Long): String {
 @Composable
 internal fun VodActions(items: List<OsdItem>, first: FocusRequester, lastId: String?, onFocus: (String) -> Unit) {
     val index = items.indexOfFirst { it.id == lastId }.coerceAtLeast(0)
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (index - 3).coerceAtLeast(0))
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = index)
     val shape = RoundedCornerShape(10.dp)
     LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(4.dp), modifier = Modifier.fillMaxWidth()) {

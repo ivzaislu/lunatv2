@@ -160,5 +160,18 @@ internal class CatalogBrowser(
             }
         }
     }
+    fun sourceRows(sourceId: String, generation: String): List<PlaylistListing>? =
+        index?.takeIf { it.sourceId == sourceId && it.generation == generation }?.filtered(null, CatalogQuery())
+
+    /** Called by a fullscreen queue even when the catalog is not composed. */
+    fun playbackFocus(sourceId: String, generation: String, id: String) {
+        val current = index?.takeIf { it.sourceId == sourceId && it.generation == generation } ?: return
+        if (mutable.value.sourceId != sourceId) return
+        if (filtered?.any { it.ref.stableId == id } == true) { focus(id); return }
+        val row = current.find(id) ?: return
+        mutable.value = mutable.value.copy(groupId = row.groupId.takeIf { group -> current.groups.any { it.id == group } },
+            query = CatalogQuery(), focusedId = id, page = 0)
+        rebuild(0, preserveFocus = true)
+    }
     fun failed() { mutable.value = mutable.value.copy(failed = true) }
 }

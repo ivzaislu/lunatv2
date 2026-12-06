@@ -268,4 +268,10 @@
     <string name="settings_osd_clock">Clock in player OSD</string>
     <string name="settings_osd_technical">Technical badges in OSD</string>
     <string name="osd_remaining">Remaining: %1$s</string>
+    <string name="settings_osd_actions">OSD buttons</string>
+    <string name="settings_osd_actions_hint">OK toggles visibility. Use arrows to change order. Only available actions appear in the player.</string>
+    <string name="settings_osd_required">Always visible when available</string>
+    <string name="settings_move_up">Move up</string>
+    <string name="settings_move_down">Move down</string>
+    <string name="settings_osd_reset">Reset button layout</string>
 </resources>

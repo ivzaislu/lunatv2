@@ -27,6 +27,9 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var failed by remember { mutableStateOf(false) }
+    var editingOsd by remember { mutableStateOf(false) }
+    var restoreOsd by remember { mutableStateOf(false) }
+    val osdRow = remember { FocusRequester() }
     fun change(update: (AppearancePreferences) -> AppearancePreferences) {
         scope.launch {
             try { settings.updateAppearance(update); failed = false }
@@ -36,7 +39,19 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
     }
     val p = saved
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
-    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+    if (editingOsd) {
+        Column(Modifier.fillMaxSize()) {
+            if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
+            OsdLayoutEditor(p.osdLayout, { update -> change { it.copy(osdLayout = update(it.osdLayout)) } }) {
+                editingOsd = false; restoreOsd = true
+            }
+        }
+        return
+    }
+    LaunchedEffect(restoreOsd) {
+        withFrameNanos {}
+        runCatching { (if (restoreOsd) osdRow else first).requestFocus() }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingsHeading(stringResource(R.string.settings_group_vod))
         SettingChoice(stringResource(R.string.ui_poster_columns), (5..8).toList(), p.posterColumns,
@@ -70,6 +85,7 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
         SettingRow(stringResource(R.string.settings_osd_technical), { change { it.copy(showOsdTechnical = !it.showOsdTechnical) } },
             value = stringResource(if (p.showOsdTechnical) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showOsdTechnical) "●" else "○")
+        SettingRow(stringResource(R.string.settings_osd_actions), { editingOsd = true }, Modifier.focusRequester(osdRow))
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

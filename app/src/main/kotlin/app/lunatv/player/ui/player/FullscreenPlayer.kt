@@ -66,7 +66,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val item = launch.libraryItem?.takeIf { launch.request.kind == app.lunatv.core.PlaybackKind.LIVE }
     var favoriteBusy by remember { mutableStateOf(false) }
     PlayerSurface(session, state, prefs, info = launch.info, onOpenSettings = onOpenSettings,
-        liveTarget = live, onSelectLive = { owner.selectLive(it, prefs) }, onNavigate = onNavigate,
+        liveTarget = live, onSelectLive = { queue, index -> owner.selectLive(queue, index, prefs) }, onNavigate = onNavigate,
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
         isFavorite = item != null && item.key in favorites,
         appearance = appearance,

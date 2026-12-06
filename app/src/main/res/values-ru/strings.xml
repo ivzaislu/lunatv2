@@ -268,4 +268,10 @@
     <string name="settings_osd_clock">Часы в OSD плеера</string>
     <string name="settings_osd_technical">Технические параметры в OSD</string>
     <string name="osd_remaining">Осталось: %1$s</string>
+    <string name="settings_osd_actions">Кнопки OSD</string>
+    <string name="settings_osd_actions_hint">OK — показать или скрыть. Стрелки меняют порядок. В плеере отображаются только доступные действия.</string>
+    <string name="settings_osd_required">Всегда видна при доступности</string>
+    <string name="settings_move_up">Выше</string>
+    <string name="settings_move_down">Ниже</string>
+    <string name="settings_osd_reset">Сбросить порядок кнопок</string>
 </resources>

@@ -32,6 +32,24 @@ class CatalogBrowserTest {
         assertTrue(browser.state.value.rows.all { it.ref.ordinal % 2 == 0 })
     }
 
+    @Test fun fullscreenSelectionOutsideGroupRestoresCatalogAndRejectsStaleGeneration() = runTest {
+        val browser = CatalogBrowser(this) { index(it) }
+        browser.sources(listOf(source())); browser.activate(); runCurrent()
+        val all = browser.sourceRows("one", "gen")!!
+        val even = all.first { it.ref.ordinal == 0 }
+        val odd = all.first { it.ref.ordinal == 99 }
+        browser.group(even.groupId)
+        assertFalse(browser.state.value.allRows.any { it.ref.stableId == odd.ref.stableId })
+        browser.deactivate()
+        browser.playbackFocus("one", "gen", odd.ref.stableId)
+        browser.activate(); runCurrent()
+        assertEquals(odd.groupId, browser.state.value.groupId)
+        assertEquals(odd.ref.stableId, browser.state.value.focusedId)
+        browser.playbackFocus("one", "old", even.ref.stableId)
+        assertEquals(odd.ref.stableId, browser.state.value.focusedId)
+        assertNull(browser.sourceRows("one", "old"))
+    }
+
     @Test fun continuousRowsCrossInternalPageAndKeepFocus() = runTest {
         val browser = CatalogBrowser(this) { index(it) }
         browser.sources(listOf(source())); browser.activate(); runCurrent()

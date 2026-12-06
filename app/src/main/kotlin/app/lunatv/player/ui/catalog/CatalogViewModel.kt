@@ -47,7 +47,10 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
         val rows = snapshot.allRows
         val index = rows.indexOfFirst { it.ref === row.ref }
         if (index < 0) return null
-        return LiveZap(rows, source.name, reader::resolve, browser::focus, snapshot.groups).launch(index, preferences)
+        val all = browser.sourceRows(row.ref.sourceId, row.ref.generation) ?: return null
+        return LiveZap(rows, source.name, reader::resolve,
+            { id -> browser.playbackFocus(row.ref.sourceId, row.ref.generation, id) }, snapshot.groups,
+            all, snapshot.groupId).launch(index, preferences)
     }
     fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
         if (state.value.allRows.none { it.ref === row.ref }) return

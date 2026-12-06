@@ -59,6 +59,19 @@ internal class PlaybackOwner(val session: PlaybackSession,
         open(next, PlaybackMode.FULLSCREEN)
         return true
     }
+    fun selectLive(queue: LiveZap, index: Int, preferences: PlaybackPreferences): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN) return false
+        val current = launch?.liveTarget ?: return false
+        val row = queue.rows.getOrNull(index) ?: return false
+        if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
+        if (queue === current.queue) return selectLive(index, preferences)
+        val next = queue.launch(index, preferences) ?: return false
+        if (current.sameChannel(next.liveTarget) && session.state.value.stage != ConnectionStage.FINISHED) {
+            // Change the navigation queue without restarting the current stream or history tracker.
+            launch = next
+        } else open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
     fun lastLive(preferences: PlaybackPreferences): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val previous = previousLive ?: return false

@@ -22,10 +22,13 @@ class SettingsRepository(context: Context) {
     private val numbersKey = booleanPreferencesKey("appearance_channel_numbers")
     private val clockKey = booleanPreferencesKey("appearance_osd_clock")
     private val technicalKey = booleanPreferencesKey("appearance_osd_technical")
+    private val osdOrderKey = stringPreferencesKey("appearance_osd_order")
+    private val osdHiddenKey = stringSetPreferencesKey("appearance_osd_hidden")
     private fun decodeAppearance(p: Preferences) = AppearancePreferences(
         p[columnsKey] ?: 8, p[yearKey] ?: true, p[ratingKey] ?: true, p[logosKey] ?: true, p[previewKey] ?: true,
         p[previewAutomaticKey] ?: false, p[previewDelayKey] ?: 1500, p[numbersKey] ?: true,
-        p[clockKey] ?: true, p[technicalKey] ?: true).normalized()
+        p[clockKey] ?: true, p[technicalKey] ?: true,
+        OsdLayout(p[osdOrderKey]?.split(',') ?: OsdLayout.DEFAULT_ORDER, p[osdHiddenKey].orEmpty())).normalized()
     val appearance = store.data.map(::decodeAppearance)
     val vodColumns = appearance.map { it.posterColumns }
     suspend fun setVodColumns(value: Int) = updateAppearance { it.copy(posterColumns = value) }
@@ -42,6 +45,8 @@ class SettingsRepository(context: Context) {
             p[numbersKey] = next.showChannelNumbers
             p[clockKey] = next.showOsdClock
             p[technicalKey] = next.showOsdTechnical
+            p[osdOrderKey] = next.osdLayout.order.joinToString(",")
+            p[osdHiddenKey] = next.osdLayout.hidden
         }
     }
     private val start = stringPreferencesKey("start_section")

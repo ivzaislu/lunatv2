@@ -5,9 +5,16 @@ import app.lunatv.core.*
 /** Transient snapshot of the active filtered catalog. Resolves the selected ref afresh for every attempt. */
 internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: String,
     private val resolve: suspend (PlaylistRef) -> PlayableStream,
-    private val onSelected: (String) -> Unit = {}, val groups: List<PlaylistGroup> = emptyList()) {
+    private val onSelected: (String) -> Unit = {}, val groups: List<PlaylistGroup> = emptyList(),
+    val sourceRows: List<PlaylistListing> = rows, val groupId: String? = null) {
     init { require(rows.size in 1..100_000 && rows.map { it.ref.stableId }.distinct().size == rows.size &&
         rows.all { it.ref.sourceId == rows.first().ref.sourceId && it.ref.generation == rows.first().ref.generation }) }
+    fun forGroup(id: String?): LiveZap? {
+        if (id != null && groups.none { it.id == id }) return null
+        val selected = if (id == null) sourceRows else sourceRows.filter { it.groupId == id }
+        if (selected.isEmpty()) return null
+        return LiveZap(selected, sourceName, resolve, onSelected, groups, sourceRows, id)
+    }
     fun nearby(index: Int): List<PlaylistListing> {
         val start = (index - 25).coerceIn(0, (rows.size - 50).coerceAtLeast(0))
         return rows.subList(start, minOf(rows.size, start + 50))

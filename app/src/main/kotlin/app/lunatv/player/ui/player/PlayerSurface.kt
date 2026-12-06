@@ -33,7 +33,7 @@ private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANG
 
 @Composable
 internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null,
-                           liveTarget: LiveTarget? = null, onSelectLive: (Int) -> Unit = {},
+                           liveTarget: LiveTarget? = null, onSelectLive: (LiveZap, Int) -> Unit = { _, _ -> },
                            onNavigate: ((Section) -> Unit)? = null, onLastLive: (() -> Boolean)? = null,
                            isFavorite: Boolean = false, onFavorite: (() -> Unit)? = null,
                            appearance: AppearancePreferences = AppearancePreferences(), onExit: () -> Unit) {
@@ -70,7 +70,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (guide) { guide = false; show(Overlay.INFO); return }
         if (pendingSeek != null) { pendingSeek = null; interaction++; return }
         if (picker != null) { picker = null; interaction++; return }
-        if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE else onExit()
+        if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE
+        else if (stats && !waiting && !terminal) stats = false
+        else onExit()
     }
     fun toggle() {
         if (state.phase == PlayPhase.PLAYING || state.phase == PlayPhase.BUFFERING) session.pause() else session.resume()
@@ -88,8 +90,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     LaunchedEffect(showControls, terminal, waiting, picker, focusTimeline, canSeek, channels, guide, windowFocused) {
         if (picker != null || channels || guide || !windowFocused) return@LaunchedEffect
         val target = if (focusTimeline && canSeek && options) timeline else if (showControls && !waiting) controls else screen
-        withFrameNanos { }
-        runCatching { target.requestFocus() }
+        repeat(10) { withFrameNanos { }; if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect }
     }
     LaunchedEffect(canSeek, overlay, picker) {
         if (!canSeek || overlay != Overlay.OPTIONS || picker != null) {
@@ -308,8 +309,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         if (onOpenSettings != null) add(OsdItem("settings", stringResource(R.string.nav_settings), null, OsdIcon.SETTINGS, onOpenSettings))
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
-                    if (finite) VodActions(items, controls, lastCard) { lastCard = it; focusTimeline = false }
-                    else OsdCards(items, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    val arranged = appearance.osdLayout.arrange(items) { it.id }
+                    if (finite) VodActions(arranged, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    else OsdCards(arranged, controls, lastCard) { lastCard = it; focusTimeline = false }
                 }
 
             }
@@ -409,11 +411,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 }
             }
         }
-        if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { index ->
-            onSelectLive(index); show(Overlay.INFO)
-        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) })
+        if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { queue, index ->
+            onSelectLive(queue, index); show(Overlay.INFO)
+        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers)
         if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
-            onSelectLive(index); show(Overlay.INFO)
+            onSelectLive(liveTarget.queue, index); show(Overlay.INFO)
         }, onClosed = { guide = false; show(Overlay.INFO) })
         LaunchedEffect(waiting, terminal) { if (waiting || terminal) { picker = null; if (terminal) { channels = false; guide = false } } }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {

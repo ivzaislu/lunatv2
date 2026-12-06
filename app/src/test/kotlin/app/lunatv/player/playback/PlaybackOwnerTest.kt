@@ -96,6 +96,35 @@ class PlaybackOwnerTest {
         } finally { owner.release() }
     }
 
+    @Test fun switchingToAnotherGroupRebuildsZapAndKeepsPreviousChannel() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { _, _ -> }
+        val rows = (0..3).map { i ->
+            PlaylistListing(PlaylistRef("source", "g", i, "id$i"), "Channel $i", null, if (i < 2) "a" else "b")
+        }
+        val queue = LiveZap(rows.take(2), "Source", { ref -> PlayableStream("https://test.example/${ref.ordinal}") },
+            groups = listOf(PlaylistGroup("a", "A", 2), PlaylistGroup("b", "B", 2)), sourceRows = rows, groupId = "a")
+        try {
+            owner.open(queue.launch(0, PlaybackPreferences())!!, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertTrue(owner.selectLive(queue.forGroup("a")!!, 0, PlaybackPreferences()))
+            runCurrent()
+            assertEquals(1, engine.streams.size)
+            assertTrue(owner.selectLive(queue.forGroup("b")!!, 0, PlaybackPreferences()))
+            runCurrent()
+            assertEquals("id2", owner.launch?.liveTarget?.ref?.stableId)
+            assertTrue(owner.zap(1, PlaybackPreferences()))
+            runCurrent()
+            assertEquals("id3", owner.launch?.liveTarget?.ref?.stableId)
+            assertTrue(owner.lastLive(PlaybackPreferences()))
+            runCurrent()
+            assertEquals("id2", owner.launch?.liveTarget?.ref?.stableId)
+            assertNull(queue.forGroup("missing"))
+        } finally { owner.release() }
+    }
+
     @Test fun generationChangeDoesNotPromoteStaleStream() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()
