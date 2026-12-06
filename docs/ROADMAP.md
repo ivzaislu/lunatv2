@@ -54,7 +54,8 @@
 - [x] Watchdog: зависшая позиция 15 с, буферизация max(30 с, max buffer + 15 с), общие пять повторов с fresh resolve; пауза/подавление audio focus исключены, seek сбрасывает таймер.
 - [ ] Сетевые/аппаратные интеграционные тесты watchdog/reconnect и смены источника; зависшее видео при движущемся аудиотаймере пока не обнаруживается.
 - [ ] Настройки плеера применяются одинаково из меню и OSD; аудио/видео/текстовые дорожки, скорость VOD, субтитры, качество.
-- [ ] AFR same-resolution + стабильный FPS и восстановление режима; по умолчанию выключено, аппаратная проверка.
+- [x] AFR: выключено по умолчанию, DataStore/настройки RU/DE/EN; 5 с стабильного объявленного FPS, только supportedModes того же разрешения, строгая целая кратность, сохранение исходного window preference.
+- [ ] Аппаратная проверка AFR: 23.976/24/25/29.97/50/59.94, HDMI, отключение, выход/фон; неизвестный FPS не оценивается по кадрам.
 - [ ] Audio AUTO/PCM, passthrough по возможностям устройства; тест HDMI, AC3/EAC3 и stereo.
 - [ ] Статистика: codec/resolution/fps/bitrate/buffer/dropped frames, безопасные ошибки без секретов.
 - [x] Жизненный цикл тестового сеанса: stop при уходе в фон, освобождение движка, keep-screen-on, audio focus и media keys.
@@ -126,3 +127,9 @@
 - Добавлены policy/unit tests и session tests: fresh resolve, resume, общий бюджет, пауза, stop. Переход Down с действий на общую шкалу задан явно; изменение доступности seek повторяет запрос фокуса.
 - Сравнение: Luna Java dev/vod ProgressWatchdog; Tiviate feature/stalker-vod-series Recovery; Tuneline main FrameRate. Tiviate/Tuneline LICENSE GPLv3: только анализ поведения, исходники/ресурсы не перенесены.
 - CI этого этапа ожидает запуска; локально Java отсутствует, Git HTTPS недоступен. Аппаратные тесты Android TV 11/API 36 не выполнены.
+
+## AFR — 2026-12-06
+- Собственный Kotlin: DisplayCadence/StableCadence/DisplayPreferenceLease + Android DisplayRefresh; unit tests режимов, дробных частот, стабильности, восстановления/внешнего изменения/отключённого дисплея.
+- Выход, stop, ON_STOP, dispose и отключение AFR восстанавливают прежний preferredDisplayModeId (0 означает прежний выбор системы). Android может отклонить запрос, success CI не подтверждает переключение HDMI.
+- Справочные решения: Luna Java RefreshRatePolicy, Tuneline FrameRate, Tiviate Recovery и анализ лицензий на этапе watchdog. Код GPL не переносился. Android API: https://developer.android.com/reference/android/view/WindowManager.LayoutParams#preferredDisplayModeId
+- CI watchdog 3e1437d: [47594840370](https://github.com/ivzaislu/lunatv2/actions/runs/47594840370) success (компиляция, unit tests). CI AFR и устройства пока не подтверждены.

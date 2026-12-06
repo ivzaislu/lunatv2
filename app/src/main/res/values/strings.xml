@@ -109,4 +109,6 @@
     <string name="osd_buffered">Buffer: %1$.1f s</string>
     <string name="seek_confirm_hint">OK: jump to position · Back: cancel</string>
     <string name="seek_arrow_hint">Left / Right: seek · hold to accelerate</string>
+    <string name="auto_frame_rate">Auto frame rate (AFR)</string>
+    <string name="auto_frame_rate_hint">Matches a compatible display mode at the same resolution after stable FPS. The screen may briefly go black. Off by default.</string>
 </resources>

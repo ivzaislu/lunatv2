@@ -109,4 +109,6 @@
     <string name="osd_buffered">Буфер: %1$.1f сек.</string>
     <string name="seek_confirm_hint">OK: перейти к позиции · Назад: отмена</string>
     <string name="seek_arrow_hint">Влево / вправо: перемотка · удержание ускоряет</string>
+    <string name="auto_frame_rate">Авточастота экрана (AFR)</string>
+    <string name="auto_frame_rate_hint">После стабилизации FPS выбирает совместимую частоту без смены разрешения. Экран может ненадолго погаснуть. По умолчанию выключено.</string>
 </resources>

@@ -24,13 +24,16 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
     val prefs by settings.playback.collectAsStateWithLifecycle(initialValue = launch.preferences)
     val scope = rememberCoroutineScope()
     var saveFailed by remember { mutableStateOf(false) }
-    val window = (context as? Activity)?.window
+    val activity = context as? Activity
+    val window = activity?.window
+    val refresh = remember(activity, session) { activity?.let { DisplayRefresh(it) } }
     DisposableEffect(session, lifecycle, window) {
         val keep = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         val wasSet = window?.attributes?.flags?.and(keep) == keep
         window?.addFlags(keep)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                refresh?.restore()
                 session.stop()
                 exit()
             }
@@ -38,11 +41,13 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            refresh?.restore()
             session.release()
             if (!wasSet) window?.clearFlags(keep)
         }
     }
     LaunchedEffect(session) { session.start(launch) }
+    LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(prefs.autoFrameRate, state) }
     LaunchedEffect(prefs.quality) { session.setQuality(prefs.quality) }
     PlayerSurface(session, state, prefs, onSettings = { update ->
         scope.launch {
@@ -51,6 +56,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, onExit: () -> Unit) {
             catch (_: Exception) { saveFailed = true }
         }
     }) {
+        refresh?.restore()
         session.stop()
         exit()
     }

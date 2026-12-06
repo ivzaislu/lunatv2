@@ -22,6 +22,7 @@ data class PlaybackPreferences(
     val osdSeconds: Int = 5,
     val osdOpacity: Int = 90,
     val osdOnStart: Boolean = true,
+    val autoFrameRate: Boolean = false,
 ) {
     fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }
