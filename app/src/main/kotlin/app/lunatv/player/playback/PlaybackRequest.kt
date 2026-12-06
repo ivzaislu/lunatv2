@@ -5,6 +5,7 @@ import app.lunatv.core.PlaybackKind
 import app.lunatv.core.PlaybackPreferences
 import app.lunatv.core.PlaybackLocator
 import app.lunatv.core.Provider
+import app.lunatv.core.LibraryItem
 
 /** The resolver is invoked on every connection attempt. Neither resolved URLs nor request
  * headers belong in saved state, navigation arguments, or application logs. */
@@ -27,6 +28,6 @@ class PlaybackInfo(val title: String, val sourceName: String, val number: String
     override fun toString() = "PlaybackInfo(redacted)"
 }
 
-class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences, val info: PlaybackInfo? = null) {
+class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences, val info: PlaybackInfo? = null, val libraryItem: LibraryItem? = null) {
     override fun toString() = "PlaybackLaunch(redacted)"
 }

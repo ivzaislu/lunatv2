@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import app.lunatv.core.PlaybackKind
 import app.lunatv.core.PlaylistListing
 import app.lunatv.core.PlaylistRef
+import app.lunatv.core.LibraryItem
+import app.lunatv.core.LibraryKey
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackInfo
@@ -45,7 +47,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
                 val preferences = graph.settings.playback.first()
                 launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.LIVE) { reader.resolve(row.ref) },
                     preferences, PlaybackInfo(row.title.ifBlank { getApplication<Application>().getString(
-                        R.string.catalog_channel, row.ref.ordinal + 1) }, source.name, row.number)))
+                        R.string.catalog_channel, row.ref.ordinal + 1) }, source.name, row.number), LibraryItem(LibraryKey.live(row), row.title)))
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { browser.failed() }
         }

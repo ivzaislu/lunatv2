@@ -36,6 +36,7 @@ import app.lunatv.player.navigation.SourceKind
 import app.lunatv.player.ui.sources.*
 import app.lunatv.player.ui.catalog.CatalogScreen
 import app.lunatv.player.ui.vod.VodScreen
+import app.lunatv.player.ui.library.LibraryScreen
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.theme.LunaColors as C
 
@@ -61,6 +62,8 @@ private fun Section.label() = when (this) {
     Section.TV -> R.string.nav_tv
     Section.MOVIES -> R.string.nav_movies
     Section.SERIES -> R.string.nav_series
+    Section.FAVORITES -> R.string.nav_favorites
+    Section.HISTORY -> R.string.nav_history
     Section.SETTINGS -> R.string.nav_settings
 }
 internal fun SourceKind.label() = when (this) {
@@ -114,11 +117,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         }
         Column(
             Modifier.width(D.RailWidth).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(stringResource(R.string.brand), color = C.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.preview), color = C.Secondary, fontSize = 11.sp)
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(8.dp))
             Section.entries.forEach { section ->
                 TvButton(
                     stringResource(section.label()),
@@ -168,6 +171,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     nav.section == Section.TV -> CatalogScreen(
                         onPlayback = { playback = it },
                         onManage = { sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources() })
+                    nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
+                        favorite = nav.section == Section.FAVORITES, onPlayback = { playback = it })
                     else -> androidx.compose.runtime.key(nav.section) {
                         VodScreen(nav.section, onManage = {
                             sourceVm.clear(); settingsPage = SettingsPage.PLAYLISTS; vm.manageSources()

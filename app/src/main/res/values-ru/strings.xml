@@ -211,4 +211,14 @@
     <string name="ui_order_year">По году выпуска</string>
     <string name="ui_order_rating">По рейтингу</string>
     <string name="ui_year">Год</string>
+    <string name="nav_favorites">Избранное</string>
+    <string name="nav_history">История</string>
+    <string name="ui_add_favorite">В избранное</string>
+    <string name="ui_remove_favorite">Из избранного</string>
+    <string name="ui_library_error">Библиотека недоступна или элемент не найден.</string>
+    <string name="ui_library_empty">Пока ничего не сохранено.</string>
+    <string name="ui_clear_history">Очистить историю</string>
+    <string name="ui_confirm_clear_history">Подтвердить очистку истории</string>
+    <string name="ui_unknown_title">Без названия</string>
+    <string name="ui_remove">Удалить</string>
 </resources>

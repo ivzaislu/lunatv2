@@ -211,4 +211,14 @@
     <string name="ui_order_year">Neueste Jahre</string>
     <string name="ui_order_rating">Bewertung</string>
     <string name="ui_year">Jahr</string>
+    <string name="nav_favorites">Favoriten</string>
+    <string name="nav_history">Verlauf</string>
+    <string name="ui_add_favorite">Zu Favoriten</string>
+    <string name="ui_remove_favorite">Aus Favoriten</string>
+    <string name="ui_library_error">Bibliothek nicht verfügbar oder Eintrag nicht gefunden.</string>
+    <string name="ui_library_empty">Noch keine Einträge gespeichert.</string>
+    <string name="ui_clear_history">Verlauf löschen</string>
+    <string name="ui_confirm_clear_history">Löschen bestätigen</string>
+    <string name="ui_unknown_title">Ohne Titel</string>
+    <string name="ui_remove">Entfernen</string>
 </resources>

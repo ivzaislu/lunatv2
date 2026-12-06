@@ -29,6 +29,11 @@ import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.CatalogQuery
+import app.lunatv.core.LibraryItem
+import app.lunatv.core.LibraryKey
+import app.lunatv.player.ui.library.LibraryViewModel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
@@ -36,8 +41,14 @@ import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
 internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
-                           vm: CatalogViewModel = viewModel()) {
+                           vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val favoritesFlow = remember(libraryVm) { libraryVm.entries.map { rows ->
+        rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
+    }.catch { emit(emptySet()) } }
+    val favorites by favoritesFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val libraryError by libraryVm.error.collectAsStateWithLifecycle()
+    val selectedRow = state.rows.firstOrNull { it.ref.stableId == state.focusedId } ?: state.rows.firstOrNull()
     DisposableEffect(vm) { vm.activate(); onDispose { vm.deactivate() } }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
     BackHandler(enabled = searching || state.query.text.isNotEmpty() || state.groupId != null || state.page > 0) {
@@ -73,6 +84,15 @@ internal fun CatalogScreen(onPlayback: (PlaybackLaunch) -> Unit, onManage: () ->
                     }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) })
                     if (state.query.text.isNotEmpty()) TvButton(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
                     Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp)
+                }
+                selectedRow?.let { row ->
+                    val key = LibraryKey.live(row)
+                    TvButton(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                        { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites)
+                }
+                if (libraryError) {
+                    Text(stringResource(R.string.ui_library_error), color = C.Secondary)
+                    TvButton(stringResource(R.string.back), libraryVm::dismissError)
                 }
                 if (state.query.text.isNotEmpty()) Text(state.query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

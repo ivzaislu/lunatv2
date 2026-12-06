@@ -10,6 +10,7 @@ import app.lunatv.core.*
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -34,7 +35,7 @@ class CatalogStoreTest {
     private fun open(name: String? = null): LunaDatabase {
         val builder = if (name == null) Room.inMemoryDatabaseBuilder(context, LunaDatabase::class.java)
             else Room.databaseBuilder(context, LunaDatabase::class.java, name)
-        return builder.addMigrations(LunaMigrations.FROM_1_TO_2).allowMainThreadQueries().build()
+        return builder.addMigrations(LunaMigrations.FROM_1_TO_2, LunaMigrations.FROM_2_TO_3).allowMainThreadQueries().build()
     }
     private fun seed(target: LunaDatabase = db) = runBlocking {
         target.sources().insert(SourceRow.from(source))
@@ -169,8 +170,8 @@ class CatalogStoreTest {
         helper.close()
         val migrated = open(name)
         try {
-            // Room validates the migrated SQL against its generated v2 schema on open.
-            assertEquals(2, migrated.openHelper.writableDatabase.version)
+            // Room validates the migrated SQL against its generated v3 schema on open.
+            assertEquals(3, migrated.openHelper.writableDatabase.version)
             runBlocking {
                 assertEquals(source, migrated.sources().get(source.id)?.model())
                 val saved = migrated.sources().connection(source.id)!!
@@ -179,6 +180,53 @@ class CatalogStoreTest {
             }
             assertNull(migrated.catalog().summary(source.id))
             CatalogStore(migrated).begin(source.id)
+        } finally { migrated.close(); context.deleteDatabase(name) }
+    }
+
+
+    @Test fun recordedV2MigratesWithoutLosingPublishedCatalog() {
+        val name = "migration-v2.db"
+        context.deleteDatabase(name)
+        val schema = javaClass.classLoader!!.getResourceAsStream(
+            "app.lunatv.player.data.LunaDatabase/2.json")!!.bufferedReader().use { JSONObject(it.readText()) }
+            .getJSONObject("database")
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context).name(name)
+                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(sql: SupportSQLiteDatabase) {
+                        val entities = schema.getJSONArray("entities")
+                        repeat(entities.length()) { index ->
+                            val entity = entities.getJSONObject(index)
+                            sql.execSQL(entity.getString("createSql").replace(
+                                "${'$'}{TABLE_NAME}", entity.getString("tableName")))
+                        }
+                        val setup = schema.getJSONArray("setupQueries")
+                        repeat(setup.length()) { sql.execSQL(setup.getString(it)) }
+                    }
+                    override fun onUpgrade(sql: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                }).build())
+        helper.writableDatabase.execSQL("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf(source.id, source.name, "M3U", 1, 1, 1, 1))
+        helper.writableDatabase.execSQL("INSERT INTO connections VALUES (?, ?, ?)",
+            arrayOf(source.id, byteArrayOf(1, 2), byteArrayOf(3, 4)))
+        helper.writableDatabase.execSQL("INSERT INTO catalog_runs (sourceId,publishedGeneration,entries,skipped,unsupported) VALUES (?,?,?,?,?)",
+            arrayOf(source.id, "published", 1, 0, 0))
+        helper.writableDatabase.execSQL("INSERT INTO catalog_entries VALUES (?,?,?,?,?)",
+            arrayOf(source.id, "published", 0, byteArrayOf(7), byteArrayOf(8)))
+        helper.close()
+        val migrated = open(name)
+        try {
+            // Room validates the migrated SQL against its generated v3 schema on open.
+            assertEquals(3, migrated.openHelper.writableDatabase.version)
+            runBlocking {
+                assertEquals(source, migrated.sources().get(source.id)?.model())
+                val saved = migrated.sources().connection(source.id)!!
+                assertArrayEquals(byteArrayOf(1, 2), saved.nonce)
+                assertArrayEquals(byteArrayOf(3, 4), saved.ciphertext)
+            }
+            assertEquals(1, migrated.catalog().summary(source.id)?.entries)
+            assertArrayEquals(byteArrayOf(8), migrated.catalog().publishedPage(source.id, 0, 1).single().ciphertext)
+            assertEquals(0, runBlocking { migrated.library().observe().first().size })
         } finally { migrated.close(); context.deleteDatabase(name) }
     }
 

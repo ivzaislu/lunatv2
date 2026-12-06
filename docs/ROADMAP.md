@@ -330,3 +330,11 @@
 - [ ] Следом favorites/history models and storage. Серверный поиск, глобальный поиск всех источников и locale collation — позже.
 
 - Baseline artwork af7ff3a: CI 47672793257 success; аппаратная проверка не выполнена.
+
+
+## Пользовательская библиотека — первый рабочий срез
+- Baseline 5e038ce: CI 47673179240 success.
+- [x] LibraryKey/LibraryItem/WatchProgress, source-scoped stable ID, независимость от TMDB, URL и generation. Room 2→3, library_entries, encrypted id/title/progress, FK cascade, bounded 500 favorites/200 history, independent flags. Схема 3 рассчитана по identity algorithm Room; исходный hash v2 воспроизведён, CI обязан подтвердить новый schema export.
+- [x] Favorites/History sections, add/remove selected M3U channel, remove individual entries/confirm clear history, live playback from saved reference via fresh published index. История только после PLAYING; test stream без LibraryItem не записывается. RU/DE/EN.
+- [x] Общий optional LibraryItem в PlaybackLaunch, HistoryTracker и VOD resume policy. Реальный VOD ещё не подключён; debug demo не пишет библиотеку. Resume launch и VOD favorites wiring — после реального provider integration, не выдавать за готовые функции.
+- [ ] CI, migration/Keystore/device validation, rail sizing and focus on 720p/1080p, performance on big playlists. Следом EPG skeleton.

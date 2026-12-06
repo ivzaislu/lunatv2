@@ -18,4 +18,13 @@ internal object LunaMigrations {
                 FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
         }
     }
+    val FROM_2_TO_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS `library_entries` (
+                `sourceId` TEXT NOT NULL, `kind` TEXT NOT NULL, `mediaKey` TEXT NOT NULL,
+                `nonce` BLOB NOT NULL, `ciphertext` BLOB NOT NULL,
+                `favoriteAt` INTEGER, `watchedAt` INTEGER, PRIMARY KEY(`sourceId`, `kind`, `mediaKey`),
+                FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+        }
+    }
 }

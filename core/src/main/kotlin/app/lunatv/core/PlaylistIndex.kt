@@ -50,6 +50,7 @@ class PlaylistIndex private constructor(
     private val all: List<PlaylistListing>, private val grouped: Map<String, List<PlaylistListing>>
 ) {
     val count get() = all.size
+    fun find(stableId: String): PlaylistListing? = all.firstOrNull { it.ref.stableId == stableId }
     fun filtered(groupId: String?, query: CatalogQuery): List<PlaylistListing> =
         CatalogQueryPolicy.channels(if (groupId == null) all else grouped[groupId].orEmpty(), query)
     fun count(groupId: String?) = if (groupId == null) all.size else grouped[groupId]?.size ?: 0
