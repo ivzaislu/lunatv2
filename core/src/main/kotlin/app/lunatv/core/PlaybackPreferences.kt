@@ -8,6 +8,7 @@ enum class BufferProfile(val minMs: Int, val maxMs: Int, val startMs: Int, val r
 
 enum class PictureMode { FIT, FILL, ZOOM }
 enum class VideoQuality(val maxHeight: Int) { AUTO(Int.MAX_VALUE), SD(576), HD(720), FULL_HD(1080), UHD(2160) }
+enum class AudioOutput { AUTO, PCM }
 enum class AudioLanguage(val tag: String?) { AUTO(null), RUSSIAN("ru"), GERMAN("de"), ENGLISH("en") }
 enum class SubtitleLanguage(val tag: String?) { OFF(null), AUTO(null), RUSSIAN("ru"), GERMAN("de"), ENGLISH("en") }
 enum class PlaybackKind { LIVE, VOD, ARCHIVE, TIMESHIFT, RECORDING }
@@ -23,6 +24,7 @@ data class PlaybackPreferences(
     val osdOpacity: Int = 90,
     val osdOnStart: Boolean = true,
     val autoFrameRate: Boolean = false,
+    val audioOutput: AudioOutput = AudioOutput.AUTO,
 ) {
     fun normalized() = copy(osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }

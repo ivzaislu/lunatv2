@@ -56,7 +56,8 @@
 - [ ] Настройки плеера применяются одинаково из меню и OSD; аудио/видео/текстовые дорожки, скорость VOD, субтитры, качество.
 - [x] AFR: выключено по умолчанию, DataStore/настройки RU/DE/EN; 5 с стабильного объявленного FPS, только supportedModes того же разрешения, строгая целая кратность, сохранение исходного window preference.
 - [ ] Аппаратная проверка AFR: 23.976/24/25/29.97/50/59.94, HDMI, отключение, выход/фон; неизвестный FPS не оценивается по кадрам.
-- [ ] Audio AUTO/PCM, passthrough по возможностям устройства; тест HDMI, AC3/EAC3 и stereo.
+- [x] Audio AUTO/PCM: AUTO оставляет passthrough по возможностям Media3/устройства, PCM исключает encoded sink/offload; DataStore и настройки RU/DE/EN.
+- [ ] Реальные тесты HDMI, AC3/EAC3, stereo и смены аудиоустройства; PCM требует доступного MediaCodec-декодера.
 - [ ] Статистика: codec/resolution/fps/bitrate/buffer/dropped frames, безопасные ошибки без секретов.
 - [x] Жизненный цикл тестового сеанса: stop при уходе в фон, освобождение движка, keep-screen-on, audio focus и media keys.
 - [ ] MediaSession, системное управление воспроизведением, политика фонового режима.
@@ -133,3 +134,9 @@
 - Выход, stop, ON_STOP, dispose и отключение AFR восстанавливают прежний preferredDisplayModeId (0 означает прежний выбор системы). Android может отклонить запрос, success CI не подтверждает переключение HDMI.
 - Справочные решения: Luna Java RefreshRatePolicy, Tuneline FrameRate, Tiviate Recovery и анализ лицензий на этапе watchdog. Код GPL не переносился. Android API: https://developer.android.com/reference/android/view/WindowManager.LayoutParams#preferredDisplayModeId
 - CI watchdog 3e1437d: [47594840370](https://github.com/ivzaislu/lunatv2/actions/runs/47594840370) success (компиляция, unit tests). CI AFR и устройства пока не подтверждены.
+
+## Аудиовыход — 2026-12-06
+- AudioRenderers использует API Media3 1.5.1: AUTO не изменяет обнаружение возможностей подключённого выхода; PCM допускает в sink только audio/raw и отключает offload. Принудительный неподдерживаемый passthrough не предлагается.
+- Выбор применяется при следующем запуске воспроизведения и сохраняется при reconnect (unit test). Изменение аудиовыхода внутри текущего сеанса и отдельный выбор HDMI-устройства пока не реализованы.
+- Сравнены Luna Java IptvRenderersFactory/AudioOutputMode, Tiviate Media3Engine, Tuneline PlayerController. Собственный Kotlin, GPL-исходники не переносились. Сигнатуры проверены по официальным исходникам androidx/media tag 1.5.1.
+- CI AFR b40c035: [47595074828](https://github.com/ivzaislu/lunatv2/actions/runs/47595074828) success: компиляция и unit tests. CI аудио и аппаратная проверка не подтверждены.

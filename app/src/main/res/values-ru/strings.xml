@@ -111,4 +111,8 @@
     <string name="seek_arrow_hint">Влево / вправо: перемотка · удержание ускоряет</string>
     <string name="auto_frame_rate">Авточастота экрана (AFR)</string>
     <string name="auto_frame_rate_hint">После стабилизации FPS выбирает совместимую частоту без смены разрешения. Экран может ненадолго погаснуть. По умолчанию выключено.</string>
+    <string name="audio_output">Аудиовыход</string>
+    <string name="audio_output_auto">AUTO · passthrough при поддержке</string>
+    <string name="audio_output_pcm">PCM · декодировать на устройстве</string>
+    <string name="audio_output_hint">AUTO учитывает возможности подключённого аудиоустройства. Для PCM нужен доступный декодер. Применяется при запуске воспроизведения; HDMI и Dolby требуют проверки на ТВ.</string>
 </resources>

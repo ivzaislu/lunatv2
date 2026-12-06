@@ -13,10 +13,12 @@ class PlaybackSessionTest {
     private class FakeEngine : PlaybackEngine {
         override val state = MutableStateFlow(PlaybackState())
         val starts = mutableListOf<Long>()
+        val preferencesUsed = mutableListOf<PlaybackPreferences>()
         var releases = 0
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
             starts.add(startMs)
+            preferencesUsed.add(preferences)
             state.value = PlaybackState(PlayPhase.PLAYING, kind, positionMs = startMs, seekable = kind != PlaybackKind.LIVE, playbackExpected = true)
         }
         override fun pause() { state.value = state.value.copy(phase = PlayPhase.PAUSED, playbackExpected = false) }
@@ -137,6 +139,22 @@ class PlaybackSessionTest {
             val count = engine.starts.size
             advanceTimeBy(100_000); runCurrent()
             assertEquals(count, engine.starts.size)
+        } finally { session.release() }
+    }
+
+    @Test fun reconnectRetainsAudioOutputPreference() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        try {
+            session.start(launch().copy(preferences = PlaybackPreferences(audioOutput = AudioOutput.PCM)))
+            runCurrent()
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(1300); runCurrent()
+            assertEquals(2, engine.preferencesUsed.size)
+            assertTrue(engine.preferencesUsed.all { it.audioOutput == AudioOutput.PCM })
+            assertEquals(AudioOutput.AUTO, PlaybackPreferences().audioOutput)
+            assertFalse(PlaybackPreferences().autoFrameRate)
         } finally { session.release() }
     }
 

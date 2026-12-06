@@ -111,4 +111,8 @@
     <string name="seek_arrow_hint">Links / rechts: spulen · halten zum Beschleunigen</string>
     <string name="auto_frame_rate">Automatische Bildwiederholrate (AFR)</string>
     <string name="auto_frame_rate_hint">Wählt nach stabiler Bildrate einen passenden Modus mit gleicher Auflösung. Der Bildschirm kann kurz schwarz werden. Standardmäßig aus.</string>
+    <string name="audio_output">Audioausgabe</string>
+    <string name="audio_output_auto">AUTO · Passthrough bei Unterstützung</string>
+    <string name="audio_output_pcm">PCM · auf dem Gerät dekodieren</string>
+    <string name="audio_output_hint">AUTO berücksichtigt das angeschlossene Audiogerät. PCM benötigt einen verfügbaren Decoder. Gilt beim Wiedergabestart; HDMI und Dolby müssen am TV geprüft werden.</string>
 </resources>

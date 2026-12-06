@@ -111,4 +111,8 @@
     <string name="seek_arrow_hint">Left / Right: seek · hold to accelerate</string>
     <string name="auto_frame_rate">Auto frame rate (AFR)</string>
     <string name="auto_frame_rate_hint">Matches a compatible display mode at the same resolution after stable FPS. The screen may briefly go black. Off by default.</string>
+    <string name="audio_output">Audio output</string>
+    <string name="audio_output_auto">AUTO · passthrough when supported</string>
+    <string name="audio_output_pcm">PCM · decode on device</string>
+    <string name="audio_output_hint">AUTO follows the connected audio device. PCM requires an available decoder. Applied when starting playback; verify HDMI and Dolby sound on your TV.</string>
 </resources>

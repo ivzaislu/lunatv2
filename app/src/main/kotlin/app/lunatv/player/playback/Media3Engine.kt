@@ -19,7 +19,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.lunatv.core.*
@@ -74,7 +73,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(buffer.minMs, buffer.maxMs, buffer.startMs, buffer.rebufferMs)
                 .setPrioritizeTimeOverSizeThresholds(true).build()
-            val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(preferences.decoderFallback)
+            val renderers = AudioRenderers(app, preferences.audioOutput).setEnableDecoderFallback(preferences.decoderFallback)
             val p = ExoPlayer.Builder(app, renderers)
                 .setLoadControl(load)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))

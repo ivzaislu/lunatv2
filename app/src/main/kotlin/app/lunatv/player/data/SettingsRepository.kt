@@ -22,6 +22,7 @@ class SettingsRepository(context: Context) {
         val quality = stringPreferencesKey("play_quality")
         val audio = stringPreferencesKey("play_audio_language")
         val subtitles = stringPreferencesKey("play_subtitles")
+        val output = stringPreferencesKey("play_audio_output")
         val afr = booleanPreferencesKey("play_auto_frame_rate")
         val fallback = booleanPreferencesKey("play_decoder_fallback")
         val osd = intPreferencesKey("play_osd_seconds")
@@ -41,7 +42,8 @@ class SettingsRepository(context: Context) {
         osdSeconds = p[P.osd] ?: 5,
         osdOpacity = p[P.opacity] ?: 90,
         osdOnStart = p[P.showOsd] ?: true,
-        autoFrameRate = p[P.afr] ?: false
+        autoFrameRate = p[P.afr] ?: false,
+        audioOutput = enum(p[P.output], AudioOutput.AUTO)
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
         store.edit { p ->
@@ -56,6 +58,7 @@ class SettingsRepository(context: Context) {
             p[P.opacity] = next.osdOpacity
             p[P.showOsd] = next.osdOnStart
             p[P.afr] = next.autoFrameRate
+            p[P.output] = next.audioOutput.name
         }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }
