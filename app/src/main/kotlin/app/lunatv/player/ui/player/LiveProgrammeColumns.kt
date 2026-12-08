@@ -15,6 +15,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,7 +96,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showLogos) LiveLogo(row.ref, Modifier.size(44.dp, 40.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(row.title, color = C.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.title, color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
             }
         }
@@ -130,15 +131,15 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                         }
                     }, selected = live || (active && index == selectedIndex),
                     subtitle = if (read == DayRead.READY) range(cell) + if (live) " · " + stringResource(R.string.guide_now) else "" else null,
-                    currentProgress = progress)
+                    currentProgress = progress, programmeTitle = programme != null)
             }
         }
     }
     Box(detailModifier, contentAlignment = Alignment.TopCenter) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.55f).background(liveOverlayPanelColor, liveOverlayPanelShape).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(row.title, fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(selected?.title ?: noData, fontSize = 19.sp, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(row.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selected?.title ?: noData, fontSize = 19.sp, color = if (selected != null) C.Accent else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             selected?.let { entry ->
                 Text(dateTime.format(Date(entry.startMs)) + " – " + time.format(Date(entry.endMs)), fontSize = 12.sp, color = C.Text)
                 if (now in entry.startMs until entry.endMs && prefs.showProgress) {
