@@ -11,8 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -28,7 +28,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
@@ -43,15 +42,12 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
-import java.text.DateFormat
-import java.util.Date
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private enum class LiveLevel { CHANNELS, GROUPS, MAIN }
 
-internal val panelColor = C.Background.copy(alpha = .80f)
-internal val panelShape = RoundedCornerShape(6.dp)
+internal val liveOverlayPanelColor = C.Background.copy(alpha = .80f)
+internal val liveOverlayPanelShape = RoundedCornerShape(6.dp)
 
 @Composable
 internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -139,7 +135,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                 true
             }
         }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.weight(.30f).fillMaxHeight().background(panelColor, panelShape).padding(10.dp),
+            Column(Modifier.weight(.30f).fillMaxHeight().background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(stringResource(when (level) {
                     LiveLevel.CHANNELS -> R.string.osd_channels
@@ -168,7 +164,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                     LiveOverlayRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString("  ").ifBlank {
                                         stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
                                     }, { selectChannel(i) },
-                                        Modifier.weight(1f).then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
+                                        Modifier.weight(1f).focusProperties { canFocus = !epgFocused }
+                                            .then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
                                             .onFocusChanged { if (it.isFocused) focusedIndex = i },
                                         selected = i == activeIndex || (epgFocused && i == focusedIndex),
                                         symbol = if (i == activeIndex) "▶" else "")

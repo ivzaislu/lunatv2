@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
@@ -43,8 +44,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
     val key = GuideChannelKey.live(row)
     var day by remember(row.ref) { mutableIntStateOf(0) }
     val window = remember(openedAt, day) { GuideDayWindow.at(openedAt, day) }
-    var anchor by remember(row.ref, window) { mutableLongStateOf(now.coerceIn(window.startMs, window.endMs - 1)) }
-    var requestedAnchor by remember(row.ref) { mutableStateOf<Long?>(null) }
+    var anchor by remember(row.ref, openedAt) { mutableLongStateOf(now.coerceIn(window.startMs, window.endMs - 1)) }
     var notice by remember(row.ref, window, anchor) { mutableStateOf(false) }
     var schedule by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf<GuideSchedule?>(null) }
     var read by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf(DayRead.LOADING) }
@@ -71,22 +71,16 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         val next = (day + direction).coerceIn(-7, 7)
         if (next != day) {
             val nextWindow = GuideDayWindow.at(openedAt, next)
-            requestedAnchor = if (direction < 0) nextWindow.endMs - 1 else nextWindow.startMs
+            anchor = if (direction < 0) nextWindow.endMs - 1 else nextWindow.startMs
             day = next
         }
     }
     LaunchedEffect(row.ref, window, read, active) {
-        val at = requestedAnchor ?: anchor
-        if (requestedAnchor != null) anchor = at.coerceIn(window.startMs, window.endMs - 1)
         val index = GuideTimeline.focusIndex(cells, anchor)
         list.scrollToItem(index)
         if (active) {
             repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
         }
-    }
-    // Preserve the time anchor during loading and discard it after the real day is ready.
-    LaunchedEffect(window, read) {
-        if (read != DayRead.LOADING) requestedAnchor = null
     }
     val noData = stringResource(when (read) {
         DayRead.LOADING -> R.string.ui_loading
@@ -94,7 +88,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         DayRead.FAILED -> R.string.ui_load_failed
         DayRead.READY -> R.string.guide_no_information
     })
-    Column(listModifier.background(panelColor, panelShape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(listModifier.background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(stringResource(R.string.guide_title), fontSize = 19.sp, color = C.Text)
         Text(row.title, color = C.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
@@ -108,8 +102,9 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                     when {
                         live && read != DayRead.LOADING -> onWatch()
                         programme != null && programme.endMs <= now -> notice = true
+                        else -> Unit
                     }
-                }, modifier = Modifier.then(if (index == selectedIndex) Modifier.focusRequester(focus) else Modifier)
+                }, modifier = Modifier.focusProperties { canFocus = active }.then(if (index == selectedIndex) Modifier.focusRequester(focus) else Modifier)
                     .onFocusChanged {
                         if (it.isFocused && active && read != DayRead.LOADING &&
                             anchor !in cell.startMs until cell.endMs) {
@@ -144,7 +139,10 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                     Box(Modifier.fillMaxWidth().height(3.dp).background(C.Divider)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(C.Accent))
                     }
-                    Text(stringResource(R.string.osd_remaining, ((entry.endMs - now) / 60000L).coerceAtLeast(0).toString() + " min"),
+                    val seconds = ((entry.endMs - now) / 1000L).coerceAtLeast(0)
+                    val remaining = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+                        else "%02d:%02d".format(seconds / 60, seconds % 60)
+                    Text(stringResource(R.string.osd_remaining, remaining),
                         fontSize = 11.sp, color = C.Text)
                 }
                 if (notice && entry.endMs <= now) Text(stringResource(R.string.guide_archive_pending), color = C.Accent, fontSize = 12.sp)

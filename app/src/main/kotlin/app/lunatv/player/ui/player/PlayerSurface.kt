@@ -314,7 +314,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
 
             }
         }
-        if (stats && !guide && !waiting && !terminal) {
+        if (stats && !guide && !channels && !waiting && !terminal) {
             PlayerStatistics(state, sessionState.attempt, prefs.autoFrameRate,
                 Modifier.align(Alignment.TopStart).padding(16.dp))
         }
