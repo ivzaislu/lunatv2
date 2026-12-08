@@ -30,12 +30,14 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     val service = graph.epg
     val mappingFlow = remember(graph, ref.stableId) { graph.settings.guideMappings.map { it[ref.stableId] }.distinctUntilChanged() }
     val mapping by mappingFlow.collectAsStateWithLifecycle(initialValue = null)
+    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val publication by graph.epgCache.revision.collectAsStateWithLifecycle()
     // A changed channel must immediately clear metadata from the previous stream.
-    var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping) {
+    var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
         mutableStateOf<EpgNowNext?>(null)
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping) {
+    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
         while (true) {
             now = System.currentTimeMillis()
             value = try { service.nowNext(ref, now) }

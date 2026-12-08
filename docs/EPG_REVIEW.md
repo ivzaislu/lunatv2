@@ -80,3 +80,5 @@ XMLTV channel/display-name импортируется вместе с programme.
 ## Nonblocking guide reads and publication updates
 
 GuideScreen loads the compatible published window separately from its refresh effect. Reading a complete batch uses one SQLite transaction with the generation pointer; no import mutex or networking in cachedSchedules. Old rows remain visible during refresh; new generation is re-read when EpgCacheStore revision advances after successful commit or clear. Staged data and failed publications do not emit revision. Source URL and mapping changes invalidate the UI read; new global imports no longer cancel on unrelated catalog generation changes. Existing blocking schedules contract retained for explicit refresh and tests. Cache/schema unchanged; no TV benchmark yet. Tests hold the import mutex while reading old/new published rows and verify staging invisibility.
+
+Now/Next also observes cache publication and global feed configuration, in addition to mapping and periodic time ticks. Clearing cache no longer leaves the guide in perpetual loading state when no refresh is active. UI retains existing compatible schedule across a successful cache publication.

@@ -120,6 +120,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var cached by remember(real, keys, window, feeds, mappings) {
         mutableStateOf<List<GuideSchedule>?>(null)
     }
+    var cacheReadComplete by remember(real, keys, window, feeds, mappings, cacheRevision) { mutableStateOf(false) }
     var loadFailed by remember(real, keys, window, feeds, revision) { mutableStateOf(false) }
     var loading by remember(real, keys, window, feeds, revision) { mutableStateOf(true) }
     if (real != null) {
@@ -127,6 +128,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             try { cached = real.cachedSchedules(keys, window) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { cached = null }
+            finally { cacheReadComplete = true }
         }
         LaunchedEffect(real, keys, window, feeds, revision) {
             try {
@@ -140,10 +142,16 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     }
     val data: VodLoad<List<GuideSchedule>> = if (real == null) loadVod(activeRepository, keys, window, revision) {
         GuidePolicy.validate(keys, activeRepository?.schedules(keys, window).orEmpty())
-    } else cached?.let { VodLoad.Ready(it) } ?: if (loadFailed) VodLoad.Failed else VodLoad.Loading
-    val schedules = when (data) {
-        is VodLoad.Ready -> data.data.associateBy { it.channel }
-        else -> emptyMap()
+    } else cached?.let { VodLoad.Ready(it) } ?: when {
+        loadFailed -> VodLoad.Failed
+        loading || !cacheReadComplete -> VodLoad.Loading
+        else -> VodLoad.Ready(emptyList())
+    }
+    val schedules = remember(data) {
+        when (data) {
+            is VodLoad.Ready -> data.data.associateBy { it.channel }
+            else -> emptyMap()
+        }
     }
     var selected by remember(channels, initialId) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
     var programme by remember(window, activeRepository, keys, feeds, mappings, cacheRevision) { mutableStateOf<GuideProgramme?>(null) }

@@ -184,13 +184,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
 
     fun clear(source: String? = null) {
         transaction {
-        val ids = if (source == null) dao.sourceIds() else listOf(source)
-        if (source == null) failures.clear() else failures.remove(source)
-        ids.forEach {
-            dao.deleteProgrammes(it)
-            dao.deleteNames(it)
-            dao.deleteSnapshot(it)
-        }
+            val ids = if (source == null) dao.sourceIds() else listOf(source)
+            if (source == null) failures.clear() else failures.remove(source)
+            ids.forEach {
+                dao.deleteProgrammes(it)
+                dao.deleteNames(it)
+                dao.deleteSnapshot(it)
+            }
         }
         changed()
     }
