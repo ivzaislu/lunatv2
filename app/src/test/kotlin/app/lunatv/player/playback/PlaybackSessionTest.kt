@@ -70,6 +70,45 @@ class PlaybackSessionTest {
             PlayableStream("https://example.test/stream")
         }, PlaybackPreferences())
 
+    @Test fun serverSeekReopensOnlyWhenNativeSeekCannotReachProgrammePosition() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val row = PlaylistListing(PlaylistRef("source", "generation", 0, "channel"), "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 1_000L, 301_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        val offsets = mutableListOf<Long>()
+        try {
+            val archive = queue.archiveLaunch(0, programme, PlaybackPreferences(),
+                segmentResolver = { _, _, offset ->
+                    offsets.add(offset)
+                    ResolvedArchiveSegment(PlayableStream("https://example.test/archive"), true)
+                }) { _, _ -> error("Segment resolver must be used") }!!
+            session.start(archive)
+            runCurrent()
+            assertTrue(session.state.value.archiveServerSeek)
+            session.seekTo(30_000L)
+            assertEquals(30_000L, engine.state.value.positionMs)
+            assertEquals(listOf(0L), offsets)
+            engine.state.value = engine.state.value.copy(seekable = false)
+            session.seekTo(150_500L)
+            runCurrent()
+            assertEquals(listOf(0L, 150_000L), offsets)
+            assertEquals(150_000L, session.state.value.archiveOffsetMs)
+            assertEquals(0L, engine.state.value.positionMs)
+            session.seekTo(170_000L)
+            assertEquals(20_000L, engine.state.value.positionMs)
+            session.seekTo(60_000L)
+            runCurrent()
+            assertEquals(listOf(0L, 150_000L, 60_000L), offsets)
+            assertEquals(listOf(0L, 0L, 0L), engine.starts)
+            assertEquals(60_000L, session.state.value.archiveOffsetMs)
+            session.stop()
+            assertFalse(session.state.value.archiveServerSeek)
+            assertEquals(0L, session.state.value.archiveOffsetMs)
+        } finally { session.release() }
+    }
+
     @Test fun archiveNativeSeekClampsToProgrammeAndRejectsMovingWindows() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()
