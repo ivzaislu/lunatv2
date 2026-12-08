@@ -22,6 +22,10 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -176,13 +180,27 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             Column(Modifier.weight(if (preview != null) 0.66f else 1f).heightIn(min = 70.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(display?.title ?: selectedRow?.title.orEmpty(), color = C.Text, fontSize = 18.sp,
+                    Text(display?.title ?: selectedRow?.title.orEmpty(),
+                        color = if (!embedded || display == null) C.Accent else C.Text,
+                        fontSize = if (display == null) 19.sp else 18.sp,
+                        fontWeight = if (display == null) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (selectedRow != null && isFavorite(selectedRow)) Text("★", color = C.Accent, fontSize = 16.sp)
                 }
-                Text(listOfNotNull(display?.let { time(it.startMs) + " – " + time(it.endMs) },
-                    selectedRow?.title?.takeIf { display != null }, sourceLabel.takeIf { it.isNotBlank() })
-                    .joinToString("  ·  "), color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(buildAnnotatedString {
+                    val range = display?.let { time(it.startMs) + " – " + time(it.endMs) }
+                    if (range != null) append(range)
+                    if (display != null && selectedRow != null) {
+                        if (length > 0) append("  ·  ")
+                        withStyle(SpanStyle(color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)) {
+                            append(selectedRow.title)
+                        }
+                    }
+                    if (sourceLabel.isNotBlank()) {
+                        if (length > 0) append("  ·  ")
+                        append(sourceLabel)
+                    }
+                }, color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (display != null) {
                     if (prefs.showProgress && now in display.startMs until display.endMs) {
                         val fraction = ((now - display.startMs).toDouble() / (display.endMs - display.startMs)).toFloat().coerceIn(0f,1f)
@@ -288,7 +306,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         if (showLogos) LiveLogo(row.ref, Modifier.size(30.dp, 24.dp))
                         Column(Modifier.weight(1f)) {
                             Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
-                                color = C.Text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = C.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (shifted) Text(date(rowWindow.startMs) + " " + time(rowWindow.startMs),
                                 color = secondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -376,6 +395,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                                 scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
+                                    color = if (!embedded && entry != null) C.Accent else C.Text,
                                     fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
