@@ -132,6 +132,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         finally { loading = false }
     }
     val schedules = remember(cached) { cached.orEmpty().associateBy { it.channel } }
+    val archiveRefs = remember(channels, batchStart) {
+        val from = batchStart.coerceIn(0, channels.size)
+        channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
+    }
+    val archiveIds = if (!embedded && cacheReadComplete)
+        rememberArchiveIndicators(graph.catalogReader, archiveRefs, cached.orEmpty(), now, cacheRevision)
+        else emptyMap()
 
     fun target(rowId: String, anchorMs: Long) {
         val w = visibleWindow(windowFor(rowId))
@@ -172,6 +179,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val display = selectedRead?.schedule?.let {
         GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
     }
+    val selectedArchiveIds = if (!embedded && selectedWindow != baseWindow && selectedRow != null)
+        rememberArchiveIndicators(graph.catalogReader, listOf(selectedRow.ref),
+            listOfNotNull(selectedRead?.schedule), now, cacheRevision)[GuideChannelKey.live(selectedRow)].orEmpty()
+        else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
 
@@ -212,6 +223,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     display.description?.takeIf { it.isNotBlank() }?.let {
                         Text(it, color = secondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
+                    if (!embedded && display.id in selectedArchiveIds && display.endMs <= now)
+                        Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 11.sp)
                     if (archiveNotice && display.endMs <= now)
                         Text(stringResource(R.string.guide_archive_pending), color = secondary, fontSize = 11.sp)
                 } else if (selectedRead?.complete == true && !loading)
@@ -263,6 +276,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     catch (_: Exception) { GuideRowRead(rowWindow, null, true) }
                 }
                 val read = if (shifted) shiftedRead else GuideRowRead(rowWindow, schedules[channel], cacheReadComplete)
+                val rowArchiveIds = if (!embedded && shifted)
+                    rememberArchiveIndicators(graph.catalogReader, listOf(row.ref),
+                        listOfNotNull(read.schedule), now, cacheRevision)[channel].orEmpty()
+                    else archiveIds[channel].orEmpty()
                 val cells = remember(shownWindow, read.schedule) { GuidePolicy.cells(shownWindow, read.schedule) }
                 val nodes = remember(row.ref) { mutableListOf<FocusRequester>() }
                 while (nodes.size < cells.size) nodes.add(FocusRequester())
@@ -328,6 +345,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         cells.forEachIndexed { index, cell ->
                             val entry = cell.programme
                             val live = now in cell.startMs until cell.endMs
+                            val archived = entry != null && entry.endMs <= now && entry.id in rowArchiveIds
                             val node = nodes[index]
                             fun focusCell() {
                                 val awaiting = pending
@@ -399,6 +417,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                     pressedContentColor = C.Text) else lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                                 scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
+                                if (archived) Text("↶", color = C.Accent, fontSize = 12.sp,
+                                    modifier = Modifier.padding(end = 3.dp))
                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
                                     color = if (!embedded && entry != null) C.Accent else C.Text,
                                     fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
