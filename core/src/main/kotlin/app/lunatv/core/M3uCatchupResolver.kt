@@ -64,7 +64,7 @@ object M3uCatchupResolver {
         val start = startMs / 1000L - shift
         val duration = (endMs - startMs) / 1000L
         val now = nowMs / 1000L
-        if (start < 0 || duration <= 0 || start > Long.MAX_VALUE - duration)
+        if (start !in 0..(Long.MAX_VALUE / 1000L) || duration <= 0 || start > Long.MAX_VALUE - duration)
             return unavailable(CatchupUnavailable.INVALID_TIME)
         val end = start + duration
         val live = safeUrl(liveUrl) ?: return unavailable(CatchupUnavailable.UNSAFE_URL)
