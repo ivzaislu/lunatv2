@@ -18,7 +18,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Text
 import app.lunatv.player.ui.components.CatalogSearch
-import app.lunatv.player.ui.components.CompactAction
 import app.lunatv.player.ui.components.ContextTarget
 import app.lunatv.player.ui.components.ContextAction
 import app.lunatv.player.ui.components.ItemContextPanel
@@ -27,7 +26,6 @@ import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
 import app.lunatv.player.ui.components.RegisterDrawerCategories
-import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.core.CatalogOrder
@@ -64,6 +62,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val libraryError by libraryVm.error.collectAsStateWithLifecycle()
     DisposableEffect(vm, owner) { vm.activate(); onDispose { owner.closePreview(); vm.deactivate() } }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
+    var sourceMenuFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
+    var returnToNow by remember { mutableIntStateOf(0) }
+    var refreshRequest by remember { mutableIntStateOf(0) }
     DisposableEffect(state.sourceId, state.revision, state.groupId, state.query, searching) {
         onDispose { vm.cancelLaunch(); owner.closePreview() }
     }
@@ -88,9 +89,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val autoRow = focusedChannel
     LaunchedEffect(autoRow?.ref, appearance.previewMode, appearance.previewDelayMs, windowFocused,
-        searching, drawer?.level, contextTarget != null, mappingRow != null, suppressAuto, state.loading, state.filtering) {
+        searching, drawer?.level, contextTarget != null, sourceMenuFocus != null, mappingRow != null, suppressAuto, state.loading, state.filtering) {
         if (appearance.previewMode != PreviewMode.AUTOMATIC || !windowFocused || searching ||
-            drawer?.level != null || contextTarget != null || mappingRow != null || state.loading || state.filtering ||
+            drawer?.level != null || contextTarget != null || sourceMenuFocus != null || mappingRow != null || state.loading || state.filtering ||
             autoRow == null || suppressAuto == autoRow.ref.stableId) return@LaunchedEffect
         if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === autoRow.ref) return@LaunchedEffect
         delay(appearance.previewDelayMs.toLong())
@@ -138,30 +139,10 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             if (searching) {
                 CatalogSearch(state.query.text, onApply = { vm.query(state.query.copy(text = it)); searching = false },
                     onCancel = { searching = false })
-            } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    items(state.sources, key = { "source:" + it.sourceId }) { source ->
-                        TvButton(source.name.take(40), { vm.source(source.sourceId) },
-                            selected = state.sourceId == source.sourceId)
-                    }
-                    item { TvButton(state.groups.firstOrNull { it.id == state.groupId }?.name?.take(24)
-                        ?: stringResource(R.string.catalog_all), { openGroups() }, Modifier.openMenuOnLeft { openGroups() }) }
-                    item { CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty()) }
-                    item { CompactAction("⇅", stringResource(when (state.query.order) {
-                        CatalogOrder.SOURCE -> R.string.ui_order_source
-                        CatalogOrder.TITLE_ASC -> R.string.ui_order_asc
-                        CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
-                    }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) }) }
-                    if (state.query.text.isNotEmpty()) item { CompactAction("×", stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) }) }
-                    item { TvButton(stringResource(R.string.playlists), onManage) }
-                    item { Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp) }
-                }
-
-                if (libraryError) {
-                    Text(stringResource(R.string.ui_library_error), color = C.Secondary)
-                    TvButton(stringResource(R.string.ui_clear), libraryVm::dismissError)
-                }
-                if (state.query.text.isNotEmpty()) Text(state.query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (libraryError) {
+                Text(stringResource(R.string.ui_library_error), color = C.Secondary)
+                TvButton(stringResource(R.string.ui_clear), libraryVm::dismissError)
             }
             if (state.loading || state.filtering) Text(stringResource(R.string.catalog_loading), color = C.Secondary)
             if (state.failed) {
@@ -171,6 +152,14 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             if (!searching && !state.loading && !state.filtering && !state.failed && state.rows.isEmpty()) {
                 Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                 if (state.groupId != null) TvButton(stringResource(R.string.catalog_all), { vm.group(null) })
+                if (state.query.text.isNotEmpty()) TvButton(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
+                // Recovery controls only when there are no programme cells to focus.
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.sources, key = { it.sourceId }) { source ->
+                        TvButton(source.name.take(40), { vm.source(source.sourceId) }, selected = source.sourceId == state.sourceId)
+                    }
+                    item { TvButton(stringResource(R.string.playlists), onManage) }
+                }
             }
             if (!searching && !state.loading && !state.filtering && state.rows.isNotEmpty()) {
                 val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
@@ -197,7 +186,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 focusedChannel = row
                             },
                             onContext = { row, focus -> contextTarget = ContextTarget(row, focus) },
-                            onGroups = ::openGroups,
                             preview = if (appearance.previewEnabled) ({
                                 if (preview) ChannelPreview(owner, Modifier.fillMaxSize())
                                 else Box(Modifier.fillMaxSize().background(C.Background, RoundedCornerShape(6.dp)),
@@ -205,19 +193,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                     Text(stringResource(R.string.ui_start_preview), color = C.Secondary, fontSize = 12.sp)
                                 }
                             }) else null,
-                            actions = { row ->
-                                if (appearance.previewEnabled) {
-                                    if (preview) {
-                                        CompactAction("▶", stringResource(R.string.ui_fullscreen), owner::promote)
-                                        CompactAction("■", stringResource(R.string.ui_close_preview), ::stopPreview)
-                                    } else CompactAction("▶", stringResource(R.string.ui_start_preview), { startPreview(row) })
-                                }
-                                val key = LibraryKey.live(row)
-                                CompactAction(if (key in favorites) "★" else "☆",
-                                    stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
-                                    { libraryVm.toggle(LibraryItem(key, row.title)) }, selected = key in favorites)
-                            },
-                            sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name.orEmpty())
+                            sourceLabel = listOfNotNull(state.sources.firstOrNull { it.sourceId == state.sourceId }?.name,
+                                state.groups.firstOrNull { it.id == state.groupId }?.name).joinToString("  ·  "),
+                            returnToNow = returnToNow, refreshRequest = refreshRequest)
                     }
                 }
             }
@@ -234,7 +212,30 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
             add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingFocus = target?.focus; mappingRow = row }, false))
+            add(ContextAction(stringResource(R.string.guide_now), { returnToNow++ }, false))
+            add(ContextAction(stringResource(R.string.ui_groups), ::openGroups))
+            add(ContextAction(stringResource(R.string.guide_select_source), { sourceMenuFocus = target?.focus }, false))
+            add(ContextAction(stringResource(R.string.ui_search), { searching = true }, false))
+            if (state.query.text.isNotEmpty()) add(ContextAction(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) }, false))
+            val orderLabel = stringResource(when (state.query.order) {
+                CatalogOrder.SOURCE -> R.string.ui_order_source
+                CatalogOrder.TITLE_ASC -> R.string.ui_order_asc
+                CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
+            })
+            add(ContextAction("⇅  " + orderLabel, {
+                vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size]))
+            }, false))
+            add(ContextAction(stringResource(R.string.guide_refresh), { refreshRequest++ }))
         }, onClosed = { contextTarget = null })
+    val sourceFocus = sourceMenuFocus
+    ItemContextPanel(if (sourceFocus != null) stringResource(R.string.guide_select_source) else null,
+        sourceFocus, if (sourceFocus == null) emptyList() else buildList {
+            state.sources.forEach { source ->
+                add(ContextAction((if (source.sourceId == state.sourceId) "✓  " else "") + source.name,
+                    { vm.source(source.sourceId) }, source.sourceId == state.sourceId))
+            }
+            add(ContextAction(stringResource(R.string.playlists), onManage))
+        }, onClosed = { sourceMenuFocus = null })
     mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
 }
 

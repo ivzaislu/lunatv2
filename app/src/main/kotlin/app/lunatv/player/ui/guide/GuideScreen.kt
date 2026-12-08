@@ -216,7 +216,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val rowWindow = timeline.window(rowId)
                 val shifted = rowWindow != baseWindow
                 val manual = mappings[rowId]
-                var shiftedRead by remember(repository, rowId, rowWindow, feeds, manual, cacheRevision) {
+                var shiftedRead by remember(repository, rowId, rowWindow, feeds, manual) {
                     mutableStateOf(GuideRowRead(rowWindow, null, false))
                 }
                 if (shifted) LaunchedEffect(repository, rowId, rowWindow, feeds, manual, cacheRevision) {
@@ -226,7 +226,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 }
                 val read = if (shifted) shiftedRead else GuideRowRead(rowWindow, schedules[channel], cacheReadComplete)
                 val cells = remember(rowWindow, read.schedule) { GuidePolicy.cells(rowWindow, read.schedule) }
-                val nodes = remember(row.ref, cells.size) { List(cells.size) { FocusRequester() } }
+                val nodes = remember(row.ref) { mutableListOf<FocusRequester>() }
+                while (nodes.size < cells.size) nodes.add(FocusRequester())
                 var hasCellFocus by remember(row.ref) { mutableStateOf(false) }
                 val isSelected = cursor.rowId == rowId
                 val request = pending?.takeIf { it.rowId == rowId }
@@ -238,8 +239,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         val index = GuideTimeline.focusIndex(cells, request.anchorMs)
                         withFrameNanos {}
                         if (pending == request) {
-                            val attempted = runCatching { nodes[index].requestFocus() }.isSuccess
-                            if (attempted && read.complete && pending == request) pending = null
+                            repeat(6) {
+                                if (pending != request) return@LaunchedEffect
+                                if (runCatching { nodes[index].requestFocus() }.isSuccess) {
+                                    if (read.complete && pending == request) pending = null
+                                    return@LaunchedEffect
+                                }
+                                withFrameNanos {}
+                            }
                         }
                     }
                 }
@@ -293,6 +300,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                 when {
                                     live -> onWatch(row)
                                     entry != null && entry.endMs <= now -> archiveNotice = true
+                                    else -> Unit
                                 }
                             }
                             val context = if (onContext != null) Modifier.contextPress(choose) { onContext(row, node) } else Modifier
@@ -316,7 +324,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                         if (direction == 0 && (vertical == 0 || nextRow == null)) return@onPreviewKeyEvent false
                                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
                                             if (direction != 0) {
-                                                val adjacent = nodes.getOrNull(index + direction)
+                                                val adjacent = (index + direction).takeIf { it in cells.indices }?.let(nodes::get)
                                                 if (adjacent != null) {
                                                     pending = null
                                                     adjacent.requestFocus()
