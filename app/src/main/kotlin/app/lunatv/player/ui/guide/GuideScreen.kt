@@ -2,6 +2,7 @@ package app.lunatv.player.ui.guide
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -295,7 +296,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // The row frame is visual only: the programme remains the sole focus target.
+                // Draw above the child backgrounds without changing the guide's column widths.
+                Row(Modifier.fillMaxWidth().then(if (isSelected) Modifier.border(
+                    width = 1.5.dp, color = C.Accent, shape = RoundedCornerShape(5.dp)) else Modifier),
+                    verticalAlignment = Alignment.CenterVertically) {
                     // Plain layout: no Button, clickable or focus target in the channel column.
                     Row(Modifier.width(channelWidth).height(rowHeight)
                         .background(if (isSelected) channelSelected else channelBase, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
