@@ -14,6 +14,19 @@ object ArchiveSeekPolicy {
         return minOf(duration(programme), mediaDurationMs)
     }
 
+    /** Limit of a new request: leave at least one full second of programme. */
+    fun serverLimit(programme: GuideProgramme): Long = ((duration(programme) - 1000L).coerceAtLeast(0L) / 1000L) * 1000L
+
+    fun serverTarget(programme: GuideProgramme, positionMs: Long): Long =
+        (positionMs.coerceIn(0L, serverLimit(programme)) / 1000L) * 1000L
+
+    fun segmentLimit(programme: GuideProgramme, offsetMs: Long, mediaDurationMs: Long?,
+                     seekable: Boolean, dynamicWindow: Boolean): Long? {
+        if (!seekable || dynamicWindow || mediaDurationMs == null || mediaDurationMs <= 0L) return null
+        val remaining = duration(programme) - position(programme, offsetMs)
+        return minOf(remaining, mediaDurationMs).takeIf { it > 0L }
+    }
+
     /** Do not scale player milliseconds to fit a different EPG duration. */
     fun position(programme: GuideProgramme, mediaPositionMs: Long): Long =
         mediaPositionMs.coerceIn(0L, duration(programme))
