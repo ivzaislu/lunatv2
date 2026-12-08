@@ -66,7 +66,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          onContext: ((PlaylistListing, FocusRequester) -> Unit)? = null,
                          preview: (@Composable () -> Unit)? = null,
                          sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
-                         onGroups: (() -> Unit)? = null) {
+                         onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -149,6 +149,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
 
     val channelWidth = if (embedded) 168.dp else 140.dp
     val rowHeight = if (embedded) 34.dp else 40.dp
+    // Only the player guide uses translucent containers. Never fade the text,
+    // focus outline or logos with a parent alpha modifier.
+    val secondary = if (videoOverlay) C.Text else C.Secondary
+    val channelBase = if (videoOverlay) C.Surface.copy(alpha = .36f) else C.Surface
+    val channelSelected = if (videoOverlay) C.Focus.copy(alpha = .75f) else C.Focus
+    val programmeBase = if (videoOverlay) C.Surface.copy(alpha = .32f) else C.Surface
+    val programmeLive = if (videoOverlay) C.Raised.copy(alpha = .50f) else C.Raised
     val formatter = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.SHORT) }
     val time = { value: Long -> formatter.format(Date(value)) }
@@ -175,7 +182,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 }
                 Text(listOfNotNull(display?.let { time(it.startMs) + " – " + time(it.endMs) },
                     selectedRow?.title?.takeIf { display != null }, sourceLabel.takeIf { it.isNotBlank() })
-                    .joinToString("  ·  "), color = C.Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    .joinToString("  ·  "), color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (display != null) {
                     if (prefs.showProgress && now in display.startMs until display.endMs) {
                         val fraction = ((now - display.startMs).toDouble() / (display.endMs - display.startMs)).toFloat().coerceIn(0f,1f)
@@ -184,12 +191,12 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         }
                     }
                     display.description?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(it, color = secondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                     if (archiveNotice && display.endMs <= now)
-                        Text(stringResource(R.string.guide_archive_pending), color = C.Secondary, fontSize = 11.sp)
+                        Text(stringResource(R.string.guide_archive_pending), color = secondary, fontSize = 11.sp)
                 } else if (selectedRead?.complete == true && !loading)
-                    Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.guide_no_data), color = secondary, fontSize = 12.sp)
             }
         }
         val statusText = when {
@@ -200,18 +207,18 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             loadFailed -> R.string.ui_load_failed
             else -> null
         }
-        statusText?.let { Text(stringResource(it), color = C.Secondary, fontSize = 11.sp, maxLines = 1) }
+        statusText?.let { Text(stringResource(it), color = secondary, fontSize = 11.sp, maxLines = 1) }
 
         // This is the ruler of the focused row, not a shared scroll position.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(date(selectedVisibleWindow.startMs) + " · " + time(selectedVisibleWindow.startMs),
-                color = C.Secondary, modifier = Modifier.width(channelWidth), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = secondary, modifier = Modifier.width(channelWidth), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.weight(1f)) {
                 var tick = selectedVisibleWindow.startMs
                 while (tick < selectedVisibleWindow.endMs) {
                     val next = minOf(selectedVisibleWindow.endMs,
                         selectedWindow.startMs + ((tick - selectedWindow.startMs) / GuideTimeline.HALF_HOUR + 1) * GuideTimeline.HALF_HOUR)
-                    Text(time(tick), color = C.Secondary,
+                    Text(time(tick), color = secondary,
                         modifier = Modifier.weight((next - tick).toFloat() / selectedVisibleWindow.durationMs),
                         fontSize = 11.sp, maxLines = 1)
                     tick = next
@@ -273,17 +280,17 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     // Plain layout: no Button, clickable or focus target in the channel column.
                     Row(Modifier.width(channelWidth).height(rowHeight)
-                        .background(if (isSelected) C.Focus else C.Surface, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
+                        .background(if (isSelected) channelSelected else channelBase, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
                         .testTag("channel_label_" + rowId),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (showNumbers) Text(row.number?.takeIf { it.isNotBlank() } ?: (row.ref.ordinal + 1).toString(),
-                            color = C.Secondary, fontSize = 10.sp, maxLines = 1)
+                            color = secondary, fontSize = 10.sp, maxLines = 1)
                         if (showLogos) LiveLogo(row.ref, Modifier.size(30.dp, 24.dp))
                         Column(Modifier.weight(1f)) {
                             Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
                                 color = C.Text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (shifted) Text(date(rowWindow.startMs) + " " + time(rowWindow.startMs),
-                                color = C.Secondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = secondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (isFavorite(row)) Text("★", color = C.Accent, fontSize = 10.sp)
                     }
@@ -361,7 +368,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                         }
                                         true
                                     }.onFocusChanged { if (it.isFocused) focusCell() }.lunaFocusFrame(),
-                                colors = lunaButtonColors(selected = live),
+                                colors = if (videoOverlay) ButtonDefaults.colors(
+                                    containerColor = if (live) programmeLive else programmeBase,
+                                    contentColor = C.Text, focusedContainerColor = C.Focus,
+                                    focusedContentColor = C.Text, pressedContainerColor = C.Focus,
+                                    pressedContentColor = C.Text) else lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                                 scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),

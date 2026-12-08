@@ -314,7 +314,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
 
             }
         }
-        if (stats && !waiting && !terminal) {
+        if (stats && !guide && !waiting && !terminal) {
             PlayerStatistics(state, sessionState.attempt, prefs.autoFrameRate,
                 Modifier.align(Alignment.TopStart).padding(16.dp))
         }
@@ -415,7 +415,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             showLogos = appearance.showChannelLogos)
         if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
             onSelectLive(liveTarget.queue, index); show(Overlay.INFO)
-        }, onClosed = { guide = false; show(Overlay.INFO) })
+        }, onClosed = { guide = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
+            showLogos = appearance.showChannelLogos, isFavorite = { row -> isFavorite && row.ref === liveTarget.ref })
         LaunchedEffect(waiting, terminal) { if (waiting || terminal) { picker = null; if (terminal) { channels = false; guide = false } } }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {
             val message = when (sessionState.stage) {

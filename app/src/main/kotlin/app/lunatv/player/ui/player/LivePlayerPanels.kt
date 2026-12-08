@@ -16,6 +16,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import androidx.tv.material3.Text
 import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
@@ -145,17 +152,36 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
 }
 
 @Composable
-internal fun PlayerGuidePanel(target: LiveTarget, onSelect: (Int) -> Unit, onClosed: () -> Unit) {
+internal fun PlayerGuidePanel(target: LiveTarget, onSelect: (Int) -> Unit, onClosed: () -> Unit,
+                              showNumbers: Boolean = true, showLogos: Boolean = true, isFavorite: (app.lunatv.core.PlaylistListing) -> Boolean = { false }) {
     val rows = target.queue.rows
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val repository = remember(graph, rows) { graph.guideRepository(rows) }
-    Dialog(onDismissRequest = onClosed, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().padding(12.dp).background(C.Background.copy(alpha = .96f)).padding(12.dp)) {
+    Dialog(onDismissRequest = onClosed, properties = DialogProperties(
+        usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
+        // Keep the modal focus boundary, but let the underlying player's SurfaceView
+        // remain visible. Android's default dim layer would darken it a second time.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.let { dialog ->
+                dialog.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                dialog.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                dialog.setDimAmount(0f)
+                WindowCompat.setDecorFitsSystemWindows(dialog, false)
+                dialog.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                WindowInsetsControllerCompat(dialog, dialog.decorView).apply {
+                    hide(WindowInsetsCompat.Type.systemBars())
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().background(C.Background.copy(alpha = .60f)).padding(12.dp)) {
             GuideScreen(rows, target.ref.stableId, onClosed, onWatch = { row ->
                 val index = target.queue.rows.indexOfFirst { it.ref === row.ref }
                 onClosed()
                 if (index >= 0) onSelect(index)
-            }, repository = repository)
+            }, repository = repository, videoOverlay = true, showNumbers = showNumbers, showLogos = showLogos,
+                isFavorite = isFavorite)
         }
     }
 }
