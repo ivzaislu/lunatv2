@@ -460,3 +460,5 @@
 - [x] EPG: separate published-window reads from import mutex; publication revision updates open guide, old compatible schedule stays visible during refresh, global refresh not canceled by unrelated playlist changes. Regression tests; physical TV measurements pending.
 
 - [x] Always-on safe EPG lifecycle Logcat tag LunaEPG with 2-second bounded progress and numeric failure categories; actual published counts and live import status in EPG settings; reject initial empty global refresh. Independent multi-source imports not implemented yet; prioritize diagnosing real provider import first.
+
+- [x] Large XMLTV performance pass: strict fast date conversion, buffered temporary-file download separate from parsing, larger bounded batches, reusable SHA-256, separate timings and timeouts, higher bounded global limits. Validate real-device throughput before independent feed publication.

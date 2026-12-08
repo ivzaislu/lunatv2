@@ -20,8 +20,10 @@ class PlaylistGroup(val id: String, val name: String, val count: Int) {
 
 /** Length-delimited hashing; no URL/header value is kept in navigation or index metadata. */
 object PlaylistIdentity {
+    private val digestByThread = ThreadLocal<MessageDigest>()
     fun digest(vararg parts: String): String {
-        val hash = MessageDigest.getInstance("SHA-256")
+        val hash = digestByThread.get() ?: MessageDigest.getInstance("SHA-256").also { digestByThread.set(it) }
+        hash.reset()
         parts.forEach { part ->
             val bytes = part.toByteArray(Charsets.UTF_8)
             val size = bytes.size

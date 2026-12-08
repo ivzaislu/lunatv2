@@ -123,4 +123,28 @@ class XmltvParserTest {
         assertNotEquals(GuideChannelNames.normalize("News DE"), GuideChannelNames.normalize("News UK"))
         assertNotEquals(GuideChannelNames.normalize("News +1"), GuideChannelNames.normalize("News 1"))
     }
+    @Test fun directTimestampConversionMatchesGregorianReference() {
+        val format = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss xx", java.util.Locale.ROOT)
+        for (year in listOf(1970, 1999, 2000, 2024, 2026, 2100, 2400, 9999)) {
+            for (month in 1..12) {
+                val last = java.time.YearMonth.of(year, month).lengthOfMonth()
+                for (day in listOf(1, last)) {
+                    for (minutes in listOf(-330, 0, 60, 345, 720)) {
+                        val date = java.time.OffsetDateTime.of(year, month, day, 23, 58, 59, 0,
+                            java.time.ZoneOffset.ofTotalSeconds(minutes * 60))
+                        val expected = date.toInstant().toEpochMilli()
+                        assertEquals(date.format(format), expected, XmltvTime.parse(date.format(format)))
+                    }
+                }
+            }
+        }
+        assertEquals(0L, XmltvTime.parse("19700101000000 Z"))
+        assertEquals(0L, XmltvTime.parse("19691231230000 -0100"))
+        assertNull(XmltvTime.parse("19691231235959 Z"))
+        assertNull(XmltvTime.parse("21000229120000"))
+        assertNull(XmltvTime.parse("20261206240000"))
+        assertNull(XmltvTime.parse("20261206125960"))
+        assertNull(XmltvTime.parse("20261206120000+0100"))
+        assertNull(XmltvTime.parse("20261206120000 +2400"))
+    }
 }

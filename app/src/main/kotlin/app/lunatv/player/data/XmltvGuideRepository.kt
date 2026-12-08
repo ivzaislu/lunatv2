@@ -200,6 +200,7 @@ internal class XmltvGuideRepository(
         val end = anchor + 8 * day
         val scope = input.scope(ref)
         val ids = if (input.shared) null else reader.guideIds(requireNotNull(ref))
+        val spool = cache.prepareSpool()
         val generation = cache.begin(scope)
         try {
             val emitted = if (ids?.isEmpty() == true) 0 else suspendCancellableCoroutine<Int> { continuation ->
@@ -209,9 +210,13 @@ internal class XmltvGuideRepository(
                     val batch = ArrayList<EpgProgrammeRow>(2000)
                     var batchChars = 0L
                     var storageNs = 0L
+                    var batches = 0
+                    val maxEntries = if (input.shared) 2_000_000 else 500_000
                     fun flush() {
                         if (batch.isEmpty()) return
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
+                        if (++batches % 16 == 1 && spool?.usableSpace?.let { it < 128L * 1024 * 1024 } == true)
+                            throw XmltvLoadException(XmltvFailure.STORAGE)
                         val before = System.nanoTime()
                         cache.append(batch)
                         storageNs += System.nanoTime() - before
@@ -230,11 +235,12 @@ internal class XmltvGuideRepository(
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
                         val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val remainingTime = 3_600_000L - elapsed
-                        if (remainingTime <= 0 || total >= 500_000)
+                        if (remainingTime <= 0 || total >= maxEntries)
                             throw IllegalStateException("EPG aggregate limit")
                         val load = XmltvHttpLoader(XmltvHttpLimits(totalTimeoutMs = minOf(900_000L, remainingTime),
                             parseTimeoutMs = minOf(900_000L, remainingTime),
-                            xml = XmltvLimits(maxMatched = 500_000 - total, maxTextChars = 2048))).newLoad(url)
+                            xml = XmltvLimits(maxBytes = if (input.shared) 768L * 1024 * 1024 else 128L * 1024 * 1024,
+                                maxMatched = maxEntries - total, maxTextChars = 2048))).newLoad(url)
                         active.set(load)
                         if (!continuation.isActive) load.cancel()
                         val feed = index.toLong() + 1
@@ -264,7 +270,7 @@ internal class XmltvGuideRepository(
                                         DiagnosticField.FEED to feed, DiagnosticField.HTTP_CODE to p.httpCode.toLong(),
                                         DiagnosticField.BYTES to p.receivedBytes, DiagnosticField.TOTAL_BYTES to p.contentBytes,
                                         DiagnosticField.ELAPSED_MS to feedElapsed())
-                                }, spoolDirectory = cache.spoolDirectory, onDownloaded = { duration ->
+                                }, spoolDirectory = spool, onDownloaded = { duration ->
                                     downloadMs = duration
                                     cache.report(progressBase.copy(stage = EpgImportStage.PARSING, bytes = receivedBytes,
                                         totalBytes = contentBytes, httpCode = 200))

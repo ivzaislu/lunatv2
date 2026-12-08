@@ -96,7 +96,7 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
 }
 
-internal class EpgCacheStore(private val db: EpgCacheDatabase, val spoolDirectory: java.io.File? = null) {
+internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spoolDirectory: java.io.File? = null) {
     private val mutableRevision = MutableStateFlow(0L)
     val revision = mutableRevision.asStateFlow()
     private val mutableProgress = MutableStateFlow<EpgImportProgress?>(null)
@@ -119,6 +119,19 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, val spoolDirector
     fun succeeded(source: String) { failures.remove(source) }
     private val dao = db.epg()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
+    private var spoolPrepared = false
+    // Called only under import mutex. Remove leftovers after an interrupted process.
+    fun prepareSpool(): java.io.File? {
+        val directory = spoolDirectory ?: return null
+        if (!spoolPrepared) {
+            if (!directory.exists() && !directory.mkdirs() || !directory.isDirectory)
+                throw app.lunatv.core.XmltvLoadException(app.lunatv.core.XmltvFailure.STORAGE)
+            directory.listFiles()?.filter { it.isFile && it.name.startsWith("luna-xmltv-") && it.name.endsWith(".tmp") }
+                ?.forEach { it.delete() }
+            spoolPrepared = true
+        }
+        return directory
+    }
     fun snapshot(source: String) = dao.snapshot(source)
     fun counts(source: String, fingerprint: String): Pair<Long, Int>? = transaction {
         val snapshot = dao.snapshot(source)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null

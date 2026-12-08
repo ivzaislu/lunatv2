@@ -73,4 +73,26 @@ class XmltvHttpLoaderTest {
             assertFalse(error.toString().contains("secret"))
         }
     }
+    @Test fun downloadFinishesBeforeAnyProgrammeCallbackAndSpoolIsRemoved() {
+        val directory = java.nio.file.Files.createTempDirectory("luna-epg-test").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setBody(xml))
+                server.enqueue(MockResponse().setBody("<tv>"))
+                val url = server.url("/guide").toString()
+                var downloaded = false
+                val result = XmltvHttpLoader().newLoad(url).execute(null, from, from + 7200000,
+                    spoolDirectory = directory, onDownloaded = { downloaded = true }) {
+                        assertTrue(downloaded)
+                    }
+                assertEquals(1, result.emitted)
+                assertTrue(directory.listFiles()!!.isEmpty())
+                assertThrows(XmltvLoadException::class.java) {
+                    XmltvHttpLoader().newLoad(url).execute(null, from, from + 7200000,
+                        spoolDirectory = directory) {}
+                }
+                assertTrue(directory.listFiles()!!.isEmpty())
+            }
+        } finally { directory.deleteRecursively() }
+    }
 }

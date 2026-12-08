@@ -22,9 +22,9 @@ import okhttp3.Request
 data class XmltvHttpLimits(
     val maxWireBytes: Long = 64L * 1024 * 1024,
     val totalTimeoutMs: Long = 900_000,
-    val parseTimeoutMs: Long = 900_000,
     val maxRedirects: Int = 5,
-    val xml: XmltvLimits = XmltvLimits()
+    val xml: XmltvLimits = XmltvLimits(),
+    val parseTimeoutMs: Long = 900_000
 ) {
     init { require(maxWireBytes > 0 && totalTimeoutMs in 1..1_800_000 && parseTimeoutMs in 1..1_800_000 && maxRedirects in 0..10) }
 }
@@ -32,7 +32,7 @@ data class XmltvHttpLimits(
 /** Only fixed failure categories and numeric HTTP status leave the transport. */
 enum class XmltvFailure(val code: Int) {
     INVALID_URL(1), HTTP_STATUS(2), REDIRECT(3), WIRE_LIMIT(4), ENCODING(5),
-    TIMEOUT(6), NETWORK(7), XML_OR_PROCESSING(8), EMPTY_BODY(9)
+    TIMEOUT(6), NETWORK(7), XML_OR_PROCESSING(8), EMPTY_BODY(9), STORAGE(11)
 }
 class XmltvLoadException(val reason: XmltvFailure, val httpCode: Int = 0) : IOException(reason.name)
 data class XmltvTransferProgress(val httpCode: Int, val receivedBytes: Long, val contentBytes: Long)
@@ -102,8 +102,12 @@ class XmltvHttpLoad internal constructor(
                         val body = response.body ?: throw XmltvLoadException(XmltvFailure.EMPTY_BODY)
                         if (body.contentLength() > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
                         val length = body.contentLength()
-                        val temporary = File.createTempFile("luna-xmltv-", ".tmp", spoolDirectory)
+                        val temporary = try { File.createTempFile("luna-xmltv-", ".tmp", spoolDirectory) }
+                        catch (_: IOException) { throw XmltvLoadException(XmltvFailure.STORAGE) }
                         try {
+                            val reserve = 128L * 1024 * 1024
+                            if (temporary.parentFile?.usableSpace?.let { it < reserve + length.coerceAtLeast(0) } == true)
+                                throw XmltvLoadException(XmltvFailure.STORAGE)
                             var received = 0L
                             var lastReport = System.nanoTime()
                             onProgress(XmltvTransferProgress(response.code, 0, length))
@@ -117,10 +121,13 @@ class XmltvHttpLoad internal constructor(
                                     if (n == 0) continue
                                     received += n
                                     if (received > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
-                                    output.write(buffer, 0, n)
+                                    try { output.write(buffer, 0, n) }
+                                    catch (_: IOException) { throw XmltvLoadException(XmltvFailure.STORAGE) }
                                     val now = System.nanoTime()
                                     if (now - lastReport >= 2_000_000_000L) {
                                         lastReport = now
+                                        if (temporary.parentFile?.usableSpace?.let { it < reserve } == true)
+                                            throw XmltvLoadException(XmltvFailure.STORAGE)
                                         onProgress(XmltvTransferProgress(response.code, received, length))
                                     }
                                 }

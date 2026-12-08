@@ -4,9 +4,6 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import javax.xml.parsers.SAXParserFactory
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
@@ -22,7 +19,7 @@ class XmltvProgramme(
 }
 
 object XmltvTime {
-    /** Allocation-free Gregorian conversion, independent of default device timezone.
+    /** Direct Gregorian conversion without per-date formatter/regex allocation, independent of default device timezone.
      * XMLTV timestamps are modern dates, so no Julian calendar cutover is needed.
      */
     fun parse(value: String?): Long? {
