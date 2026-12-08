@@ -73,4 +73,29 @@ class PlaylistIndexTest {
         assertFalse(PlaylistStreamPolicy.validUrl("https://s.test/x#fragment"))
         assertFalse(PlaylistStreamPolicy.validUrl("https://s.test/x\r\nHeader: value"))
     }
+    @Test fun reusedDigestBuffersKeepOriginalLengthDelimitedEncoding() {
+        fun reference(parts: Array<out String>): String {
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+            for (part in parts) {
+                val bytes = part.toByteArray(Charsets.UTF_8)
+                hash.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+                hash.update(bytes)
+            }
+            return hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        }
+        val inputs = listOf(emptyArray<String>(), arrayOf(""), arrayOf("ab", "c"), arrayOf("a", "bc"),
+            arrayOf("xmltv.v1", "канал", "1796558400000", "1796560200000", "Передача 📺"),
+            arrayOf("x".repeat(9000), ""))
+        repeat(5) {
+            for (parts in inputs) assertEquals(reference(parts), PlaylistIdentity.digest(*parts))
+        }
+        val jobs = (1..4).map { n ->
+            java.util.concurrent.Callable {
+                inputs.all { parts -> reference(parts + n.toString()) == PlaylistIdentity.digest(*parts, n.toString()) }
+            }
+        }
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try { assertTrue(executor.invokeAll(jobs).all { it.get() }) }
+        finally { executor.shutdownNow() }
+    }
 }

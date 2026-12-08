@@ -147,4 +147,18 @@ class XmltvParserTest {
         assertNull(XmltvTime.parse("20261206120000+0100"))
         assertNull(XmltvTime.parse("20261206120000 +2400"))
     }
+    @Test fun repeatedTimesAndChannelIdsPreserveProgrammeSemantics() {
+        val xml = buildString {
+            append("<tv>")
+            repeat(400) { i ->
+                append("""<programme channel="one" start="20261206120000" stop="20261206123000"><title>  Name $i  </title><desc>  &amp; text  </desc></programme>""")
+            }
+            append("</tv>")
+        }
+        val result = parse(xml)
+        assertEquals(400, result.size)
+        assertTrue(result.all { it.startMs == from && it.endMs == from + 1800000L && it.description == "& text" })
+        assertEquals((0 until 400).map { "Name $it" }, result.map { it.title })
+        assertTrue(result.all { it.channelId === result.first().channelId })
+    }
 }

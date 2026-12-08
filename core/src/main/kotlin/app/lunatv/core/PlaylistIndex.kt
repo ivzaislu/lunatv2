@@ -20,20 +20,31 @@ class PlaylistGroup(val id: String, val name: String, val count: Int) {
 
 /** Length-delimited hashing; no URL/header value is kept in navigation or index metadata. */
 object PlaylistIdentity {
-    private val digestByThread = ThreadLocal<MessageDigest>()
+    private class DigestScratch {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val prefix = ByteArray(4)
+        val output = ByteArray(32)
+        val hex = CharArray(64)
+    }
+    private val digestByThread = ThreadLocal<DigestScratch>()
     fun digest(vararg parts: String): String {
-        val hash = digestByThread.get() ?: MessageDigest.getInstance("SHA-256").also { digestByThread.set(it) }
+        val scratch = digestByThread.get() ?: DigestScratch().also { digestByThread.set(it) }
+        val hash = scratch.hash
         hash.reset()
         parts.forEach { part ->
             val bytes = part.toByteArray(Charsets.UTF_8)
             val size = bytes.size
-            hash.update(byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(),
-                (size ushr 8).toByte(), size.toByte()))
+            scratch.prefix[0] = (size ushr 24).toByte()
+            scratch.prefix[1] = (size ushr 16).toByte()
+            scratch.prefix[2] = (size ushr 8).toByte()
+            scratch.prefix[3] = size.toByte()
+            hash.update(scratch.prefix)
             hash.update(bytes)
         }
         val alphabet = "0123456789abcdef"
-        val bytes = hash.digest()
-        return CharArray(bytes.size * 2).also { chars ->
+        val bytes = scratch.output
+        hash.digest(bytes, 0, bytes.size)
+        return scratch.hex.also { chars ->
             bytes.forEachIndexed { i, byte ->
                 val value = byte.toInt() and 255
                 chars[i * 2] = alphabet[value ushr 4]

@@ -152,6 +152,12 @@ object XmltvParser {
     ): XmltvResult {
         require(fromMs >= 0 && toMs > fromMs && shiftMinutes in -1440..1440)
         val shift = shiftMinutes * 60_000L
+        val timestamps = XmltvTimestampCache()
+        val channelIds = XmltvChannelIds()
+        val earliestPending = (fromMs - 12 * 3600000L).coerceAtLeast(0)
+        fun validId(raw: String?): String? =
+            raw?.takeIf { it.length <= 8192 && it.isNotBlank() && (wantedIds == null || it in wantedIds) }
+                ?.let(channelIds::canonical)
         val bounded = object : FilterInputStream(input) {
             private var count = 0L
             private fun account(n: Int) {
@@ -214,8 +220,7 @@ object XmltvParser {
                 }
                 if (depth == 2 && qName == "channel") {
                     if (++declaredCount > 100_000) throw SAXException("XMLTV channel limit")
-                    declaredId = attrs.getValue("id")?.takeIf { it.isNotBlank() && it.length <= 8192 &&
-                        (wantedIds == null || it in wantedIds) }
+                    declaredId = validId(attrs.getValue("id"))
                     displayNames.clear()
                     declaredIcon = null
                 }
@@ -228,11 +233,11 @@ object XmltvParser {
                 }
                 if (depth == 2 && qName == "programme") {
                     if (++scanned > limits.maxProgrammes) throw SAXException("XMLTV programme limit")
-                    channel = attrs.getValue("channel")?.takeIf { it.isNotBlank() && it.length <= 8192 && (wantedIds == null || it in wantedIds) }
-                    start = channel?.let { XmltvTime.parse(attrs.getValue("start"))?.plus(shift) }
+                    channel = validId(attrs.getValue("channel"))
+                    start = channel?.let { timestamps.read(attrs.getValue("start"))?.plus(shift) }
                     val rawStop = attrs.getValue("stop")
                     missingStop = rawStop.isNullOrBlank()
-                    end = channel?.let { XmltvTime.parse(rawStop)?.plus(shift) }
+                    end = channel?.let { timestamps.read(rawStop)?.plus(shift) }
                     val id = channel
                     if (id != null) {
                         pending.remove(id)?.let { previous ->
@@ -245,7 +250,7 @@ object XmltvParser {
                     }
                     val a = start; val b = end
                     captureProgramme = a != null && a >= 0 && a < toMs &&
-                        (b != null && b > a && b > fromMs || missingStop && a >= (fromMs - 12 * 3600000L).coerceAtLeast(0))
+                        (b != null && b > a && b > fromMs || missingStop && a >= earliestPending)
                     title = null; description = null
                 }
                 if (depth == 3 && captureProgramme && channel != null &&
@@ -264,7 +269,13 @@ object XmltvParser {
             override fun endElement(uri: String?, localName: String?, qName: String) {
                 checkCanceled()
                 if (depth == 3 && capture == qName) {
-                    val value = buffer.toString().trim().takeIf { it.isNotEmpty() }
+                    // Trim the existing buffer before allocating the final String.
+                    // Kotlin trim() uses the same Char.isWhitespace predicate.
+                    var left = 0
+                    var right = buffer.length
+                    while (left < right && buffer[left].isWhitespace()) left++
+                    while (right > left && buffer[right - 1].isWhitespace()) right--
+                    val value = if (left < right) buffer.substring(left, right) else null
                     when (qName) {
                         "title" -> title = value
                         "desc" -> description = value
@@ -282,7 +293,7 @@ object XmltvParser {
                     val id = channel; val a = start; val b = end; val name = title
                     if (id != null && a != null && a >= 0 && name != null) {
                         if (b != null) emit(id, a, b, name, description)
-                        else if (missingStop && a < toMs && a >= (fromMs - 12 * 3600000L).coerceAtLeast(0)) {
+                        else if (missingStop && a < toMs && a >= earliestPending) {
                             if (pending.size >= limits.maxPending) throw SAXException("XMLTV pending limit")
                             pending[id] = Pending(a, name, description)
                         } else skipped++
