@@ -73,4 +73,28 @@ class EpgCacheStoreTest {
             }
         } finally { context.deleteDatabase(name) }
     }
+    @Test fun channelIconUsesPublishedGenerationAndManualMapping() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val first = cache.begin("source")
+                cache.append(listOf(row("source", first, "first")))
+                cache.appendNames(listOf(EpgChannelNameRow("source", first, "channel", "", "channel", "https://example.test/one.png")))
+                cache.publish(EpgSnapshot("source", "key", first, 0, 1000, 100)) {}
+                assertEquals("https://example.test/one.png",
+                    cache.channelIcon("source", "key", null, emptyList(), "channel", true))
+                val next = cache.begin("source")
+                cache.append(listOf(row("source", next, "next")))
+                cache.appendNames(listOf(EpgChannelNameRow("source", next, "channel", "", "channel", "https://example.test/two.png")))
+                assertEquals("https://example.test/one.png",
+                    cache.channelIcon("source", "key", "channel", emptyList(), null, false))
+                cache.publish(EpgSnapshot("source", "key", next, 0, 1000, 200)) {}
+                assertEquals("https://example.test/two.png",
+                    cache.channelIcon("source", "key", "channel", emptyList(), null, true))
+                assertNull(cache.channelIcon("source", "other", "channel", emptyList(), null, true))
+                cache.clear()
+                assertNull(cache.channelIcon("source", "key", "channel", emptyList(), null, true))
+            }
+    }
+
 }

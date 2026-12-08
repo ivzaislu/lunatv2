@@ -109,4 +109,22 @@ class XmltvHttpLoaderTest {
         val failure = assertThrows(XmltvLoadException::class.java) { watchdog.check() }
         assertEquals(XmltvFailure.TIMEOUT, failure.reason)
     }
+    @Test fun channelIconsResolveAgainstFinalFeedUrlAndRejectUnsafeSchemes() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/epg/guide.xml"))
+            server.enqueue(MockResponse().setBody("""<tv>
+                <channel id="one"><display-name>One</display-name><icon src="logos/one.png"/></channel>
+                <channel id="two"><icon src="file:///tmp/icon.png"/></channel>
+                <programme channel="one" start="20261206120000" stop="20261206130000">
+                <title>News</title><icon src="/programme.png"/></programme></tv>"""))
+            val channels = mutableListOf<XmltvChannel>()
+            XmltvHttpLoader().newLoad(server.url("/first").toString())
+                .execute(null, from, from + 7200000L, onChannel = { channels.add(it) }) {}
+            assertEquals(2, channels.size)
+            assertEquals(server.url("/epg/logos/one.png").toString(), channels[0].icon)
+            assertNull(channels[1].icon)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
 }
