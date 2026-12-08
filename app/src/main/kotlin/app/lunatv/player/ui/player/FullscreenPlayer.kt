@@ -43,7 +43,8 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 refresh?.restore()
-                exit()
+                // Lifecycle exit is not a user Back action; do not keep playing in preview.
+                owner.stop()
             }
         }
         lifecycle.addObserver(observer)

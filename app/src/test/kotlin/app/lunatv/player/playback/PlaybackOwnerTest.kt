@@ -140,4 +140,42 @@ class PlaybackOwnerTest {
             assertEquals(listOf("https://test.example/old", "https://test.example/new"), engine.streams)
         } finally { owner.release() }
     }
+    @Test fun backToPreviewKeepsLatestLiveSessionAndCanPromoteAgainWithoutReconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val saved = mutableListOf<LibraryKey>()
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { item, _ -> saved.add(item.key) }
+        val queue = LiveZap(listOf(row(0), row(1)), "Source",
+            { ref -> PlayableStream("https://test.example/${ref.ordinal}") })
+        try {
+            owner.open(queue.launch(0, PlaybackPreferences())!!, PlaybackMode.PREVIEW)
+            runCurrent()
+            owner.promote()
+            runCurrent()
+            assertTrue(owner.zap(1, PlaybackPreferences()))
+            runCurrent()
+            owner.observe(session.state.value)
+            val playing = owner.launch
+            assertTrue(owner.returnToPreview())
+            runCurrent()
+            assertSame(playing, owner.launch)
+            assertEquals(PlaybackMode.PREVIEW, owner.mode)
+            assertEquals("id1", owner.launch?.liveTarget?.ref?.stableId)
+            assertEquals(PlayPhase.PLAYING, engine.state.value.phase)
+            val historyCount = saved.size
+            owner.observe(session.state.value)
+            assertEquals(historyCount, saved.size)
+            assertEquals(listOf("https://test.example/0", "https://test.example/1"), engine.streams)
+            assertFalse(owner.returnToPreview())
+            owner.promote()
+            runCurrent()
+            assertEquals(PlaybackMode.FULLSCREEN, owner.mode)
+            assertEquals(2, engine.streams.size)
+            assertTrue(owner.returnToPreview())
+            owner.closePreview()
+            assertNull(owner.mode)
+            assertNull(owner.launch)
+        } finally { owner.release() }
+    }
 }

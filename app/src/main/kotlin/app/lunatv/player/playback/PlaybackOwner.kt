@@ -45,6 +45,17 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (mode == PlaybackMode.FULLSCREEN) tracker?.observe(state.playback, nowMs())
     }
     fun promote() { if (mode == PlaybackMode.PREVIEW) launch?.let { open(it, PlaybackMode.FULLSCREEN) } }
+
+    /** Return a live session to its existing catalog without reopening the stream.
+     * The preview VideoHost will attach a new surface to the same engine. */
+    fun returnToPreview(): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN || launch?.request?.kind != PlaybackKind.LIVE ||
+            launch?.liveTarget == null || session.state.value.stage == ConnectionStage.FINISHED) return false
+        tracker?.close()
+        tracker = null
+        mode = PlaybackMode.PREVIEW
+        return true
+    }
     fun zap(direction: Int, preferences: PlaybackPreferences): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val next = launch?.liveTarget?.move(direction, preferences) ?: return false

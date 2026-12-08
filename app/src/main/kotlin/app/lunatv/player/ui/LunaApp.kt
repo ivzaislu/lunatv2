@@ -156,6 +156,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val currentPlayback = owner.launch
     val fullscreen = owner.mode == PlaybackMode.FULLSCREEN && currentPlayback != null
     val prefs by graph.settings.playback.collectAsStateWithLifecycle(initialValue = null)
+    val appearance by graph.settings.appearance.collectAsStateWithLifecycle(initialValue = null)
     fun openSettings(page: SettingsPage = SettingsPage.ROOT) {
         if (busy) return
         drawer.close()
@@ -211,7 +212,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onNavigate = { section ->
             if (section == Section.SETTINGS) openSettings()
             else { owner.stop(); vm.select(section) }
-        }, onExit = owner::stop)
+        }, onExit = {
+            // Only a live player opened from the TV catalog can return to its preview.
+            if (nav.section != Section.TV || appearance?.previewEnabled != true || !owner.returnToPreview())
+                owner.stop()
+        })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
         Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
             .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
