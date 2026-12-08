@@ -41,16 +41,21 @@ private enum class DayRead { LOADING, READY, NO_CACHE, FAILED }
 @Composable
 internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRepository, now: Long, openedAt: Long,
                                   active: Boolean, onWatch: () -> Unit, listModifier: Modifier, detailModifier: Modifier,
-                                  showLogos: Boolean = true, onArchive: ((GuideProgramme) -> Unit)? = null) {
+                                  showLogos: Boolean = true, onArchive: ((GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val revision by repository.cacheRevision.collectAsStateWithLifecycle()
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
     val key = GuideChannelKey.live(row)
-    var day by remember(row.ref) { mutableIntStateOf(0) }
+    val openingAnchor = remember(row.ref, openedAt, initialArchiveMs) {
+        initialArchiveMs?.takeIf { it in 0L..openedAt } ?: openedAt
+    }
+    var day by remember(row.ref, openingAnchor) { mutableIntStateOf(GuideDayWindow.offsetFor(openedAt, openingAnchor)) }
     val window = remember(openedAt, day) { GuideDayWindow.at(openedAt, day) }
-    var anchor by remember(row.ref, openedAt) { mutableLongStateOf(now.coerceIn(window.startMs, window.endMs - 1)) }
+    var anchor by remember(row.ref, openedAt, openingAnchor) {
+        mutableLongStateOf(openingAnchor.coerceIn(window.startMs, window.endMs - 1))
+    }
     var notice by remember(row.ref, window, anchor) { mutableStateOf(false) }
     var schedule by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf<GuideSchedule?>(null) }
     var read by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf(DayRead.LOADING) }

@@ -107,7 +107,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         appearance = appearance,
         archiveProgramme = currentProgramme,
         archiveNeighbours = neighbours,
-        onArchiveNeighbour = if (currentProgramme != null && !archiveSwitchBusy) ::switchArchive else null,
+        onArchiveNeighbour = if (currentProgramme != null) ::switchArchive else null,
         onArchive = if (live != null) ({ queue, index, programme ->
             owner.selectArchive(queue, index, programme, prefs,
                 segmentResolver = { ref, entry, offset -> graph.catalogReader.resolveArchiveSegment(ref, entry, offset) }) { ref, entry ->

@@ -50,10 +50,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     var stats by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf(false) }
     var guide by remember { mutableStateOf(false) }
-    fun openChannels() { if (liveTarget != null) { channels = true; overlay = Overlay.NONE } }
-    fun openGuide() { if (liveTarget != null) { guide = true; overlay = Overlay.NONE } }
+    fun openChannels() { if (liveTarget != null) { guide = false; channels = true; overlay = Overlay.NONE } }
+    fun openGuide() { if (liveTarget != null) { channels = false; guide = true; overlay = Overlay.NONE } }
     val picture = prefs.picture
-    var lastCard by remember { mutableStateOf<String?>(null) }
+    var lastCard by remember(archiveProgramme, liveTarget?.ref?.stableId) { mutableStateOf<String?>(null) }
     val screen = remember { FocusRequester() }
     val controls = remember { FocusRequester() }
     val timeline = remember { FocusRequester() }
@@ -176,6 +176,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             gestures.down(gestureButton, android.os.SystemClock.uptimeMillis(), prefs.remoteActions(gestureButton)).forEach { executeRemote(it) }
             return@onPreviewKeyEvent true
         }
+        // A modal guide owns its keys even during a transient window focus handoff.
+        if (channels || guide) return@onPreviewKeyEvent true
+        // A lost key-up must not permanently suppress later presses of this key.
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0)
+            captured.remove(event.key)
         if (event.type == KeyEventType.KeyDown) gestures.cancel()
         val horizontal = event.key == Key.DirectionLeft || event.key == Key.DirectionRight
         val seekKey = horizontal && canSeek && picker == null && (timelineFocused || focusTimeline || !options)
@@ -244,7 +249,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val action: (() -> Unit)? = when {
-            code == NativeKey.KEYCODE_GUIDE && liveTarget != null && !terminal -> ({ openGuide() })
+            code == NativeKey.KEYCODE_GUIDE && liveTarget != null -> ({ openGuide() })
             code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
             code == NativeKey.KEYCODE_SETTINGS && onOpenSettings != null -> onOpenSettings
             (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
@@ -265,7 +270,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             if (options && event.type == KeyEventType.KeyDown) interaction++
             false
         } else {
-            if (event.type == KeyEventType.KeyDown) { captured.add(event.key); action() }
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) { captured.add(event.key); action() }
             true
         }
     }.focusRequester(screen).focusable()) {
@@ -451,18 +456,19 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         }
         if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { queue, index ->
             onSelectLive(queue, index); show(Overlay.INFO)
-        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
+        }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, archiveProgramme = archiveProgramme, showNumbers = appearance.showChannelNumbers,
             showLogos = appearance.showChannelLogos, onArchive = onArchive?.let { watch -> { queue, index, programme ->
                 watch(queue, index, programme); show(Overlay.INFO)
             } })
         if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
             onSelectLive(liveTarget.queue, index); show(Overlay.INFO)
-        }, onClosed = { guide = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
+        }, onClosed = { guide = false; show(Overlay.INFO) }, archiveProgramme = archiveProgramme, showNumbers = appearance.showChannelNumbers,
             showLogos = appearance.showChannelLogos, isFavorite = { row -> isFavorite && row.ref === liveTarget.ref },
             onArchive = onArchive?.let { watch -> { index, programme ->
                 watch(liveTarget.queue, index, programme); show(Overlay.INFO)
             } })
-        LaunchedEffect(waiting, terminal) { if (waiting || terminal) { picker = null; if (terminal) { channels = false; guide = false } } }
+        // A programme ending behind an open guide must not dismiss the user's modal navigation.
+        LaunchedEffect(waiting, terminal) { if (waiting || terminal) picker = null }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {
             val message = when (sessionState.stage) {
                 ConnectionStage.RESOLVING -> stringResource(R.string.play_connecting)

@@ -6,6 +6,19 @@ import org.junit.Test
 class GuideTimelineTest {
     private val start = 1_796_730_000_000L
 
+    @Test fun archiveOpeningRestoresSelectedRowWithoutMovingOtherRows() {
+        val original = GuideTimeline(start)
+        val anchor = start - 3 * GuideTimeline.WINDOW_MS + 1000L
+        val (timeline, focus) = original.openAt("a", anchor, anchor - 1000L)
+        assertEquals(anchor, focus)
+        assertEquals(anchor - 1000L, timeline.window("a").startMs)
+        assertEquals(original.window("b"), timeline.window("b"))
+        val (bounded, boundedFocus) = original.openAt("a", start - 10 * GuideTimeline.RANGE_MS,
+            start - 10 * GuideTimeline.RANGE_MS)
+        assertEquals(start - GuideTimeline.RANGE_MS, boundedFocus)
+        assertEquals(bounded.window("a").startMs, boundedFocus)
+    }
+
     @Test fun changingOneChannelNeverMovesAnother() {
         val original = GuideTimeline(start)
         val a = original.page("a", -1)

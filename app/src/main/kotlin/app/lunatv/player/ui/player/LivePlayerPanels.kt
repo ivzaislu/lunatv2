@@ -94,7 +94,7 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
 @Composable
 internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Unit,
                               onNavigate: ((Section) -> Unit)?, onClosed: () -> Unit, showNumbers: Boolean = true, showLogos: Boolean = true,
-                              onArchive: ((LiveZap, Int, GuideProgramme) -> Unit)? = null) {
+                              onArchive: ((LiveZap, Int, GuideProgramme) -> Unit)? = null, archiveProgramme: GuideProgramme? = null) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var level by remember { mutableStateOf(LiveLevel.CHANNELS) }
     var selectedQueue by remember(target.queue) { mutableStateOf(target.queue) }
@@ -160,7 +160,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                 LiveProgrammeColumns(focusedRow, repository, now, enteredAt, true, { selectChannel(focusedIndex) },
                     Modifier.weight(.38f).fillMaxHeight().graphicsLayer { translationX = size.width * slide.value },
                     Modifier.weight(.62f).fillMaxHeight(), showLogos = showLogos,
-                    onArchive = onArchive?.let { watch -> { programme -> close { watch(selectedQueue, focusedIndex, programme) } } })
+                    onArchive = onArchive?.let { watch -> { programme -> close { watch(selectedQueue, focusedIndex, programme) } } },
+                    initialArchiveMs = archiveProgramme?.takeIf { it.channel == GuideChannelKey.live(focusedRow) }?.startMs)
             } else {
                 Column(Modifier.weight(.38f).fillMaxHeight().background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -291,21 +292,29 @@ private fun PlayerOverlayDialog(onClosed: () -> Unit, content: @Composable () ->
 @Composable
 internal fun PlayerGuidePanel(target: LiveTarget, onSelect: (Int) -> Unit, onClosed: () -> Unit,
                               showNumbers: Boolean = true, showLogos: Boolean = true, isFavorite: (app.lunatv.core.PlaylistListing) -> Boolean = { false },
-                              onArchive: ((Int, GuideProgramme) -> Unit)? = null) {
+                              onArchive: ((Int, GuideProgramme) -> Unit)? = null, archiveProgramme: GuideProgramme? = null) {
     val rows = target.queue.rows
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val repository = remember(graph, rows) { graph.guideRepository(rows) }
-    PlayerOverlayDialog(onClosed) {
+    var closing by remember(target.ref) { mutableStateOf(false) }
+    fun close(action: (() -> Unit)? = null) {
+        if (closing) return
+        closing = true
+        onClosed()
+        action?.invoke()
+    }
+    PlayerOverlayDialog({ close() }) {
         Box(Modifier.fillMaxSize().background(C.Background.copy(alpha = .70f)).padding(12.dp)) {
-            GuideScreen(rows, target.ref.stableId, onClosed, onWatch = { row ->
+            GuideScreen(rows, target.ref.stableId, { close() }, onWatch = { row ->
                 val index = target.queue.rows.indexOfFirst { it.ref === row.ref }
-                onClosed()
-                if (index >= 0) onSelect(index)
+                if (index >= 0) close { onSelect(index) }
             }, repository = repository, videoOverlay = true, showNumbers = showNumbers, showLogos = showLogos,
                 isFavorite = isFavorite, onArchive = onArchive?.let { watch -> { row, programme ->
                     val index = rows.indexOfFirst { it.ref.stableId == row.ref.stableId }
-                    if (index >= 0) { onClosed(); watch(index, programme) }
-                } })
+                    if (index >= 0) close { watch(index, programme) }
+                } }, initialArchiveMs = archiveProgramme?.takeIf {
+                    it.channel == GuideChannelKey(target.ref.sourceId, target.ref.stableId)
+                }?.startMs)
         }
     }
 }

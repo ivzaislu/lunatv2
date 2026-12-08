@@ -72,12 +72,20 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          preview: (@Composable () -> Unit)? = null,
                          sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
                          onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false,
-                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null) {
+                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
-    var timeline by remember(repository) { mutableStateOf(GuideTimeline(halfHourStart(now))) }
+    val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
+    val startRow = channels[startIndex].ref.stableId
+    val opening = remember(repository, startRow, initialArchiveMs, embedded) {
+        val original = GuideTimeline(halfHourStart(now))
+        val anchor = initialArchiveMs?.takeIf { !embedded && it in 0L..now }
+        if (anchor == null) original to now
+        else original.openAt(startRow, anchor, halfHourStart(anchor))
+    }
+    var timeline by remember(opening) { mutableStateOf(opening.first) }
     val liveStart = halfHourStart(now)
     val defaultStart = if (embedded) liveStart else timeline.initialStartMs
     val baseWindow = remember(defaultStart) { GuideWindow(defaultStart, defaultStart + GuideTimeline.WINDOW_MS) }
@@ -85,9 +93,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         if (embedded) timeline.liveWindow(rowId, liveStart) else timeline.window(rowId)
     fun visibleWindow(window: GuideWindow): GuideWindow =
         if (embedded) timeline.visibleWindow(window, now) else window
-    val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
     val positions = remember(channels) { channels.mapIndexed { i, row -> row.ref.stableId to i }.toMap() }
-    val initial = remember(channels, startIndex) { GuideCursor(channels[startIndex].ref.stableId, now) }
+    val initial = remember(startRow, opening) { GuideCursor(startRow, opening.second) }
     var cursor by remember(repository, initial) { mutableStateOf(initial) }
     var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
     var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }

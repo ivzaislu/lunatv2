@@ -15,6 +15,13 @@ data class GuideTimeline(val initialStartMs: Long, private val starts: Map<Strin
                 .let { if (it >= 0) it else if (cells.isNotEmpty() && anchorMs >= cells.last().endMs) cells.lastIndex else 0 }
     }
 
+    /** Open the selected row at an archive time without moving other rows or extending the browsing range. */
+    fun openAt(channel: String, anchorMs: Long, halfHourStartMs: Long): Pair<GuideTimeline, Long> {
+        val next = at(channel, halfHourStartMs)
+        val window = next.window(channel)
+        return next to anchorMs.coerceIn(window.startMs, window.endMs - 1L)
+    }
+
     fun window(channel: String): GuideWindow {
         val start = starts[channel] ?: initialStartMs
         return GuideWindow(start, start + WINDOW_MS)
