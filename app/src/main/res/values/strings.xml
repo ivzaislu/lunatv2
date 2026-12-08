@@ -382,4 +382,7 @@
     <string name="epg_binding_empty">No channels matching this filter on this page.</string>
     <string name="epg_binding_previous">Previous page</string>
     <string name="epg_binding_next">Next page</string>
+    <string name="archive_position_unknown">The archive stream does not report a fixed programme position.</string>
+    <string name="archive_seek_unavailable">This archive stream does not support seeking.</string>
+    <string name="archive_seek_until">Seeking available until %1$s</string>
 </resources>
