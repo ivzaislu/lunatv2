@@ -351,4 +351,10 @@
     <string name="epg_feed_progress">Quelle %1$d/%2$d · %3$d KiB · %4$d Sendungen · %5$d Sender</string>
     <string name="epg_empty_result">Keine Sendungen im angeforderten Zeitraum.</string>
     <string name="epg_error_code">EPG-Fehler %1$d (HTTP %2$d)</string>
+    <string name="epg_check_matching">Senderzuordnung prüfen</string>
+    <string name="epg_no_published_cache">Kein veröffentlichter EPG-Cache</string>
+    <string name="epg_matching_summary">Zugeordnet: %1$d von %2$d · ohne Zuordnung: %3$d</string>
+    <string name="epg_matching_details">Nach ID: %1$d · nach Name: %2$d · manuell: %3$d · mehrdeutig: %4$d · ungültig manuell: %5$d</string>
+    <string name="epg_matching_current">Sender mit Sendungen in den nächsten 24 h: %1$d</string>
+    <string name="epg_actual_range">Tatsächliche Programmdaten: %1$s – %2$s</string>
 </resources>

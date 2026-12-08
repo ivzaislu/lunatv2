@@ -39,6 +39,47 @@ internal class EpgService(
         cache.counts(GLOBAL_EPG_SCOPE, input.fingerprint(null))
     }
 
+    suspend fun matchingStats(): EpgMatchingReport? = withContext(Dispatchers.IO) {
+        val global = reader.globalGuideInput() ?: return@withContext null
+        val fingerprint = global.fingerprint(null)
+        val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+            ?: return@withContext null
+        val started = System.nanoTime()
+        val now = System.currentTimeMillis()
+        val overrides = mappings.first()
+        val catalogs = sources.first()
+        val results = ArrayList<EpgPlaylistMatching>()
+        val coverage = cache.coverage(snapshot)
+        for (source in catalogs) {
+            currentCoroutineContext().ensureActive()
+            val index = reader.index(source)
+            var stats = EpgMatchingStats()
+            var page = 0
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val rows = index.page(null, page++)
+                if (rows.isEmpty()) break
+                val input = reader.guideInput(rows.map { it.ref }) ?: throw CatalogChanged()
+                if (!input.shared || input.fingerprint(null) != fingerprint) throw CatalogChanged()
+                stats += cache.matchingStats(snapshot, rows.map(GuideChannelKey::live), input, overrides, now)
+            }
+            results.add(EpgPlaylistMatching(source, stats))
+        }
+        if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
+            reader.globalGuideInput()?.fingerprint(null) != fingerprint || sources.first() != catalogs ||
+            mappings.first() != overrides) throw CatalogChanged()
+        val total = results.fold(EpgMatchingStats()) { acc, item -> acc + item.stats }
+        EpgDiagnostics.event(DiagnosticEvent.EPG_MATCH_DONE, DiagnosticField.CHANNELS to total.total.toLong(),
+            DiagnosticField.MATCHED to total.matched.toLong(), DiagnosticField.UNMATCHED to total.unmatched.toLong(),
+            DiagnosticField.WITH_PROGRAMME to total.withProgramme.toLong(), DiagnosticField.EXACT to total.exact.toLong(),
+            DiagnosticField.FOLDED_ID to total.foldedId.toLong(), DiagnosticField.NAME to total.name.toLong(),
+            DiagnosticField.MANUAL to total.manual.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
+            DiagnosticField.INVALID_MANUAL to total.invalidManual.toLong(), DiagnosticField.NOW_MS to now,
+            DiagnosticField.FIRST_MS to (coverage.firstMs ?: 0L), DiagnosticField.LAST_MS to (coverage.lastMs ?: 0L),
+            DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+        EpgMatchingReport(results, coverage)
+    }
+
     suspend fun searchChannels(query: String): List<EpgChannelChoice> = withContext(Dispatchers.IO) {
         val input = reader.globalGuideInput() ?: return@withContext emptyList()
         cache.searchChannels(GLOBAL_EPG_SCOPE, input.fingerprint(null), query)

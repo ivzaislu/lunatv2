@@ -18,6 +18,8 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.data.EpgImportStage
+import app.lunatv.player.data.EpgMatchingReport
+import app.lunatv.player.data.EpgMatchingStats
 import app.lunatv.player.ui.theme.LunaColors as C
 import java.text.DateFormat
 import java.util.Date
@@ -37,6 +39,21 @@ internal fun GuideSettingsScreen() {
         counts = try { graph.epg.globalCounts() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
+    }
+    val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
+    var matching by remember(feeds, publication, catalogs, overrides) { mutableStateOf<EpgMatchingReport?>(null) }
+    var matchingLoading by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
+    var matchingFailed by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
+    var matchingRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(feeds, publication, catalogs, overrides, matchingRequest) {
+        if (matchingRequest == 0 || feeds.isEmpty()) return@LaunchedEffect
+        matchingLoading = true
+        matchingFailed = false
+        try { matching = graph.epg.matchingStats() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { matchingFailed = true }
+        finally { matchingLoading = false }
     }
     var editingFeeds by remember { mutableStateOf(false) }
     if (editingFeeds) { GuideFeedsScreen(onBack = { editingFeeds = false }); return }
@@ -103,6 +120,27 @@ internal fun GuideSettingsScreen() {
         Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, fontSize = 12.sp)
         if (feeds.isNotEmpty()) Text(stringResource(R.string.epg_cached_counts,
             counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, fontSize = 12.sp)
+        if (feeds.isNotEmpty()) {
+            SettingRow(stringResource(R.string.epg_check_matching), { matchingRequest++ }, enabled = !matchingLoading)
+            if (matchingLoading) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
+            else if (matchingFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)
+            else if (matchingRequest > 0 && matching == null)
+                Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary, fontSize = 12.sp)
+            matching?.let { report ->
+                val all = report.playlists.fold(EpgMatchingStats()) { acc, item -> acc + item.stats }
+                Text(stringResource(R.string.epg_matching_summary, all.matched, all.total, all.unmatched), color = C.Text, fontSize = 14.sp)
+                Text(stringResource(R.string.epg_matching_details, all.exact + all.foldedId, all.name, all.manual,
+                    all.ambiguous, all.invalidManual), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, fontSize = 12.sp)
+                val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                Text(stringResource(R.string.epg_actual_range, report.coverage.firstMs?.let { format.format(Date(it)) } ?: "—",
+                    report.coverage.lastMs?.let { format.format(Date(it)) } ?: "—"), color = C.Secondary, fontSize = 12.sp)
+                report.playlists.forEach { item ->
+                    Text(item.source.name + ": " + stringResource(R.string.epg_matching_summary,
+                        item.stats.matched, item.stats.total, item.stats.unmatched), color = C.Secondary, fontSize = 12.sp)
+                }
+            }
+        }
         progress?.let { state ->
             val stage = when (state.stage) {
                 EpgImportStage.CONNECTING -> R.string.epg_stage_connect

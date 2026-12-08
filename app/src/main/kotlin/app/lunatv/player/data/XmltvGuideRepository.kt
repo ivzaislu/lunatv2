@@ -387,8 +387,10 @@ internal class XmltvGuideRepository(
                 entries = emitted.toLong()))
             val snapshot = EpgSnapshot(scope, fingerprint, generation, start, end, clock())
             cache.publish(snapshot) { context.ensureActive() }
+            val published = cache.counts(scope, fingerprint)
             EpgDiagnostics.event(DiagnosticEvent.EPG_PUBLISH, DiagnosticField.OPERATION to operation,
-                DiagnosticField.ENTRIES to emitted.toLong())
+                DiagnosticField.ENTRIES to (published?.first ?: 0L), DiagnosticField.CHANNELS to (published?.second?.toLong() ?: 0L),
+                DiagnosticField.EMITTED to emitted.toLong())
             return snapshot
         } finally {
             cache.discard(scope, generation)

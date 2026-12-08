@@ -32,14 +32,15 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var query by remember(row.ref) { mutableStateOf("") }
-    var choices by remember(row.ref, query, feeds) { mutableStateOf<List<EpgChannelChoice>?>(null) }
+    var choices by remember(row.ref, query, feeds, publication) { mutableStateOf<List<EpgChannelChoice>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val current = mappings[row.ref.stableId]
-    LaunchedEffect(query, feeds) {
+    LaunchedEffect(query, feeds, publication) {
         delay(200)
         try { choices = graph.epg.searchChannels(query); failed = false }
         catch (e: CancellationException) { throw e }

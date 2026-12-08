@@ -56,6 +56,12 @@ internal interface EpgCacheDao {
     @Query("""SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source
         AND generation = :generation AND channelId = :id)""")
     fun hasChannel(source: String, generation: String, id: String): Boolean
+    @Query("SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND normalized = '' AND channelId = :id COLLATE NOCASE LIMIT 2")
+    fun foldedIds(source: String, generation: String, id: String): List<String>
+    @Query("SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId = :id AND startMs < :to AND endMs > :from)")
+    fun hasProgramme(source: String, generation: String, id: String, from: Long, to: Long): Boolean
+    @Query("SELECT MIN(startMs) AS firstMs, MAX(endMs) AS lastMs FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
+    fun coverage(source: String, generation: String): EpgCoverage
     @Query("""SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
         AND normalized IN (:names) LIMIT 2""")
     fun matchNames(source: String, generation: String, names: List<String>): List<String>
@@ -216,13 +222,48 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             dao.programmes(source, snapshot.generation, channel, from, to)
         }
 
-    fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? {
+    fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? =
+        matchChannel(snapshot, exact, names, manual).id
+
+    private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
         fun exists(id: String) = dao.hasChannel(snapshot.sourceId, snapshot.generation, id)
-        if (manual != null) return manual.takeIf(::exists)
-        if (exact != null && exists(exact)) return exact
+        if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
+            else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
+        if (exact != null && exists(exact)) return EpgMatch(exact, EpgMatchKind.EXACT)
+        // Case differences between M3U tvg-id and XMLTV channel id are common.
+        // Never pick arbitrarily if more than one ID matches.
+        if (exact != null) {
+            val ids = dao.foldedIds(snapshot.sourceId, snapshot.generation, exact)
+            if (ids.size == 1 && exists(ids.single())) return EpgMatch(ids.single(), EpgMatchKind.FOLDED_ID)
+        }
         val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
-        if (normalized.isEmpty()) return null
-        return dao.matchNames(snapshot.sourceId, snapshot.generation, normalized).singleOrNull()?.takeIf(::exists)
+        val ids = if (normalized.isEmpty()) emptyList() else dao.matchNames(snapshot.sourceId, snapshot.generation, normalized)
+        if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
+        val id = ids.singleOrNull()?.takeIf(::exists)
+        return EpgMatch(id, if (id == null) EpgMatchKind.MISSING else EpgMatchKind.NAME)
+    }
+
+    fun coverage(snapshot: EpgSnapshot): EpgCoverage = transaction {
+        verifySnapshot(snapshot)
+        dao.coverage(snapshot.sourceId, snapshot.generation)
+    }
+    private fun verifySnapshot(snapshot: EpgSnapshot) {
+        val current = dao.snapshot(snapshot.sourceId)
+        if (current == null || current.generation != snapshot.generation || current.fingerprint != snapshot.fingerprint)
+            throw CatalogChanged()
+    }
+    fun matchingStats(snapshot: EpgSnapshot, keys: List<app.lunatv.core.GuideChannelKey>,
+                      input: GuideInput, overrides: Map<String, String>, now: Long): EpgMatchingStats = transaction {
+        verifySnapshot(snapshot)
+        var result = EpgMatchingStats()
+        val from = now - input.offsetMs
+        val to = from + 24 * 3600000L
+        for (key in keys) {
+            val match = matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId])
+            val has = match.id?.let { dao.hasProgramme(snapshot.sourceId, snapshot.generation, it, from, to) } ?: false
+            result = result.add(match, has)
+        }
+        result
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()

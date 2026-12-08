@@ -351,4 +351,10 @@
     <string name="epg_feed_progress">Источник %1$d/%2$d · %3$d КиБ · %4$d передач · %5$d каналов</string>
     <string name="epg_empty_result">Нет передач в запрашиваемом диапазоне дат.</string>
     <string name="epg_error_code">Ошибка EPG %1$d (HTTP %2$d)</string>
+    <string name="epg_check_matching">Проверить привязку каналов</string>
+    <string name="epg_no_published_cache">Нет опубликованного кеша EPG</string>
+    <string name="epg_matching_summary">Привязано: %1$d из %2$d · без привязки: %3$d</string>
+    <string name="epg_matching_details">По ID: %1$d · по имени: %2$d · вручную: %3$d · неоднозначно: %4$d · неверная ручная привязка: %5$d</string>
+    <string name="epg_matching_current">Каналов с передачами в ближайшие 24 ч: %1$d</string>
+    <string name="epg_actual_range">Фактические даты передач: %1$s – %2$s</string>
 </resources>
