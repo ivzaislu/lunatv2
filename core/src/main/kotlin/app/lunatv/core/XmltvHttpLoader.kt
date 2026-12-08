@@ -24,6 +24,14 @@ data class XmltvHttpLimits(
     init { require(maxWireBytes > 0 && totalTimeoutMs in 1..300_000 && maxRedirects in 0..10) }
 }
 
+/** Only fixed failure categories and numeric HTTP status leave the transport. */
+enum class XmltvFailure(val code: Int) {
+    INVALID_URL(1), HTTP_STATUS(2), REDIRECT(3), WIRE_LIMIT(4), ENCODING(5),
+    TIMEOUT(6), NETWORK(7), XML_OR_PROCESSING(8), EMPTY_BODY(9)
+}
+class XmltvLoadException(val reason: XmltvFailure, val httpCode: Int = 0) : IOException(reason.name)
+data class XmltvTransferProgress(val httpCode: Int, val receivedBytes: Long, val contentBytes: Long)
+
 /** Blocking, single-use operation: execute off the UI thread, cancel from coroutine cancellation. */
 class XmltvHttpLoader(private val limits: XmltvHttpLimits = XmltvHttpLimits()) {
     private val http = OkHttpClient.Builder()
@@ -48,6 +56,7 @@ class XmltvHttpLoad internal constructor(
 
     fun execute(
         wantedIds: Set<String>?, fromMs: Long, toMs: Long, shiftMinutes: Int = 0,
+        onProgress: (XmltvTransferProgress) -> Unit = {},
         onChannel: (XmltvChannel) -> Unit = {},
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
@@ -56,13 +65,14 @@ class XmltvHttpLoad internal constructor(
         fun checkActive() {
             if (canceled.get()) throw CancellationException("XMLTV canceled")
             if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) >= limits.totalTimeoutMs)
-                throw IOException("XMLTV timeout")
+                throw XmltvLoadException(XmltvFailure.TIMEOUT)
         }
+        var processing = false
         try {
             var target = url.toHttpUrlOrNull()?.takeIf {
                 it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
                     url.none { c -> c.isISOControl() }
-            } ?: throw IOException("Invalid XMLTV URL")
+            } ?: throw XmltvLoadException(XmltvFailure.INVALID_URL)
             for (hop in 0..limits.maxRedirects) {
                 checkActive()
                 val remaining = (limits.totalTimeoutMs -
@@ -76,16 +86,19 @@ class XmltvHttpLoad internal constructor(
                     if (response.code in setOf(301, 302, 303, 307, 308)) {
                         val next = response.header("Location")?.let { target.resolve(it) }
                             ?.takeIf { it.username.isEmpty() && it.password.isEmpty() && it.fragment == null }
-                            ?: throw IOException("Invalid XMLTV redirect")
+                            ?: throw XmltvLoadException(XmltvFailure.REDIRECT)
                         if (hop == limits.maxRedirects || (target.isHttps && !next.isHttps))
-                            throw IOException("Unsafe XMLTV redirect")
+                            throw XmltvLoadException(XmltvFailure.REDIRECT)
                         target = next
                     } else {
-                        if (response.code != 200) throw IOException("XMLTV HTTP status " + response.code)
-                        val body = response.body ?: throw IOException("Empty XMLTV response")
-                        if (body.contentLength() > limits.maxWireBytes) throw IOException("XMLTV wire limit")
+                        if (response.code != 200) throw XmltvLoadException(XmltvFailure.HTTP_STATUS, response.code)
+                        val body = response.body ?: throw XmltvLoadException(XmltvFailure.EMPTY_BODY)
+                        if (body.contentLength() > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
+                        var received = 0L
+                        var lastReport = System.nanoTime()
+                        val length = body.contentLength()
+                        onProgress(XmltvTransferProgress(response.code, 0, length))
                         val wire = object : FilterInputStream(body.byteStream()) {
-                            var bytes = 0L
                             fun account(n: Int) {
                                 if (n > 0) { bytes += n; if (bytes > limits.maxWireBytes) throw IOException("XMLTV wire limit") }
                             }
@@ -102,22 +115,30 @@ class XmltvHttpLoad internal constructor(
                         val gzipped = first == 0x1f && second == 0x8b
                         val encoding = response.header("Content-Encoding")?.trim()?.lowercase(java.util.Locale.ROOT)
                         if (encoding != null && encoding != "identity" && (encoding != "gzip" || !gzipped))
-                            throw IOException("Unsupported XMLTV encoding")
+                            throw XmltvLoadException(XmltvFailure.ENCODING)
+                        processing = true
                         val decoded = if (gzipped) GZIPInputStream(stream) else stream
                         decoded.use {
-                            return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
+                            val result = XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
                                 limits.xml, ::checkActive, onChannel, onProgramme)
+                            onProgress(XmltvTransferProgress(response.code, received, length))
+                            return result
                         }
                     }
                 }
             }
-            throw IOException("XMLTV redirect limit")
+            throw XmltvLoadException(XmltvFailure.REDIRECT)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             checkActive()
             // Never propagate a transport or parser exception containing URL, header or XML content.
-            throw IOException("XMLTV load failed")
+            if (e is XmltvLoadException) throw e
+            throw XmltvLoadException(when {
+                e is java.io.InterruptedIOException -> XmltvFailure.TIMEOUT
+                processing -> XmltvFailure.XML_OR_PROCESSING
+                else -> XmltvFailure.NETWORK
+            })
         } finally {
             active.getAndSet(null)?.cancel()
         }

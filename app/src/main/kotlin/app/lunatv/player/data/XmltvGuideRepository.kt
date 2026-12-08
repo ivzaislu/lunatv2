@@ -41,11 +41,14 @@ internal class XmltvGuideRepository(
     private val mappings: suspend () -> Map<String, String> = { emptyMap() },
     private val clock: () -> Long = System::currentTimeMillis
 ) : GuideRepository {
+    companion object {
+        private val operations = java.util.concurrent.atomic.AtomicLong()
+    }
     private val refs by lazy { channels.associate { GuideChannelKey.live(it) to it.ref } }
     private val refresh = AtomicBoolean()
     private val mutableStatus = MutableStateFlow(GuideCacheStatus.READY)
     val status = mutableStatus.asStateFlow()
-    fun requestRefresh() { refresh.set(true) }
+    fun requestRefresh() { refresh.set(true); EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST) }
     val cacheRevision = cache.revision
 
     /** Null means no compatible published window. Empty schedules are a valid cached result. */
@@ -98,7 +101,10 @@ internal class XmltvGuideRepository(
         val now = clock()
         val window = GuideWindow(now, now + 2 * 3600000L)
         cache.mutex.withLock {
-            val input = reader.guideInput(requested) ?: return@withLock GuideCacheStatus.NO_SOURCE
+            val input = reader.guideInput(requested) ?: run {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 0L)
+                return@withLock GuideCacheStatus.NO_SOURCE
+            }
             ensureSnapshot(ref, requested, input, window, force)
             mutableStatus.value
         }
@@ -107,7 +113,10 @@ internal class XmltvGuideRepository(
     /** Download the global guide even when no playlist has been added. */
     suspend fun refreshGlobal(force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
         cache.mutex.withLock {
-            val input = reader.globalGuideInput() ?: return@withLock GuideCacheStatus.NO_SOURCE
+            val input = reader.globalGuideInput() ?: run {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 1L)
+                return@withLock GuideCacheStatus.NO_SOURCE
+            }
             val now = clock()
             ensureSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force)
             mutableStatus.value
@@ -127,23 +136,41 @@ internal class XmltvGuideRepository(
         val old = cache.snapshot(scope)?.takeIf {
             it.covers(fingerprint, window.startMs, window.endMs)
         }
+        val global = if (input.shared) 1L else 0L
         return if (!force && cache.backoff(scope, fingerprint)) {
+            EpgDiagnostics.event(DiagnosticEvent.EPG_RETRY_DEFERRED, DiagnosticField.GLOBAL to global,
+                DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L)
             mutableStatus.value = GuideCacheStatus.STALE
             old ?: throw IllegalStateException("EPG retry deferred")
         } else if (!force && old?.fresh(clock(), prefs.refreshMs) == true) {
             mutableStatus.value = GuideCacheStatus.READY
+            if (Diagnostics.enabled) EpgDiagnostics.event(DiagnosticEvent.EPG_CACHE_HIT,
+                DiagnosticField.GLOBAL to global, DiagnosticField.AGE_MS to (clock() - old.loadedMs))
             old
         } else {
             mutableStatus.value = GuideCacheStatus.UPDATING
+            val operation = operations.incrementAndGet()
+            val started = System.nanoTime()
+            fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+            EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_START, DiagnosticField.OPERATION to operation,
+                DiagnosticField.GLOBAL to global, DiagnosticField.FEEDS to input.urls.size.toLong(),
+                DiagnosticField.FORCE to if (force) 1L else 0L, DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L)
             try {
-                val updated = import(first, requested, input, fingerprint, window,
+                val updated = import(operation, first, requested, input, fingerprint, window,
                     cache.snapshot(scope)?.takeIf { it.fingerprint == fingerprint })
                 cache.succeeded(scope)
                 mutableStatus.value = GuideCacheStatus.READY
+                EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_DONE, DiagnosticField.OPERATION to operation,
+                    DiagnosticField.ELAPSED_MS to elapsed())
                 updated
             } catch (e: CancellationException) {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_CANCELED, DiagnosticField.OPERATION to operation,
+                    DiagnosticField.ELAPSED_MS to elapsed())
                 throw e
             } catch (e: Exception) {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_FAILED, DiagnosticField.OPERATION to operation,
+                    DiagnosticField.ELAPSED_MS to elapsed(), DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L,
+                    DiagnosticField.ERROR_CODE to ((e as? XmltvLoadException)?.reason?.code?.toLong() ?: 0L))
                 currentCoroutineContext().ensureActive()
                 val fresh = currentInput(first, requested) ?: throw CatalogChanged()
                 if (fresh.fingerprint(first) != fingerprint || fresh.ids != input.ids || fresh.shiftMinutes != input.shiftMinutes) throw CatalogChanged()
@@ -156,7 +183,7 @@ internal class XmltvGuideRepository(
     }
 
     private suspend fun import(
-        ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
+        operation: Long, ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
         fingerprint: String, window: GuideWindow, old: EpgSnapshot?
     ): EpgSnapshot {
         val day = 86_400_000L
@@ -186,7 +213,7 @@ internal class XmltvGuideRepository(
                     // Earlier feeds own a channel if they provide at least one programme in the
                     // import window. Later feeds fill only missing channels, never interleave schedules.
                     // All needed feeds must finish successfully before publishing the generation.
-                    for (url in input.urls) {
+                    for ((index, url) in input.urls.withIndex()) {
                         if (remainingIds?.isEmpty() == true) break
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
                         val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -197,12 +224,26 @@ internal class XmltvGuideRepository(
                             xml = XmltvLimits(maxMatched = 500_000 - total, maxTextChars = 2048))).newLoad(url)
                         active.set(load)
                         if (!continuation.isActive) load.cancel()
+                        val feed = index.toLong() + 1
+                        val feedStart = System.nanoTime()
+                        fun feedElapsed() = (System.nanoTime() - feedStart) / 1_000_000L
+                        EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_START, DiagnosticField.OPERATION to operation,
+                            DiagnosticField.FEED to feed, DiagnosticField.FEEDS to input.urls.size.toLong())
+                        var written = 0L
+                        var lastParseLog = feedStart
+                        var receivedBytes = 0L
                         val matched = hashSetOf<String>()
                         val declared = linkedMapOf<String, List<String>>()
                         var metadataChars = 0L
                         try {
                             val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes,
-                                onChannel = { c ->
+                                onProgress = { p ->
+                                    receivedBytes = p.receivedBytes
+                                    EpgDiagnostics.event(DiagnosticEvent.EPG_HTTP_PROGRESS, DiagnosticField.OPERATION to operation,
+                                        DiagnosticField.FEED to feed, DiagnosticField.HTTP_CODE to p.httpCode.toLong(),
+                                        DiagnosticField.BYTES to p.receivedBytes, DiagnosticField.TOTAL_BYTES to p.contentBytes,
+                                        DiagnosticField.ELAPSED_MS to feedElapsed())
+                                }, onChannel = { c ->
                                     if (input.shared && c.id !in covered && c.id !in declared) {
                                         metadataChars += c.id.length + c.names.sumOf { it.length }.toLong()
                                         if (metadataChars > 8_000_000L) throw IllegalStateException("EPG channel metadata limit")
@@ -215,7 +256,15 @@ internal class XmltvGuideRepository(
                                     p.endMs.toString(), p.title)
                                 batch.add(EpgProgrammeRow(scope, generation, p.channelId, p.startMs,
                                     id, p.endMs, p.title, p.description))
+                                written++
                                 if (batch.size >= 500) flush()
+                                val nowNs = System.nanoTime()
+                                if (nowNs - lastParseLog >= 2_000_000_000L) {
+                                    lastParseLog = nowNs
+                                    EpgDiagnostics.event(DiagnosticEvent.EPG_PARSE_PROGRESS, DiagnosticField.OPERATION to operation,
+                                        DiagnosticField.FEED to feed, DiagnosticField.ENTRIES to written,
+                                        DiagnosticField.CHANNELS to matched.size.toLong(), DiagnosticField.ELAPSED_MS to feedElapsed())
+                                }
                             }
                             total += stats.emitted
                             remainingIds?.removeAll(matched)
@@ -236,6 +285,19 @@ internal class XmltvGuideRepository(
                                 }
                                 if (names.isNotEmpty()) cache.appendNames(names)
                             }
+                            EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_DONE, DiagnosticField.OPERATION to operation,
+                                DiagnosticField.FEED to feed, DiagnosticField.ENTRIES to written,
+                                DiagnosticField.SCANNED to stats.scanned.toLong(), DiagnosticField.SKIPPED to stats.skipped.toLong(),
+                                DiagnosticField.CHANNELS to matched.size.toLong(), DiagnosticField.BYTES to receivedBytes,
+                                DiagnosticField.ELAPSED_MS to feedElapsed())
+                        } catch (e: Exception) {
+                            if (e !is CancellationException) EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_FAILED,
+                                DiagnosticField.OPERATION to operation, DiagnosticField.FEED to feed,
+                                DiagnosticField.HTTP_CODE to ((e as? XmltvLoadException)?.httpCode?.toLong() ?: 0L),
+                                DiagnosticField.ERROR_CODE to ((e as? XmltvLoadException)?.reason?.code?.toLong() ?: 0L),
+                                DiagnosticField.ENTRIES to written, DiagnosticField.BYTES to receivedBytes,
+                                DiagnosticField.ELAPSED_MS to feedElapsed())
+                            throw e
                         } finally {
                             active.compareAndSet(load, null)
                             load.cancel()
@@ -253,6 +315,8 @@ internal class XmltvGuideRepository(
             if (emitted == 0 && old != null) throw IllegalStateException("Empty EPG refresh")
             val snapshot = EpgSnapshot(scope, fingerprint, generation, start, end, clock())
             cache.publish(snapshot) { context.ensureActive() }
+            EpgDiagnostics.event(DiagnosticEvent.EPG_PUBLISH, DiagnosticField.OPERATION to operation,
+                DiagnosticField.ENTRIES to emitted.toLong())
             return snapshot
         } finally {
             cache.discard(scope, generation)

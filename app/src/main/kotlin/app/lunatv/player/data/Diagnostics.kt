@@ -6,9 +6,14 @@ import android.util.Log
 internal enum class DiagnosticEvent {
     IMPORT_START, IMPORT_PROGRESS, IMPORT_PUBLISH, IMPORT_DONE, IMPORT_FAILED, IMPORT_CANCELED,
     INDEX_START, INDEX_DONE, INDEX_FAILED, INDEX_CANCELED, RESOLVE_DONE, RESOLVE_FAILED,
-    CHECK_START, CHECK_DONE, CHECK_FAILED, CHECK_CANCELED
+    CHECK_START, CHECK_DONE, CHECK_FAILED, CHECK_CANCELED,
+    EPG_AUTO_POLICY, EPG_AUTO_PASS, EPG_MANUAL_REQUEST, EPG_NO_SOURCE,
+    EPG_CACHE_HIT, EPG_RETRY_DEFERRED, EPG_REFRESH_START, EPG_FEED_START,
+    EPG_HTTP_PROGRESS, EPG_PARSE_PROGRESS, EPG_FEED_DONE, EPG_FEED_FAILED,
+    EPG_PUBLISH, EPG_REFRESH_DONE, EPG_REFRESH_FAILED, EPG_REFRESH_CANCELED, EPG_CACHE_CLEAR
 }
-internal enum class DiagnosticField { OPERATION, ENTRIES, BYTES, ELAPSED_MS, CRYPTO_MS, STORAGE_MS, HTTP_CODE, ERROR_CODE }
+internal enum class DiagnosticField { OPERATION, ENTRIES, BYTES, ELAPSED_MS, CRYPTO_MS, STORAGE_MS, HTTP_CODE, ERROR_CODE,
+    FEED, FEEDS, CHANNELS, SCANNED, SKIPPED, TOTAL_BYTES, GLOBAL, FORCE, AUTO, TTL_HOURS, HAS_CACHE, AGE_MS }
 internal class DiagnosticLogger(private val sink: (String) -> Unit) {
     @Volatile var enabled = false
     fun event(event: DiagnosticEvent, vararg fields: Pair<DiagnosticField, Long>) {
@@ -21,3 +26,7 @@ internal class DiagnosticLogger(private val sink: (String) -> Unit) {
     }
 }
 internal val Diagnostics = DiagnosticLogger { Log.i("LunaDiagnostics", it) }
+
+/** Low-volume EPG lifecycle messages are enabled in debug and performance builds.
+ * Separate tag from opt-in detailed app diagnostics; no provider URLs or titles. */
+internal val EpgDiagnostics = DiagnosticLogger { Log.i("LunaEPG", it) }.apply { enabled = true }

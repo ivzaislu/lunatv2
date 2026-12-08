@@ -42,6 +42,7 @@ internal class EpgService(
             .refreshSource(source, force = true)
 
     suspend fun refreshAll(): GuideCacheStatus {
+        EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST)
         val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
         if (reader.globalGuideInput() != null) return repo.refreshGlobal(force = true)
         var result = GuideCacheStatus.NO_SOURCE
@@ -61,6 +62,7 @@ internal class EpgService(
 
     suspend fun clearCache(source: String? = null) = withContext(Dispatchers.IO) {
         cache.mutex.withLock { cache.clear(source) }
+        EpgDiagnostics.event(DiagnosticEvent.EPG_CACHE_CLEAR)
     }
 
     suspend fun lastUpdated(source: CatalogSource): Long? = withContext(Dispatchers.IO) {
@@ -110,11 +112,16 @@ internal class EpgService(
             // when a playlist is added, deleted, or re-imported.
             Triple(if (urls.isEmpty()) pair.first else emptyList(), pair.second, urls)
         }.distinctUntilChanged().collectLatest { (sources, policy, urls) ->
+            EpgDiagnostics.event(DiagnosticEvent.EPG_AUTO_POLICY, DiagnosticField.AUTO to if (policy.first) 1L else 0L,
+                DiagnosticField.TTL_HOURS to policy.second.toLong(), DiagnosticField.FEEDS to urls.size.toLong(),
+                DiagnosticField.GLOBAL to if (urls.isNotEmpty()) 1L else 0L)
             if (!policy.first) return@collectLatest
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.
             delay(3000)
             while (true) {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_AUTO_PASS, DiagnosticField.FEEDS to urls.size.toLong(),
+                    DiagnosticField.GLOBAL to if (urls.isNotEmpty()) 1L else 0L)
                 if (urls.isNotEmpty()) {
                     try { repository.refreshGlobal() }
                     catch (e: CancellationException) { throw e }
