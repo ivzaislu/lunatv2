@@ -230,6 +230,7 @@
     <string name="guide_current">Now: %1$s</string>
     <string name="guide_next">Next: %1$s</string>
     <string name="guide_archive_pending">Archive playback not connected</string>
+    <string name="guide_archive_available">Archive indicated by playlist</string>
     <string name="guide_watch_live">Watch live</string>
     <string name="ui_start_preview">Preview</string>
     <string name="ui_close_preview">Stop preview</string>
