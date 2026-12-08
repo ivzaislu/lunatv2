@@ -82,10 +82,11 @@ class PlaybackSession(
                         val playback = engine.state.value
                         if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
                             (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
-                            if (launch.archiveProgramme != null) {
-                                val programme = launch.archiveProgramme!!
+                            val programme = launch.archiveProgramme
+                            if (programme != null) {
                                 val limit = ArchiveSeekPolicy.seekLimit(programme, playback.durationMs, playback.seekable, playback.dynamicWindow)
                                 if (limit != null) lastPosition = playback.positionMs.coerceIn(0L, limit)
+                                else if (playback.dynamicWindow || playback.phase != PlayPhase.BUFFERING) lastPosition = null
                             } else if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
                         }
                         observed = playback
