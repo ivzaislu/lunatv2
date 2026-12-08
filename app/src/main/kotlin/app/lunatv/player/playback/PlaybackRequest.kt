@@ -34,11 +34,16 @@ class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPref
         private set
     internal var archiveProgramme: GuideProgramme? = null
         private set
+    internal var resolveArchiveSegment: (suspend (Long) -> ResolvedArchiveSegment)? = null
+        private set
     internal constructor(request: PlaybackRequest, preferences: PlaybackPreferences, info: PlaybackInfo?,
-                         libraryItem: LibraryItem?, target: LiveTarget, programme: GuideProgramme? = null) : this(request, preferences, info, libraryItem) {
+                         libraryItem: LibraryItem?, target: LiveTarget, programme: GuideProgramme? = null,
+                         segmentResolver: (suspend (Long) -> ResolvedArchiveSegment)? = null) : this(request, preferences, info, libraryItem) {
         require(programme == null || request.kind == PlaybackKind.ARCHIVE)
         liveTarget = target
         archiveProgramme = programme
+        require(segmentResolver == null || programme != null)
+        resolveArchiveSegment = segmentResolver
     }
     override fun toString() = "PlaybackLaunch(redacted)"
 }
