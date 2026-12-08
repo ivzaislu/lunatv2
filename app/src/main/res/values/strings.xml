@@ -361,4 +361,9 @@
     <string name="epg_unmatched_examples">Unmatched examples: %1$s</string>
     <string name="epg_matching_id_alias">Textual IDs: %1$d · identifier alias matches: %2$d</string>
     <string name="guide_feed_refresh">Refresh this EPG source</string>
+    <string name="guide_previous_day">Previous day</string>
+    <string name="guide_previous_time">Previous time</string>
+    <string name="guide_next_time">Next time</string>
+    <string name="guide_next_day">Next day</string>
+    <string name="guide_no_information">No information</string>
 </resources>

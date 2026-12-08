@@ -361,4 +361,9 @@
     <string name="epg_unmatched_examples">Примеры без привязки: %1$s</string>
     <string name="epg_matching_id_alias">Текстовых ID: %1$d · привязок по варианту ID: %2$d</string>
     <string name="guide_feed_refresh">Обновить этот источник EPG</string>
+    <string name="guide_previous_day">Предыдущий день</string>
+    <string name="guide_previous_time">Предыдущее время</string>
+    <string name="guide_next_time">Следующее время</string>
+    <string name="guide_next_day">Следующий день</string>
+    <string name="guide_no_information">Нет информации</string>
 </resources>

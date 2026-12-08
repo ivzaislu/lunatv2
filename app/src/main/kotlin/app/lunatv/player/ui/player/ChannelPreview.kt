@@ -27,9 +27,9 @@ internal fun ChannelPreview(owner: PlaybackOwner, modifier: Modifier) {
             val label = when {
                 state.playback.phase == PlayPhase.ERROR && !state.waiting -> R.string.play_error
                 state.waiting -> R.string.play_connecting
-                else -> R.string.play_buffering
+                else -> null
             }
-            Text(stringResource(label), Modifier.background(C.Surface).padding(5.dp), color = C.Text, fontSize = 12.sp)
+            if (label == null) BufferingSpinner() else Text(stringResource(label), Modifier.background(C.Surface).padding(5.dp), color = C.Text, fontSize = 12.sp)
         }
     }
 }

@@ -361,4 +361,9 @@
     <string name="epg_unmatched_examples">Beispiele ohne Zuordnung: %1$s</string>
     <string name="epg_matching_id_alias">Textuelle IDs: %1$d · Zuordnung nach ID-Variante: %2$d</string>
     <string name="guide_feed_refresh">Diese EPG-Quelle aktualisieren</string>
+    <string name="guide_previous_day">Vorheriger Tag</string>
+    <string name="guide_previous_time">Vorherige Zeit</string>
+    <string name="guide_next_time">Nächste Zeit</string>
+    <string name="guide_next_day">Nächster Tag</string>
+    <string name="guide_no_information">Keine Informationen</string>
 </resources>

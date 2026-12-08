@@ -29,6 +29,11 @@ import app.lunatv.player.R
 import app.lunatv.player.data.XmltvGuideRepository
 import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.components.CompactAction
+import app.lunatv.player.ui.components.contextPress
+import app.lunatv.player.ui.components.openMenuOnLeft
+import app.lunatv.player.ui.components.returnFocus
+import androidx.compose.ui.platform.testTag
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -55,19 +60,27 @@ private fun dayWindow(now: Long, day: Int, slot: Int): GuideWindow {
         add(Calendar.DAY_OF_YEAR, day)
     }
     val next = (calendar.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
-    val start = (calendar.timeInMillis + slot * WINDOW_MS).coerceAtMost(next - 1)
+    val start = (calendar.timeInMillis + slot * HALF_HOUR).coerceAtMost(next - 1)
     return GuideWindow(start, minOf(start + WINDOW_MS, next))
 }
 private fun slots(now: Long, day: Int): Int {
     val first = dayWindow(now, day, 0).startMs
     val calendar = Calendar.getInstance().apply { timeInMillis = first; add(Calendar.DAY_OF_YEAR, 1) }
-    return ((calendar.timeInMillis - first + WINDOW_MS - 1) / WINDOW_MS).toInt().coerceAtLeast(1)
+    return ((calendar.timeInMillis - first + HALF_HOUR - 1) / HALF_HOUR).toInt().coerceAtLeast(1)
 }
-private fun currentSlot(now: Long) = ((now - dayWindow(now, 0, 0).startMs) / WINDOW_MS).toInt()
+private fun currentSlot(now: Long) = ((now - dayWindow(now, 0, 0).startMs) / HALF_HOUR).toInt()
 
 @Composable
 internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, onClose: () -> Unit,
-                         onWatch: (PlaylistListing) -> Unit, repository: XmltvGuideRepository) {
+                         onWatch: (PlaylistListing) -> Unit, repository: XmltvGuideRepository,
+                         embedded: Boolean = false, showNumbers: Boolean = true, showLogos: Boolean = true,
+                         isFavorite: (PlaylistListing) -> Boolean = { false },
+                         onChannelFocus: (PlaylistListing?) -> Unit = {},
+                         onContext: ((PlaylistListing, FocusRequester) -> Unit)? = null,
+                         onGroups: (() -> Unit)? = null,
+                         preview: (@Composable () -> Unit)? = null,
+                         actions: (@Composable RowScope.(PlaylistListing) -> Unit)? = null,
+                         sourceLabel: String = "") {
     val context = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
@@ -130,64 +143,72 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             else -> emptyMap()
         }
     }
-    var selected by remember(channels, initialId) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
-    var programme by remember(window, real, keys, feeds, mappings, cacheRevision) { mutableStateOf<GuideProgramme?>(null) }
+    var selected by remember(channels, initialId) { mutableStateOf(channels.getOrNull(startIndex)?.ref?.stableId) }
+    var programmeId by remember(window, real) { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val channelWidth = if (embedded) 168.dp else 140.dp
+    val rowHeight = if (embedded) 34.dp else 40.dp
+    val selectedRow = channels.firstOrNull { it.ref.stableId == selected }
+    val selectedSchedule = selectedRow?.let { schedules[GuideChannelKey.live(it)] }
+    val programme = selectedSchedule?.programmes?.firstOrNull { it.id == programmeId }
+    fun select(row: PlaylistListing, entry: GuideProgramme?) {
+        selected = row.ref.stableId
+        programmeId = entry?.id
+        onChannelFocus(row)
+    }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
-    BackHandler { onClose() }
+    BackHandler(enabled = !embedded) { onClose() }
     val date = remember(window) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(window.startMs)) }
     val time = { value: Long -> DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton("−1", { day--; slot = 0 }, enabled = day > -7)
-            Text(date, color = C.Text, fontSize = 14.sp)
-            TvButton("+1", { day++; slot = 0 }, enabled = day < 7)
-            TvButton(stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) }, Modifier.focusRequester(first))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton("‹", { moveTime(-1) }, enabled = slot > 0 || day > -7)
-            Text(time(window.startMs) + " – " + time(window.endMs), color = C.Text, fontSize = 14.sp)
-            TvButton("›", { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
-            TvButton(stringResource(R.string.guide_refresh),
-                { real.requestRefresh(); revision++ }, enabled = !loading && data !is VodLoad.Loading)
-        }
-        if (loading && cached != null && cacheStatus == GuideCacheStatus.UPDATING)
-            Text(stringResource(R.string.guide_refreshing_cache), color = C.Secondary, fontSize = 12.sp)
-        if (cacheStatus == GuideCacheStatus.STALE || loadFailed && cached != null)
-            Text(stringResource(R.string.guide_stale), color = C.Secondary, fontSize = 12.sp)
-        if (cacheStatus == GuideCacheStatus.NO_SOURCE)
-            Text(stringResource(R.string.guide_no_source), color = C.Secondary, fontSize = 12.sp)
-        when (data) {
-            VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
-            VodLoad.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)
-                TvButton(stringResource(R.string.catalog_reload), { revision++ })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (preview != null) Box(Modifier.weight(0.34f).height(112.dp)) { preview() }
+            Column(Modifier.weight(if (preview != null) 0.66f else 1f).heightIn(min = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val current = GuidePolicy.current(selectedSchedule, now)
+                val display = programme ?: current?.takeIf { programmeId == null && now in window.startMs until window.endMs }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(display?.title ?: selectedRow?.title.orEmpty(), color = C.Text, fontSize = 18.sp,
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (selectedRow != null && isFavorite(selectedRow)) Text("★", color = C.Accent, fontSize = 16.sp)
+                }
+                Text(listOfNotNull(display?.let { time(it.startMs) + " – " + time(it.endMs) },
+                    selectedRow?.title?.takeIf { display != null }, sourceLabel.takeIf { it.isNotBlank() })
+                    .joinToString("  ·  "), color = C.Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (display != null) {
+                    if (now in display.startMs until display.endMs) {
+                        val fraction = ((now - display.startMs).toDouble() / (display.endMs - display.startMs)).toFloat().coerceIn(0f,1f)
+                        Row(Modifier.fillMaxWidth().height(3.dp).background(C.Divider)) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(C.Accent))
+                        }
+                    }
+                    display.description?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                } else if (cacheReadComplete && !loading && data is VodLoad.Ready)
+                    Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CompactAction("−1", stringResource(R.string.guide_previous_day), { day--; slot = 0 }, enabled = day > -7)
+                    CompactAction("‹", stringResource(R.string.guide_previous_time), { moveTime(-1) }, enabled = slot > 0 || day > -7)
+                    CompactAction("●", stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) })
+                    CompactAction("›", stringResource(R.string.guide_next_time), { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
+                    CompactAction("+1", stringResource(R.string.guide_next_day), { day++; slot = 0 }, enabled = day < 7)
+                    CompactAction("↻", stringResource(R.string.guide_refresh), { real.requestRefresh(); revision++ }, enabled = !loading)
+                    if (selectedRow != null) actions?.invoke(this, selectedRow)
+                }
             }
-            is VodLoad.Ready -> if (cacheStatus != GuideCacheStatus.NO_SOURCE && !loading && schedules.values.all { it.programmes.isEmpty() })
-                Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
         }
-        val row = channels.firstOrNull { it.ref.stableId == selected }
-        val schedule = row?.let { schedules[GuideChannelKey.live(it)] }
-        val inCurrentWindow = now >= window.startMs && now < window.endMs
-        val current = if (inCurrentWindow) GuidePolicy.current(schedule, now) else null
-        val next = if (inCurrentWindow) GuidePolicy.next(schedule, now) else null
-        Column(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(5.dp)).padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(programme?.let { time(it.startMs) + " – " + time(it.endMs) + "  " + it.title }
-                ?: row?.title.orEmpty(), color = C.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (programme == null && inCurrentWindow) {
-                val summary = listOfNotNull(current?.let { stringResource(R.string.guide_current, it.title) },
-                    next?.let { stringResource(R.string.guide_next, it.title) }).joinToString("  ·  ")
-                if (summary.isNotEmpty()) Text(summary, color = C.Secondary, fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else {
-                programme?.description?.let { Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 1) }
-            }
-            if (programme?.endMs?.let { it <= now } == true)
-                Text(stringResource(R.string.guide_archive_pending), color = C.Secondary, fontSize = 11.sp)
+        val statusText = when {
+            cacheStatus == GuideCacheStatus.NO_SOURCE -> R.string.guide_no_source
+            cacheStatus == GuideCacheStatus.STALE || loadFailed && cached != null -> R.string.guide_stale
+            loading && cached != null && cacheStatus == GuideCacheStatus.UPDATING -> R.string.guide_refreshing_cache
+            data is VodLoad.Loading -> R.string.ui_loading
+            data is VodLoad.Failed -> R.string.ui_load_failed
+            else -> null
         }
+        statusText?.let { Text(stringResource(it), color = C.Secondary, fontSize = 11.sp, maxLines = 1) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.nav_tv), color = C.Secondary, modifier = Modifier.width(116.dp), fontSize = 12.sp)
+            Text(date + " · " + time(now), color = C.Secondary, modifier = Modifier.width(channelWidth), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.weight(1f)) {
                 var tick = window.startMs
                 while (tick < window.endMs) {
@@ -200,18 +221,28 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(channels, key = { it.ref.stableId }) { row ->
                 val channel = GuideChannelKey.live(row)
-                val cells = GuidePolicy.cells(window, schedules[channel])
+                val cells = remember(window, schedules[channel]) { GuidePolicy.cells(window, schedules[channel]) }
+                val contextFocus = remember(row.ref) { FocusRequester() }
+                val open = { onWatch(row) }
+                val channelModifier = if (onContext != null) Modifier.contextPress(open) { onContext(row, contextFocus) } else Modifier
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { selected = row.ref.stableId; programme = null },
-                        modifier = Modifier.width(116.dp).height(44.dp).onFocusChanged {
-                            if (it.isFocused) { selected = row.ref.stableId; programme = null }
-                        }.lunaFocusFrame(), colors = lunaButtonColors(),
+                    Button(onClick = open,
+                        modifier = Modifier.width(channelWidth).height(rowHeight)
+                            .then(if (row.ref.stableId == channels.getOrNull(startIndex)?.ref?.stableId) Modifier.focusRequester(first) else Modifier)
+                            .focusRequester(contextFocus).then(channelModifier)
+                            .then(if (onGroups != null) Modifier.openMenuOnLeft(onGroups) else Modifier)
+                            .returnFocus().onFocusChanged {
+                                if (it.isFocused) select(row, null) else onChannelFocus(null)
+                            }.testTag("channel_" + row.ref.stableId).lunaFocusFrame(), colors = lunaButtonColors(),
                         shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            app.lunatv.player.ui.components.LiveLogo(row.ref, Modifier.size(28.dp))
+                            if (showNumbers) Text(row.number?.takeIf { it.isNotBlank() } ?: (row.ref.ordinal + 1).toString(),
+                                color = C.Secondary, fontSize = 10.sp, maxLines = 1)
+                            if (showLogos) app.lunatv.player.ui.components.LiveLogo(row.ref, Modifier.size(30.dp, 24.dp))
                             Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
-                                modifier = Modifier.weight(1f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                modifier = Modifier.weight(1f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (isFavorite(row)) Text("★", color = C.Accent, fontSize = 10.sp)
                         }
                     }
                     Row(Modifier.weight(1f).drawWithContent {
@@ -224,29 +255,32 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         cells.forEachIndexed { index, cell ->
                             val entry = cell.programme
                             val live = now >= cell.startMs && now < cell.endMs
-                            Button(onClick = { selected = row.ref.stableId; programme = entry },
+                            val cellFocus = remember(row.ref, index) { FocusRequester() }
+                            val choose = { select(row, entry); if (live) onWatch(row) }
+                            val cellContext = if (onContext != null) Modifier.contextPress(choose) { onContext(row, cellFocus) } else Modifier
+                            Button(onClick = choose,
                                 modifier = Modifier.weight(cell.durationMs.toFloat() / window.durationMs)
-                                    .height(44.dp).padding(horizontal = 1.dp).onPreviewKeyEvent { event ->
+                                    .height(rowHeight).padding(horizontal = 1.dp).focusRequester(cellFocus).then(cellContext).returnFocus().onPreviewKeyEvent { event ->
                                         val direction = when {
                                             event.key == Key.DirectionRight && index == cells.lastIndex -> 1
-                                            event.key == Key.DirectionLeft && index == 0 -> -1
+                                            event.key == Key.DirectionLeft && index == 0 && !embedded -> -1
                                             else -> 0
                                         }
                                         if (direction != 0 && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) moveTime(direction)
                                         direction != 0
                                     }.onFocusChanged {
-                                        if (it.isFocused) { selected = row.ref.stableId; programme = entry }
+                                        if (it.isFocused) select(row, entry) else onChannelFocus(null)
                                     }.lunaFocusFrame(),
                                 colors = lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
-                                Text(entry?.title ?: "—", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(entry?.title ?: stringResource(R.string.guide_no_information), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             }
         }
-        if (row != null) TvButton(stringResource(R.string.guide_watch_live), { onWatch(row) })
+        if (!embedded && selectedRow != null) TvButton(stringResource(R.string.guide_watch_live), { onWatch(selectedRow) })
     }
 }
