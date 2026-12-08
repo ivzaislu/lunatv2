@@ -28,6 +28,7 @@ object M3uCatchupResolver {
     private const val MAX_URL = 16_384
     private val token = Regex("\\$?\\{([^{}]+)\\}")
     private val correctionPattern = Regex("[+-]?[0-9]{1,2}(?:\\.[0-9]{1,3})?")
+    private val supportedModes = setOf("", "default", "append", "shift", "fs", "flussonic", "xc", "vod", "archive", "timeshift")
     private val dateTokens = mapOf("Y" to "yyyy", "m" to "MM", "d" to "dd",
         "H" to "HH", "M" to "mm", "S" to "ss")
 
@@ -36,8 +37,9 @@ object M3uCatchupResolver {
     fun hasStaticArchiveUrl(metadata: M3uCatchup): Boolean {
         val mode = metadata.type?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val explicit = metadata.sourceTemplate?.trim()?.takeIf { it.isNotEmpty() }
-        if (explicit == null) return mode in setOf("fs", "flussonic", "xc", "vod")
-        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc", "vod")) return false
+        if (explicit == null) return mode in setOf("fs", "flussonic", "xc", "vod", "archive")
+        if (mode !in supportedModes) return false
+        if (mode == "timeshift" && !token.containsMatchIn(explicit)) return false
         return token.findAll(explicit).all {
             val name = it.groupValues[1]
             name in setOf("utc", "start", "utcend", "end", "duration", "catchup-id") ||
@@ -61,7 +63,7 @@ object M3uCatchupResolver {
         if (mode in setOf("none", "off", "disabled", "0") || days == 0 ||
             (mode.isEmpty() && explicit == null && days == null))
             return unavailable(CatchupUnavailable.NO_METADATA)
-        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc", "vod"))
+        if (mode !in supportedModes)
             return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         if (days == null || days !in 1..365) return unavailable(CatchupUnavailable.UNKNOWN_DEPTH)
         if (startMs < 0 || endMs <= startMs || nowMs < 0 || epgShiftMinutes !in -1440..1440)
@@ -90,13 +92,37 @@ object M3uCatchupResolver {
             return unavailable(CatchupUnavailable.INVALID_TIME)
         val end = start + duration
         val live = safeUrl(liveUrl) ?: return unavailable(CatchupUnavailable.UNSAFE_URL)
+        // OTT-style explicit archive and timeshift modes are not aliases for SIPTV shift.
+        // A literal alternate HTTP base is permitted; a time template is validated by
+        // the existing template path below. Never try alternative endpoints on the network.
+        if (mode in setOf("archive", "timeshift") &&
+            (explicit == null || (!explicit.startsWith("?") && !explicit.startsWith("&") && !token.containsMatchIn(explicit)))) {
+            val base = if (explicit == null) live else safeUrl(explicit)
+                ?: return unavailable(CatchupUnavailable.UNSAFE_URL)
+            if (live.isHttps && !base.isHttps) return unavailable(CatchupUnavailable.UNSAFE_URL)
+            val serverSeek = startMs % 1000L == 0L && durationMs >= 2000L
+            if (offsetMs > 0L && !serverSeek) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
+            val builder = base.newBuilder()
+            if (mode == "archive") {
+                builder.setQueryParameter("archive", start.toString())
+                builder.setQueryParameter("archive_end", end.toString())
+            } else {
+                builder.setQueryParameter("timeshift", start.toString())
+                builder.setQueryParameter("timenow", now.toString())
+            }
+            val archive = builder.build()
+            if (archive.toString().length > MAX_URL || archive == live)
+                return unavailable(CatchupUnavailable.UNSAFE_URL)
+            val sameOrigin = live.scheme == archive.scheme && live.host == archive.host && live.port == archive.port
+            return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin, serverSeek)
+        }
         val resolvedMode = if (mode.isEmpty()) {
             when {
-                explicit == null -> return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
+                explicit == null -> "shift" // Declared positive retention, legacy query convention.
                 explicit.startsWith("?") || explicit.startsWith("&") -> "append"
                 else -> "default"
             }
-        } else if (mode in setOf("fs", "flussonic", "xc")) {
+        } else if (mode in setOf("fs", "flussonic", "xc", "archive", "timeshift")) {
             if (explicit == null) (if (mode == "xc") "xc" else "flussonic")
             else if (explicit.startsWith("?") || explicit.startsWith("&")) "append" else "default"
         } else if (mode == "vod") {

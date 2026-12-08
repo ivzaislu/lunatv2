@@ -26,6 +26,10 @@ class M3uCatchupResolverTest {
         assertTrue(static("xc", null))
         assertTrue(static("vod", null))
         assertFalse(static("shift", null))
+        assertTrue(static("archive", null))
+        assertFalse(static("timeshift", null))
+        assertFalse(static("timeshift", "https://archive.test/base"))
+        assertFalse(static("", null))
         for (placeholder in listOf("lutc", "now", "timestamp", "offset:60", "unknown"))
             assertFalse(static("append", "?utc={utc}&t={$placeholder}"))
         assertFalse(static("unknown", "?utc={utc}"))
@@ -97,6 +101,33 @@ class M3uCatchupResolverTest {
         assertEquals("$live&start=${start / 1000}&end=${end / 1000}&minutes=60&ago=180&now=${now / 1000}", result.url)
         val withoutQuery = ready(resolve("append", "&utc={utc}", url = "https://provider.test/live.ts"))
         assertEquals("https://provider.test/live.ts?utc=${start / 1000}", withoutQuery.url)
+    }
+
+    @Test fun archiveAndTimeshiftAreDistinctDocumentedQueryModes() {
+        val archive = ready(resolve("archive", null))
+        assertEquals("$live&archive=${start / 1000}&archive_end=${end / 1000}", archive.url)
+        val timeshift = ready(resolve("TimeShift", null))
+        assertEquals("$live&timeshift=${start / 1000}&timenow=${now / 1000}", timeshift.url)
+        assertTrue(archive.sameOrigin)
+        assertTrue(timeshift.serverSeek)
+        val shifted = ready(M3uCatchupResolver.resolve(live, M3uCatchup("archive", null, 3, null),
+            start, end, now, offsetMs = 60_000L))
+        assertEquals("$live&archive=${start / 1000 + 60}&archive_end=${end / 1000}", shifted.url)
+        assertEquals(start, shifted.programmeStartMs)
+        assertEquals(end, shifted.programmeEndMs)
+    }
+
+    @Test fun explicitAlternateBaseAndTemplatesPreserveSecurityAndRetention() {
+        val base = ready(resolve("timeshift", "https://archive.test/stream?key=test&timeshift=0"))
+        assertEquals("https://archive.test/stream?key=test&timeshift=${start / 1000}&timenow=${now / 1000}", base.url)
+        assertFalse(base.sameOrigin)
+        assertEquals("$live&from=${start / 1000}", ready(resolve("archive", "?from={utc}")).url)
+        assertEquals("https://archive.test/record/${start / 1000}", ready(resolve("timeshift", "https://archive.test/record/{utc}")).url)
+        assertEquals(CatchupUnavailable.UNSAFE_URL, reason(resolve("archive", "http://archive.test/stream")))
+        assertEquals(CatchupUnavailable.UNKNOWN_DEPTH, reason(resolve("timeshift", null, days = null)))
+        assertEquals(CatchupUnavailable.NO_METADATA, reason(resolve("timeshift", null, days = 0)))
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(resolve("unknown", null)))
+        assertEquals(CatchupUnavailable.NO_METADATA, reason(resolve(null, null, null)))
     }
 
     @Test fun shiftUsesExplicitSipStyleQueryWithoutGuessingOtherModes() {
@@ -243,7 +274,7 @@ class M3uCatchupResolverTest {
         assertEquals(CatchupUnavailable.NOT_FINISHED, reason(resolve("vod", template, to = now + 1000L)))
     }
 
-    @Test fun legacyTimeshiftIsResolvedFromParsedMetadataWithoutGuessingOtherDepthHints() {
+    @Test fun legacyTimeshiftAndDeclaredRetentionUseQueryConvention() {
         val rows = mutableListOf<M3uChannel>()
         M3uParser.parse(StringReader("""
             #EXTM3U
@@ -260,8 +291,7 @@ class M3uCatchupResolverTest {
         assertEquals("https://provider.test/live.ts?token=secret&utc=${start / 1000}&lutc=${now / 1000}",
             ready(entry(0)).url)
         assertEquals(CatchupUnavailable.NO_METADATA, reason(entry(1)))
-        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(entry(2)))
-        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(entry(3)))
+        for (i in 2..3) assertEquals("https://provider.test/live.ts?utc=${start / 1000}&lutc=${now / 1000}", ready(entry(i)).url)
     }
 
     @Test fun worksWithInheritedMetadataFromM3uParser() {
