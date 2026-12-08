@@ -512,4 +512,51 @@ class CatalogReaderTest {
         assertEquals("Test", service.nowNext(rows[0].ref, from)?.current?.title)
         assertNull(service.nowNext(rows[1].ref, from))
     }
+    @Test fun independentGlobalFeedsKeepLastGoodAndReuseOnReorderAndAddition() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            fun body(id: String, title: String) = """<tv><channel id="$id"><display-name>$id</display-name></channel>
+                <programme channel="$id" start="20261206120000" stop="20261206130000"><title>$title</title></programme></tv>"""
+            fun enqueue(xml: String) = server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(xml))
+            val first = server.url("/one").toString()
+            val second = server.url("/two").toString()
+            val third = server.url("/three").toString()
+            var urls = listOf(first, second)
+            val reader = CatalogReader(db) { urls }
+            val ticket = publish(listOf(entry(0), entry(1), entry(2)))
+            val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 3)).page(null, 0)
+            val cache = EpgCacheStore(epgDb)
+            val guide = XmltvGuideRepository(reader, rows, cache) { from }
+            val keys = rows.map(GuideChannelKey::live)
+            val window = GuideWindow(from, from + 3600000L)
+            enqueue(body("id-0", "First"))
+            enqueue(body("id-1", "Second"))
+            assertEquals(GuideCacheStatus.READY, guide.refreshGlobal())
+            assertEquals(2, server.requestCount)
+            enqueue(body("id-0", "First updated"))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+            assertEquals(GuideCacheStatus.STALE, guide.refreshGlobal(force = true))
+            val saved = guide.cachedSchedules(keys, window)!!
+            assertEquals("First updated", saved[0].programmes.single().title)
+            assertEquals("Second", saved[1].programmes.single().title)
+            assertEquals(4, server.requestCount)
+            enqueue(body("id-1", "Second updated"))
+            assertEquals(GuideCacheStatus.READY, guide.refreshGlobal(force = true, onlyUrl = second))
+            assertEquals(5, server.requestCount)
+            urls = listOf(second, first)
+            assertEquals(GuideCacheStatus.READY, guide.refreshGlobal())
+            assertEquals(5, server.requestCount)
+            urls = listOf(second, first, third)
+            enqueue(body("id-2", "Third"))
+            assertEquals(GuideCacheStatus.READY, guide.refreshGlobal())
+            assertEquals(6, server.requestCount)
+            val final = guide.cachedSchedules(keys, window)!!
+            assertEquals(listOf("First updated", "Second updated", "Third"),
+                final.map { it.programmes.single().title })
+            urls = listOf(third, second)
+            assertEquals(GuideCacheStatus.READY, guide.refreshGlobal())
+            assertEquals(6, server.requestCount)
+            assertTrue(guide.cachedSchedules(keys, window)!![0].programmes.isEmpty())
+        }
+    }
 }

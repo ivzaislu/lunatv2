@@ -37,6 +37,15 @@ class AppGraph(app: Application) {
     val settings by lazy { SettingsRepository(app) }
     init {
         historyScope.launch {
+            settings.guideFeeds.collect { urls ->
+                if (urls.isEmpty()) {
+                    try { epgCache.mutex.withLock { epgCache.pruneFeeds(emptySet()); epgCache.clear(GLOBAL_EPG_SCOPE) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Cache can be cleaned on the next settings change. */ }
+                }
+            }
+        }
+        historyScope.launch {
             sources.sources.collect { current ->
                 try {
                     val keep = current.map { it.id }.toSet()

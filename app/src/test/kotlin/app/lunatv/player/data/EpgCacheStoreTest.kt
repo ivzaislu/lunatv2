@@ -122,4 +122,29 @@ class EpgCacheStoreTest {
                 assertEquals(1L, db.epg().countProgrammes("source", next))
             }
     }
+    @Test fun manifestProtectsPreviousFeedGenerationUntilPointerSwitch() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val source = epgFeedScope("https://example.test/guide")
+                fun stage(title: String): EpgSnapshot {
+                    val generation = cache.begin(source)
+                    cache.append(listOf(row(source, generation, title)))
+                    cache.appendNames(listOf(EpgChannelNameRow(source, generation, "channel", "", "channel")))
+                    return EpgSnapshot(source, source, generation, 0, 1000, 100, 1, 1, 100, 200)
+                }
+                val first = stage("old")
+                cache.publish(first, notify = false) {}
+                cache.publishManifest("global", listOf(0 to first)) {}
+                val second = stage("new")
+                cache.publish(second, notify = false) {}
+                while (cache.cleanupRetiredBatch(3) != null) { }
+                assertEquals(1L, db.epg().countProgrammes(source, first.generation))
+                assertEquals("old", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel", emptyList(), null, 100, 200).single().title)
+                cache.publishManifest("global", listOf(0 to second)) {}
+                while (cache.cleanupRetiredBatch(3) != null) { }
+                assertEquals(0L, db.epg().countProgrammes(source, first.generation))
+                assertEquals("new", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel", emptyList(), null, 100, 200).single().title)
+            }
+    }
 }

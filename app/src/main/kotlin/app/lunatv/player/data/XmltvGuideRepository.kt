@@ -169,7 +169,7 @@ internal class XmltvGuideRepository(
         val legacy = old != null && !cache.isManifest(old)
         if (legacy && !force && onlyUrl == null && old!!.fresh(clock(), prefs.refreshMs)) {
             mutableStatus.value = GuideCacheStatus.READY
-            return old
+            return requireNotNull(old)
         }
         fun ready() = input.urls.mapIndexedNotNull { index, url ->
             val scope = epgFeedScope(url)
@@ -226,7 +226,11 @@ internal class XmltvGuideRepository(
                     continue
                 }
                 try {
-                    import(operation, null, emptyList(), input, fingerprint, window, previous, index)
+                    val used = input.urls.asSequence().filter { it != url }.map(::epgFeedScope).mapNotNull(cache::snapshot)
+                        .sumOf { it.storedEntries ?: cache.storedStats(it.sourceId, it.generation).entries }
+                    val budget = (2_000_000L - used).coerceIn(0L, 2_000_000L).toInt()
+                    if (budget == 0) throw IllegalStateException("EPG aggregate limit")
+                    import(operation, null, emptyList(), input, fingerprint, window, previous, index, budget)
                     cache.succeeded(scope)
                 } catch (e: CancellationException) { throw e }
                 catch (e: CatalogChanged) { throw e }
@@ -248,6 +252,10 @@ internal class XmltvGuideRepository(
                     ready().any { cache.backoff(it.second.sourceId, it.second.fingerprint) })
                     GuideCacheStatus.STALE else GuideCacheStatus.READY
             }
+            val counts = cache.counts(GLOBAL_EPG_SCOPE, fingerprint)
+            EpgDiagnostics.event(DiagnosticEvent.EPG_PUBLISH, DiagnosticField.OPERATION to operation,
+                DiagnosticField.ENTRIES to (counts?.first ?: 0L), DiagnosticField.CHANNELS to (counts?.second?.toLong() ?: 0L),
+                DiagnosticField.READY_FEEDS to ready().size.toLong(), DiagnosticField.FEEDS to input.urls.size.toLong())
             if (mutableStatus.value == GuideCacheStatus.STALE) {
                 cache.finish(operation, EpgImportStage.FAILED,
                     (lastFailure as? XmltvLoadException)?.reason?.code ?: if (lastFailure is EmptyEpgImport) 10 else 0,
@@ -341,7 +349,7 @@ internal class XmltvGuideRepository(
 
     private suspend fun import(
         operation: Long, ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
-        fingerprint: String, window: GuideWindow, old: EpgSnapshot?, singleFeed: Int? = null
+        fingerprint: String, window: GuideWindow, old: EpgSnapshot?, singleFeed: Int? = null, globalBudget: Int = 2_000_000
     ): EpgSnapshot {
         val day = 86_400_000L
         val now = clock()
@@ -362,7 +370,7 @@ internal class XmltvGuideRepository(
                     var batchChars = 0L
                     var storageNs = 0L
                     var batches = 0
-                    val maxEntries = if (input.shared) 2_000_000 else 500_000
+                    val maxEntries = if (input.shared) globalBudget else 500_000
                     fun flush() {
                         if (batch.isEmpty()) return
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
@@ -514,16 +522,18 @@ internal class XmltvGuideRepository(
             if (emitted == 0 && (input.shared || old != null)) throw EmptyEpgImport()
             cache.report(EpgImportProgress(operation, EpgImportStage.PUBLISHING, feeds = input.urls.size,
                 entries = emitted.toLong()))
-            val snapshot = EpgSnapshot(scope, snapshotFingerprint, generation, start, end, clock())
+            val countStarted = System.nanoTime()
+            val published = cache.storedStats(scope, generation)
+            val countMs = (System.nanoTime() - countStarted) / 1_000_000L
+            context.ensureActive()
+            val snapshot = EpgSnapshot(scope, snapshotFingerprint, generation, start, end, clock(),
+                published.entries, published.channels, published.firstMs, published.lastMs)
             val publishStarted = System.nanoTime()
             cache.publish(snapshot, notify = singleFeed == null) { context.ensureActive() }
             val publishMs = (System.nanoTime() - publishStarted) / 1_000_000L
-            val countStarted = System.nanoTime()
-            val published = cache.counts(scope, snapshotFingerprint)
-            val countMs = (System.nanoTime() - countStarted) / 1_000_000L
             EpgDiagnostics.event(if (singleFeed == null) DiagnosticEvent.EPG_PUBLISH else DiagnosticEvent.EPG_FEED_PUBLISH,
                 DiagnosticField.OPERATION to operation, DiagnosticField.FEED to (singleFeed?.plus(1)?.toLong() ?: 0L),
-                DiagnosticField.ENTRIES to (published?.first ?: 0L), DiagnosticField.CHANNELS to (published?.second?.toLong() ?: 0L),
+                DiagnosticField.ENTRIES to published.entries, DiagnosticField.CHANNELS to published.channels.toLong(),
                 DiagnosticField.EMITTED to emitted.toLong(), DiagnosticField.PUBLISH_MS to publishMs,
                 DiagnosticField.COUNT_MS to countMs)
             return snapshot

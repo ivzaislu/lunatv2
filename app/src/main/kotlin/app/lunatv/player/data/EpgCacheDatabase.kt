@@ -21,7 +21,9 @@ import kotlinx.coroutines.flow.update
 internal class EpgSnapshot(
     @PrimaryKey val sourceId: String,
     val fingerprint: String, val generation: String,
-    val startMs: Long, val endMs: Long, val loadedMs: Long
+    val startMs: Long, val endMs: Long, val loadedMs: Long,
+    val storedEntries: Long? = null, val storedChannels: Int? = null,
+    val firstProgrammeMs: Long? = null, val lastProgrammeMs: Long? = null
 ) {
     fun covers(key: String, from: Long, to: Long) =
         fingerprint == key && startMs <= from && endMs >= to
@@ -59,6 +61,7 @@ internal class EpgRetired(val sourceId: String, val generation: String)
     indices = [Index(value = ["sourceId","generation"])])
 internal data class EpgMember(val manifest: String, val priority: Int, val sourceId: String, val generation: String)
 internal data class EpgManifestMatch(val channelId: String, val priority: Int)
+internal data class EpgStoredStats(val entries: Long, val channels: Int, val firstMs: Long?, val lastMs: Long?)
 
 @Dao
 internal interface EpgCacheDao {
@@ -142,6 +145,8 @@ internal interface EpgCacheDao {
     fun searchNames(source: String, generation: String, query: String, raw: String): List<EpgChannelSearchRow>
     @Query("SELECT COUNT(*) FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
     fun countProgrammes(source: String, generation: String): Long
+    @Query("SELECT COUNT(*) AS entries, COUNT(DISTINCT channelId) AS channels, MIN(startMs) AS firstMs, MAX(endMs) AS lastMs FROM epg_programmes WHERE sourceId=:source AND generation=:generation")
+    fun storedStats(source: String, generation: String): EpgStoredStats
     @Query("SELECT COUNT(DISTINCT channelId) FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
     fun countChannels(source: String, generation: String): Int
     @Query("SELECT * FROM epg_snapshots WHERE sourceId = :source")
@@ -175,6 +180,10 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS epg_members (manifest TEXT NOT NULL, priority INTEGER NOT NULL, sourceId TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(manifest,priority))")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_epg_members_sourceId_generation ON epg_members(sourceId,generation)")
+                db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN storedEntries INTEGER")
+                db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN storedChannels INTEGER")
+                db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN firstProgrammeMs INTEGER")
+                db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN lastProgrammeMs INTEGER")
             }
         }
         val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
@@ -242,8 +251,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         return directory
     }
     fun snapshot(source: String) = dao.snapshot(source)
+    // Staging is immutable at this point; caller holds import mutex. Single read query,
+    // not a long write transaction, and no counting on the publication path afterwards.
+    fun storedStats(source: String, generation: String) = dao.storedStats(source, generation)
     fun counts(source: String, fingerprint: String): Pair<Long, Int>? = transaction {
         val snapshot = dao.snapshot(source)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
+        if (snapshot.storedEntries != null && snapshot.storedChannels != null)
+            return@transaction snapshot.storedEntries to snapshot.storedChannels
         val members = members(snapshot)
         if (members.isEmpty()) dao.countProgrammes(source, snapshot.generation) to dao.countChannels(source, snapshot.generation)
         else members.sumOf { dao.countProgrammes(it.sourceId, it.generation) } to
@@ -390,7 +404,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 old.endMs == end && old.loadedMs == loaded &&
                 members(old).map { Triple(it.priority,it.sourceId,it.generation) } ==
                 rows.map { Triple(it.priority,it.sourceId,it.generation) }) return@transaction old
-            val next = EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, start, end, loaded)
+            val next = EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, start, end, loaded,
+                feeds.sumOf { it.second.storedEntries ?: dao.countProgrammes(it.second.sourceId, it.second.generation) },
+                feeds.sumOf { it.second.storedChannels ?: dao.countChannels(it.second.sourceId, it.second.generation) },
+                feeds.mapNotNull { it.second.firstProgrammeMs }.minOrNull(),
+                feeds.mapNotNull { it.second.lastProgrammeMs }.maxOrNull())
             if (old != null) dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putMembers(rows)
             dao.putSnapshot(next)
@@ -485,6 +503,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     fun coverage(snapshot: EpgSnapshot): EpgCoverage = transaction {
         verifySnapshot(snapshot)
+        if (snapshot.storedEntries != null) return@transaction EpgCoverage(snapshot.firstProgrammeMs, snapshot.lastProgrammeMs)
         val parts = members(snapshot)
         if (parts.isEmpty()) dao.coverage(snapshot.sourceId, snapshot.generation)
         else parts.map { dao.coverage(it.sourceId, it.generation) }.let { all ->
