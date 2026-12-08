@@ -452,3 +452,7 @@
 ## Local import server
 - [x] Opt-in Settings → Import from phone/PC on TCP 9118, private IPv4 Wi-Fi/Ethernet, same-subnet peer checks, no codes/auth, static browser form for M3U and global XMLTV URLs. Existing save/import and global EPG DataStore; lifecycle stop, fixed limits, no remote read/delete/settings. Unit tests for HTTP route, Host/Origin, validation, close and subnet. No authentication guarantee; trusted LAN only.
 - [ ] Physical TV + phone browser test, optional local M3U/XMLTV file ingestion, other provider forms if requested.
+
+
+## Performance build
+- [x] Local `performance` build type: release inheritance, non-debuggable/profileable, R8 optimized and resource shrinking, debug signing, same applicationId/versionCode, versionName suffix. No debug fixtures, no debugger needed. Existing debug/release unchanged. CI adds :app:minifyPerformanceWithR8 without packaging APK; keep schema guard. Test installation and actual TV performance separately; compare equivalent cache/network/settings. Debug-signed only for local testing, not distribution.

@@ -15,6 +15,21 @@ android {
         versionCode = 1
         versionName = "0.1.0-kotlin"
     }
+    buildTypes {
+        // Release-like local measurements, signed with the same key as debug so
+        // Android Studio/adb can install over a local debug build without data loss.
+        create("performance") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isProfileable = true
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            matchingFallbacks += listOf("release")
+            versionNameSuffix = "-performance"
+        }
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {

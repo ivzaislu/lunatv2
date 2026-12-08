@@ -25,6 +25,8 @@ jobs:
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile and run tests (no APK)
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Compile and optimize performance variant (no APK)
+        run: gradle :app:minifyPerformanceWithR8 --no-daemon --stacktrace
       - name: Verify committed Room schemas
         run: |
           git diff --exit-code -- app/schemas
