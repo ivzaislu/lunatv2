@@ -254,7 +254,9 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         if (exact != null && (index?.contains(exact) == true || exists(exact))) return EpgMatch(exact, EpgMatchKind.EXACT)
         if (index != null) {
             if (exact != null) index.folded(exact)?.let { return EpgMatch(it, EpgMatchKind.FOLDED_ID) }
-            return index.names(names)
+            val byName = index.names(names)
+            if (byName.kind != EpgMatchKind.MISSING) return byName
+            return exact?.let { index.identifier(it) } ?: byName
         }
         // Case differences between M3U tvg-id and XMLTV channel id are common.
         // Never pick arbitrarily if more than one ID matches.
@@ -287,7 +289,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         for (key in keys) {
             val match = matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId])
             val has = match.id?.let { dao.hasProgramme(snapshot.sourceId, snapshot.generation, it, from, to) } ?: false
-            result = result.add(match, has, input.ids[key] != null, input.names[key]?.lastOrNull()?.take(160))
+            val rawId = input.ids[key]
+            val title = input.names[key]?.lastOrNull()?.take(100)
+            val example = title?.let { "$it [tvg-id: " + (rawId?.take(100) ?: "—") + "]" }
+            result = result.add(match, has, rawId != null, example,
+                rawId?.let { GuideChannelNames.textualId(it) != null } == true)
         }
         result
     }

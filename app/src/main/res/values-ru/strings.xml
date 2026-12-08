@@ -359,4 +359,5 @@
     <string name="epg_actual_range">Фактические даты передач: %1$s – %2$s</string>
     <string name="epg_matching_extended">Каналов с tvg-id: %1$d · по упрощённому имени: %2$d</string>
     <string name="epg_unmatched_examples">Примеры без привязки: %1$s</string>
+    <string name="epg_matching_id_alias">Текстовых ID: %1$d · привязок по варианту ID: %2$d</string>
 </resources>

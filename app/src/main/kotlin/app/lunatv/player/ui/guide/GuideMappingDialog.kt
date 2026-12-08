@@ -40,6 +40,12 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val current = mappings[row.ref.stableId]
+    var metadata by remember(row.ref, feeds) { mutableStateOf<Pair<String?, List<String>>?>(null) }
+    LaunchedEffect(row.ref, feeds) {
+        metadata = try { graph.epg.channelMetadata(row.ref) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
     LaunchedEffect(query, feeds, publication) {
         delay(200)
         try { choices = graph.epg.searchChannels(query); failed = false }
@@ -63,6 +69,10 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.guide_mapping_title), color = C.Text, fontSize = 21.sp)
             Text(row.title, color = C.Accent, fontSize = 15.sp)
+            metadata?.let { info ->
+                Text("tvg-id: " + (info.first?.take(160) ?: "—"), color = C.Secondary, fontSize = 12.sp)
+                Text("tvg-name / title: " + info.second.distinct().joinToString(" · ").take(240), color = C.Secondary, fontSize = 12.sp)
+            }
             if (current != null) Text(stringResource(R.string.guide_mapping_selected, current.take(120)), color = C.Secondary, fontSize = 12.sp)
             if (feeds.isEmpty()) Text(stringResource(R.string.guide_mapping_need_global), color = C.Secondary, fontSize = 13.sp)
             Field(stringResource(R.string.guide_mapping_search), query, { query = it.take(512) },

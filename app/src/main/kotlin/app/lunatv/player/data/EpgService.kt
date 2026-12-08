@@ -75,11 +75,18 @@ internal class EpgService(
             DiagnosticField.WITH_PROGRAMME to total.withProgramme.toLong(), DiagnosticField.EXACT to total.exact.toLong(),
             DiagnosticField.FOLDED_ID to total.foldedId.toLong(), DiagnosticField.NAME to total.name.toLong(),
             DiagnosticField.MANUAL to total.manual.toLong(), DiagnosticField.RELAXED to total.relaxed.toLong(),
-            DiagnosticField.WITH_ID to total.withId.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
+            DiagnosticField.WITH_ID to total.withId.toLong(), DiagnosticField.TEXT_ID to total.textualId.toLong(),
+            DiagnosticField.ID_ALIAS to total.idAlias.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
             DiagnosticField.INVALID_MANUAL to total.invalidManual.toLong(), DiagnosticField.NOW_MS to now,
             DiagnosticField.FIRST_MS to (coverage.firstMs ?: 0L), DiagnosticField.LAST_MS to (coverage.lastMs ?: 0L),
             DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
         EpgMatchingReport(results, coverage)
+    }
+
+    suspend fun channelMetadata(ref: PlaylistRef): Pair<String?, List<String>>? = withContext(Dispatchers.IO) {
+        val input = reader.guideInput(listOf(ref)) ?: return@withContext null
+        val key = GuideChannelKey(ref.sourceId, ref.stableId)
+        input.ids[key] to input.names[key].orEmpty()
     }
 
     suspend fun searchChannels(query: String): List<EpgChannelChoice> = withContext(Dispatchers.IO) {

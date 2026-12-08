@@ -23,6 +23,16 @@ object GuideChannelNames {
         return forms.flatMap { form -> listOf(form, form.replace(quality, "").trim()) }
             .map { it.replace(" ", "") }.filter { it.length >= 2 }.distinct()
     }
+    /** Textual provider ID, never a numeric opaque ID, URL or signed token.
+     * Preserve letters, digits, country tags, plus and minus; vary separators only. */
+    fun textualId(value: String): String? {
+        val raw = value.trim()
+        if (raw.length !in 2..160 || raw.count { it.isLetter() } < 2 ||
+            raw.any { !it.isLetterOrDigit() && it !in " ._+-" }) return null
+        if (raw.equals("null", true) || raw.equals("none", true) || raw.equals("unknown", true)) return null
+        return Normalizer.normalize(raw, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+            .filter { it !in " ._" }.takeIf { it.isNotEmpty() }
+    }
     fun searchHint(value: String): String = normalize(value.replaceFirst(prefix, "")).replace(quality, "").trim()
 }
 class XmltvChannel(val id: String, val names: List<String>) {

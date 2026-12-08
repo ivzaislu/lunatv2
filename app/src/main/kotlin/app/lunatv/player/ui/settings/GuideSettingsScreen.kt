@@ -132,6 +132,7 @@ internal fun GuideSettingsScreen() {
                 Text(stringResource(R.string.epg_matching_details, all.exact + all.foldedId, all.name, all.manual,
                     all.ambiguous, all.invalidManual), color = C.Secondary, fontSize = 12.sp)
                 Text(stringResource(R.string.epg_matching_extended, all.withId, all.relaxed), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.epg_matching_id_alias, all.textualId, all.idAlias), color = C.Secondary, fontSize = 12.sp)
                 Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, fontSize = 12.sp)
                 val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 Text(stringResource(R.string.epg_actual_range, report.coverage.firstMs?.let { format.format(Date(it)) } ?: "—",

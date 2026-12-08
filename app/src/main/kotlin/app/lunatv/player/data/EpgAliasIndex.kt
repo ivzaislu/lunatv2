@@ -7,6 +7,7 @@ import java.util.Locale
 internal class EpgAliasIndex(rows: List<EpgChannelNameRow>) {
     private val ids = HashSet<String>()
     private val folded = HashMap<String, String>()
+    private val textualIds = HashMap<String, String>()
     private val strict = HashMap<String, String>()
     private val relaxed = HashMap<String, String>()
     private fun add(map: MutableMap<String, String>, key: String, id: String) {
@@ -20,6 +21,8 @@ internal class EpgAliasIndex(rows: List<EpgChannelNameRow>) {
             val id = row.channelId
             ids.add(id)
             add(folded, id.lowercase(Locale.ROOT), id)
+            GuideChannelNames.textualId(id)?.let { add(textualIds, it, id) }
+            GuideChannelNames.textualId(row.label)?.let { add(textualIds, it, id) }
             val label = row.label
             add(strict, if (row.normalized.isEmpty()) GuideChannelNames.normalize(label) else row.normalized, id)
             GuideChannelNames.relaxedKeys(label, playlist = false).forEach { add(relaxed, it, id) }
@@ -35,6 +38,10 @@ internal class EpgAliasIndex(rows: List<EpgChannelNameRow>) {
             found = id
         }
         return EpgMatch(found, if (found != null) kind else EpgMatchKind.MISSING)
+    }
+    fun identifier(id: String): EpgMatch {
+        val key = GuideChannelNames.textualId(id) ?: return EpgMatch(null, EpgMatchKind.MISSING)
+        return lookup(textualIds, listOf(key), EpgMatchKind.ID_ALIAS)
     }
     fun names(names: List<String>): EpgMatch {
         val result = lookup(strict, names.map(GuideChannelNames::normalize), EpgMatchKind.NAME)
