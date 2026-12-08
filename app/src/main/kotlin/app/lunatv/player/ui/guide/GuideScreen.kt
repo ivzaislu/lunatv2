@@ -130,10 +130,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         }
         LaunchedEffect(real, keys, window, feeds, revision) {
             try {
-                // Initial cache read also completes immediately if the import lock is held.
-                cached = real.cachedSchedules(keys, window)
+                // Never write cached rows from this effect: only the publication reader owns them.
                 real.schedules(keys, window)
-                cached = real.cachedSchedules(keys, window)
                 loadFailed = false
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { loadFailed = true }

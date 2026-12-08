@@ -407,4 +407,39 @@ class CatalogReaderTest {
             assertEquals(1, server.requestCount)
         }
     }
+    @Test fun cachedGuideReadsPublishedGenerationEvenWhileImportMutexIsHeld() = runBlocking {
+        val from = XmltvTime.parse("20261206120000")!!
+        val url = "https://example.test/guide.xml"
+        val reader = CatalogReader(db) { listOf(url) }
+        val ticket = publish(listOf(entry(0)))
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0)
+        val cache = EpgCacheStore(epgDb)
+        val guide = XmltvGuideRepository(reader, rows, cache) { from }
+        val keys = rows.map(GuideChannelKey::live)
+        val window = GuideWindow(from, from + 3600000L)
+        val input = reader.globalGuideInput()!!
+        val fingerprint = input.fingerprint(null)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            cache.mutex.lock()
+            try {
+                assertNull(guide.cachedSchedules(keys, window))
+                val old = cache.begin(GLOBAL_EPG_SCOPE)
+                cache.append(listOf(EpgProgrammeRow(GLOBAL_EPG_SCOPE, old, "id-0", from, "old",
+                    from + 3600000L, "Old", null)))
+                cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, old, from, from + 3600000L, from)) {}
+                val revision = guide.cacheRevision.value
+                val stage = cache.begin(GLOBAL_EPG_SCOPE)
+                cache.append(listOf(EpgProgrammeRow(GLOBAL_EPG_SCOPE, stage, "id-0", from, "new",
+                    from + 3600000L, "New", null)))
+                assertEquals(revision, guide.cacheRevision.value)
+                val saved = kotlinx.coroutines.withTimeout(5000) { guide.cachedSchedules(keys, window) }
+                assertEquals("Old", saved!!.single().programmes.single().title)
+                cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, stage, from, from + 3600000L, from)) {}
+                assertTrue(guide.cacheRevision.value > revision)
+                assertEquals("New", guide.cachedSchedules(keys, window)!!.single().programmes.single().title)
+                cache.clear()
+                assertNull(guide.cachedSchedules(keys, window))
+            } finally { cache.mutex.unlock() }
+        }
+    }
 }

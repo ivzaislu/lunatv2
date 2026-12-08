@@ -105,7 +105,11 @@ internal class EpgService(
             if (cause is CancellationException) false else { delay(60_000); true }
         }.combine(preferences.map { it.automaticRefresh to it.refreshHours }.distinctUntilChanged()) { sources, policy ->
             sources to policy
-        }.combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }.collectLatest { (sources, policy, urls) ->
+        }.combine(feeds) { pair, urls ->
+            // Global EPG is independent of playlist generation; don't cancel a global import
+            // when a playlist is added, deleted, or re-imported.
+            Triple(if (urls.isEmpty()) pair.first else emptyList(), pair.second, urls)
+        }.distinctUntilChanged().collectLatest { (sources, policy, urls) ->
             if (!policy.first) return@collectLatest
             // Avoid competing with startup/playback initialization. New catalog generations
             // cancel stale work, including active HTTP calls.
