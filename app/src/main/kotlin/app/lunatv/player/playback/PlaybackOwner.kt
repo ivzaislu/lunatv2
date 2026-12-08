@@ -88,12 +88,13 @@ internal class PlaybackOwner(val session: PlaybackSession,
         return true
     }
     fun selectArchive(queue: LiveZap, index: Int, programme: GuideProgramme, preferences: PlaybackPreferences,
+                      segmentResolver: (suspend (PlaylistRef, GuideProgramme, Long) -> ResolvedArchiveSegment)? = null,
                       resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
         val row = queue.rows.getOrNull(index) ?: return false
         if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
-        val next = queue.archiveLaunch(index, programme, preferences, resolveArchive) ?: return false
+        val next = queue.archiveLaunch(index, programme, preferences, segmentResolver, resolveArchive) ?: return false
         open(next, PlaybackMode.FULLSCREEN)
         return true
     }
