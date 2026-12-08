@@ -280,7 +280,7 @@ internal class XmltvGuideRepository(
                         val progressBase = EpgImportProgress(operation, EpgImportStage.CONNECTING, index + 1, input.urls.size)
                         cache.report(progressBase)
                         val matched = hashSetOf<String>()
-                        val declared = linkedMapOf<String, List<String>>()
+                        val declared = linkedMapOf<String, XmltvChannel>()
                         var metadataChars = 0L
                         try {
                             val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes,
@@ -301,10 +301,10 @@ internal class XmltvGuideRepository(
                                         DiagnosticField.FEED to feed, DiagnosticField.BYTES to receivedBytes,
                                         DiagnosticField.DOWNLOAD_MS to duration)
                                 }, onChannel = { c ->
-                                    if (input.shared && c.id !in covered && c.id !in declared) {
-                                        metadataChars += c.id.length + c.names.sumOf { it.length }.toLong()
+                                    if (c.id !in covered && c.id !in declared) {
+                                        metadataChars += c.id.length + c.names.sumOf { it.length }.toLong() + (c.icon?.length ?: 0)
                                         if (metadataChars > 8_000_000L) throw IllegalStateException("EPG channel metadata limit")
-                                        declared[c.id] = c.names
+                                        declared[c.id] = c
                                     }
                                 }) { p ->
                                 if (p.channelId in covered) return@execute
@@ -333,13 +333,16 @@ internal class XmltvGuideRepository(
                             remainingIds?.removeAll(matched)
                             covered.addAll(matched)
                             flush()
-                            if (input.shared) {
+                            run {
                                 val names = ArrayList<EpgChannelNameRow>(500)
                                 for (id in matched) {
                                     if (!continuation.isActive) throw CancellationException("EPG canceled")
                                     // Every channel with programmes is searchable by raw ID, even without a declaration.
-                                    val aliases = declared[id].orEmpty()
-                                    names.add(EpgChannelNameRow(scope, generation, id, "", id))
+                                    val metadata = declared[id]
+                                    val aliases = if (input.shared) metadata?.names.orEmpty() else emptyList()
+                                    val icon = ArtworkPolicy.url(metadata?.icon)
+                                    if (!input.shared && icon == null) continue
+                                    names.add(EpgChannelNameRow(scope, generation, id, "", id, icon))
                                     aliases.forEach { label ->
                                         val normalized = GuideChannelNames.normalize(label)
                                         if (normalized.isNotEmpty()) names.add(EpgChannelNameRow(scope, generation, id, normalized, label))

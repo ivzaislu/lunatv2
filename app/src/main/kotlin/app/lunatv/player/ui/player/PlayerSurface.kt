@@ -252,8 +252,6 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
                 OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref)
-                if (state.kind == PlaybackKind.LIVE && liveTarget != null)
-                    Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
                 if (canSeek) {
                     PlaybackTimeline(state, pendingSeek, options && picker == null, timeline) { focused ->
                         val wasFocused = timelineFocused
@@ -423,9 +421,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             val message = when (sessionState.stage) {
                 ConnectionStage.RESOLVING -> stringResource(R.string.play_connecting)
                 ConnectionStage.RETRY_WAIT -> stringResource(R.string.play_retrying, sessionState.attempt)
-                else -> stringResource(R.string.play_buffering)
+                else -> null
             }
-            Text(message, Modifier.align(Alignment.Center).background(C.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(18.dp), color = C.Text, fontSize = 18.sp)
+            if (message == null) BufferingSpinner(Modifier.align(Alignment.Center))
+            else Text(message, Modifier.align(Alignment.Center).background(C.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(18.dp), color = C.Text, fontSize = 18.sp)
         }
         if (terminal) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {

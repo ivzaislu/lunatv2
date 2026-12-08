@@ -83,6 +83,13 @@ internal class EpgService(
         EpgMatchingReport(results, coverage)
     }
 
+    suspend fun channelIcon(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
+        val input = reader.guideInput(listOf(ref)) ?: return@withContext null
+        val key = GuideChannelKey(ref.sourceId, ref.stableId)
+        val override = if (input.shared) mappings.first()[key.mediaId] else null
+        cache.channelIcon(input.scope(ref), input.fingerprint(ref), input.ids[key], input.names[key].orEmpty(), override, input.shared)
+    }
+
     suspend fun channelMetadata(ref: PlaylistRef): Pair<String?, List<String>>? = withContext(Dispatchers.IO) {
         val input = reader.guideInput(listOf(ref)) ?: return@withContext null
         val key = GuideChannelKey(ref.sourceId, ref.stableId)

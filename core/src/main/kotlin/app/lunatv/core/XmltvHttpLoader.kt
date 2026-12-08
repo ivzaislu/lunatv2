@@ -159,7 +159,12 @@ class XmltvHttpLoad internal constructor(
                                 val decoded = if (gzipped) GZIPInputStream(stream, buffer.size) else stream
                                 decoded.use {
                                     return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
-                                        limits.xml, ::checkParse, onChannel, onReadProgress = watchdog::progress,
+                                        limits.xml, ::checkParse, { channel ->
+                                            val icon = channel.icon?.let { target.resolve(it) }
+                                                ?.takeUnless { target.isHttps && !it.isHttps }
+                                                ?.toString()?.let(ArtworkPolicy::url)
+                                            onChannel(XmltvChannel(channel.id, channel.names, icon))
+                                        }, onReadProgress = watchdog::progress,
                                         onProgramme = onProgramme)
                                 }
                             }

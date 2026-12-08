@@ -35,6 +35,6 @@ object GuideChannelNames {
     }
     fun searchHint(value: String): String = normalize(value.replaceFirst(prefix, "")).replace(quality, "").trim()
 }
-class XmltvChannel(val id: String, val names: List<String>) {
+class XmltvChannel(val id: String, val names: List<String>, val icon: String? = null) {
     override fun toString() = "XmltvChannel(redacted)"
 }

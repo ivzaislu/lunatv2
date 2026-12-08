@@ -35,7 +35,7 @@ internal class EpgProgrammeRow(
     primaryKeys = ["sourceId", "generation", "channelId", "normalized"],
     indices = [Index(value = ["sourceId", "generation", "normalized"])])
 internal class EpgChannelNameRow(val sourceId: String, val generation: String,
-    val channelId: String, val normalized: String, val label: String)
+    val channelId: String, val normalized: String, val label: String, val iconUrl: String? = null)
 
 internal class EpgChannelChoice(val channelId: String, val label: String) {
     override fun toString() = "EpgChannelChoice(redacted)"
@@ -47,6 +47,8 @@ internal class EpgChannelSearchRow(val channelId: String, val name: String?, val
 internal interface EpgCacheDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun appendNames(rows: List<EpgChannelNameRow>)
+    @Query("SELECT iconUrl FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND channelId = :id AND normalized = ''")
+    fun icon(source: String, generation: String, id: String): String?
     @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation != :keep")
     fun deleteOtherNames(source: String, keep: String)
     @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
@@ -60,7 +62,7 @@ internal interface EpgCacheDao {
     fun foldedIds(source: String, generation: String, id: String): List<String>
     @Query("SELECT COUNT(*) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasCount(source: String, generation: String): Int
-    @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)+COALESCE(length(iconUrl),0)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasChars(source: String, generation: String): Long
     @Query("SELECT * FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliases(source: String, generation: String): List<EpgChannelNameRow>
@@ -103,9 +105,16 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 2, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 3, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
+    companion object {
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE epg_channel_names ADD COLUMN iconUrl TEXT")
+            }
+        }
+    }
 }
 
 internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spoolDirectory: java.io.File? = null,
@@ -296,6 +305,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 rawId?.let { GuideChannelNames.textualId(it) != null } == true)
         }
         result
+    }
+    fun channelIcon(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?, shared: Boolean): String? = transaction {
+        val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
+        val id = (if (shared) resolveChannel(snapshot, exact, names, manual) else exact) ?: return@transaction null
+        app.lunatv.core.ArtworkPolicy.url(dao.icon(scope, snapshot.generation, id))
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()

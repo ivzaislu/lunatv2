@@ -234,8 +234,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         }.lunaFocusFrame(), colors = lunaButtonColors(),
                         shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
-                        Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
-                            fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            app.lunatv.player.ui.components.LiveLogo(row.ref, Modifier.size(28.dp))
+                            Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
+                                modifier = Modifier.weight(1f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Row(Modifier.weight(1f).drawWithContent {
                         drawContent()

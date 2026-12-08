@@ -175,6 +175,7 @@ object XmltvParser {
         var skipped = 0
         var channel: String? = null
         var declaredId: String? = null
+        var declaredIcon: String? = null
         val displayNames = ArrayList<String>(8)
         var declaredCount = 0
         var start: Long? = null
@@ -216,6 +217,10 @@ object XmltvParser {
                     declaredId = attrs.getValue("id")?.takeIf { it.isNotBlank() && it.length <= 8192 &&
                         (wantedIds == null || it in wantedIds) }
                     displayNames.clear()
+                    declaredIcon = null
+                }
+                if (depth == 3 && qName == "icon" && declaredId != null && declaredIcon == null) {
+                    declaredIcon = attrs.getValue("src")?.trim()?.takeIf { it.isNotEmpty() && it.length <= 8192 && it.none(Char::isISOControl) }
                 }
                 if (depth == 3 && qName == "display-name" && declaredId != null && displayNames.size < 8) {
                     capture = qName
@@ -268,8 +273,9 @@ object XmltvParser {
                     capture = null; buffer.setLength(0)
                 }
                 if (depth == 2 && qName == "channel") {
-                    declaredId?.let { onChannel(XmltvChannel(it, displayNames.toList())) }
+                    declaredId?.let { onChannel(XmltvChannel(it, displayNames.toList(), declaredIcon)) }
                     declaredId = null
+                    declaredIcon = null
                     displayNames.clear()
                 }
                 if (depth == 2 && qName == "programme") {
