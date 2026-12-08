@@ -167,8 +167,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     }
     BackHandler(enabled = !embedded) { onClose() }
 
-    val channelWidth = if (embedded) 168.dp else 140.dp
-    val rowHeight = if (embedded) 34.dp else 40.dp
+    // TV reading distance: keep the preview/header and time windows unchanged,
+    // but give the channel and programme grid more room and larger typography.
+    val channelWidth = if (embedded) 192.dp else 168.dp
+    val rowHeight = if (embedded) 44.dp else 48.dp
+    val channelFontSize = 14.sp
+    val programmeFontSize = 13.sp
+    val rulerFontSize = 13.sp
+    var guideHasFocus by remember { mutableStateOf(false) }
     // Only the player guide uses translucent containers. Never fade the text,
     // focus outline or logos with a parent alpha modifier.
     val secondary = if (videoOverlay) C.Text else C.Secondary
@@ -201,7 +207,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(display?.title ?: selectedRow?.title.orEmpty(),
-                        color = if (!embedded || display == null) C.Accent else C.Text,
+                        color = if (display == null && guideHasFocus && windowFocused) C.Accent else C.Text,
                         fontSize = if (display == null) 19.sp else 18.sp,
                         fontWeight = if (display == null) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -212,7 +218,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     if (range != null) append(range)
                     if (display != null && selectedRow != null) {
                         if (length > 0) append("  ·  ")
-                        withStyle(SpanStyle(color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)) {
+                        withStyle(SpanStyle(color = if (guideHasFocus && windowFocused) C.Accent else C.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp)) {
                             append(selectedRow.title)
                         }
                     }
@@ -255,7 +261,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         // This is the ruler of the focused row, not a shared scroll position.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(date(selectedVisibleWindow.startMs) + " · " + time(selectedVisibleWindow.startMs),
-                color = secondary, modifier = Modifier.width(channelWidth), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = secondary, modifier = Modifier.width(channelWidth), fontSize = rulerFontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.weight(1f)) {
                 var tick = selectedVisibleWindow.startMs
                 while (tick < selectedVisibleWindow.endMs) {
@@ -263,12 +269,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         selectedWindow.startMs + ((tick - selectedWindow.startMs) / GuideTimeline.HALF_HOUR + 1) * GuideTimeline.HALF_HOUR)
                     Text(time(tick), color = secondary,
                         modifier = Modifier.weight((next - tick).toFloat() / selectedVisibleWindow.durationMs),
-                        fontSize = 11.sp, maxLines = 1)
+                        fontSize = rulerFontSize, maxLines = 1)
                     tick = next
                 }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().onFocusChanged {
+            guideHasFocus = it.hasFocus
             if (!it.hasFocus) onChannelFocus(null)
         }.focusGroup(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(channels, key = { _, row -> row.ref.stableId }) { rowIndex, row ->
@@ -335,16 +342,17 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         .testTag("channel_label_" + rowId),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (showNumbers) Text(row.number?.takeIf { it.isNotBlank() } ?: (row.ref.ordinal + 1).toString(),
-                            color = secondary, fontSize = 10.sp, maxLines = 1)
-                        if (showLogos) LiveLogo(row.ref, Modifier.size(30.dp, 24.dp))
+                            color = secondary, fontSize = 12.sp, maxLines = 1)
+                        if (showLogos) LiveLogo(row.ref, Modifier.size(36.dp, 30.dp))
                         Column(Modifier.weight(1f)) {
                             Text(row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) },
-                                color = C.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                color = if (hasCellFocus && windowFocused) C.Accent else C.Text,
+                                fontSize = channelFontSize, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (shifted) Text(date(rowWindow.startMs) + " " + time(rowWindow.startMs),
-                                color = secondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (isFavorite(row)) Text("★", color = C.Accent, fontSize = 10.sp)
+                        if (isFavorite(row)) Text("★", color = C.Accent, fontSize = 12.sp)
                     }
                     Row(Modifier.weight(1f).onFocusChanged { hasCellFocus = it.hasFocus }.focusGroup().drawWithContent {
                         drawContent()
@@ -429,11 +437,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                     pressedContentColor = C.Text) else lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                                 scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
-                                if (archived) Text("↶", color = C.Accent, fontSize = 12.sp,
+                                if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
                                     modifier = Modifier.padding(end = 3.dp))
                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
-                                    color = if (!embedded && entry != null) C.Accent else C.Text,
-                                    fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    color = C.Text, fontSize = programmeFontSize, lineHeight = 16.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
