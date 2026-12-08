@@ -86,9 +86,12 @@ class PlaybackSession(
                     archiveServerSeek = segment?.serverSeek == true
                     archiveServerSeekStepMs = segment?.serverSeekStepMs ?: 1000L
                     val resume = SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs)
+                    val archive = launch.archiveProgramme
+                    if (archive != null && resume > 0L)
+                        pendingArchiveResumeMs = resume.coerceIn(0L, ArchiveSeekPolicy.duration(archive) - offset)
                     engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality,
                         audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
-                        launch.archiveProgramme?.let { resume.coerceIn(0L, ArchiveSeekPolicy.duration(it) - offset) } ?: resume)
+                        if (archive != null) 0L else resume)
                     val monitor = StreamWatchdog(maxOf(30_000L, launch.preferences.buffer.maxMs.toLong() + 15_000L))
                     watchdog = monitor
                     var observed = engine.state.value
@@ -117,8 +120,10 @@ class PlaybackSession(
                             val programme = launch.archiveProgramme
                             if (programme != null) {
                                 val limit = ArchiveSeekPolicy.segmentLimit(programme, offset, playback.durationMs, playback.seekable, playback.dynamicWindow)
-                                if (limit != null) lastPosition = playback.positionMs.coerceIn(0L, limit)
-                                else if (playback.dynamicWindow || playback.phase != PlayPhase.BUFFERING) lastPosition = null
+                                if (limit != null && playback.phase != PlayPhase.BUFFERING)
+                                    lastPosition = playback.positionMs.coerceIn(0L, limit)
+                                else if (playback.dynamicWindow || (limit == null && playback.phase != PlayPhase.BUFFERING))
+                                    lastPosition = null
                             } else if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
                         }
                         val programme = launch.archiveProgramme
@@ -189,6 +194,7 @@ class PlaybackSession(
             else if (archiveServerSeek && current.resolveArchiveSegment != null) {
                 val nextOffset = ArchiveSeekPolicy.serverTarget(programme, relative, archiveServerSeekStepMs)
                 archiveOffsetMs = nextOffset
+                pendingArchiveResumeMs = 0L
                 lastPosition = null
                 connect(current)
                 return
@@ -204,7 +210,8 @@ class PlaybackSession(
         }
         watchdog?.reset()
         engine.seekTo(target)
-        if (playback.kind != PlaybackKind.LIVE) lastPosition = target
+        if (programme != null) pendingArchiveResumeMs = 0L
+        else if (playback.kind != PlaybackKind.LIVE) lastPosition = target
         engine.refreshState()
         mutable.value = mutable.value.copy(playback = engine.state.value)
     }

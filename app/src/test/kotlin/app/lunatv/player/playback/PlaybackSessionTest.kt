@@ -70,6 +70,45 @@ class PlaybackSessionTest {
             PlayableStream("https://example.test/stream")
         }, PlaybackPreferences())
 
+    @Test fun archiveRetryReopensSameSegmentAndRestoresOnlyAfterTimelineValidation() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val row = PlaylistListing(PlaylistRef("source", "generation", 0, "channel"), "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 1_000L, 301_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        val offsets = mutableListOf<Long>()
+        try {
+            val archive = queue.archiveLaunch(0, programme, PlaybackPreferences(),
+                segmentResolver = { _, _, offset ->
+                    offsets.add(offset)
+                    ResolvedArchiveSegment(PlayableStream("https://example.test/archive"), true)
+                }, resumeMs = 150_000L, serverResume = true) { _, _ ->
+                error("Segment resolver must be used")
+            }!!
+            session.start(archive)
+            runCurrent()
+            engine.state.value = engine.state.value.copy(positionMs = 30_000L)
+            advanceTimeBy(300); runCurrent()
+            // An unconfirmed seek/buffering position must not overwrite the checkpoint.
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.BUFFERING, positionMs = 80_000L)
+            advanceTimeBy(300); runCurrent()
+            engine.fail(PlayError.NETWORK)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.RETRY_WAIT, session.state.value.stage)
+            advanceTimeBy(1000); runCurrent()
+            assertEquals(listOf(150_000L, 150_000L), offsets)
+            assertEquals(listOf(0L, 0L), engine.starts)
+            assertEquals(150_000L, session.state.value.archiveOffsetMs)
+            assertEquals(30_000L, engine.state.value.positionMs)
+            engine.fail(PlayError.AUTHENTICATION)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            advanceTimeBy(30_000); runCurrent()
+            assertEquals(2, offsets.size)
+        } finally { session.release() }
+    }
+
     @Test fun archiveHistoryResumeUsesServerOffsetOrVerifiedNativeSeek() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()
