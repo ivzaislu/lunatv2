@@ -1,0 +1,156 @@
+package app.lunatv.player.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
+import androidx.tv.material3.Text
+import app.lunatv.core.*
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.R
+import app.lunatv.player.data.XmltvGuideRepository
+import app.lunatv.player.ui.theme.LunaColors as C
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+private enum class DayRead { LOADING, READY, NO_CACHE, FAILED }
+
+/** One selected channel, one local calendar day. No network refresh on navigation. */
+@Composable
+internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRepository, now: Long, openedAt: Long,
+                                  active: Boolean, onWatch: () -> Unit, listModifier: Modifier, detailModifier: Modifier) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val revision by repository.cacheRevision.collectAsStateWithLifecycle()
+    val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
+    val key = GuideChannelKey.live(row)
+    var day by remember(row.ref) { mutableIntStateOf(0) }
+    val window = remember(openedAt, day) { GuideDayWindow.at(openedAt, day) }
+    var anchor by remember(row.ref, window) { mutableLongStateOf(now.coerceIn(window.startMs, window.endMs - 1)) }
+    var requestedAnchor by remember(row.ref) { mutableStateOf<Long?>(null) }
+    var notice by remember(row.ref, window, anchor) { mutableStateOf(false) }
+    var schedule by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf<GuideSchedule?>(null) }
+    var read by remember(row.ref, window, feeds, overrides[key.mediaId], revision) { mutableStateOf(DayRead.LOADING) }
+    LaunchedEffect(repository, row.ref, window, feeds, overrides[key.mediaId], revision) {
+        delay(120)
+        try {
+            val result = repository.cachedSchedules(listOf(key), window)
+            schedule = result?.singleOrNull()
+            read = if (result == null) DayRead.NO_CACHE else DayRead.READY
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { read = DayRead.FAILED }
+    }
+    val cells = remember(window, schedule) { GuidePolicy.cells(window, schedule) }
+    val selectedIndex = GuideTimeline.focusIndex(cells, anchor)
+    val selected = cells[selectedIndex].programme
+    val list = rememberLazyListState()
+    val focus = remember(row.ref) { FocusRequester() }
+    val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    fun range(cell: GuideCell) = time.format(Date(cell.programme?.startMs ?: cell.startMs)) + " – " +
+        time.format(Date(cell.programme?.endMs ?: cell.endMs))
+    fun moveDay(direction: Int) {
+        val next = (day + direction).coerceIn(-7, 7)
+        if (next != day) {
+            val nextWindow = GuideDayWindow.at(openedAt, next)
+            requestedAnchor = if (direction < 0) nextWindow.endMs - 1 else nextWindow.startMs
+            day = next
+        }
+    }
+    LaunchedEffect(row.ref, window, read, active) {
+        val at = requestedAnchor ?: anchor
+        if (requestedAnchor != null) anchor = at.coerceIn(window.startMs, window.endMs - 1)
+        val index = GuideTimeline.focusIndex(cells, anchor)
+        list.scrollToItem(index)
+        if (active) {
+            repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
+        }
+    }
+    // Preserve the time anchor during loading and discard it after the real day is ready.
+    LaunchedEffect(window, read) {
+        if (read != DayRead.LOADING) requestedAnchor = null
+    }
+    val noData = stringResource(when (read) {
+        DayRead.LOADING -> R.string.ui_loading
+        DayRead.NO_CACHE -> R.string.epg_no_published_cache
+        DayRead.FAILED -> R.string.ui_load_failed
+        DayRead.READY -> R.string.guide_no_information
+    })
+    Column(listModifier.background(panelColor, panelShape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(stringResource(R.string.guide_title), fontSize = 19.sp, color = C.Text)
+        Text(row.title, color = C.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            itemsIndexed(cells, key = { _, cell -> cell.startMs }) { index, cell ->
+                val programme = cell.programme
+                val live = now in cell.startMs until cell.endMs
+                val progress = if (live && programme != null && prefs.showProgress)
+                    ((now - programme.startMs).toDouble() / (programme.endMs - programme.startMs)).toFloat().coerceIn(0f, 1f) else null
+                LiveOverlayRow(programme?.title ?: noData, {
+                    when {
+                        live && read != DayRead.LOADING -> onWatch()
+                        programme != null && programme.endMs <= now -> notice = true
+                    }
+                }, modifier = Modifier.then(if (index == selectedIndex) Modifier.focusRequester(focus) else Modifier)
+                    .onFocusChanged {
+                        if (it.isFocused && active && read != DayRead.LOADING &&
+                            anchor !in cell.startMs until cell.endMs) {
+                            anchor = if (live) now else cell.startMs
+                            notice = false
+                        }
+                    }.onPreviewKeyEvent { event ->
+                        val direction = when {
+                            event.key == Key.DirectionUp && index == 0 -> -1
+                            event.key == Key.DirectionDown && index == cells.lastIndex -> 1
+                            else -> 0
+                        }
+                        if (direction == 0) false else {
+                            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) moveDay(direction)
+                            true
+                        }
+                    }, selected = live || (active && index == selectedIndex),
+                    subtitle = if (read == DayRead.READY) range(cell) + if (live) " · " + stringResource(R.string.guide_now) else "" else null,
+                    currentProgress = progress)
+            }
+        }
+    }
+    Box(detailModifier, contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.50f).background(panelColor, panelShape).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(row.title, fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selected?.title ?: noData, fontSize = 19.sp, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            selected?.let { entry ->
+                Text(dateTime.format(Date(entry.startMs)) + " – " + time.format(Date(entry.endMs)), fontSize = 12.sp, color = C.Text)
+                if (now in entry.startMs until entry.endMs && prefs.showProgress) {
+                    val fraction = ((now - entry.startMs).toDouble() / (entry.endMs - entry.startMs)).toFloat().coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(C.Divider)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(C.Accent))
+                    }
+                    Text(stringResource(R.string.osd_remaining, ((entry.endMs - now) / 60000L).coerceAtLeast(0).toString() + " min"),
+                        fontSize = 11.sp, color = C.Text)
+                }
+                if (notice && entry.endMs <= now) Text(stringResource(R.string.guide_archive_pending), color = C.Accent, fontSize = 12.sp)
+                Text(entry.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_no_information),
+                    color = C.Text, fontSize = 12.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
