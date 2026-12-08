@@ -15,7 +15,7 @@ enum class CatchupUnavailable {
 
 sealed interface CatchupResult {
     class Ready(val url: String, val programmeStartMs: Long, val programmeEndMs: Long,
-                val sameOrigin: Boolean) : CatchupResult {
+                val sameOrigin: Boolean, val serverSeek: Boolean = false) : CatchupResult {
         override fun toString() = "CatchupResult.Ready(redacted)"
     }
     data class Unavailable(val reason: CatchupUnavailable) : CatchupResult
@@ -38,7 +38,7 @@ object M3uCatchupResolver {
      * A missing retention period is deliberately not guessed.
      */
     fun resolve(liveUrl: String, metadata: M3uCatchup, startMs: Long, endMs: Long,
-                nowMs: Long, epgShiftMinutes: Int = 0): CatchupResult {
+                nowMs: Long, epgShiftMinutes: Int = 0, offsetMs: Long = 0): CatchupResult {
         val mode = metadata.type?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val explicit = metadata.sourceTemplate?.trim()?.takeIf { it.isNotEmpty() }
         val days = metadata.days
@@ -54,6 +54,12 @@ object M3uCatchupResolver {
         if (startMs < (nowMs - days * DAY_MS).coerceAtLeast(0))
             return unavailable(CatchupUnavailable.OUTSIDE_WINDOW)
 
+        // Server seek deliberately requires a precise, absolute seconds token.
+        // Date-only and coarse offset templates may round to a different instant.
+        val durationMs = endMs - startMs
+        if (offsetMs < 0 || offsetMs >= durationMs || offsetMs % 1000L != 0L ||
+            (offsetMs > 0 && durationMs - offsetMs < 1000L))
+            return unavailable(CatchupUnavailable.INVALID_TIME)
         val correction = metadata.correction?.trim()?.takeIf { it.isNotEmpty() }?.let {
             if (!correctionPattern.matches(it)) return unavailable(CatchupUnavailable.INVALID_TIME)
             val hours = it.toDoubleOrNull() ?: return unavailable(CatchupUnavailable.INVALID_TIME)
@@ -61,8 +67,8 @@ object M3uCatchupResolver {
             Math.round(hours * 3600.0)
         } ?: 0L
         val shift = epgShiftMinutes * 60L + correction
-        val start = startMs / 1000L - shift
-        val duration = (endMs - startMs) / 1000L
+        val start = (startMs + offsetMs) / 1000L - shift
+        val duration = (durationMs - offsetMs) / 1000L
         val now = nowMs / 1000L
         if (start !in 0..(Long.MAX_VALUE / 1000L) || duration <= 0 || start > Long.MAX_VALUE - duration)
             return unavailable(CatchupUnavailable.INVALID_TIME)
@@ -84,6 +90,9 @@ object M3uCatchupResolver {
         if (template.length > MAX_URL || template.any { it.isWhitespace() || it.isISOControl() || it == '|' || it == '\\' || it == '#' })
             return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
 
+        val serverSeek = startMs % 1000L == 0L && durationMs >= 2000L &&
+            token.findAll(template).any { it.groupValues[1] in setOf("utc", "start") }
+        if (offsetMs > 0 && !serverSeek) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         var hasStart = false
         var unsupported = false
         val rendered = token.replace(template) { match ->
@@ -127,7 +136,7 @@ object M3uCatchupResolver {
         if (live.isHttps && !archive.isHttps) return unavailable(CatchupUnavailable.UNSAFE_URL)
         if (archive == live) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
         val sameOrigin = live.scheme == archive.scheme && live.host == archive.host && live.port == archive.port
-        return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin)
+        return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin, serverSeek)
     }
 
     private fun safeUrl(raw: String): HttpUrl? {
