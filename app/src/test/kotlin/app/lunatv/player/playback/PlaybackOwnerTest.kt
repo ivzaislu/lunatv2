@@ -23,7 +23,9 @@ class PlaybackOwnerTest {
         override fun attach(surface: SurfaceView?) = Unit
         override fun play(stream: PlayableStream, kind: PlaybackKind, preferences: PlaybackPreferences, startMs: Long) {
             streams.add(stream.url)
-            state.value = PlaybackState(PlayPhase.PLAYING, kind, playbackExpected = true)
+            state.value = PlaybackState(PlayPhase.PLAYING, kind, playbackExpected = true,
+                positionMs = startMs, durationMs = if (kind == PlaybackKind.ARCHIVE) 120_000L else null,
+                seekable = kind == PlaybackKind.ARCHIVE)
         }
         override fun pause() = Unit
         override fun resume() = Unit
@@ -35,6 +37,63 @@ class PlaybackOwnerTest {
 
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
+
+    @Test fun archiveLifecycleFlushesLatestCheckpointAndRejectsStaleProgrammeSelection() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val history = mutableListOf<Pair<ArchiveHistoryItem, WatchProgress>>()
+        val liveHistory = mutableListOf<LibraryKey>()
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime },
+            recordArchive = { item, progress -> history.add(item to progress) }) { item, _ -> liveHistory.add(item.key) }
+        val channel = row(0)
+        val other = row(1)
+        val queue = LiveZap(listOf(channel, other), "Source", { PlayableStream("https://test.example/live") })
+        val key = GuideChannelKey.live(channel)
+        val first = GuideProgramme(key, "first", 1_000L, 301_000L, "First")
+        val second = GuideProgramme(key, "second", 301_000L, 601_000L, "Second")
+        val prefs = PlaybackPreferences()
+        val offsets = mutableListOf<Long>()
+        try {
+            owner.open(queue.launch(0, prefs)!!, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            owner.observe(session.state.value)
+            val liveCount = liveHistory.size
+            assertTrue(owner.selectArchive(queue, 0, first, prefs,
+                segmentResolver = { _, _, offset ->
+                    offsets.add(offset)
+                    ResolvedArchiveSegment(PlayableStream("https://test.example/first"), true)
+                }) { _, _ -> error("Segment resolver must be used") })
+            runCurrent()
+            owner.observe(session.state.value)
+            session.seekTo(180_000L)
+            runCurrent()
+            assertEquals(listOf(0L, 180_000L), offsets)
+            engine.state.value = engine.state.value.copy(positionMs = 25_000L)
+            advanceTimeBy(300); runCurrent()
+            // Intentionally do not deliver this sample via owner.observe.
+            val before = owner.launch
+            assertFalse(owner.selectArchive(queue, 1, first, prefs) { _, _ -> error("Wrong channel") })
+            val stale = LiveZap(listOf(row(0, "old")), "Source", { error("Stale generation") })
+            assertFalse(owner.selectArchive(stale, 0, first, prefs) { _, _ -> error("Stale generation") })
+            assertSame(before, owner.launch)
+            assertTrue(owner.selectArchive(queue, 0, second, prefs) { _, _ -> PlayableStream("https://test.example/second") })
+            runCurrent()
+            assertEquals(205_000L, history.last { it.first.key.programmeId == "first" }.second.positionMs)
+            owner.observe(session.state.value)
+            engine.state.value = engine.state.value.copy(positionMs = 40_000L)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(liveCount, liveHistory.size)
+            assertTrue(owner.returnToLive(prefs))
+            runCurrent()
+            assertEquals(40_000L, history.last { it.first.key.programmeId == "second" }.second.positionMs)
+            assertEquals(PlaybackKind.LIVE, session.state.value.playback.kind)
+            assertEquals(0L, session.state.value.archiveOffsetMs)
+            assertEquals(PlaybackMode.FULLSCREEN, owner.mode)
+            assertSame(session, owner.session)
+        } finally { owner.release() }
+        assertEquals(1, engine.releases)
+    }
 
     @Test fun archiveUsesSameSessionAndReturningToSameChannelActuallyReconnects() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)

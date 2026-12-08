@@ -35,8 +35,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (!reusable) {
             tracker?.close()
             tracker = null
-            archiveTracker?.close()
-            archiveTracker = null
+            flushArchive()
             session.start(value)
         }
         launch = value
@@ -123,11 +122,19 @@ internal class PlaybackOwner(val session: PlaybackSession,
         return true
     }
     fun closePreview() { if (mode == PlaybackMode.PREVIEW) stop() }
+    // StateFlow delivery is asynchronous. A switch/Back can happen before the
+    // history collector observes the most recent session sample.
+    private fun flushArchive() {
+        archiveTracker?.let {
+            it.observe(session.state.value, nowMs())
+            it.close()
+        }
+        archiveTracker = null
+    }
     fun stop() {
         tracker?.close()
         tracker = null
-        archiveTracker?.close()
-        archiveTracker = null
+        flushArchive()
         mode = null
         launch = null
         previousLive = null
