@@ -342,10 +342,10 @@ internal class XmltvGuideRepository(
                                     val aliases = if (input.shared) metadata?.names.orEmpty() else emptyList()
                                     val icon = ArtworkPolicy.url(metadata?.icon)
                                     if (!input.shared && icon == null) continue
-                                    names.add(EpgChannelNameRow(scope, generation, id, "", id, icon))
+                                    names.add(EpgChannelNameRow(scope, generation, id, "", id, icon, feedPriority = index))
                                     aliases.forEach { label ->
                                         val normalized = GuideChannelNames.normalize(label)
-                                        if (normalized.isNotEmpty()) names.add(EpgChannelNameRow(scope, generation, id, normalized, label))
+                                        if (normalized.isNotEmpty()) names.add(EpgChannelNameRow(scope, generation, id, normalized, label, feedPriority = index))
                                     }
                                     if (names.size >= 500) { cache.appendNames(names); names.clear() }
                                 }

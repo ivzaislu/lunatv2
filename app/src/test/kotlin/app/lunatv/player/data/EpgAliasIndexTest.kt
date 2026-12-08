@@ -43,4 +43,20 @@ class EpgAliasIndexTest {
         val duplicate = EpgAliasIndex(listOf(row("a", "Первый канал HD"), row("b", "Первый канал HD")))
         assertEquals(EpgMatchKind.AMBIGUOUS, duplicate.names(listOf("Первый канал FHD")).kind)
     }
+    @Test fun earlierFeedWinsOverLaterDuplicateWithoutHidingSameFeedAmbiguity() {
+        fun fromFeed(id: String, label: String, priority: Int) =
+            EpgChannelNameRow("global", "generation", id,
+                app.lunatv.core.GuideChannelNames.normalize(label), label, feedPriority = priority)
+        val rows = listOf(fromFeed("late", "Первый канал HD", 2),
+            fromFeed("early", "Первый канал HD", 0), fromFeed("other", "Первый канал HD", 1),
+            fromFeed("new", "НТВ", 2))
+        for (ordered in listOf(rows, rows.reversed())) {
+            val index = EpgAliasIndex(ordered)
+            assertEquals(EpgMatch("early", EpgMatchKind.NAME), index.names(listOf("Первый канал HD")))
+            assertEquals(EpgMatch("early", EpgMatchKind.RELAXED), index.names(listOf("Первый канал FHD")))
+            assertEquals(EpgMatch("new", EpgMatchKind.NAME), index.names(listOf("НТВ")))
+        }
+        val ambiguous = EpgAliasIndex(rows + fromFeed("early-duplicate", "Первый канал HD", 0))
+        assertEquals(EpgMatchKind.AMBIGUOUS, ambiguous.names(listOf("Первый канал HD")).kind)
+    }
 }

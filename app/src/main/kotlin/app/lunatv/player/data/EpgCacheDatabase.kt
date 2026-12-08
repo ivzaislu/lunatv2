@@ -35,7 +35,7 @@ internal class EpgProgrammeRow(
     primaryKeys = ["sourceId", "generation", "channelId", "normalized"],
     indices = [Index(value = ["sourceId", "generation", "normalized"])])
 internal class EpgChannelNameRow(val sourceId: String, val generation: String,
-    val channelId: String, val normalized: String, val label: String, val iconUrl: String? = null)
+    val channelId: String, val normalized: String, val label: String, val iconUrl: String? = null, val feedPriority: Int? = null)
 
 internal class EpgChannelChoice(val channelId: String, val label: String) {
     override fun toString() = "EpgChannelChoice(redacted)"
@@ -58,20 +58,22 @@ internal interface EpgCacheDao {
     @Query("""SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source
         AND generation = :generation AND channelId = :id)""")
     fun hasChannel(source: String, generation: String, id: String): Boolean
-    @Query("SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND normalized = '' AND channelId = :id COLLATE NOCASE LIMIT 2")
+    @Query("SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND normalized = '' AND channelId = :id COLLATE NOCASE AND COALESCE(feedPriority,0) = (SELECT MIN(COALESCE(feedPriority,0)) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND normalized = '' AND channelId = :id COLLATE NOCASE) LIMIT 2")
     fun foldedIds(source: String, generation: String, id: String): List<String>
     @Query("SELECT COUNT(*) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasCount(source: String, generation: String): Int
     @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasChars(source: String, generation: String): Long
-    @Query("SELECT sourceId,generation,channelId,normalized,label,NULL AS iconUrl FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    @Query("SELECT sourceId,generation,channelId,normalized,label,NULL AS iconUrl,feedPriority FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliases(source: String, generation: String): List<EpgChannelNameRow>
     @Query("SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId = :id AND startMs < :to AND endMs > :from)")
     fun hasProgramme(source: String, generation: String, id: String, from: Long, to: Long): Boolean
     @Query("SELECT MIN(startMs) AS firstMs, MAX(endMs) AS lastMs FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
     fun coverage(source: String, generation: String): EpgCoverage
     @Query("""SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
-        AND normalized IN (:names) LIMIT 2""")
+        AND normalized IN (:names) AND COALESCE(feedPriority,0) = (
+            SELECT MIN(COALESCE(feedPriority,0)) FROM epg_channel_names
+            WHERE sourceId = :source AND generation = :generation AND normalized IN (:names)) LIMIT 2""")
     fun matchNames(source: String, generation: String, names: List<String>): List<String>
     @Query("""SELECT channelId, MIN(CASE WHEN normalized = '' THEN NULL ELSE label END) AS name,
         MIN(label) AS fallback FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
@@ -105,10 +107,15 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 3, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 4, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
     companion object {
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE epg_channel_names ADD COLUMN feedPriority INTEGER")
+            }
+        }
         val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE epg_channel_names ADD COLUMN iconUrl TEXT")
