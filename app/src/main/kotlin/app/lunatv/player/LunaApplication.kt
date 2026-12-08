@@ -35,6 +35,7 @@ class AppGraph(app: Application) {
     internal val library by lazy { LibraryRepository(database) }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }
+    internal val tmdb by lazy { TmdbSettings(app, cipher) }
     init {
         historyScope.launch {
             settings.guideFeeds.collect { urls ->

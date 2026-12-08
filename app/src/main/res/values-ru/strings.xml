@@ -409,4 +409,18 @@
     <string name="xtream_check_hint">Проверьте доступ или импортируйте телеканалы. EPG и поддерживаемые архивы подключены. Фильмы и сериалы запланированы.</string>
     <string name="xtream_check_response_error">Некорректный или неподдерживаемый ответ Xtream API.</string>
     <string name="xtream_import_count">Каналов: %1$d</string>
+    <string name="tmdb_settings_hint">Дополнительные метаданные TMDB для карточек фильмов и сериалов. Используйте свой API Read Access Token.</string>
+    <string name="tmdb_token">API Read Access Token</string>
+    <string name="tmdb_token_saved">Токен сохранён в зашифрованном виде</string>
+    <string name="tmdb_token_missing">Токен не сохранён</string>
+    <string name="tmdb_save_token">Сохранить токен</string>
+    <string name="tmdb_remove_token">Удалить токен</string>
+    <string name="tmdb_language">Язык метаданных</string>
+    <string name="tmdb_language_system">Язык системы</string>
+    <string name="tmdb_language_ru">Русский</string>
+    <string name="tmdb_language_de">Немецкий</string>
+    <string name="tmdb_language_en">Английский</string>
+    <string name="tmdb_enable">Включить TMDB</string>
+    <string name="tmdb_disable">Выключить TMDB</string>
+    <string name="tmdb_attribution_pending">Активация пока недоступна: необходимо добавить официальную атрибуцию TMDB.</string>
 </resources>

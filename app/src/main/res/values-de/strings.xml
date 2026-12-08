@@ -409,4 +409,18 @@
     <string name="xtream_check_hint">Kontozugriff prüfen oder Live-Sender importieren. EPG und unterstützte Archive sind angebunden; Filme und Serien sind geplant.</string>
     <string name="xtream_check_response_error">Ungültige oder nicht unterstützte Xtream-API-Antwort.</string>
     <string name="xtream_import_count">Sender: %1$d</string>
+    <string name="tmdb_settings_hint">Optionale TMDB-Metadaten für Film- und Seriendetails. Verwenden Sie Ihren eigenen API Read Access Token.</string>
+    <string name="tmdb_token">API Read Access Token</string>
+    <string name="tmdb_token_saved">Token verschlüsselt gespeichert</string>
+    <string name="tmdb_token_missing">Kein Token gespeichert</string>
+    <string name="tmdb_save_token">Token speichern</string>
+    <string name="tmdb_remove_token">Token entfernen</string>
+    <string name="tmdb_language">Metadatensprache</string>
+    <string name="tmdb_language_system">Systemsprache</string>
+    <string name="tmdb_language_ru">Russisch</string>
+    <string name="tmdb_language_de">Deutsch</string>
+    <string name="tmdb_language_en">Englisch</string>
+    <string name="tmdb_enable">TMDB aktivieren</string>
+    <string name="tmdb_disable">TMDB deaktivieren</string>
+    <string name="tmdb_attribution_pending">Aktivierung erst nach Einbindung der offiziellen TMDB-Attribution verfügbar.</string>
 </resources>

@@ -375,6 +375,17 @@ private fun VodPoster(item: VodItem, modifier: Modifier) {
 private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?) {
     var revision by remember(repository, key) { mutableIntStateOf(0) }
     val load = loadVod(repository, key, revision) { VodPagePolicy.details(key, repository.details(key)) }
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val tmdb by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val locale = configuration.locales[0].toLanguageTag()
+    val providerItem = (load as? VodLoad.Ready)?.data
+    val metadata = loadVod(providerItem, tmdb, locale) {
+        val prefs = tmdb
+        if (providerItem != null && prefs != null && prefs.active && repository is XtreamPlayableRepository)
+            graph.tmdb.enrich(providerItem, prefs, locale)
+        else null
+    }
     val first = remember(key) { FocusRequester() }
     val seasonFocus = remember(key) { FocusRequester() }
     var seasonsReady by remember(key) { mutableStateOf(false) }
@@ -383,7 +394,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
             VodLoad.Failed -> RetryVod { revision++ }
             is VodLoad.Ready -> {
-                val item = load.data
+                val item = load.data.copy(enrichment = (metadata as? VodLoad.Ready)?.data ?: load.data.enrichment)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {

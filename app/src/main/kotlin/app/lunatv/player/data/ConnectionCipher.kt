@@ -48,7 +48,7 @@ internal class ConnectionCipher(
             deviceId = connection.deviceId, deviceId2 = connection.deviceId2, signature = connection.signature)
     }
 
-    private fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
+    internal fun sealBytes(aad: String, data: ByteArray): EncryptedPayload {
         encryptPayload?.let { return it(aad, data) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
