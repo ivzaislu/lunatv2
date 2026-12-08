@@ -16,6 +16,7 @@ import androidx.tv.material3.Text
 import app.lunatv.core.GuideFeeds
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
+import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.ui.sources.Field
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
@@ -81,6 +82,22 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
                     SettingRow(stringResource(R.string.guide_feed_item, index + 1, host),
                         { draft = url; editor = index }, enabled = !busy,
                         hint = stringResource(R.string.guide_feed_edit))
+                    SettingRow(stringResource(R.string.guide_feed_refresh), {
+                        busy = true
+                        message = null
+                        scope.launch {
+                            try {
+                                message = when (graph.epg.refreshFeed(url)) {
+                                    GuideCacheStatus.READY -> R.string.guide_update_done
+                                    GuideCacheStatus.STALE -> R.string.guide_stale
+                                    GuideCacheStatus.NO_SOURCE -> R.string.guide_no_source
+                                    GuideCacheStatus.UPDATING -> R.string.ui_loading
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { message = R.string.ui_load_failed }
+                            finally { busy = false }
+                        }
+                    }, enabled = !busy)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         SettingRow(stringResource(R.string.guide_feed_up), {
                             val next = manual.toMutableList(); java.util.Collections.swap(next, index, index - 1); save(next)

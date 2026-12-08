@@ -105,6 +105,10 @@ internal class EpgService(
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             .refreshSource(source, force = true)
 
+    suspend fun refreshFeed(url: String): GuideCacheStatus =
+        XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
+            .refreshGlobal(force = true, onlyUrl = url)
+
     suspend fun refreshAll(): GuideCacheStatus {
         EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST)
         val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })

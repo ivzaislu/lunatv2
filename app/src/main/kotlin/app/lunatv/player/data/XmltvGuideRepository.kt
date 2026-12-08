@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal const val GLOBAL_EPG_SCOPE = "global-xmltv"
+internal const val EPG_FEED_SCOPE_PREFIX = "global-feed:"
+internal fun epgFeedScope(url: String) = EPG_FEED_SCOPE_PREFIX + PlaylistIdentity.digest("epg.feed.v1", url)
 
 internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>,
                           val shared: Boolean = false, val names: Map<GuideChannelKey, List<String>> = emptyMap()) {
@@ -113,13 +115,14 @@ internal class XmltvGuideRepository(
     }
 
     /** Download the global guide even when no playlist has been added. */
-    suspend fun refreshGlobal(force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
+    suspend fun refreshGlobal(force: Boolean = false, onlyUrl: String? = null): GuideCacheStatus = withContext(Dispatchers.IO) {
         val input = reader.globalGuideInput() ?: run {
             EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 1L)
             return@withContext GuideCacheStatus.NO_SOURCE
         }
         val now = clock()
-        obtainSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force)
+        require(onlyUrl == null || onlyUrl in input.urls)
+        obtainSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force, onlyUrl)
         mutableStatus.value
     }
 
@@ -129,7 +132,7 @@ internal class XmltvGuideRepository(
      */
     private suspend fun obtainSnapshot(
         ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
-        window: GuideWindow, force: Boolean
+        window: GuideWindow, force: Boolean, onlyUrl: String? = null
     ): EpgSnapshot {
         val importRef = if (input.shared) null else ref
         val importRefs = if (input.shared) emptyList() else requested
@@ -141,7 +144,8 @@ internal class XmltvGuideRepository(
                     val fresh = currentInput(importRef, importRefs) ?: throw CatalogChanged()
                     if (fresh.fingerprint(importRef) != fingerprint ||
                         fresh.shiftMinutes != config.shiftMinutes || fresh.ids != config.ids) throw CatalogChanged()
-                    val snapshot = ensureSnapshot(importRef, importRefs, config, window, force && attempt == 0)
+                    val snapshot = if (config.shared) ensureGlobal(config, window, force && attempt == 0, onlyUrl)
+                        else ensureSnapshot(importRef, importRefs, config, window, force && attempt == 0)
                     EpgImportOutcome(snapshot, mutableStatus.value)
                 }
             }
@@ -153,6 +157,126 @@ internal class XmltvGuideRepository(
 
     private suspend fun currentInput(ref: PlaylistRef?, requested: List<PlaylistRef>): GuideInput? =
         if (ref == null) reader.globalGuideInput() else reader.guideInput(requested)
+
+    /** Per-URL snapshots are independent of playlist and of ordering. Only the small
+     * manifest changes on reorder. Preserve a legacy merged cache during the first
+     * conversion until every feed has a usable replacement. */
+    private suspend fun ensureGlobal(input: GuideInput, window: GuideWindow, force: Boolean,
+                                     onlyUrl: String?): EpgSnapshot {
+        val fingerprint = input.fingerprint(null)
+        val prefs = preferences().normalized()
+        val old = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.covers(fingerprint, window.startMs, window.endMs) }
+        val legacy = old != null && !cache.isManifest(old)
+        if (legacy && !force && onlyUrl == null && old!!.fresh(clock(), prefs.refreshMs)) {
+            mutableStatus.value = GuideCacheStatus.READY
+            return old
+        }
+        fun ready() = input.urls.mapIndexedNotNull { index, url ->
+            val scope = epgFeedScope(url)
+            cache.snapshot(scope)?.takeIf { it.covers(scope, window.startMs, window.endMs) }?.let { index to it }
+        }
+        val initial = ready()
+        if (!force && onlyUrl == null && !legacy && old != null && initial.size == input.urls.size &&
+            initial.all { it.second.fresh(clock(), prefs.refreshMs) && !cache.backoff(it.second.sourceId, it.second.fingerprint) }) {
+            // Recover from a process death between feed and manifest publication, or a reorder.
+            val result = cache.publishManifest(fingerprint, initial) { }
+            mutableStatus.value = GuideCacheStatus.READY
+            cache.pruneFeeds(input.urls.map(::epgFeedScope).toSet())
+            return result
+        }
+        val operation = operations.incrementAndGet()
+        val started = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+        mutableStatus.value = GuideCacheStatus.UPDATING
+        cache.report(EpgImportProgress(operation, EpgImportStage.CONNECTING, feeds = input.urls.size))
+        EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_START, DiagnosticField.OPERATION to operation,
+            DiagnosticField.GLOBAL to 1L, DiagnosticField.FEEDS to input.urls.size.toLong(),
+            DiagnosticField.FORCE to if (force) 1L else 0L, DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L)
+        var failures = 0
+        var lastFailure: Exception? = null
+        val context = currentCoroutineContext()
+        suspend fun publishAvailable(): EpgSnapshot? {
+            context.ensureActive()
+            if (reader.globalGuideInput()?.fingerprint(null) != fingerprint) throw CatalogChanged()
+            val members = ready()
+            if (members.isEmpty() || legacy && members.size < input.urls.size) return old
+            val before = cache.snapshot(GLOBAL_EPG_SCOPE)?.generation
+            val start = System.nanoTime()
+            val result = cache.publishManifest(fingerprint, members) { context.ensureActive() }
+            if (before != result.generation) EpgDiagnostics.event(DiagnosticEvent.EPG_MANIFEST_PUBLISH,
+                DiagnosticField.OPERATION to operation, DiagnosticField.READY_FEEDS to members.size.toLong(),
+                DiagnosticField.FEEDS to input.urls.size.toLong(),
+                DiagnosticField.PUBLISH_MS to ((System.nanoTime() - start) / 1_000_000L))
+            return result
+        }
+        try {
+            // Reuse already downloaded members even if the configured list was reordered.
+            var result = publishAvailable()
+            for ((index, url) in input.urls.withIndex()) {
+                context.ensureActive()
+                if (reader.globalGuideInput()?.fingerprint(null) != fingerprint) throw CatalogChanged()
+                val scope = epgFeedScope(url)
+                val previous = cache.snapshot(scope)?.takeIf { it.covers(scope, window.startMs, window.endMs) }
+                if (onlyUrl != null && onlyUrl != url) continue
+                val forced = force && (onlyUrl == null || onlyUrl == url)
+                if (!forced && cache.backoff(scope, scope)) { failures++; continue }
+                if (!forced && previous?.fresh(clock(), prefs.refreshMs) == true) {
+                    EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_CACHE_HIT, DiagnosticField.OPERATION to operation,
+                        DiagnosticField.FEED to (index + 1L))
+                    continue
+                }
+                try {
+                    import(operation, null, emptyList(), input, fingerprint, window, previous, index)
+                    cache.succeeded(scope)
+                } catch (e: CancellationException) { throw e }
+                catch (e: CatalogChanged) { throw e }
+                catch (e: Exception) {
+                    cache.failed(scope, scope)
+                    failures++
+                    lastFailure = e
+                }
+                result = publishAvailable()
+            }
+            result = publishAvailable() ?: result
+            if (result == null) throw lastFailure ?: IllegalStateException("No usable EPG feed")
+            if (!cache.isManifest(result)) {
+                // Keep the compatible legacy snapshot until conversion is complete.
+                mutableStatus.value = GuideCacheStatus.STALE
+            } else {
+                cache.pruneFeeds(input.urls.map(::epgFeedScope).toSet())
+                mutableStatus.value = if (failures > 0 || ready().size != input.urls.size ||
+                    ready().any { cache.backoff(it.second.sourceId, it.second.fingerprint) })
+                    GuideCacheStatus.STALE else GuideCacheStatus.READY
+            }
+            if (mutableStatus.value == GuideCacheStatus.STALE) {
+                cache.finish(operation, EpgImportStage.FAILED,
+                    (lastFailure as? XmltvLoadException)?.reason?.code ?: if (lastFailure is EmptyEpgImport) 10 else 0,
+                    (lastFailure as? XmltvLoadException)?.httpCode ?: 0)
+                EpgDiagnostics.event(DiagnosticEvent.EPG_PARTIAL_REFRESH, DiagnosticField.OPERATION to operation,
+                    DiagnosticField.READY_FEEDS to ready().size.toLong(),
+                    DiagnosticField.FAILED_FEEDS to failures.toLong(), DiagnosticField.ELAPSED_MS to elapsed())
+            } else {
+                cache.finish(operation, EpgImportStage.DONE)
+                EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_DONE, DiagnosticField.OPERATION to operation,
+                    DiagnosticField.ELAPSED_MS to elapsed())
+            }
+            return result
+        } catch (e: CancellationException) {
+            cache.finish(operation, EpgImportStage.CANCELED)
+            EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_CANCELED, DiagnosticField.OPERATION to operation,
+                DiagnosticField.ELAPSED_MS to elapsed())
+            throw e
+        } catch (e: Exception) {
+            cache.finish(operation, EpgImportStage.FAILED,
+                (e as? XmltvLoadException)?.reason?.code ?: if (e is EmptyEpgImport) 10 else 0,
+                (e as? XmltvLoadException)?.httpCode ?: 0)
+            mutableStatus.value = GuideCacheStatus.STALE
+            EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_FAILED, DiagnosticField.OPERATION to operation,
+                DiagnosticField.ELAPSED_MS to elapsed(), DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L,
+                DiagnosticField.ERROR_CODE to ((e as? XmltvLoadException)?.reason?.code?.toLong() ?: if (e is EmptyEpgImport) 10L else 0L))
+            throw e
+        }
+    }
 
     private suspend fun ensureSnapshot(
         first: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
@@ -217,14 +341,15 @@ internal class XmltvGuideRepository(
 
     private suspend fun import(
         operation: Long, ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
-        fingerprint: String, window: GuideWindow, old: EpgSnapshot?
+        fingerprint: String, window: GuideWindow, old: EpgSnapshot?, singleFeed: Int? = null
     ): EpgSnapshot {
         val day = 86_400_000L
         val now = clock()
         val anchor = if (window.startMs >= now - 8 * day && window.endMs <= now + 8 * day) now else window.startMs
         val start = (anchor - 8 * day).coerceAtLeast(0)
         val end = anchor + 8 * day
-        val scope = input.scope(ref)
+        val scope = singleFeed?.let { epgFeedScope(input.urls[it]) } ?: input.scope(ref)
+        val snapshotFingerprint = if (singleFeed != null) scope else fingerprint
         val ids = if (input.shared) null else reader.guideIds(requireNotNull(ref))
         val spool = cache.prepareSpool()
         val generation = cache.begin(scope)
@@ -254,8 +379,9 @@ internal class XmltvGuideRepository(
                     var total = 0
                     // Earlier feeds own a channel if they provide at least one programme in the
                     // import window. Later feeds fill only missing channels, never interleave schedules.
-                    // All needed feeds must finish successfully before publishing the generation.
+                    // Legacy playlist imports remain atomic. Global imports call this for one feed.
                     for ((index, url) in input.urls.withIndex()) {
+                        if (singleFeed != null && singleFeed != index) continue
                         if (remainingIds?.isEmpty() == true) break
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
                         if (total >= maxEntries)
@@ -388,14 +514,15 @@ internal class XmltvGuideRepository(
             if (emitted == 0 && (input.shared || old != null)) throw EmptyEpgImport()
             cache.report(EpgImportProgress(operation, EpgImportStage.PUBLISHING, feeds = input.urls.size,
                 entries = emitted.toLong()))
-            val snapshot = EpgSnapshot(scope, fingerprint, generation, start, end, clock())
+            val snapshot = EpgSnapshot(scope, snapshotFingerprint, generation, start, end, clock())
             val publishStarted = System.nanoTime()
-            cache.publish(snapshot) { context.ensureActive() }
+            cache.publish(snapshot, notify = singleFeed == null) { context.ensureActive() }
             val publishMs = (System.nanoTime() - publishStarted) / 1_000_000L
             val countStarted = System.nanoTime()
-            val published = cache.counts(scope, fingerprint)
+            val published = cache.counts(scope, snapshotFingerprint)
             val countMs = (System.nanoTime() - countStarted) / 1_000_000L
-            EpgDiagnostics.event(DiagnosticEvent.EPG_PUBLISH, DiagnosticField.OPERATION to operation,
+            EpgDiagnostics.event(if (singleFeed == null) DiagnosticEvent.EPG_PUBLISH else DiagnosticEvent.EPG_FEED_PUBLISH,
+                DiagnosticField.OPERATION to operation, DiagnosticField.FEED to (singleFeed?.plus(1)?.toLong() ?: 0L),
                 DiagnosticField.ENTRIES to (published?.first ?: 0L), DiagnosticField.CHANNELS to (published?.second?.toLong() ?: 0L),
                 DiagnosticField.EMITTED to emitted.toLong(), DiagnosticField.PUBLISH_MS to publishMs,
                 DiagnosticField.COUNT_MS to countMs)

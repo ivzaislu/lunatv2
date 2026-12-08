@@ -58,6 +58,7 @@ internal class EpgRetired(val sourceId: String, val generation: String)
 @Entity(tableName = "epg_members", primaryKeys = ["manifest","priority"],
     indices = [Index(value = ["sourceId","generation"])])
 internal data class EpgMember(val manifest: String, val priority: Int, val sourceId: String, val generation: String)
+internal data class EpgManifestMatch(val channelId: String, val priority: Int)
 
 @Dao
 internal interface EpgCacheDao {
@@ -82,14 +83,14 @@ internal interface EpgCacheDao {
           WHERE earlier.manifest=m.manifest AND earlier.priority<m.priority AND e.channelId=n.channelId AND e.normalized='')
         LIMIT 30001""")
     fun manifestAliases(manifest: String): List<EpgChannelNameRow>
-    @Query("""SELECT DISTINCT n.channelId FROM epg_members m JOIN epg_channel_names n
+    @Query("""SELECT DISTINCT n.channelId,m.priority FROM epg_members m JOIN epg_channel_names n
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND n.normalized IN (:names)
         AND NOT EXISTS (SELECT 1 FROM epg_members earlier JOIN epg_channel_names e
           ON e.sourceId=earlier.sourceId AND e.generation=earlier.generation
           WHERE earlier.manifest=m.manifest AND earlier.priority<m.priority AND e.channelId=n.channelId AND e.normalized='')
         ORDER BY m.priority LIMIT 2""")
-    fun manifestMatches(manifest: String, names: List<String>): List<String>
+    fun manifestMatches(manifest: String, names: List<String>): List<EpgManifestMatch>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun retire(row: EpgRetired)
@@ -346,6 +347,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (old != null && old.generation != snapshot.generation)
                 dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putSnapshot(snapshot)
+            if (snapshot.sourceId == GLOBAL_EPG_SCOPE) dao.deleteMembers()
             dao.unretire(snapshot.sourceId, snapshot.generation)
             checkActive()
         }
@@ -473,7 +475,9 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
         val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
         val ids = if (normalized.isEmpty()) emptyList() else if (members(snapshot).isEmpty())
-            dao.matchNames(snapshot.sourceId, snapshot.generation, normalized) else dao.manifestMatches(snapshot.generation, normalized)
+            dao.matchNames(snapshot.sourceId, snapshot.generation, normalized) else dao.manifestMatches(snapshot.generation, normalized).let { matches ->
+                matches.filter { it.priority == matches.firstOrNull()?.priority }.map { it.channelId }
+            }
         if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
         val id = ids.singleOrNull()?.takeIf(::exists)
         return EpgMatch(id, if (id == null) EpgMatchKind.MISSING else EpgMatchKind.NAME)
@@ -558,8 +562,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     fun clear(source: String? = null) {
         transaction {
-            val ids = if (source == null) dao.publishedSources() else listOf(source)
-            if (source == null) failures.clear() else failures.remove(source)
+            val ids = if (source == null) dao.publishedSources() else if (source == GLOBAL_EPG_SCOPE)
+                dao.publishedSources().filter { it == source || it.startsWith(EPG_FEED_SCOPE_PREFIX) } else listOf(source)
+            if (source == null) failures.clear() else if (source == GLOBAL_EPG_SCOPE)
+                failures.keys.removeAll { it == source || it.startsWith(EPG_FEED_SCOPE_PREFIX) } else failures.remove(source)
             ids.forEach(::retirePublished)
         }
         mutableProgress.value = null
