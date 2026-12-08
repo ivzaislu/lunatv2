@@ -34,7 +34,7 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(label, color = if (!enabled) C.Secondary else if (channelTitle) C.Accent else C.Text,
                     fontSize = if (channelTitle) 16.sp else 14.sp,
-                    fontWeight = if (channelTitle) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (channelTitle) FontWeight.Bold else null,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (value != null) Text(value, color = C.Accent, fontSize = 12.sp)
                 if (hint != null) Text(hint, color = C.Secondary, fontSize = 11.sp)
