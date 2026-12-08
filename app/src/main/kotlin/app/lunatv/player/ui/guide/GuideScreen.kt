@@ -160,7 +160,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         programmeId = entry?.id
         onChannelFocus(row)
     }
-    LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect } }
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     BackHandler(enabled = !embedded) { onClose() }
     val date = remember(window) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(window.startMs)) }
     val formatter = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
