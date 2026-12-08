@@ -36,7 +36,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                            liveTarget: LiveTarget? = null, onSelectLive: (LiveZap, Int) -> Unit = { _, _ -> },
                            onNavigate: ((Section) -> Unit)? = null, onLastLive: (() -> Boolean)? = null,
                            isFavorite: Boolean = false, onFavorite: (() -> Unit)? = null,
-                           appearance: AppearancePreferences = AppearancePreferences(), onExit: () -> Unit) {
+                           appearance: AppearancePreferences = AppearancePreferences(),
+                           onArchive: ((LiveZap, Int, GuideProgramme) -> Unit)? = null,
+                           onReturnLive: (() -> Boolean)? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -72,6 +74,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (picker != null) { picker = null; interaction++; return }
         if (overlay != Overlay.NONE && !terminal && !waiting) overlay = Overlay.NONE
         else if (stats && !waiting && !terminal) stats = false
+        else if (onReturnLive?.invoke() == true) show(Overlay.INFO)
         else onExit()
     }
     fun toggle() {
@@ -288,6 +291,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                             add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
                         }
                         if (liveTarget != null) {
+                            if (onReturnLive != null) add(OsdItem("return_live", stringResource(R.string.guide_return_live), null, OsdIcon.PLAY) {
+                                if (onReturnLive.invoke()) show(Overlay.INFO)
+                            })
                             add(OsdItem("channels", stringResource(R.string.osd_channels), null, OsdIcon.CHANNELS) { openChannels() })
                             add(OsdItem("guide", stringResource(R.string.guide_title), null, OsdIcon.GUIDE) { openGuide() })
                             if (onLastLive != null) add(OsdItem("last", stringResource(R.string.osd_last_channel), null, OsdIcon.BACKWARD) {
@@ -412,11 +418,16 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (channels && liveTarget != null) LiveChannelPanel(liveTarget, onSelect = { queue, index ->
             onSelectLive(queue, index); show(Overlay.INFO)
         }, onNavigate = onNavigate, onClosed = { channels = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
-            showLogos = appearance.showChannelLogos)
+            showLogos = appearance.showChannelLogos, onArchive = onArchive?.let { watch -> { queue, index, programme ->
+                watch(queue, index, programme); show(Overlay.INFO)
+            } })
         if (guide && liveTarget != null) PlayerGuidePanel(liveTarget, onSelect = { index ->
             onSelectLive(liveTarget.queue, index); show(Overlay.INFO)
         }, onClosed = { guide = false; show(Overlay.INFO) }, showNumbers = appearance.showChannelNumbers,
-            showLogos = appearance.showChannelLogos, isFavorite = { row -> isFavorite && row.ref === liveTarget.ref })
+            showLogos = appearance.showChannelLogos, isFavorite = { row -> isFavorite && row.ref === liveTarget.ref },
+            onArchive = onArchive?.let { watch -> { index, programme ->
+                watch(liveTarget.queue, index, programme); show(Overlay.INFO)
+            } })
         LaunchedEffect(waiting, terminal) { if (waiting || terminal) { picker = null; if (terminal) { channels = false; guide = false } } }
         if (waiting || (!terminal && state.phase == PlayPhase.BUFFERING)) {
             val message = when (sessionState.stage) {
@@ -441,7 +452,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     }), color = C.Secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (state.phase == PlayPhase.ERROR) TvButton(stringResource(R.string.play_retry), { session.retryNow(); show(Overlay.INFO) }, Modifier.focusRequester(controls))
-                        TvButton(stringResource(R.string.test_stop), onExit, if (state.phase == PlayPhase.ENDED) Modifier.focusRequester(controls) else Modifier)
+                        if (onReturnLive != null) TvButton(stringResource(R.string.guide_return_live),
+                            { if (onReturnLive.invoke()) show(Overlay.INFO) },
+                            if (state.phase == PlayPhase.ENDED) Modifier.focusRequester(controls) else Modifier)
+                        TvButton(stringResource(R.string.test_stop), onExit, if (state.phase == PlayPhase.ENDED && onReturnLive == null) Modifier.focusRequester(controls) else Modifier)
                     }
                 }
             }
