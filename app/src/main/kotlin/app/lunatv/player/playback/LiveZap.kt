@@ -24,9 +24,11 @@ internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: 
                       resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): PlaybackLaunch? {
         val row = rows.getOrNull(index) ?: return null
         if (programme.channel != GuideChannelKey.live(row)) return null
+        val segment: (suspend (Long) -> ResolvedArchiveSegment)? =
+            if (segmentResolver == null) null else { offset -> segmentResolver(row.ref, programme, offset) }
         return PlaybackLaunch(PlaybackRequest(PlaybackKind.ARCHIVE) { resolveArchive(row.ref, programme) },
             preferences, PlaybackInfo(programme.title, row.title), null, LiveTarget(this, index, row.ref), programme,
-            segmentResolver?.let { resolver -> { offset -> resolver(row.ref, programme, offset) } })
+            segment)
     }
 
     fun launch(index: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
