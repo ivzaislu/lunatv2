@@ -67,9 +67,10 @@ class PlaybackSession(
                     val stream = withContext(resolveDispatcher) { request.resolve() }
                     ensureActive()
                     if (ticket != generation) return@launch
+                    val resume = SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs)
                     engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality,
                         audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
-                        SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs))
+                        launch.archiveProgramme?.let { ArchiveSeekPolicy.position(it, resume) } ?: resume)
                     val monitor = StreamWatchdog(maxOf(30_000L, launch.preferences.buffer.maxMs.toLong() + 15_000L))
                     watchdog = monitor
                     var observed = engine.state.value
@@ -81,7 +82,11 @@ class PlaybackSession(
                         val playback = engine.state.value
                         if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
                             (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
-                            if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
+                            if (launch.archiveProgramme != null) {
+                                val programme = launch.archiveProgramme!!
+                                val limit = ArchiveSeekPolicy.seekLimit(programme, playback.durationMs, playback.seekable, playback.dynamicWindow)
+                                if (limit != null) lastPosition = playback.positionMs.coerceIn(0L, limit)
+                            } else if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
                         }
                         observed = playback
                         if (monitor.expired(nowMs(), playback.playbackExpected,
@@ -129,7 +134,11 @@ class PlaybackSession(
         if (mutable.value.stage != ConnectionStage.ACTIVE) return
         val playback = engine.state.value
         if (!playback.seekable) return
-        val target = ms.coerceAtLeast(0).let { pos ->
+        val programme = launch?.archiveProgramme
+        val target = if (programme != null) {
+            val limit = ArchiveSeekPolicy.seekLimit(programme, playback.durationMs, playback.seekable, playback.dynamicWindow) ?: return
+            ms.coerceIn(0L, limit)
+        } else ms.coerceAtLeast(0).let { pos ->
             playback.durationMs?.takeIf { it > 0 }?.let { pos.coerceAtMost(it) } ?: pos
         }
         watchdog?.reset()
