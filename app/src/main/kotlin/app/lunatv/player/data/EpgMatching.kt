@@ -6,7 +6,8 @@ internal data class EpgMatchingStats(
     val total: Int = 0, val matched: Int = 0, val withProgramme: Int = 0,
     val manual: Int = 0, val exact: Int = 0, val name: Int = 0, val foldedId: Int = 0,
     val ambiguous: Int = 0, val invalidManual: Int = 0,
-    val relaxed: Int = 0, val withId: Int = 0, val examples: List<String> = emptyList(), val idAlias: Int = 0, val textualId: Int = 0
+    val relaxed: Int = 0, val withId: Int = 0, val examples: List<String> = emptyList(), val idAlias: Int = 0, val textualId: Int = 0,
+    val cacheHits: Long = 0, val cacheMisses: Long = 0
 ) {
     val unmatched get() = total - matched
     fun add(match: EpgMatch, hasProgramme: Boolean, hasId: Boolean = false, example: String? = null, hasTextualId: Boolean = false) = copy(
@@ -27,7 +28,7 @@ internal data class EpgMatchingStats(
         withProgramme + other.withProgramme, manual + other.manual, exact + other.exact, name + other.name,
         foldedId + other.foldedId, ambiguous + other.ambiguous, invalidManual + other.invalidManual,
         relaxed + other.relaxed, withId + other.withId, (examples + other.examples).distinct().take(8),
-        idAlias + other.idAlias, textualId + other.textualId)
+        idAlias + other.idAlias, textualId + other.textualId, cacheHits + other.cacheHits, cacheMisses + other.cacheMisses)
 }
 internal data class EpgPlaylistMatching(val source: CatalogSource, val stats: EpgMatchingStats)
 internal data class EpgCoverage(val firstMs: Long?, val lastMs: Long?)

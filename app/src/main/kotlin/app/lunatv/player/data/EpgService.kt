@@ -76,7 +76,8 @@ internal class EpgService(
             DiagnosticField.FOLDED_ID to total.foldedId.toLong(), DiagnosticField.NAME to total.name.toLong(),
             DiagnosticField.MANUAL to total.manual.toLong(), DiagnosticField.RELAXED to total.relaxed.toLong(),
             DiagnosticField.WITH_ID to total.withId.toLong(), DiagnosticField.TEXT_ID to total.textualId.toLong(),
-            DiagnosticField.ID_ALIAS to total.idAlias.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
+            DiagnosticField.ID_ALIAS to total.idAlias.toLong(), DiagnosticField.CACHE_HITS to total.cacheHits,
+            DiagnosticField.CACHE_MISSES to total.cacheMisses, DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
             DiagnosticField.INVALID_MANUAL to total.invalidManual.toLong(), DiagnosticField.NOW_MS to now,
             DiagnosticField.FIRST_MS to (coverage.firstMs ?: 0L), DiagnosticField.LAST_MS to (coverage.lastMs ?: 0L),
             DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
@@ -170,7 +171,7 @@ internal class EpgService(
             currentCoroutineContext().ensureActive()
             val fresh = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { null } ?: return@withContext null
-            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.shiftMinutes != input.shiftMinutes) return@withContext null
+            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.names != input.names || fresh.shiftMinutes != input.shiftMinutes) return@withContext null
             val current = GuidePolicy.current(schedule, now)
             val next = GuidePolicy.next(schedule, now)
             if (current == null && next == null) null else EpgNowNext(current, next)

@@ -1,0 +1,59 @@
+package app.lunatv.player.data
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class EpgBindingCacheTest {
+    @Test fun cachesPositiveAndNegativeAndInvalidatesOnGenerationOrInputChange() {
+        val cache = EpgBindingCache()
+        var calls = 0
+        fun resolve(revision: String = "one", names: List<String> = listOf("News"), manual: String? = null,
+                    scope: String = "global"): EpgMatch =
+            cache.resolve(scope, revision, null, names, manual) {
+                calls++
+                EpgMatch(manual, if (manual == null) EpgMatchKind.MISSING else EpgMatchKind.MANUAL)
+            }
+        assertEquals(EpgMatchKind.MISSING, resolve().kind)
+        assertEquals(EpgMatchKind.MISSING, resolve().kind)
+        assertEquals(1, calls)
+        assertEquals("manual", resolve(manual = "manual").id)
+        assertEquals("manual", resolve(manual = "manual").id)
+        assertEquals(2, calls)
+        resolve(names = listOf("Other"))
+        resolve(revision = "two")
+        resolve(revision = "two", scope = "other")
+        assertEquals(5, calls)
+        assertEquals(2L, cache.hits)
+        assertEquals(5L, cache.misses)
+    }
+
+    @Test fun boundedLruAndOversizedInputs() {
+        val cache = EpgBindingCache(maxEntries = 2, maxChars = 100)
+        var calls = 0
+        fun read(name: String) = cache.resolve("scope", "gen", null, listOf(name), null) {
+            calls++
+            EpgMatch(null, EpgMatchKind.MISSING)
+        }
+        read("a"); read("b"); read("a"); read("c")
+        assertEquals(2, cache.size)
+        read("b")
+        assertEquals(4, calls)
+        read("x".repeat(200)); read("x".repeat(200))
+        assertEquals(6, calls)
+        assertEquals(2, cache.size)
+        cache.clear()
+        assertEquals(0, cache.size)
+    }
+
+    @Test fun mutableCallerNamesCannotCorruptKey() {
+        val cache = EpgBindingCache()
+        val names = mutableListOf("first")
+        fun read() = cache.resolve("scope", "gen", null, names, null) { EpgMatch(names.single(), EpgMatchKind.NAME) }
+        assertEquals("first", read().id)
+        names[0] = "second"
+        assertEquals("second", read().id)
+        names[0] = "first"
+        assertEquals("first", read().id)
+        assertEquals(1L, cache.hits)
+    }
+}

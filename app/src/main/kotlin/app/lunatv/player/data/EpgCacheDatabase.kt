@@ -131,6 +131,11 @@ internal interface EpgCacheDao {
     fun aliases(source: String, generation: String): List<EpgChannelNameRow>
     @Query("SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId = :id AND startMs < :to AND endMs > :from)")
     fun hasProgramme(source: String, generation: String, id: String, from: Long, to: Long): Boolean
+    @Query("""SELECT n.channelId FROM epg_channel_names n
+        WHERE n.sourceId=:source AND n.generation=:generation AND n.normalized='' AND n.channelId IN (:ids)
+        AND EXISTS(SELECT 1 FROM epg_programmes p WHERE p.sourceId=n.sourceId AND p.generation=n.generation
+            AND p.channelId=n.channelId AND p.startMs < :to AND p.endMs > :from)""")
+    fun channelsWithProgramme(source: String, generation: String, ids: List<String>, from: Long, to: Long): List<String>
     @Query("SELECT MIN(startMs) AS firstMs, MAX(endMs) AS lastMs FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
     fun coverage(source: String, generation: String): EpgCoverage
     @Query("""SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation
@@ -484,11 +489,21 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         return aliasIndex
     }
 
-    private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
-        fun exists(id: String) = existsFor(snapshot, id)
+    private val bindings = EpgBindingCache()
+
+    private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch =
+        bindings.resolve(snapshot.sourceId, snapshot.generation, exact, names, manual) {
+            computeMatch(snapshot, exact, names, manual)
+        }
+
+    private fun computeMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
+        val index = index(snapshot)
+        // Manifest import guarantees a sentinel for every stored channel. Old merged
+        // snapshots may lack one, so keep their exact-ID SQL fallback.
+        val complete = index != null && members(snapshot).isNotEmpty()
+        fun exists(id: String) = if (complete) index!!.contains(id) else existsFor(snapshot, id)
         if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
             else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
-        val index = index(snapshot)
         if (exact != null && (index?.contains(exact) == true || exists(exact))) return EpgMatch(exact, EpgMatchKind.EXACT)
         if (index != null) {
             if (exact != null) index.folded(exact)?.let { return EpgMatch(it, EpgMatchKind.FOLDED_ID) }
@@ -535,16 +550,27 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         var result = EpgMatchingStats()
         val from = now - input.offsetMs
         val to = from + 24 * 3600000L
-        for (key in keys) {
-            val match = matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId])
-            val has = match.id?.let { id -> location(snapshot, id)?.let { (scope, generation) ->
-                dao.hasProgramme(scope, generation, id, from, to) } } ?: false
+        val hitsBefore = bindings.hits
+        val missesBefore = bindings.misses
+        val matches = keys.map { key -> matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId]) }
+        val owners = matches.mapNotNull { it.id }.distinct().mapNotNull { id ->
+            location(snapshot, id)?.let { it to id }
+        }.groupBy({ it.first }, { it.second })
+        val withProgramme = HashSet<String>()
+        val manifest = members(snapshot).isNotEmpty()
+        for ((owner, ids) in owners) {
+            val (scope, generation) = owner
+            if (manifest) withProgramme.addAll(dao.channelsWithProgramme(scope, generation, ids, from, to))
+            else ids.filterTo(withProgramme) { dao.hasProgramme(scope, generation, it, from, to) }
+        }
+        keys.zip(matches).forEach { (key, match) ->
             val rawId = input.ids[key]
             val title = input.names[key]?.lastOrNull()?.take(100)
             val example = title?.let { "$it [tvg-id: " + (rawId?.take(100) ?: "—") + "]" }
-            result = result.add(match, has, rawId != null, example,
+            result = result.add(match, match.id in withProgramme, rawId != null, example,
                 rawId?.let { GuideChannelNames.textualId(it) != null } == true)
         }
+        result = result.copy(cacheHits = bindings.hits - hitsBefore, cacheMisses = bindings.misses - missesBefore)
         result
     }
     fun channelIcon(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?, shared: Boolean): String? = transaction {
@@ -575,10 +601,12 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                       overrides: Map<String, String>): Pair<EpgSnapshot, List<app.lunatv.core.GuideSchedule>>? = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) }
             ?: return@transaction null
+        // HD/SD variants mapped to the same XMLTV ID share one read in this batch.
+        val loaded = HashMap<String, List<EpgProgrammeRow>>()
         val schedules = keys.map { key ->
             val id = if (input.shared) resolveChannel(snapshot, input.ids[key], input.names[key].orEmpty(),
                 overrides[key.mediaId]) else input.ids[key]
-            val rows = if (id == null) emptyList() else rowsFor(snapshot, id, from, to)
+            val rows = if (id == null) emptyList() else loaded.getOrPut(id) { rowsFor(snapshot, id, from, to) }
             app.lunatv.core.GuideSchedule(key, rows.map {
                 app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
                     it.endMs + input.offsetMs, it.title, it.description)
@@ -588,6 +616,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
 
     private fun retirePublished(source: String) {
+        bindings.clear()
         dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
         dao.deleteSnapshot(source)
         if (source == GLOBAL_EPG_SCOPE) dao.deleteMembers()
