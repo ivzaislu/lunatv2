@@ -10,6 +10,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -68,7 +69,7 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(.8f).fillMaxHeight(.85f).background(C.Background).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.guide_mapping_title), color = C.Text, fontSize = 21.sp)
-            Text(row.title, color = C.Accent, fontSize = 15.sp)
+            Text(row.title, color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             metadata?.let { info ->
                 Text("tvg-id: " + (info.first?.take(160) ?: "—"), color = C.Secondary, fontSize = 12.sp)
                 Text("tvg-name / title: " + info.second.distinct().joinToString(" · ").take(240), color = C.Secondary, fontSize = 12.sp)
