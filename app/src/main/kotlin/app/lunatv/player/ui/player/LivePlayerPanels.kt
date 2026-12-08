@@ -59,7 +59,7 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                            selected: Boolean = false, symbol: String = "", subtitle: String? = null,
                            currentProgress: Float? = null, supportingText: String? = null,
                            leading: (@Composable () -> Unit)? = null, programmeTitle: Boolean = false,
-                           trailing: (@Composable () -> Unit)? = null) {
+                           trailing: (@Composable () -> Unit)? = null, categoryTitle: Boolean = false) {
     Button(onClick = onClick, modifier = modifier.fillMaxWidth()
         .heightIn(min = if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
@@ -74,8 +74,8 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (subtitle != null) Text(subtitle, color = C.Text, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = if (programmeTitle) C.Accent else C.Text,
-                    fontSize = if (supportingText != null) 14.sp else 12.sp,
-                    fontWeight = if (supportingText != null) FontWeight.Bold else null,
+                    fontSize = if (categoryTitle) 15.sp else if (supportingText != null) 14.sp else 12.sp,
+                    fontWeight = if (categoryTitle || supportingText != null) FontWeight.Bold else null,
                     maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                 if (supportingText != null) Text(supportingText, color = C.Accent, fontSize = 11.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -227,10 +227,10 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                 }
                                 LiveLevel.GROUPS -> {
                                     item { LiveOverlayRow(stringResource(R.string.catalog_all), { selectGroup(null) },
-                                        if (active == 0) Modifier.focusRequester(menuFocus) else Modifier, selected = group == null) }
+                                        if (active == 0) Modifier.focusRequester(menuFocus) else Modifier, selected = group == null, categoryTitle = true) }
                                     itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
                                         LiveOverlayRow(g.name.ifBlank { stringResource(R.string.catalog_ungrouped) }, { selectGroup(g.id) },
-                                            if (i + 1 == active) Modifier.focusRequester(menuFocus) else Modifier, selected = group == g.id)
+                                            if (i + 1 == active) Modifier.focusRequester(menuFocus) else Modifier, selected = group == g.id, categoryTitle = true)
                                     }
                                 }
                                 LiveLevel.MAIN -> itemsIndexed(Section.entries.toList(), key = { _, section -> section.name }) { i, section ->
