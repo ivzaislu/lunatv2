@@ -71,7 +71,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          onContext: ((PlaylistListing, FocusRequester) -> Unit)? = null,
                          preview: (@Composable () -> Unit)? = null,
                          sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
-                         onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false) {
+                         onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false,
+                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -226,7 +227,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     if (!embedded && display.id in selectedArchiveIds && display.endMs <= now)
                         Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 11.sp)
                     if (archiveNotice && display.endMs <= now)
-                        Text(stringResource(R.string.guide_archive_pending), color = secondary, fontSize = 11.sp)
+                        Text(stringResource(if (onArchive == null) R.string.guide_archive_pending else R.string.guide_archive_unavailable), color = secondary, fontSize = 11.sp)
                 } else if (selectedRead?.complete == true && !loading)
                     Text(stringResource(R.string.guide_no_data), color = secondary, fontSize = 12.sp)
             }
@@ -360,6 +361,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                 focusCell()
                                 when {
                                     live -> onWatch(row)
+                                    archived && entry != null && onArchive != null -> onArchive(row, entry)
                                     !embedded && entry != null && entry.endMs <= now -> archiveNotice = true
                                     else -> Unit
                                 }
