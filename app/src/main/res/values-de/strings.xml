@@ -332,4 +332,12 @@
     <string name="guide_mapping_search">EPG-Sender nach Name oder ID suchen</string>
     <string name="guide_mapping_auto">Automatische Zuordnung verwenden</string>
     <string name="guide_mapping_empty">Keine passenden Sender. Gemeinsames EPG aktualisieren oder Suche ändern.</string>
+    <string name="lan_import_title">Import vom Handy oder PC</string>
+    <string name="lan_import_start">Lokalen Server starten</string>
+    <string name="lan_import_stop">Lokalen Server stoppen</string>
+    <string name="lan_import_hint">M3U-Wiedergabelisten und gemeinsame EPG-URLs über einen Browser im selben lokalen Netzwerk hinzufügen.</string>
+    <string name="lan_import_open">Diese Adresse im Browser öffnen. Diesen Bildschirm bis zum Ende des Imports geöffnet lassen.</string>
+    <string name="lan_import_warning">Ohne Login oder PIN. Jeder im selben Subnetz kann bei laufendem Server Quellen hinzufügen. Nur in einem vertrauenswürdigen Netz verwenden. HTTP ist unverschlüsselt.</string>
+    <string name="lan_import_no_network">Keine private IPv4-Adresse über WLAN oder Ethernet gefunden.</string>
+    <string name="lan_import_failed">Server auf Port 9118 konnte nicht gestartet werden. Netzwerk und Portbelegung prüfen.</string>
 </resources>

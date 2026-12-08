@@ -447,3 +447,8 @@
 - [x] Исправление архитектуры EPG: глобальные URL, общая публикация XMLTV по всем channel IDs, независимая от playlist/generation, загрузка без плейлистов. Старые URL per-playlist переносятся в общий список; legacy M3U header/override остаётся fallback только при пустом общем списке. Настройки refresh/clear глобальные.
 
 - [x] Global XMLTV channel display-name index, exact ID → conservative normalized name (unique match only), manual override/reset from channel context menu, persisted independently of EPG cache; search by name/ID.
+
+
+## Local import server
+- [x] Opt-in Settings → Import from phone/PC on TCP 9118, private IPv4 Wi-Fi/Ethernet, same-subnet peer checks, no codes/auth, static browser form for M3U and global XMLTV URLs. Existing save/import and global EPG DataStore; lifecycle stop, fixed limits, no remote read/delete/settings. Unit tests for HTTP route, Host/Origin, validation, close and subnet. No authentication guarantee; trusted LAN only.
+- [ ] Physical TV + phone browser test, optional local M3U/XMLTV file ingestion, other provider forms if requested.

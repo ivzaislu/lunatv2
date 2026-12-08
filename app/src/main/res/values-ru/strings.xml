@@ -332,4 +332,12 @@
     <string name="guide_mapping_search">Поиск EPG-каналов по названию или ID</string>
     <string name="guide_mapping_auto">Использовать автоматическое сопоставление</string>
     <string name="guide_mapping_empty">Нет подходящих каналов. Обновите общий EPG или измените поиск.</string>
+    <string name="lan_import_title">Импорт с телефона или ПК</string>
+    <string name="lan_import_start">Запустить локальный сервер</string>
+    <string name="lan_import_stop">Остановить локальный сервер</string>
+    <string name="lan_import_hint">Добавляйте M3U-плейлисты и общие EPG URL через браузер в той же локальной сети.</string>
+    <string name="lan_import_open">Откройте этот адрес в браузере. Оставьте экран открытым до завершения импорта.</string>
+    <string name="lan_import_warning">Без логина и PIN. Пока сервер запущен, любой участник той же подсети может добавлять источники. Используйте доверенную сеть. HTTP не шифруется.</string>
+    <string name="lan_import_no_network">Не найден частный IPv4-адрес Wi-Fi или Ethernet.</string>
+    <string name="lan_import_failed">Не удалось запустить сервер на порту 9118. Проверьте сеть и занятость порта.</string>
 </resources>

@@ -332,4 +332,12 @@
     <string name="guide_mapping_search">Search EPG channels by name or ID</string>
     <string name="guide_mapping_auto">Use automatic matching</string>
     <string name="guide_mapping_empty">No matching channels. Refresh shared EPG or change the search.</string>
+    <string name="lan_import_title">Import from phone or PC</string>
+    <string name="lan_import_start">Start local server</string>
+    <string name="lan_import_stop">Stop local server</string>
+    <string name="lan_import_hint">Add M3U playlists and shared EPG URLs using a browser on the same local network.</string>
+    <string name="lan_import_open">Open this address in the browser. Keep this screen open until the import finishes.</string>
+    <string name="lan_import_warning">No login or PIN. Anyone on the same subnet can submit sources while the server is running. Only use a trusted network. HTTP is not encrypted.</string>
+    <string name="lan_import_no_network">No private IPv4 Wi-Fi or Ethernet address found.</string>
+    <string name="lan_import_failed">Could not start the server on port 9118. Check the network and whether the port is in use.</string>
 </resources>
