@@ -24,6 +24,7 @@ import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.XmltvGuideRepository
+import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.ui.theme.LunaColors as C
 import java.text.DateFormat
 import java.util.Date
@@ -35,7 +36,8 @@ private enum class DayRead { LOADING, READY, NO_CACHE, FAILED }
 /** One selected channel, one local calendar day. No network refresh on navigation. */
 @Composable
 internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRepository, now: Long, openedAt: Long,
-                                  active: Boolean, onWatch: () -> Unit, listModifier: Modifier, detailModifier: Modifier) {
+                                  active: Boolean, onWatch: () -> Unit, listModifier: Modifier, detailModifier: Modifier,
+                                  showLogos: Boolean = true) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -89,9 +91,14 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         DayRead.READY -> R.string.guide_no_information
     })
     Column(listModifier.background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(stringResource(R.string.guide_title), fontSize = 19.sp, color = C.Text)
-        Text(row.title, color = C.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showLogos) LiveLogo(row.ref, Modifier.size(44.dp, 40.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.title, color = C.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
+            }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(cells, key = { _, cell -> cell.startMs }) { index, cell ->
                 val programme = cell.programme
@@ -127,8 +134,8 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
             }
         }
     }
-    Box(detailModifier, contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.50f).background(liveOverlayPanelColor, liveOverlayPanelShape).padding(12.dp),
+    Box(detailModifier, contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.55f).background(liveOverlayPanelColor, liveOverlayPanelShape).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(row.title, fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(selected?.title ?: noData, fontSize = 19.sp, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
