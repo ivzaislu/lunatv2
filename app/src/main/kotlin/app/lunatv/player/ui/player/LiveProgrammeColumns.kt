@@ -26,6 +26,9 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.XmltvGuideRepository
 import app.lunatv.player.ui.components.LiveLogo
+import app.lunatv.player.ui.guide.rememberArchiveIndicators
+import java.text.SimpleDateFormat
+import java.util.Locale
 import app.lunatv.player.ui.theme.LunaColors as C
 import java.text.DateFormat
 import java.util.Date
@@ -60,6 +63,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { read = DayRead.FAILED }
     }
+    val archiveIds = rememberArchiveIndicators(graph.catalogReader, listOf(row.ref), listOfNotNull(schedule), now, revision)[key].orEmpty()
     val cells = remember(window, schedule) { GuidePolicy.cells(window, schedule) }
     val selectedIndex = GuideTimeline.focusIndex(cells, anchor)
     val selected = cells[selectedIndex].programme
@@ -68,6 +72,8 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
     val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val weekday = remember { SimpleDateFormat("EEE", Locale.getDefault()) }
+    val shortDate = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
     fun range(cell: GuideCell) = time.format(Date(cell.programme?.startMs ?: cell.startMs)) + " – " +
         time.format(Date(cell.programme?.endMs ?: cell.endMs))
     fun moveDay(direction: Int) {
@@ -106,6 +112,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                 val live = now in cell.startMs until cell.endMs
                 val progress = if (live && programme != null && prefs.showProgress)
                     ((now - programme.startMs).toDouble() / (programme.endMs - programme.startMs)).toFloat().coerceIn(0f, 1f) else null
+                val archived = programme != null && programme.id in archiveIds && programme.endMs <= now
                 LiveOverlayRow(programme?.title ?: noData, {
                     when {
                         live && read != DayRead.LOADING -> onWatch()
@@ -131,7 +138,18 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                         }
                     }, selected = live || (active && index == selectedIndex),
                     subtitle = if (read == DayRead.READY) range(cell) + if (live) " · " + stringResource(R.string.guide_now) else "" else null,
-                    currentProgress = progress, programmeTitle = programme != null)
+                    currentProgress = progress, programmeTitle = programme != null,
+                    symbol = if (archived) "↶" else "",
+                    trailing = if (programme != null) ({
+                        val start = Date(programme.startMs)
+                        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(weekday.format(start), color = C.Text, fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(shortDate.format(start), color = C.Text, fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }) else null)
             }
         }
     }
@@ -153,6 +171,8 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                     Text(stringResource(R.string.osd_remaining, remaining),
                         fontSize = 11.sp, color = C.Text)
                 }
+                if (entry.id in archiveIds && entry.endMs <= now)
+                    Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 12.sp)
                 if (notice && entry.endMs <= now) Text(stringResource(R.string.guide_archive_pending), color = C.Accent, fontSize = 12.sp)
                 Text(entry.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_no_information),
                     color = C.Text, fontSize = 12.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
