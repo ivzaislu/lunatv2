@@ -58,6 +58,8 @@ internal fun GuideSettingsScreen() {
         finally { matchingLoading = false }
     }
     var editingFeeds by remember { mutableStateOf(false) }
+    var editingBindings by remember { mutableStateOf(false) }
+    if (editingBindings) { GuideBindingsScreen(onBack = { editingBindings = false }); return }
     if (editingFeeds) { GuideFeedsScreen(onBack = { editingFeeds = false }); return }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
@@ -123,6 +125,8 @@ internal fun GuideSettingsScreen() {
         if (feeds.isNotEmpty()) Text(stringResource(R.string.epg_cached_counts,
             counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, fontSize = 12.sp)
         if (feeds.isNotEmpty()) {
+            SettingRow(stringResource(R.string.epg_binding_manager), { editingBindings = true },
+                enabled = catalogs.isNotEmpty(), hint = stringResource(R.string.epg_binding_manager_hint))
             SettingRow(stringResource(R.string.epg_check_matching), { matchingRequest++ }, enabled = !matchingLoading)
             if (matchingLoading) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
             else if (matchingFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)

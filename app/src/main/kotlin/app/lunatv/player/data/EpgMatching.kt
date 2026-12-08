@@ -33,3 +33,18 @@ internal data class EpgMatchingStats(
 internal data class EpgPlaylistMatching(val source: CatalogSource, val stats: EpgMatchingStats)
 internal data class EpgCoverage(val firstMs: Long?, val lastMs: Long?)
 internal data class EpgMatchingReport(val playlists: List<EpgPlaylistMatching>, val coverage: EpgCoverage)
+
+
+internal enum class EpgIssueFilter {
+    ALL, MISSING, AMBIGUOUS, INVALID_MANUAL, NO_PROGRAMME, MANUAL;
+    fun accepts(match: EpgMatch, hasProgramme: Boolean): Boolean = when (this) {
+        ALL -> match.id == null || !hasProgramme
+        MISSING -> match.kind == EpgMatchKind.MISSING
+        AMBIGUOUS -> match.kind == EpgMatchKind.AMBIGUOUS
+        INVALID_MANUAL -> match.kind == EpgMatchKind.INVALID_MANUAL
+        NO_PROGRAMME -> match.id != null && !hasProgramme
+        MANUAL -> match.kind == EpgMatchKind.MANUAL || match.kind == EpgMatchKind.INVALID_MANUAL
+    }
+}
+internal data class EpgBindingIssue(val row: app.lunatv.core.PlaylistListing, val match: EpgMatch, val hasProgramme: Boolean)
+internal data class EpgIssuePage(val rows: List<EpgBindingIssue>, val nextPage: Int?, val checked: Int)

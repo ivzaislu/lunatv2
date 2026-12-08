@@ -84,6 +84,46 @@ internal class EpgService(
         EpgMatchingReport(results, coverage)
     }
 
+    /** Scan only the selected catalog, using the same matching and overlap logic
+     * as the audit. Stop at a batch boundary to bound retained results (<=249).
+     * No downloads or modifications are performed here.
+     */
+    suspend fun bindingIssues(source: CatalogSource, filter: EpgIssueFilter, query: String,
+                              startPage: Int = 0): EpgIssuePage? = withContext(Dispatchers.IO) {
+        require(startPage >= 0)
+        val global = reader.globalGuideInput() ?: return@withContext null
+        val fingerprint = global.fingerprint(null)
+        val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+            ?: return@withContext null
+        val overrides = mappings.first()
+        if (source !in sources.first()) throw CatalogChanged()
+        val index = reader.index(source)
+        val found = ArrayList<EpgBindingIssue>(249)
+        val needle = query.trim().take(120)
+        var page = startPage
+        var checked = 0
+        val now = System.currentTimeMillis()
+        while (found.size < 200) {
+            currentCoroutineContext().ensureActive()
+            val rows = index.page(null, page)
+            if (rows.isEmpty()) break
+            val input = reader.guideInput(rows.map { it.ref }) ?: throw CatalogChanged()
+            if (!input.shared || input.fingerprint(null) != fingerprint) throw CatalogChanged()
+            cache.matchingStats(snapshot, rows.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
+                val row = rows[i]
+                if (filter.accepts(match, available) &&
+                    (needle.isEmpty() || row.title.contains(needle, ignoreCase = true)))
+                    found.add(EpgBindingIssue(row, match, available))
+            }
+            checked += rows.size
+            page++
+        }
+        if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
+            reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
+            mappings.first() != overrides) throw CatalogChanged()
+        EpgIssuePage(found, page.takeIf { index.page(null, it).isNotEmpty() }, checked)
+    }
+
     suspend fun channelIcon(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
         val input = reader.guideInput(listOf(ref)) ?: return@withContext null
         val key = GuideChannelKey(ref.sourceId, ref.stableId)

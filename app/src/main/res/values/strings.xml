@@ -366,4 +366,17 @@
     <string name="guide_next_time">Next time</string>
     <string name="guide_next_day">Next day</string>
     <string name="guide_no_information">No information</string>
+    <string name="epg_binding_manager">Channel bindings</string>
+    <string name="epg_binding_manager_hint">Review and correct missing or ambiguous EPG matches.</string>
+    <string name="epg_binding_all">All problems</string>
+    <string name="epg_binding_missing">No match</string>
+    <string name="epg_binding_ambiguous">Ambiguous match</string>
+    <string name="epg_binding_invalid">Invalid manual mapping</string>
+    <string name="epg_binding_no_programme">No programmes in the next 24 hours</string>
+    <string name="epg_binding_manual">Manual mappings</string>
+    <string name="epg_binding_filter">Filter</string>
+    <string name="epg_binding_page">Page %1$d · %2$d results · %3$d channels checked</string>
+    <string name="epg_binding_empty">No channels matching this filter on this page.</string>
+    <string name="epg_binding_previous">Previous page</string>
+    <string name="epg_binding_next">Next page</string>
 </resources>

@@ -545,7 +545,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             throw CatalogChanged()
     }
     fun matchingStats(snapshot: EpgSnapshot, keys: List<app.lunatv.core.GuideChannelKey>,
-                      input: GuideInput, overrides: Map<String, String>, now: Long): EpgMatchingStats = transaction {
+                      input: GuideInput, overrides: Map<String, String>, now: Long,
+                      inspect: ((Int, EpgMatch, Boolean) -> Unit)? = null): EpgMatchingStats = transaction {
         verifySnapshot(snapshot)
         var result = EpgMatchingStats()
         val from = now - input.offsetMs
@@ -563,11 +564,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (manifest) withProgramme.addAll(dao.channelsWithProgramme(scope, generation, ids, from, to))
             else ids.filterTo(withProgramme) { dao.hasProgramme(scope, generation, it, from, to) }
         }
-        keys.zip(matches).forEach { (key, match) ->
+        keys.zip(matches).forEachIndexed { index, (key, match) ->
+            val available = match.id != null && match.id in withProgramme
+            inspect?.invoke(index, match, available)
             val rawId = input.ids[key]
             val title = input.names[key]?.lastOrNull()?.take(100)
             val example = title?.let { "$it [tvg-id: " + (rawId?.take(100) ?: "—") + "]" }
-            result = result.add(match, match.id != null && match.id in withProgramme, rawId != null, example,
+            result = result.add(match, available, rawId != null, example,
                 rawId?.let { GuideChannelNames.textualId(it) != null } == true)
         }
         result = result.copy(cacheHits = bindings.hits - hitsBefore, cacheMisses = bindings.misses - missesBefore)

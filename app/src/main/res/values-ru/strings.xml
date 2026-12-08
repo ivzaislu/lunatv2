@@ -366,4 +366,17 @@
     <string name="guide_next_time">Следующее время</string>
     <string name="guide_next_day">Следующий день</string>
     <string name="guide_no_information">Нет информации</string>
+    <string name="epg_binding_manager">Привязки каналов</string>
+    <string name="epg_binding_manager_hint">Проверка и исправление отсутствующих и неоднозначных привязок EPG.</string>
+    <string name="epg_binding_all">Все проблемы</string>
+    <string name="epg_binding_missing">Нет совпадения</string>
+    <string name="epg_binding_ambiguous">Неоднозначное совпадение</string>
+    <string name="epg_binding_invalid">Недействительная ручная привязка</string>
+    <string name="epg_binding_no_programme">Нет передач в ближайшие 24 часа</string>
+    <string name="epg_binding_manual">Ручные привязки</string>
+    <string name="epg_binding_filter">Фильтр</string>
+    <string name="epg_binding_page">Страница %1$d · результатов %2$d · проверено каналов %3$d</string>
+    <string name="epg_binding_empty">На этой странице нет каналов по выбранному фильтру.</string>
+    <string name="epg_binding_previous">Предыдущая страница</string>
+    <string name="epg_binding_next">Следующая страница</string>
 </resources>
