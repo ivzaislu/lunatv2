@@ -139,15 +139,19 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                     }, selected = live || (active && index == selectedIndex),
                     subtitle = if (read == DayRead.READY) range(cell) + if (live) " · " + stringResource(R.string.guide_now) else "" else null,
                     currentProgress = progress, programmeTitle = programme != null,
-                    symbol = if (archived) "↶" else "",
                     trailing = if (programme != null) ({
                         val start = Date(programme.startMs)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) {
+                                if (archived) Text("↶", color = C.Accent, fontSize = 14.sp)
+                            }
                         Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(weekday.format(start), color = C.Text, fontSize = 11.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(shortDate.format(start), color = C.Text, fontSize = 11.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         }
                     }) else null)
             }
