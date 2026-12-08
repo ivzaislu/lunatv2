@@ -41,7 +41,7 @@ private enum class DayRead { LOADING, READY, NO_CACHE, FAILED }
 @Composable
 internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRepository, now: Long, openedAt: Long,
                                   active: Boolean, onWatch: () -> Unit, listModifier: Modifier, detailModifier: Modifier,
-                                  showLogos: Boolean = true) {
+                                  showLogos: Boolean = true, onArchive: ((GuideProgramme) -> Unit)? = null) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -116,6 +116,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                 LiveOverlayRow(programme?.title ?: noData, {
                     when {
                         live && read != DayRead.LOADING -> onWatch()
+                        archived && programme != null && onArchive != null -> onArchive(programme)
                         programme != null && programme.endMs <= now -> notice = true
                         else -> Unit
                     }
@@ -177,7 +178,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                 }
                 if (entry.id in archiveIds && entry.endMs <= now)
                     Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 12.sp)
-                if (notice && entry.endMs <= now) Text(stringResource(R.string.guide_archive_pending), color = C.Accent, fontSize = 12.sp)
+                if (notice && entry.endMs <= now) Text(stringResource(if (onArchive == null) R.string.guide_archive_pending else R.string.guide_archive_unavailable), color = C.Accent, fontSize = 12.sp)
                 Text(entry.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_no_information),
                     color = C.Text, fontSize = 12.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
             }
