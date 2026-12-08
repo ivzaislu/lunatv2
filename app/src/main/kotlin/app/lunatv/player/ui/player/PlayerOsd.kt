@@ -81,7 +81,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                         .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
                 }
             }
-            if (liveRef != null) GuideNowNextBlock(liveRef, compact = true)
+            if (liveRef != null && state.kind == PlaybackKind.LIVE) GuideNowNextBlock(liveRef, compact = true)
         }
         if (appearance.showOsdClock) Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }
