@@ -17,6 +17,30 @@ class M3uCatchupResolverTest {
     private fun ready(result: CatchupResult) = result as CatchupResult.Ready
     private fun reason(result: CatchupResult) = (result as CatchupResult.Unavailable).reason
 
+    @Test fun serverSeekMovesStartAndShortensDurationWithoutChangingOriginalProgramme() {
+        val metadata = M3uCatchup("append", "?utc={utc}&end={end}&duration={duration}", 3, null)
+        val result = ready(M3uCatchupResolver.resolve(live, metadata, start, end, now, offsetMs = 600_000L))
+        assertTrue(result.serverSeek)
+        assertEquals("$live&utc=" + (start + 600_000L) / 1000L + "&end=" + end / 1000L + "&duration=3000", result.url)
+        assertEquals(start, result.programmeStartMs)
+        assertEquals(end, result.programmeEndMs)
+        assertEquals(CatchupUnavailable.INVALID_TIME,
+            reason(M3uCatchupResolver.resolve(live, metadata, start, end, now, offsetMs = 3_600_000L)))
+        assertEquals(CatchupUnavailable.INVALID_TIME,
+            reason(M3uCatchupResolver.resolve(live, metadata, start, end, now, offsetMs = 500L)))
+    }
+
+    @Test fun coarseTemplatesDoNotOfferServerSeekAndOriginalRetentionStillApplies() {
+        val coarse = M3uCatchup("append", "?ago={offset:60}", 3, null)
+        assertFalse(ready(M3uCatchupResolver.resolve(live, coarse, start, end, now)).serverSeek)
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE,
+            reason(M3uCatchupResolver.resolve(live, coarse, start, end, now, offsetMs = 60_000L)))
+        val precise = M3uCatchup("append", "?utc={utc}", 3, null)
+        val expired = now - 3 * 86_400_000L - 1000L
+        assertEquals(CatchupUnavailable.OUTSIDE_WINDOW,
+            reason(M3uCatchupResolver.resolve(live, precise, expired, expired + 3600000, now, offsetMs = 60_000L)))
+    }
+
     @Test fun defaultUsesUtcAndOriginalProgrammeDuration() {
         val result = ready(resolve())
         assertEquals("https://provider.test/archive/${start / 1000}/3600.ts", result.url)
