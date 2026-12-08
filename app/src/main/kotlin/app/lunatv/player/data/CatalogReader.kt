@@ -127,6 +127,33 @@ internal class CatalogReader(
     /** Local capability only: return programme IDs, never stream URLs or templates to UI.
      * Read at most one page of metadata and validate its published generation.
      */
+    /** Local diagnostic only: never return provider URLs, keys, templates or exceptions to UI. */
+    suspend fun archiveDiagnostic(ref: PlaylistRef, programme: GuideProgramme, now: Long): ArchiveDiagnostic =
+        withContext(Dispatchers.IO) {
+            try {
+                if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) throw CatalogChanged()
+                val (row, shift) = transaction {
+                    val run = validate(ref.sourceId, ref.generation)
+                    if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+                    val row = dao.archiveEntries(ref.sourceId, ref.generation, listOf(ref.ordinal)).singleOrNull()
+                        ?: throw CatalogChanged()
+                    val connection = dao.connection(ref.sourceId) ?: throw CatalogUnreadable()
+                    row to connection.epgShiftMinutes
+                }
+                val result = M3uCatchupResolver.resolve(row.url,
+                    M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection),
+                    programme.startMs, programme.endMs, now, shift, catchupId = programme.catchupId)
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                when (result) {
+                    is CatchupResult.Ready -> ArchiveDiagnostic.READY
+                    is CatchupResult.Unavailable -> ArchiveDiagnostic.valueOf(result.reason.name)
+                }
+            } catch (e: CancellationException) { throw e }
+              catch (_: CatalogChanged) { ArchiveDiagnostic.SOURCE_CHANGED }
+              catch (_: Exception) { ArchiveDiagnostic.READ_FAILED }
+        }
+
     suspend fun archiveProgrammeIds(refs: List<PlaylistRef>, schedules: List<GuideSchedule>,
                                     now: Long): Map<GuideChannelKey, Set<String>> = withContext(Dispatchers.IO) {
         require(refs.size <= 50)

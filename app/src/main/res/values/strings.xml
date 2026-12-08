@@ -394,4 +394,15 @@
     <string name="logo_epg_first">EPG first, then playlist</string>
     <string name="logo_playlist_only">Playlist only</string>
     <string name="logo_epg_only">EPG only</string>
+    <string name="archive_diag_ready">Archive parameters are valid. Server availability has not been checked.</string>
+    <string name="archive_diag_no_metadata">A01: Archive metadata missing or disabled.</string>
+    <string name="archive_diag_unknown_depth">A02: Archive depth is missing or invalid.</string>
+    <string name="archive_diag_outside_window">A03: Programme is outside the archive retention period.</string>
+    <string name="archive_diag_not_finished">A04: Programme has not ended.</string>
+    <string name="archive_diag_unsupported_mode">A05: Archive mode is not supported.</string>
+    <string name="archive_diag_invalid_template">A06: Archive template or recording ID is missing or incompatible.</string>
+    <string name="archive_diag_invalid_time">A07: Archive time or correction is invalid.</string>
+    <string name="archive_diag_unsafe_url">A08: Archive URL does not meet safety rules.</string>
+    <string name="archive_diag_source_changed">A09: Playlist has changed. Reopen the guide.</string>
+    <string name="archive_diag_read_failed">A10: Could not read archive metadata.</string>
 </resources>

@@ -233,8 +233,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     }
                     if (!embedded && display.id in selectedArchiveIds && display.endMs <= now)
                         Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 11.sp)
-                    if (archiveNotice && display.endMs <= now)
-                        Text(stringResource(if (onArchive == null) R.string.guide_archive_pending else R.string.guide_archive_unavailable), color = secondary, fontSize = 11.sp)
+                    if (archiveNotice && display.endMs <= now) {
+                        val message = if (onArchive == null || selectedRow == null) R.string.guide_archive_pending
+                        else archiveDiagnosticMessage(graph.catalogReader, selectedRow.ref, display, now, cacheRevision)
+                        Text(stringResource(message), color = secondary, fontSize = 11.sp)
+                    }
                 } else if (selectedRead?.complete == true && !loading)
                     Text(stringResource(R.string.guide_no_data), color = secondary, fontSize = 12.sp)
             }

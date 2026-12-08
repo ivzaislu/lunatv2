@@ -73,6 +73,37 @@ class CatalogReaderTest {
             listOf(GuideSchedule(key, listOf(programme.copy(catchupId = null)))), now).isEmpty())
     }
 
+    @Test fun archiveDiagnosticDistinguishesMissingDepthTemplateAndRetentionWithoutSecrets() = runBlocking {
+        val metadata = listOf(
+            M3uCatchup("append", "?utc={utc}&key=private", null, null),
+            M3uCatchup("unknown", null, 3, null),
+            M3uCatchup("default", "https://archive.test/{unsupported}", 3, null),
+            M3uCatchup("append", "?utc={utc}", 1, null),
+            M3uCatchup(null, null, null, null),
+            M3uCatchup("append", "?utc={utc}", 0, null))
+        val ticket = publish(metadata.mapIndexed { i, catchup ->
+            M3uChannel("Channel $i", "https://stream.test/$i?key=private", null, "id-$i", null,
+                null, null, emptyMap(), catchup, emptyMap())
+        })
+        val reader = reader()
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, metadata.size)).page(null, 0)
+        val now = 1_800_000_000_000L
+        suspend fun check(i: Int, at: Long = now): ArchiveDiagnostic {
+            val row = rows[i]
+            return reader.archiveDiagnostic(row.ref, GuideProgramme(GuideChannelKey.live(row), "past",
+                now - 7_200_000L, now - 3_600_000L, "Past"), at)
+        }
+        assertEquals(ArchiveDiagnostic.UNKNOWN_DEPTH, check(0))
+        assertEquals(ArchiveDiagnostic.UNSUPPORTED_MODE, check(1))
+        assertEquals(ArchiveDiagnostic.INVALID_TEMPLATE, check(2))
+        assertEquals(ArchiveDiagnostic.READY, check(3))
+        assertEquals(ArchiveDiagnostic.OUTSIDE_WINDOW, check(3, now + 86_400_000L))
+        assertEquals(ArchiveDiagnostic.NOT_FINISHED, check(3, now - 7_200_000L))
+        assertEquals(ArchiveDiagnostic.NO_METADATA, check(4))
+        assertEquals(ArchiveDiagnostic.NO_METADATA, check(5))
+        assertFalse(check(0).toString().contains("private"))
+    }
+
     @Test fun staticArchiveMarksDoNotOutliveRetentionOrAppearBeforeProgrammeEnds() = runBlocking {
         val channel = M3uChannel("Archive", "https://stream.test/live", null, "id", null,
             null, null, emptyMap(), M3uCatchup("default", "https://archive.test/{utc}", 1, null), emptyMap())

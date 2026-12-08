@@ -394,4 +394,15 @@
     <string name="logo_epg_first">Сначала EPG, затем M3U</string>
     <string name="logo_playlist_only">Только M3U</string>
     <string name="logo_epg_only">Только EPG</string>
+    <string name="archive_diag_ready">Параметры архива подходят. Доступность записи на сервере не проверена.</string>
+    <string name="archive_diag_no_metadata">A01: Параметры архива отсутствуют или архив отключён.</string>
+    <string name="archive_diag_unknown_depth">A02: Глубина архива отсутствует или некорректна.</string>
+    <string name="archive_diag_outside_window">A03: Передача за пределами глубины архива.</string>
+    <string name="archive_diag_not_finished">A04: Передача ещё не завершилась.</string>
+    <string name="archive_diag_unsupported_mode">A05: Тип архива не поддерживается.</string>
+    <string name="archive_diag_invalid_template">A06: Шаблон архива или ID записи отсутствует либо несовместим.</string>
+    <string name="archive_diag_invalid_time">A07: Некорректное время или коррекция архива.</string>
+    <string name="archive_diag_unsafe_url">A08: Адрес архива не проходит проверку безопасности.</string>
+    <string name="archive_diag_source_changed">A09: Плейлист изменился. Откройте телегид заново.</string>
+    <string name="archive_diag_read_failed">A10: Не удалось прочитать параметры архива.</string>
 </resources>

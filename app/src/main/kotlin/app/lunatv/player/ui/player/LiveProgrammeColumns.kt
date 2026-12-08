@@ -27,6 +27,7 @@ import app.lunatv.player.R
 import app.lunatv.player.data.XmltvGuideRepository
 import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.ui.guide.rememberArchiveIndicators
+import app.lunatv.player.ui.guide.archiveDiagnosticMessage
 import java.text.SimpleDateFormat
 import java.util.Locale
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -183,7 +184,11 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                 }
                 if (entry.id in archiveIds && entry.endMs <= now)
                     Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 12.sp)
-                if (notice && entry.endMs <= now) Text(stringResource(if (onArchive == null) R.string.guide_archive_pending else R.string.guide_archive_unavailable), color = C.Accent, fontSize = 12.sp)
+                if (notice && entry.endMs <= now) {
+                    val message = if (onArchive == null) R.string.guide_archive_pending
+                        else archiveDiagnosticMessage(graph.catalogReader, row.ref, entry, now, revision)
+                    Text(stringResource(message), color = C.Accent, fontSize = 12.sp)
+                }
                 Text(entry.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_no_information),
                     color = C.Text, fontSize = 12.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
             }
