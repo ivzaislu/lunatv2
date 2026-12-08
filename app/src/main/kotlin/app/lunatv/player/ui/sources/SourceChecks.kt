@@ -12,6 +12,8 @@ import app.lunatv.core.M3uLoadException
 import app.lunatv.core.M3uLoadFailure
 import app.lunatv.core.Source
 import app.lunatv.core.SourceKind
+import app.lunatv.core.ProviderException
+import app.lunatv.core.ProviderFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +81,8 @@ internal class M3uSourceChecker(
 internal class SourceCheckController(
     private val scope: CoroutineScope,
     private val open: suspend (String) -> Pair<Source, Connection>?,
-    private val check: suspend (Connection) -> PlaylistCounts
+    private val check: suspend (Connection) -> PlaylistCounts,
+    private val xtreamCheck: (suspend (Connection) -> Unit)? = null
 ) {
     private val mutable = MutableStateFlow<Map<String, SourceCheck>>(emptyMap())
     val states = mutable.asStateFlow()
@@ -100,7 +103,8 @@ internal class SourceCheckController(
     fun start(source: Source, mode: CheckMode = CheckMode.CHECK,
               operation: suspend (Connection) -> PlaylistCounts = check) {
         cancel()
-        if (source.kind != SourceKind.M3U) return
+        if (source.kind != SourceKind.M3U &&
+            !(source.kind == SourceKind.XTREAM && mode == CheckMode.CHECK && xtreamCheck != null)) return
         val token = generation
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
@@ -111,8 +115,11 @@ internal class SourceCheckController(
                 val saved = try { open(source.id) } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
                 currentCoroutineContext().ensureActive()
-                if (saved == null || saved.first.kind != SourceKind.M3U) {
+                if (saved == null || saved.first.kind != source.kind) {
                     SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE)
+                } else if (source.kind == SourceKind.XTREAM) {
+                    checkNotNull(xtreamCheck).invoke(saved.second)
+                    SourceCheck(CheckPhase.VERIFIED)
                 } else {
                     val counts = operation(saved.second)
                     SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
@@ -132,6 +139,14 @@ internal class SourceCheckController(
                 }
                 SourceCheck(CheckPhase.ERROR, failure = failure, httpCode = e.httpCode,
                     detail = e.parseReason?.name ?: e.reason.name)
+            } catch (e: ProviderException) {
+                val failure = when (e.reason) {
+                    ProviderFailure.AUTHENTICATION -> CheckFailure.ACCESS
+                    ProviderFailure.NETWORK, ProviderFailure.RATE_LIMIT -> CheckFailure.NETWORK
+                    ProviderFailure.STORAGE -> CheckFailure.STORAGE
+                    else -> CheckFailure.PLAYLIST
+                }
+                SourceCheck(CheckPhase.ERROR, failure = failure)
             } catch (_: CatalogImportLimit) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.LIMIT) }
               catch (_: CatalogStorageFailure) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }
               catch (_: StaleCatalogImport) { SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE) }

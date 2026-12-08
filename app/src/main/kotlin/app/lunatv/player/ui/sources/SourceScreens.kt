@@ -70,7 +70,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
                     " · " + stringResource(when (checks[source.id]?.phase) {
                         CheckPhase.CHECKING -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
-                        CheckPhase.VERIFIED -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
+                        CheckPhase.VERIFIED -> if (source.kind == SourceKind.XTREAM) R.string.xtream_check_verified
+                            else if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
                         CheckPhase.PARTIAL -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_partial else R.string.source_check_partial
                         CheckPhase.ERROR -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
                         null -> R.string.unverified
@@ -123,6 +124,20 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         check?.detail?.let { detail ->
                             Text(if (detail == "HLS_MANIFEST") stringResource(R.string.import_hls_manifest) else detail,
                                 color = C.Secondary, fontSize = 12.sp)
+                        }
+                    }
+                    if (source.kind == SourceKind.XTREAM) {
+                        Text(stringResource(R.string.xtream_check_hint), color = C.Secondary, fontSize = 13.sp)
+                        val checking = check?.phase == CheckPhase.CHECKING
+                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
+                            { if (checking) onCancelCheck() else onCheck(source) }, enabled = !busy)
+                        check?.failure?.let { failure ->
+                            Text(stringResource(when (failure) {
+                                CheckFailure.STORAGE -> R.string.source_storage_error
+                                CheckFailure.ACCESS -> R.string.source_check_access_error
+                                CheckFailure.NETWORK -> R.string.source_check_network_error
+                                else -> R.string.xtream_check_response_error
+                            }), color = C.Text, fontSize = 13.sp)
                         }
                     }
                     TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)

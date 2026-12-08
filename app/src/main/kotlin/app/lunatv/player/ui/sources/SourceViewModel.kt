@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.lunatv.core.Connection
 import app.lunatv.core.Source
 import app.lunatv.core.SourceKind
+import app.lunatv.core.XtreamApi
 import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -38,7 +39,8 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val checker = M3uSourceChecker(viewModelScope)
-    private val checks = SourceCheckController(viewModelScope, repo::open, checker::check)
+    private val checks = SourceCheckController(viewModelScope, repo::open, checker::check,
+        xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit })
     internal val checkStates = checks.states
     internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
     fun cancelCheck() = checks.cancel()

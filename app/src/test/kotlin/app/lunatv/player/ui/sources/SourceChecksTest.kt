@@ -37,6 +37,24 @@ class SourceChecksTest {
         assertEquals(CheckMode.IMPORT, controller.states.value[source.id]?.mode)
     }
 
+    @Test fun xtreamCheckVerifiesAccessWithoutPretendingToImportAPlaylist() = runTest {
+        val xtream = source.copy(kind = SourceKind.XTREAM)
+        var calls = 0
+        var deny = false
+        val controller = SourceCheckController(this, { xtream to connection }, { error("M3U operation") },
+            xtreamCheck = {
+                calls++
+                if (deny) throw app.lunatv.core.ProviderException(app.lunatv.core.ProviderFailure.AUTHENTICATION)
+            })
+        controller.start(xtream); runCurrent()
+        assertEquals(SourceCheck(CheckPhase.VERIFIED), controller.states.value[xtream.id])
+        controller.start(xtream, CheckMode.IMPORT); runCurrent()
+        assertEquals(1, calls)
+        deny = true
+        controller.start(xtream); runCurrent()
+        assertEquals(CheckFailure.ACCESS, controller.states.value[xtream.id]?.failure)
+    }
+
     @Test fun completeAndPartialChecksKeepOnlyCounts() = runTest {
         var counts = PlaylistCounts(4, 0, 0)
         val controller = SourceCheckController(this, { source to connection }, { counts })
