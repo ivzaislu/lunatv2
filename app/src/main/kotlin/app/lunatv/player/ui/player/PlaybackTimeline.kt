@@ -29,7 +29,7 @@ import app.lunatv.player.ui.theme.LunaColors as C
 @Composable
 internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: Boolean,
                               focus: FocusRequester, programme: GuideProgramme? = null,
-                              archiveOffsetMs: Long = 0L, serverSeek: Boolean = false, onFocused: (Boolean) -> Unit) {
+                              archiveOffsetMs: Long = 0L, serverSeek: Boolean = false, serverSeekStepMs: Long = 1000L, onFocused: (Boolean) -> Unit) {
     val mediaDuration = state.durationMs?.takeIf { it > 0 }
     val duration = programme?.let(ArchiveSeekPolicy::duration) ?: mediaDuration ?: return
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
@@ -46,7 +46,7 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
     val segmentStart = if (programme != null) archiveOffsetMs.coerceIn(0L, duration) else 0L
     val available = segmentStart + minOf(duration - segmentStart, mediaDuration ?: (duration - segmentStart))
     val actualMs = if (positionKnown) segmentStart + state.positionMs.coerceIn(0L, available - segmentStart) else segmentStart
-    val targetLimit = if (programme != null && serverSeek) ArchiveSeekPolicy.serverLimit(programme) else available
+    val targetLimit = if (programme != null && serverSeek) maxOf(ArchiveSeekPolicy.serverLimit(programme, serverSeekStepMs), if (state.seekable && positionKnown) available else 0L) else available
     val position = target?.coerceIn(0L, targetLimit) ?: actualMs
     val fraction = (position.toDouble() / duration).toFloat()
     val actual = (actualMs.toDouble() / duration).toFloat()

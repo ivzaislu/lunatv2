@@ -55,7 +55,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups)
                 val next = queue.archiveLaunch(position, programme, preferences,
                     segmentResolver = { ref, item, offset -> reader.resolveArchiveSegment(ref, item, offset) },
-                    resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek) { ref, item ->
+                    resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek, serverSeekStepMs = capability.serverSeekStepMs) { ref, item ->
                     reader.resolveArchive(ref, item)
                 } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 launch(next)

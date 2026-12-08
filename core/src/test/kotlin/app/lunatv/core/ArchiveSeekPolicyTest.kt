@@ -7,6 +7,14 @@ class ArchiveSeekPolicyTest {
     private val programme = GuideProgramme(GuideChannelKey("source", "channel"), "past",
         1_800_000_000_000L, 1_800_003_600_000L, "Past programme")
 
+    @Test fun minuteServerSeekUsesReachableOffsets() {
+        assertEquals(3_540_000L, ArchiveSeekPolicy.serverLimit(programme, 60_000L))
+        assertEquals(120_000L, ArchiveSeekPolicy.serverTarget(programme, 155_000L, 60_000L))
+        assertEquals(180_000L, ArchiveSeekPolicy.moveTarget(programme, 120_000L, 1, 0L, 0L, null, 60_000L))
+        assertEquals(60_000L, ArchiveSeekPolicy.moveTarget(programme, 120_000L, -1, 0L, 0L, null, 60_000L))
+        assertEquals(130_000L, ArchiveSeekPolicy.moveTarget(programme, 120_000L, 1, 0L, 0L, 180_000L, 60_000L))
+    }
+
     @Test fun durationAndTimestampAreProgrammeRelativeWithoutScaling() {
         assertEquals(3_600_000L, ArchiveSeekPolicy.duration(programme))
         assertEquals(programme.startMs + 10_000L, ArchiveSeekPolicy.timestamp(programme, 10_000L))

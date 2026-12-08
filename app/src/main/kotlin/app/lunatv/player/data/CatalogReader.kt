@@ -211,7 +211,7 @@ internal class CatalogReader(
             }
             currentCoroutineContext().ensureActive()
             transaction { validate(ref.sourceId, ref.generation) }
-            ResolvedArchiveSegment(PlayableStream(archive.url, requestHeaders), archive.serverSeek)
+            ResolvedArchiveSegment(PlayableStream(archive.url, requestHeaders), archive.serverSeek, archive.serverSeekStepMs)
         } catch (e: CancellationException) { throw e }
           catch (_: CatalogChanged) { throw ProviderException(ProviderFailure.UNSUPPORTED) }
           catch (_: Exception) { throw ProviderException(ProviderFailure.STORAGE) }

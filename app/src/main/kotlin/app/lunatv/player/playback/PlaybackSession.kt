@@ -13,6 +13,7 @@ data class SessionState(
     val attempt: Int = 0,
     val archiveOffsetMs: Long = 0L,
     val archiveServerSeek: Boolean = false,
+    val archiveServerSeekStepMs: Long = 1000L,
 ) {
     val waiting: Boolean get() = stage == ConnectionStage.RESOLVING || stage == ConnectionStage.RETRY_WAIT
 }
@@ -36,6 +37,7 @@ class PlaybackSession(
     private var archiveOffsetMs = 0L
     private var pendingArchiveResumeMs = 0L
     private var archiveServerSeek = false
+    private var archiveServerSeekStepMs = 1000L
     private var quality: VideoQuality? = null
     private val rememberedTracks = mutableMapOf<TrackKind, TrackIdentity?>()
     private var requestedAudio = AudioLanguage.AUTO
@@ -53,6 +55,7 @@ class PlaybackSession(
         archiveOffsetMs = launch.archiveInitialOffsetMs
         pendingArchiveResumeMs = launch.archiveNativeResumeMs
         archiveServerSeek = false
+        archiveServerSeekStepMs = 1000L
         quality = launch.preferences.quality
         requestedAudio = launch.preferences.audioLanguage
         requestedSubtitles = launch.preferences.subtitleLanguage
@@ -68,7 +71,7 @@ class PlaybackSession(
         val request = launch.request
         val offset = archiveOffsetMs
         fun snapshot(stage: ConnectionStage, playback: PlaybackState, attempt: Int = 0) =
-            SessionState(stage, playback, attempt, offset, archiveServerSeek)
+            SessionState(stage, playback, attempt, offset, archiveServerSeek, archiveServerSeekStepMs)
         mutable.value = snapshot(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind))
         job = scope.launch {
             var attempts = 0
@@ -81,6 +84,7 @@ class PlaybackSession(
                     ensureActive()
                     if (ticket != generation) return@launch
                     archiveServerSeek = segment?.serverSeek == true
+                    archiveServerSeekStepMs = segment?.serverSeekStepMs ?: 1000L
                     val resume = SessionPolicy.resumePosition(request.kind, lastPosition, request.startMs)
                     engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality,
                         audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
@@ -171,7 +175,7 @@ class PlaybackSession(
             val local = relative - archiveOffsetMs
             if (limit != null && local in 0L..limit) local
             else if (archiveServerSeek && current.resolveArchiveSegment != null) {
-                val nextOffset = ArchiveSeekPolicy.serverTarget(programme, relative)
+                val nextOffset = ArchiveSeekPolicy.serverTarget(programme, relative, archiveServerSeekStepMs)
                 archiveOffsetMs = nextOffset
                 lastPosition = null
                 connect(current)
@@ -275,6 +279,7 @@ class PlaybackSession(
         archiveOffsetMs = 0L
         pendingArchiveResumeMs = 0L
         archiveServerSeek = false
+        archiveServerSeekStepMs = 1000L
         quality = null
         requestedSpeed = 1f
         requestedAudio = AudioLanguage.AUTO; requestedSubtitles = SubtitleLanguage.OFF

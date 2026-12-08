@@ -102,6 +102,37 @@ class PlaybackSessionTest {
         } finally { session.release() }
     }
 
+    @Test fun minuteServerSeekAndResumeUseTheSameProgrammeOffset() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val row = PlaylistListing(PlaylistRef("source", "generation", 0, "channel"), "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 60_000L, 660_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        val offsets = mutableListOf<Long>()
+        try {
+            val archive = queue.archiveLaunch(0, programme, PlaybackPreferences(),
+                segmentResolver = { _, _, offset ->
+                    offsets.add(offset)
+                    ResolvedArchiveSegment(PlayableStream("https://example.test/archive"), true, 60_000L)
+                }, resumeMs = 155_000L, serverResume = true, serverSeekStepMs = 60_000L) { _, _ ->
+                error("Segment resolver must be used")
+            }!!
+            session.start(archive)
+            runCurrent()
+            assertEquals(listOf(120_000L), offsets)
+            assertEquals(120_000L, session.state.value.archiveOffsetMs)
+            assertEquals(60_000L, session.state.value.archiveServerSeekStepMs)
+            session.seekTo(135_000L)
+            assertEquals(15_000L, engine.state.value.positionMs)
+            session.seekTo(350_000L)
+            runCurrent()
+            assertEquals(listOf(120_000L, 300_000L), offsets)
+            assertEquals(300_000L, session.state.value.archiveOffsetMs)
+            assertEquals(0L, engine.state.value.positionMs)
+        } finally { session.release() }
+    }
+
     @Test fun serverSeekReopensOnlyWhenNativeSeekCannotReachProgrammePosition() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

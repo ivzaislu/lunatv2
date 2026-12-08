@@ -21,7 +21,7 @@ internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: 
     }
     fun archiveLaunch(index: Int, programme: GuideProgramme, preferences: PlaybackPreferences,
                       segmentResolver: (suspend (PlaylistRef, GuideProgramme, Long) -> ResolvedArchiveSegment)? = null,
-                      resumeMs: Long = 0L, serverResume: Boolean = false,
+                      resumeMs: Long = 0L, serverResume: Boolean = false, serverSeekStepMs: Long = 1000L,
                       resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): PlaybackLaunch? {
         val row = rows.getOrNull(index) ?: return null
         if (programme.channel != GuideChannelKey.live(row)) return null
@@ -29,7 +29,7 @@ internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: 
             if (segmentResolver == null) null else { offset -> segmentResolver(row.ref, programme, offset) }
         return PlaybackLaunch(PlaybackRequest(PlaybackKind.ARCHIVE) { resolveArchive(row.ref, programme) },
             preferences, PlaybackInfo(programme.title, row.title), null, LiveTarget(this, index, row.ref), programme,
-            segment, if (serverResume) ArchiveSeekPolicy.serverTarget(programme, resumeMs) else 0L,
+            segment, if (serverResume) ArchiveSeekPolicy.serverTarget(programme, resumeMs, serverSeekStepMs) else 0L,
             if (serverResume) 0L else ArchiveSeekPolicy.position(programme, resumeMs))
     }
 

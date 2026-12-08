@@ -15,7 +15,8 @@ enum class CatchupUnavailable {
 
 sealed interface CatchupResult {
     class Ready(val url: String, val programmeStartMs: Long, val programmeEndMs: Long,
-                val sameOrigin: Boolean, val serverSeek: Boolean = false) : CatchupResult {
+                val sameOrigin: Boolean, val serverSeek: Boolean = false,
+                val serverSeekStepMs: Long = 1000L) : CatchupResult {
         override fun toString() = "CatchupResult.Ready(redacted)"
     }
     data class Unavailable(val reason: CatchupUnavailable) : CatchupResult
@@ -45,7 +46,7 @@ object M3uCatchupResolver {
         if (mode in setOf("none", "off", "disabled", "0") || days == 0 ||
             (mode.isEmpty() && explicit == null && days == null))
             return unavailable(CatchupUnavailable.NO_METADATA)
-        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic"))
+        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc"))
             return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         if (days == null || days !in 1..365) return unavailable(CatchupUnavailable.UNKNOWN_DEPTH)
         if (startMs < 0 || endMs <= startMs || nowMs < 0 || epgShiftMinutes !in -1440..1440)
@@ -80,8 +81,8 @@ object M3uCatchupResolver {
                 explicit.startsWith("?") || explicit.startsWith("&") -> "append"
                 else -> "default"
             }
-        } else if (mode == "fs" || mode == "flussonic") {
-            if (explicit == null) "flussonic"
+        } else if (mode in setOf("fs", "flussonic", "xc")) {
+            if (explicit == null) (if (mode == "xc") "xc" else "flussonic")
             else if (explicit.startsWith("?") || explicit.startsWith("&")) "append" else "default"
         } else mode
 
@@ -96,6 +97,19 @@ object M3uCatchupResolver {
             if (archive.toString().length > MAX_URL || archive == live)
                 return unavailable(CatchupUnavailable.UNSAFE_URL)
             return CatchupResult.Ready(archive.toString(), startMs, endMs, true, serverSeek)
+        }
+        if (resolvedMode == "xc") {
+            // The common Xtream route uses minute precision. Reject unaligned
+            // boundaries instead of silently shifting the recording or extending it.
+            if (startMs % 1000L != 0L || start % 60L != 0L ||
+                durationMs % 60_000L != 0L || offsetMs % 60_000L != 0L)
+                return unavailable(CatchupUnavailable.INVALID_TIME)
+            val archive = xtreamArchive(live, start, duration)
+                ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            if (archive.toString().length > MAX_URL || archive == live)
+                return unavailable(CatchupUnavailable.UNSAFE_URL)
+            return CatchupResult.Ready(archive.toString(), startMs, endMs, true,
+                durationMs >= 120_000L, 60_000L)
         }
         val template = when (resolvedMode) {
             "default" -> explicit ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
@@ -153,6 +167,25 @@ object M3uCatchupResolver {
         if (archive == live) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
         val sameOrigin = live.scheme == archive.scheme && live.host == archive.host && live.port == archive.port
         return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin, serverSeek)
+    }
+
+    private fun xtreamArchive(live: HttpUrl, start: Long, duration: Long): HttpUrl? {
+        val parts = live.encodedPathSegments
+        val credentials = when {
+            parts.size == 4 && parts.first() == "live" -> parts.drop(1)
+            parts.size == 3 -> parts
+            else -> return null
+        }
+        val decoded = live.pathSegments.takeLast(3)
+        if (decoded.any { it.isBlank() || it.any { c -> c.isISOControl() || c == '/' || c == '\\' } })
+            return null
+        val stream = credentials[2]
+        if (!stream.matches(Regex("[0-9]+(?:[.](?:ts|m3u8))?"))) return null
+        val date = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.ROOT).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(start * 1000L))
+        return live.newBuilder().encodedPath("/timeshift/" + credentials[0] + "/" +
+            credentials[1] + "/" + duration / 60L + "/" + date + "/" + stream).build()
     }
 
     private fun flussonicArchive(live: HttpUrl, start: Long, duration: Long): HttpUrl? {

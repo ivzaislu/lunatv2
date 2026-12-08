@@ -41,6 +41,34 @@ class M3uCatchupResolverTest {
             reason(M3uCatchupResolver.resolve(live, precise, expired, expired + 3600000, now, offsetMs = 60_000L)))
     }
 
+    @Test fun xtreamUsesMinutesCorrectedUtcAndPreservesCredentialsAndQuery() {
+        val url = "https://provider.test:8443/live/user%20name/p%40ss/42.ts?token=a%2Bb"
+        val result = ready(resolve("xc", null, url = url))
+        assertEquals("https://provider.test:8443/timeshift/user%20name/p%40ss/60/2026-12-08:15-00/42.ts?token=a%2Bb", result.url)
+        assertTrue(result.sameOrigin)
+        assertTrue(result.serverSeek)
+        assertEquals(60_000L, result.serverSeekStepMs)
+        val shifted = ready(M3uCatchupResolver.resolve(url, M3uCatchup("xc", null, 3, "-1.5"),
+            start, end, now, 120, 600_000L))
+        assertEquals("https://provider.test:8443/timeshift/user%20name/p%40ss/50/2026-12-08:14-40/42.ts?token=a%2Bb", shifted.url)
+        assertEquals(start, shifted.programmeStartMs)
+        assertEquals(end, shifted.programmeEndMs)
+        assertEquals("https://provider.test/timeshift/u/p/60/2026-12-08:15-00/7.m3u8",
+            ready(resolve("xc", null, url = "https://provider.test/u/p/7.m3u8")).url)
+    }
+
+    @Test fun xtreamRejectsUnalignedOrUnknownAndHonoursExplicitTemplates() {
+        val url = "https://provider.test/live/u/p/42.ts"
+        assertEquals(CatchupUnavailable.INVALID_TIME, reason(resolve("xc", null, from = start + 1000L, url = url)))
+        assertEquals(CatchupUnavailable.INVALID_TIME, reason(M3uCatchupResolver.resolve(url, M3uCatchup("xc", null, 3, null),
+            start, end, now, offsetMs = 10_000L)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("xc", null, url = "https://provider.test/live/u/p/channel.ts")))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("xc", null, url = "https://provider.test/live/u%2Fp/p/42.ts")))
+        assertEquals(CatchupUnavailable.UNKNOWN_DEPTH, reason(resolve("xc", null, days = null, url = url)))
+        assertFalse(ready(resolve("xc", null, to = start + 60_000L, url = url)).serverSeek)
+        assertEquals(1000L, ready(resolve("xc", "https://provider.test/archive/{utc}", url = url)).serverSeekStepMs)
+    }
+
     @Test fun defaultUsesUtcAndOriginalProgrammeDuration() {
         val result = ready(resolve())
         assertEquals("https://provider.test/archive/${start / 1000}/3600.ts", result.url)
@@ -60,7 +88,7 @@ class M3uCatchupResolverTest {
     @Test fun shiftUsesExplicitSipStyleQueryWithoutGuessingOtherModes() {
         val result = ready(resolve("shift", null))
         assertEquals("$live&utc=${start / 1000}&lutc=${now / 1000}", result.url)
-        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(resolve("xc", null)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("xc", null)))
         assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("fs", null)))
     }
 

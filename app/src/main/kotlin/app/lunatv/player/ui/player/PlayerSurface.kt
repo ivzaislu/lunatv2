@@ -65,9 +65,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     val archive = archiveProgramme?.takeIf { state.kind == PlaybackKind.ARCHIVE }
     val archiveOffset = sessionState.archiveOffsetMs
     val serverSeek = archive != null && sessionState.archiveServerSeek
+    val serverStep = sessionState.archiveServerSeekStepMs
+    val nativeEnd = archive?.let { ArchiveSeekPolicy.segmentLimit(it, archiveOffset, state.durationMs,
+        state.seekable, state.dynamicWindow)?.let { limit -> archiveOffset + limit } }
     val seekLimit = if (archive != null) {
-        val native = ArchiveSeekPolicy.segmentLimit(archive, archiveOffset, state.durationMs, state.seekable, state.dynamicWindow)
-        if (serverSeek) ArchiveSeekPolicy.serverLimit(archive) else native?.let { archiveOffset + it }
+        if (serverSeek) maxOf(ArchiveSeekPolicy.serverLimit(archive, serverStep), nativeEnd ?: 0L) else nativeEnd
     } else state.durationMs?.takeIf { finite && state.seekable && it > 0 }
     val seekPosition = if (archive != null) {
         val local = if (!state.dynamicWindow && (state.durationMs ?: 0L) > 0L)
@@ -183,7 +185,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 if (native.repeatCount == 0 || native.eventTime - lastSeekEvent >= 250L) {
                     lastSeekEvent = native.eventTime
                     val direction = if (event.key == Key.DirectionRight) 1 else -1
-                    pendingSeek = SeekPolicy.move(pendingSeek ?: seekPosition, seekLimit ?: 0L,
+                    pendingSeek = if (archive != null && serverSeek && serverStep > 1000L)
+                        ArchiveSeekPolicy.moveTarget(archive, pendingSeek ?: seekPosition, direction, (native.eventTime - native.downTime).coerceAtLeast(0L), archiveOffset, nativeEnd, serverStep)
+                    else SeekPolicy.move(pendingSeek ?: seekPosition, seekLimit ?: 0L,
                         direction, (native.eventTime - native.downTime).coerceAtLeast(0L))
                     show(Overlay.OPTIONS)
                     focusTimeline = true
@@ -271,7 +275,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                 OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref)
                 if (canSeek || archive != null) {
                     PlaybackTimeline(state, pendingSeek, canSeek && options && picker == null, timeline, programme = archive,
-                        archiveOffsetMs = archiveOffset, serverSeek = serverSeek) { focused ->
+                        archiveOffsetMs = archiveOffset, serverSeek = serverSeek, serverSeekStepMs = serverStep) { focused ->
                         val wasFocused = timelineFocused
                         timelineFocused = focused
                         if (wasFocused && !focused) { pendingSeek = null; focusTimeline = false }

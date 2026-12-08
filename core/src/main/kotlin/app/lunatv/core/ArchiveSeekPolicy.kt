@@ -14,11 +14,27 @@ object ArchiveSeekPolicy {
         return minOf(duration(programme), mediaDurationMs)
     }
 
-    /** Limit of a new request: leave at least one full second of programme. */
-    fun serverLimit(programme: GuideProgramme): Long = ((duration(programme) - 1000L).coerceAtLeast(0L) / 1000L) * 1000L
+    /** Limit of a new request: leave at least one full unit of programme. */
+    fun serverLimit(programme: GuideProgramme, stepMs: Long = 1000L): Long {
+        require(stepMs == 1000L || stepMs == 60_000L)
+        return ((duration(programme) - stepMs).coerceAtLeast(0L) / stepMs) * stepMs
+    }
 
-    fun serverTarget(programme: GuideProgramme, positionMs: Long): Long =
-        (positionMs.coerceIn(0L, serverLimit(programme)) / 1000L) * 1000L
+    fun serverTarget(programme: GuideProgramme, positionMs: Long, stepMs: Long = 1000L): Long =
+        (positionMs.coerceIn(0L, serverLimit(programme, stepMs)) / stepMs) * stepMs
+
+    /** Keep native fine seeking where possible; otherwise advance to a reachable minute. */
+    fun moveTarget(programme: GuideProgramme, positionMs: Long, direction: Int, heldMs: Long,
+                   nativeStartMs: Long, nativeEndMs: Long?, serverStepMs: Long): Long {
+        val serverEnd = serverLimit(programme, serverStepMs)
+        val candidate = SeekPolicy.move(positionMs, maxOf(serverEnd, nativeEndMs ?: 0L), direction, heldMs)
+        if (nativeEndMs != null && candidate in nativeStartMs..nativeEndMs) return candidate
+        if (serverStepMs == 1000L) return serverTarget(programme, candidate, serverStepMs)
+        val unit = maxOf(SeekPolicy.stepMs(heldMs), serverStepMs)
+        val base = serverTarget(programme, positionMs, serverStepMs)
+        val target = if (direction > 0) base + minOf(unit, serverEnd - base) else (base - unit).coerceAtLeast(0L)
+        return serverTarget(programme, target, serverStepMs)
+    }
 
     fun segmentLimit(programme: GuideProgramme, offsetMs: Long, mediaDurationMs: Long?,
                      seekable: Boolean, dynamicWindow: Boolean): Long? {
