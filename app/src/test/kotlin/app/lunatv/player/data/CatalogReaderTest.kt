@@ -52,6 +52,27 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db)
 
+    @Test fun archiveIdIsUsedForBothMarksAndPlaybackWithoutForwardingCrossOriginHeaders() = runBlocking {
+        val channel = M3uChannel("Archive", "https://stream.test/live", null, "id", null,
+            null, null, mapOf("Authorization" to "Bearer private"),
+            M3uCatchup("vod", null, 3, null), emptyMap())
+        val ticket = publish(listOf(channel))
+        val reader = reader()
+        val row = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
+        val key = GuideChannelKey.live(row)
+        val now = 1_800_000_000_000L
+        val programme = GuideProgramme(key, "past", now - 7_200_000L, now - 3_600_000L, "Past",
+            catchupId = "https://archive.test/recording?token=private")
+        assertEquals(mapOf(key to setOf("past")), reader.archiveProgrammeIds(
+            listOf(row.ref), listOf(GuideSchedule(key, listOf(programme))), now))
+        val segment = reader.resolveArchiveSegment(row.ref, programme, 0L, now)
+        assertEquals(programme.catchupId, segment.stream.url)
+        assertTrue(segment.stream.headers.isEmpty())
+        assertFalse(segment.serverSeek)
+        assertTrue(reader.archiveProgrammeIds(listOf(row.ref),
+            listOf(GuideSchedule(key, listOf(programme.copy(catchupId = null)))), now).isEmpty())
+    }
+
     @Test fun archiveResolveChecksProgrammeAndDoesNotLeakCrossOriginHeaders() = runBlocking {
         fun channel(i: Int, metadata: M3uCatchup) = M3uChannel(
             "Archive channel $i", "https://stream.test/$i?token=private", null, "id-$i", null,

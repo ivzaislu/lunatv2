@@ -18,6 +18,19 @@ class XmltvParserTest {
         return programmes
     }
 
+    @Test fun catchupIdsAreBoundToProgrammeIncludingPendingStop() {
+        val xml = """<tv>
+            <programme channel="one" start="20261206120000" catchup-id="record-1"><title>First</title></programme>
+            <programme channel="one" start="20261206123000" stop="20261206130000" catchup-id="https://archive.test/v?id=2&amp;token=abc"><title>Second</title></programme>
+            <programme channel="one" start="20261206130000" stop="20261206133000"><title>Third</title></programme>
+            <programme channel="one" start="20261206133000" stop="20261206140000" catchup-id="bad id"><title>Fourth</title></programme>
+        </tv>"""
+        val result = parse(xml)
+        assertEquals(listOf("record-1", "https://archive.test/v?id=2&token=abc", null, null), result.map { it.catchupId })
+        assertEquals(from + 1800000L, result.first().endMs)
+        assertFalse(result[1].toString().contains("token"))
+    }
+
     @Test fun timestampsUseUtcAndStrictCalendar() {
         assertEquals(from, XmltvTime.parse("20261206130000 +0100"))
         assertEquals(from, XmltvTime.parse("20261206070000 -0500"))

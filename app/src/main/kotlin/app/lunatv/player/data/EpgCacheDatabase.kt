@@ -35,7 +35,7 @@ internal class EpgSnapshot(
 internal class EpgProgrammeRow(
     val sourceId: String, val generation: String, val channelId: String,
     val startMs: Long, val programmeId: String, val endMs: Long,
-    val title: String, val description: String?
+    val title: String, val description: String?, val catchupId: String? = null
 )
 
 @Entity(tableName = "epg_channel_names",
@@ -177,10 +177,15 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class], version = 6, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class], version = 7, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
     companion object {
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE epg_programmes ADD COLUMN catchupId TEXT")
+            }
+        }
         val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS epg_members (manifest TEXT NOT NULL, priority INTEGER NOT NULL, sourceId TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(manifest,priority))")
@@ -327,8 +332,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             val full = 100
             fun statement(count: Int) = sql.compileStatement(
                 "INSERT OR IGNORE INTO epg_programmes " +
-                    "(sourceId,generation,channelId,startMs,programmeId,endMs,title,description) VALUES " +
-                    List(count) { "(?,?,?,?,?,?,?,?)" }.joinToString(","))
+                    "(sourceId,generation,channelId,startMs,programmeId,endMs,title,description,catchupId) VALUES " +
+                    List(count) { "(?,?,?,?,?,?,?,?,?)" }.joinToString(","))
             fun insert(stmt: androidx.sqlite.db.SupportSQLiteStatement, start: Int, count: Int) {
                 var bind = 1
                 for (i in start until start + count) {
@@ -342,6 +347,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                     stmt.bindString(bind++, row.title)
                     val description = row.description
                     if (description == null) stmt.bindNull(bind++) else stmt.bindString(bind++, description)
+                    val catchupId = row.catchupId
+                    if (catchupId == null) stmt.bindNull(bind++) else stmt.bindString(bind++, catchupId)
                 }
                 stmt.executeInsert()
                 stmt.clearBindings()
@@ -612,7 +619,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             val rows = if (id == null) emptyList() else loaded.getOrPut(id) { rowsFor(snapshot, id, from, to) }
             app.lunatv.core.GuideSchedule(key, rows.map {
                 app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
-                    it.endMs + input.offsetMs, it.title, it.description)
+                    it.endMs + input.offsetMs, it.title, it.description, it.catchupId)
             })
         }
         snapshot to schedules

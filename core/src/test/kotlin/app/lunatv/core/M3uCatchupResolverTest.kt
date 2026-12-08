@@ -178,6 +178,40 @@ class M3uCatchupResolverTest {
         assertFalse(crossOrigin.sameOrigin)
     }
 
+    @Test fun xmltvIdInArchiveTemplateIsRequiredAndCannotInjectUrlSyntax() {
+        val metadata = M3uCatchup("default", "https://archive.test/recording/{catchup-id}?utc={utc}", 3, null)
+        fun request(id: String?, offset: Long = 0L) =
+            M3uCatchupResolver.resolve(live, metadata, start, end, now, offsetMs = offset, catchupId = id)
+        val result = ready(request("episode-42"))
+        assertEquals("https://archive.test/recording/episode-42?utc=${start / 1000}", result.url)
+        assertFalse(result.sameOrigin)
+        assertFalse(result.serverSeek)
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(request("episode-42", 60_000L)))
+        for (id in listOf(null, "", "..", "a/b", "x&token=y", "x%2Fz", "x?y", "x#y", "x".repeat(1025)))
+            assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(request(id)))
+        val authority = M3uCatchup("default", "https://{catchup-id}.test/recording/{utc}", 3, null)
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(M3uCatchupResolver.resolve(
+            live, authority, start, end, now, catchupId = "host")))
+        val append = M3uCatchup("append", "?record={catchup-id}", 3, null)
+        assertEquals("$live&record=42", ready(M3uCatchupResolver.resolve(
+            live, append, start, end, now, catchupId = "42")).url)
+    }
+
+    @Test fun vodCanUseFullXmltvRecordingUrlButNeverDowngradeOrUsePlugin() {
+        val metadata = M3uCatchup("vod", null, 3, null)
+        fun request(id: String?) = M3uCatchupResolver.resolve(live, metadata, start, end, now, catchupId = id)
+        val archive = "https://archive.test/recording.m3u8?token=secret"
+        val result = ready(request(archive))
+        assertEquals(archive, result.url)
+        assertFalse(result.sameOrigin)
+        assertFalse(result.serverSeek)
+        assertFalse(result.toString().contains("secret"))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(request(null)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(request(live)))
+        for (id in listOf("plugin://test/42", "http://archive.test/recording", "https://user:pass@archive.test/recording", "https://archive.test/recording#fragment"))
+            assertEquals(CatchupUnavailable.UNSAFE_URL, reason(request(id)))
+    }
+
     @Test fun timedVodUsesSeparateHttpResourceWithoutServerSeek() {
         val template = "https://archive.test/recording/{utc}/{duration}.m3u8"
         val result = ready(resolve("vod", template))

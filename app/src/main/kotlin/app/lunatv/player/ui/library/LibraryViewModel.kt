@@ -49,7 +49,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val rows = index.filtered(null, CatalogQuery())
                 val position = rows.indexOfFirst { it.ref.stableId == key.channel.mediaId }
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val programme = entry.item.programme()
+                // Do not store provider recording IDs (which may be signed URLs) in history.
+                // Re-read the exact original programme from the current published EPG.
+                val original = entry.item.programme()
+                val programme = graph.guideRepository(listOf(rows[position]))
+                    .cachedSchedules(listOf(key.channel), GuideWindow(key.startMs, key.startMs + 1L))
+                    ?.firstOrNull()?.programmes?.firstOrNull {
+                        it.id == key.programmeId && it.startMs == key.startMs && it.endMs == key.endMs
+                    } ?: original
                 val capability = reader.resolveArchiveSegment(rows[position].ref, programme, 0L)
                 val preferences = graph.settings.playback.first()
                 val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups)

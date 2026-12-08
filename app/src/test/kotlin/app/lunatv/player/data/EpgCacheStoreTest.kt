@@ -19,6 +19,45 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun archiveIdsSurviveSingleAndBulkInsertsWithoutChangingProgrammeIdentity() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin("source")
+                fun entry(i: Int) = EpgProgrammeRow("source", generation, "channel", 100L + i,
+                    "p$i", 500L + i, "Title", null, if (i % 2 == 0) "record-$i" else null)
+                cache.append(listOf(entry(0)))
+                cache.append((1..105).map(::entry))
+                val snapshot = EpgSnapshot("source", "key", generation, 0, 1000, 100)
+                cache.publish(snapshot) {}
+                val rows = cache.programmes(snapshot, "channel", 0, 1000)
+                assertEquals(106, rows.size)
+                assertEquals((0..105).map { if (it % 2 == 0) "record-$it" else null }, rows.map { it.catchupId })
+                assertEquals((0..105).map { "p$it" }, rows.map { it.programmeId })
+            }
+    }
+
+    @Test fun migrationAddsNullableIdWithoutDeletingOldRows() {
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication())
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(6) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE epg_programmes (programmeId TEXT NOT NULL PRIMARY KEY)")
+                        db.execSQL("INSERT INTO epg_programmes VALUES ('old')")
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                }).build())
+        try {
+            val database = helper.writableDatabase
+            EpgCacheDatabase.MIGRATION_6_7.migrate(database)
+            database.query("SELECT programmeId,catchupId FROM epg_programmes").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("old", it.getString(0))
+                assertTrue(it.isNull(1))
+            }
+        } finally { helper.close() }
+    }
+
     @Test fun stagingIsInvisibleAndFailedPublishPreservesLastGoodGeneration() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

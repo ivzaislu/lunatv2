@@ -13,7 +13,7 @@ import org.xml.sax.ext.DefaultHandler2
 /** Raw XMLTV channel IDs are case-sensitive. Times are UTC epoch milliseconds. */
 class XmltvProgramme(
     val channelId: String, val startMs: Long, val endMs: Long,
-    val title: String, val description: String?
+    val title: String, val description: String?, val catchupId: String? = null
 ) {
     override fun toString() = "XmltvProgramme(redacted)"
 }
@@ -136,7 +136,7 @@ object XmltvParser {
         return replay
     }
 
-    private class Pending(val start: Long, val title: String, val description: String?)
+    private class Pending(val start: Long, val title: String, val description: String?, val catchupId: String?)
 
     fun parse(
         input: InputStream,
@@ -190,13 +190,14 @@ object XmltvParser {
         var captureProgramme = false
         var title: String? = null
         var description: String? = null
+        var catchupId: String? = null
         var capture: String? = null
         val buffer = StringBuilder()
         val pending = linkedMapOf<String, Pending>()
-        fun emit(id: String, a: Long, b: Long, name: String, desc: String?) {
+        fun emit(id: String, a: Long, b: Long, name: String, desc: String?, archiveId: String?) {
             if (a >= 0 && b > a && b > fromMs && a < toMs) {
                 if (++emitted > limits.maxMatched) throw SAXException("XMLTV matched limit")
-                onProgramme(XmltvProgramme(id, a, b, name, desc))
+                onProgramme(XmltvProgramme(id, a, b, name, desc, archiveId))
                 onReadProgress()
             } else skipped++
         }
@@ -244,7 +245,7 @@ object XmltvParser {
                             val next = start
                             // Never invent a duration at EOF or bridge a very large gap.
                             if (next != null && next > previous.start && next - previous.start <= 12 * 3600000L)
-                                emit(id, previous.start, next, previous.title, previous.description)
+                                emit(id, previous.start, next, previous.title, previous.description, previous.catchupId)
                             else skipped++
                         }
                     }
@@ -252,6 +253,9 @@ object XmltvParser {
                     captureProgramme = a != null && a >= 0 && a < toMs &&
                         (b != null && b > a && b > fromMs || missingStop && a >= earliestPending)
                     title = null; description = null
+                    catchupId = if (captureProgramme) attrs.getValue("catchup-id")?.takeIf {
+                        it.isNotBlank() && it.length <= 8192 && it.none { c -> c.isISOControl() || c.isWhitespace() }
+                    } else null
                 }
                 if (depth == 3 && captureProgramme && channel != null &&
                     ((qName == "title" && title == null) || (qName == "desc" && description == null))) {
@@ -292,13 +296,13 @@ object XmltvParser {
                 if (depth == 2 && qName == "programme") {
                     val id = channel; val a = start; val b = end; val name = title
                     if (id != null && a != null && a >= 0 && name != null) {
-                        if (b != null) emit(id, a, b, name, description)
+                        if (b != null) emit(id, a, b, name, description, catchupId)
                         else if (missingStop && a < toMs && a >= earliestPending) {
                             if (pending.size >= limits.maxPending) throw SAXException("XMLTV pending limit")
-                            pending[id] = Pending(a, name, description)
+                            pending[id] = Pending(a, name, description, catchupId)
                         } else skipped++
                     } else skipped++
-                    channel = null; capture = null
+                    channel = null; capture = null; catchupId = null
                 }
                 depth--
             }

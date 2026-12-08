@@ -155,7 +155,7 @@ internal class CatalogReader(
                 val ids = schedule.programmes.filter {
                     context.ensureActive()
                     it.endMs <= now && M3uCatchupResolver.resolve(row.url, catchup,
-                        it.startMs, it.endMs, now, shift) is CatchupResult.Ready
+                        it.startMs, it.endMs, now, shift, catchupId = it.catchupId) is CatchupResult.Ready
                 }.mapTo(mutableSetOf()) { it.id }
                 if (ids.isNotEmpty()) result[schedule.channel] = ids
             }
@@ -199,7 +199,7 @@ internal class CatalogReader(
             }
             val metadata = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
             val archive = M3uCatchupResolver.resolve(row.url, metadata, programme.startMs,
-                programme.endMs, now, connection.epgShiftMinutes, offsetMs) as? CatchupResult.Ready
+                programme.endMs, now, connection.epgShiftMinutes, offsetMs, programme.catchupId) as? CatchupResult.Ready
                 ?: throw CatalogChanged()
             val requestHeaders = if (archive.sameOrigin) headers(row).toMutableMap() else mutableMapOf()
             if (archive.sameOrigin && requestHeaders.keys.none { it.equals("User-Agent", true) }) {

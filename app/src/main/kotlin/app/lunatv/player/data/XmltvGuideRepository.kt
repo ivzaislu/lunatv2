@@ -450,9 +450,9 @@ internal class XmltvGuideRepository(
                                 val id = PlaylistIdentity.digest("xmltv.v1", p.channelId, p.startMs.toString(),
                                     p.endMs.toString(), p.title)
                                 batch.add(EpgProgrammeRow(scope, generation, p.channelId, p.startMs,
-                                    id, p.endMs, p.title, p.description))
+                                    id, p.endMs, p.title, p.description, p.catchupId))
                                 written++
-                                batchChars += p.title.length + (p.description?.length ?: 0) + p.channelId.length
+                                batchChars += p.title.length + (p.description?.length ?: 0) + p.channelId.length + (p.catchupId?.length ?: 0)
                                 if (batch.size >= 4000 || batchChars >= 2_000_000L) flush()
                                 val nowNs = System.nanoTime()
                                 if (nowNs - lastParseLog >= 2_000_000_000L) {

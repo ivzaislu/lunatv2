@@ -13,7 +13,7 @@ data class GuideChannelKey(val sourceId: String, val mediaId: String) {
     }
 }
 data class GuideProgramme(val channel: GuideChannelKey, val id: String, val startMs: Long,
-    val endMs: Long, val title: String, val description: String? = null) {
+    val endMs: Long, val title: String, val description: String? = null, val catchupId: String? = null) {
     init { require(id.isNotBlank() && startMs >= 0 && endMs > startMs) }
     override fun toString() = "GuideProgramme(redacted)"
 }

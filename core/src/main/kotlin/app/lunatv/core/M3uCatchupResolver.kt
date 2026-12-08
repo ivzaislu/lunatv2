@@ -39,7 +39,8 @@ object M3uCatchupResolver {
      * A missing retention period is deliberately not guessed.
      */
     fun resolve(liveUrl: String, metadata: M3uCatchup, startMs: Long, endMs: Long,
-                nowMs: Long, epgShiftMinutes: Int = 0, offsetMs: Long = 0): CatchupResult {
+                nowMs: Long, epgShiftMinutes: Int = 0, offsetMs: Long = 0,
+                catchupId: String? = null): CatchupResult {
         val mode = metadata.type?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val explicit = metadata.sourceTemplate?.trim()?.takeIf { it.isNotEmpty() }
         val days = metadata.days
@@ -87,7 +88,6 @@ object M3uCatchupResolver {
         } else if (mode == "vod") {
             // A VOD recording is a separate media resource, not a server-side
             // timeshift session. A complete HTTP(S) time template is required.
-            if (explicit == null) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
             "default"
         } else mode
 
@@ -117,7 +117,7 @@ object M3uCatchupResolver {
                 durationMs >= 120_000L, 60_000L)
         }
         val template = when (resolvedMode) {
-            "default" -> explicit ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            "default" -> explicit ?: if (mode == "vod") "{catchup-id}" else return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
             "append" -> explicit ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
             "shift" -> explicit ?: "?utc={utc}&lutc={lutc}"
             else -> return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
@@ -125,7 +125,33 @@ object M3uCatchupResolver {
         if (template.length > MAX_URL || template.any { it.isWhitespace() || it.isISOControl() || it == '|' || it == '\\' || it == '#' })
             return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
 
-        val serverSeek = mode != "vod" && startMs % 1000L == 0L && durationMs >= 2000L &&
+        val idTokens = token.findAll(template).any { it.groupValues[1] == "catchup-id" }
+        val directId = mode == "vod" && token.matchEntire(template)?.groupValues?.get(1) == "catchup-id"
+        // XMLTV identifiers are untrusted. Only a whole VOD URL may contain
+        // URL punctuation. Embedded IDs are restricted to one safe token;
+        // never allow an identifier to choose the scheme or authority.
+        if (idTokens) {
+            val value = catchupId ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            if (directId) {
+                val archive = safeUrl(value) ?: return unavailable(CatchupUnavailable.UNSAFE_URL)
+                if (offsetMs != 0L) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
+                if (live.isHttps && !archive.isHttps) return unavailable(CatchupUnavailable.UNSAFE_URL)
+                if (archive == live) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+                val sameOrigin = live.scheme == archive.scheme && live.host == archive.host && live.port == archive.port
+                return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin, false)
+            }
+            if (!value.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9._~-]{0,1023}")))
+                return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            if (resolvedMode == "default") {
+                val schemeEnd = template.indexOf("://")
+                if (schemeEnd < 0) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+                val authorityEnd = template.indexOfAny(charArrayOf('/', '?'), schemeEnd + 3)
+                if (authorityEnd < 0 || token.findAll(template).any {
+                    it.groupValues[1] == "catchup-id" && it.range.first < authorityEnd
+                }) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            }
+        }
+        val serverSeek = mode != "vod" && !idTokens && startMs % 1000L == 0L && durationMs >= 2000L &&
             token.findAll(template).any { it.groupValues[1] in setOf("utc", "start") }
         if (offsetMs > 0 && !serverSeek) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         var hasStart = false
@@ -139,6 +165,7 @@ object M3uCatchupResolver {
                 name == "utcend" || name == "end" -> end.toString()
                 name == "lutc" || name == "now" || name == "timestamp" -> now.toString()
                 name == "duration" -> duration.toString()
+                name == "catchup-id" -> { hasStart = true; catchupId }
                 name in dateTokens -> {
                     hasStart = true
                     SimpleDateFormat(dateTokens.getValue(name), Locale.ROOT).apply {
