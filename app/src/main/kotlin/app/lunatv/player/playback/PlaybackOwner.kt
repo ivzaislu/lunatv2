@@ -25,8 +25,10 @@ internal class PlaybackOwner(val session: PlaybackSession,
         val oldTarget = current?.liveTarget
         val newTarget = value.liveTarget
         if (destination == PlaybackMode.FULLSCREEN && mode == PlaybackMode.FULLSCREEN &&
+            current?.request?.kind == PlaybackKind.LIVE && value.request.kind == PlaybackKind.LIVE &&
             oldTarget != null && newTarget != null && !oldTarget.sameChannel(newTarget)) previousLive = oldTarget
-        val reusable = mode == PlaybackMode.PREVIEW && current?.liveTarget?.sameChannel(value.liveTarget) == true &&
+        val reusable = mode == PlaybackMode.PREVIEW && current?.request?.kind == PlaybackKind.LIVE &&
+            value.request.kind == PlaybackKind.LIVE && current.liveTarget?.sameChannel(value.liveTarget) == true &&
             session.state.value.stage != ConnectionStage.FINISHED
         if (!reusable) {
             tracker?.close()
@@ -57,7 +59,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
         return true
     }
     fun zap(direction: Int, preferences: PlaybackPreferences): Boolean {
-        if (mode != PlaybackMode.FULLSCREEN) return false
+        if (mode != PlaybackMode.FULLSCREEN || launch?.request?.kind != PlaybackKind.LIVE) return false
         val next = launch?.liveTarget?.move(direction, preferences) ?: return false
         open(next, PlaybackMode.FULLSCREEN)
         return true
@@ -65,7 +67,8 @@ internal class PlaybackOwner(val session: PlaybackSession,
     fun selectLive(index: Int, preferences: PlaybackPreferences): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
-        if (current.index == index && session.state.value.stage != ConnectionStage.FINISHED) return true
+        if (launch?.request?.kind == PlaybackKind.LIVE && current.index == index &&
+            session.state.value.stage != ConnectionStage.FINISHED) return true
         val next = current.queue.launch(index, preferences) ?: return false
         open(next, PlaybackMode.FULLSCREEN)
         return true
@@ -77,11 +80,27 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
         if (queue === current.queue) return selectLive(index, preferences)
         val next = queue.launch(index, preferences) ?: return false
-        if (current.sameChannel(next.liveTarget) && session.state.value.stage != ConnectionStage.FINISHED) {
+        if (launch?.request?.kind == PlaybackKind.LIVE && current.sameChannel(next.liveTarget) &&
+            session.state.value.stage != ConnectionStage.FINISHED) {
             // Change the navigation queue without restarting the current stream or history tracker.
             launch = next
         } else open(next, PlaybackMode.FULLSCREEN)
         return true
+    }
+    fun selectArchive(queue: LiveZap, index: Int, programme: GuideProgramme, preferences: PlaybackPreferences,
+                      resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): Boolean {
+        if (mode != PlaybackMode.FULLSCREEN) return false
+        val current = launch?.liveTarget ?: return false
+        val row = queue.rows.getOrNull(index) ?: return false
+        if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
+        val next = queue.archiveLaunch(index, programme, preferences, resolveArchive) ?: return false
+        open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
+    fun returnToLive(preferences: PlaybackPreferences): Boolean {
+        if (launch?.request?.kind != PlaybackKind.ARCHIVE) return false
+        val target = launch?.liveTarget ?: return false
+        return selectLive(target.index, preferences)
     }
     fun lastLive(preferences: PlaybackPreferences): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
