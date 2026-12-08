@@ -91,7 +91,8 @@ class TmdbMetadataRepository internal constructor(
         return lock.withLock {
             currentCoroutineContext().ensureActive()
             val now = clock()
-            cache[key]?.takeIf { now < it.expires }?.let {
+            cache.entries.removeAll { now >= it.value.expires }
+            cache[key]?.let {
                 return@withLock TmdbLookup(if (it.metadata == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, it.metadata)
             }
             if (now < blockedUntil) return@withLock TmdbLookup(blockedStatus)
@@ -115,7 +116,7 @@ class TmdbMetadataRepository internal constructor(
                 return@withLock TmdbLookup(blockedStatus)
             }
             currentCoroutineContext().ensureActive()
-            cache[key] = Cached(result, clock() + if (result == null) 900_000L else 21_600_000L)
+            cache[key] = Cached(result, clock() + CACHE_TTL_MS)
             while (cache.size > 128) cache.remove(cache.keys.first())
             TmdbLookup(if (result == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, result)
         }
@@ -244,6 +245,7 @@ class TmdbMetadataRepository internal constructor(
     override fun toString() = "TmdbMetadataRepository(redacted)"
 
     companion object {
+        private const val CACHE_TTL_MS = 600_000L
         private val API_KEY = Regex("[0-9a-fA-F]{32}")
         private val READ_TOKEN = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
         fun isApiKey(value: String) = API_KEY.matches(value)

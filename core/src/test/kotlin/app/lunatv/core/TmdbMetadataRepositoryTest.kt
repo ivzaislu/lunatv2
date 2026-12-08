@@ -79,6 +79,29 @@ class TmdbMetadataRepositoryTest {
         }
     }
 
+    @Test fun positiveAndNegativeMetadataCacheExpireAfterTenMinutes() = runBlocking {
+        MockWebServer().use { server ->
+            var now = 0L
+            val api = TmdbMetadataRepository("test-token", server.url("/3/")) { now }
+            val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+            val missing = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 43))
+            server.enqueue(response("""{"id":42,"title":"First"}"""))
+            server.enqueue(MockResponse().setResponseCode(404))
+            assertEquals("First", api.find(movie, "en-US")?.title)
+            assertNull(api.find(missing, "en-US"))
+            now = 599_999L
+            assertEquals("First", api.find(movie, "en-US")?.title)
+            assertNull(api.find(missing, "en-US"))
+            assertEquals(2, server.requestCount)
+            now = 600_000L
+            server.enqueue(response("""{"id":42,"title":"Updated"}"""))
+            server.enqueue(response("""{"id":43,"title":"Available"}"""))
+            assertEquals("Updated", api.find(movie, "en-US")?.title)
+            assertEquals("Available", api.find(missing, "en-US")?.title)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun exactMovieIdLocalizesMetadataAndCachesWithoutSendingProviderData() = runBlocking {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))
