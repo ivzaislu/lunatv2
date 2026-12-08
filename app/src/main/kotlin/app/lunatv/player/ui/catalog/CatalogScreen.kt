@@ -6,44 +6,31 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
-import app.lunatv.player.ui.theme.LunaDimensions as D
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Text
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import app.lunatv.player.ui.components.ArtworkImage
 import app.lunatv.player.ui.components.CatalogSearch
 import app.lunatv.player.ui.components.CompactAction
 import app.lunatv.player.ui.components.ContextTarget
 import app.lunatv.player.ui.components.ContextAction
 import app.lunatv.player.ui.components.ItemContextPanel
-import app.lunatv.player.ui.components.contextPress
 import app.lunatv.core.PlaylistListing
-import app.lunatv.player.ui.components.returnFocus
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
 import app.lunatv.player.ui.components.RegisterDrawerCategories
 import app.lunatv.player.ui.components.openMenuOnLeft
 import app.lunatv.player.ui.guide.GuideScreen
-import app.lunatv.player.ui.guide.GuideNowNextBlock
 import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.core.CatalogOrder
-import app.lunatv.core.CatalogQuery
 import app.lunatv.core.LibraryItem
 import app.lunatv.core.LibraryKey
 import app.lunatv.player.ui.library.LibraryViewModel
@@ -60,8 +47,6 @@ import app.lunatv.player.playback.PlaybackOwner
 import app.lunatv.player.playback.PlaybackMode
 import app.lunatv.player.ui.player.ChannelPreview
 import app.lunatv.player.ui.TvButton
-import app.lunatv.player.ui.theme.lunaFocusFrame
-import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
@@ -150,27 +135,26 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             Text(stringResource(R.string.catalog_empty), color = C.Secondary, fontSize = 17.sp)
             TvButton(stringResource(R.string.playlists), onManage)
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(state.sources, key = { it.sourceId }) { source ->
-                    TvButton(source.name.take(120), { vm.source(source.sourceId) },
-                        selected = state.sourceId == source.sourceId)
-                }
-                item { TvButton(stringResource(R.string.playlists), onManage) }
-            }
             if (searching) {
                 CatalogSearch(state.query.text, onApply = { vm.query(state.query.copy(text = it)); searching = false },
                     onCancel = { searching = false })
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvButton(state.groups.firstOrNull { it.id == state.groupId }?.name?.take(32) ?: stringResource(R.string.catalog_all), { openGroups() }, Modifier.openMenuOnLeft { openGroups() })
-                    CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty())
-                    CompactAction("⇅", stringResource(when (state.query.order) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    items(state.sources, key = { "source:" + it.sourceId }) { source ->
+                        TvButton(source.name.take(40), { vm.source(source.sourceId) },
+                            selected = state.sourceId == source.sourceId)
+                    }
+                    item { TvButton(state.groups.firstOrNull { it.id == state.groupId }?.name?.take(24)
+                        ?: stringResource(R.string.catalog_all), { openGroups() }, Modifier.openMenuOnLeft { openGroups() }) }
+                    item { CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = state.query.text.isNotEmpty()) }
+                    item { CompactAction("⇅", stringResource(when (state.query.order) {
                         CatalogOrder.SOURCE -> R.string.ui_order_source
                         CatalogOrder.TITLE_ASC -> R.string.ui_order_asc
                         CatalogOrder.TITLE_DESC -> R.string.ui_order_desc
-                    }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) })
-                    if (state.query.text.isNotEmpty()) CompactAction("×", stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
-                    Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp)
+                    }), { vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size])) }) }
+                    if (state.query.text.isNotEmpty()) item { CompactAction("×", stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) }) }
+                    item { TvButton(stringResource(R.string.playlists), onManage) }
+                    item { Text(stringResource(R.string.ui_catalog_count, state.resultCount), color = C.Secondary, fontSize = 12.sp) }
                 }
 
                 if (libraryError) {

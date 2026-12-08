@@ -2,6 +2,9 @@ package app.lunatv.player.ui.guide
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -109,12 +112,12 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val cacheRevision by real.cacheRevision.collectAsStateWithLifecycle()
-    var cached by remember(real, keys, window, feeds, mappings) {
+    var cached by remember(real, window, feeds, mappings) {
         mutableStateOf<List<GuideSchedule>?>(null)
     }
     var cacheReadComplete by remember(real, keys, window, feeds, mappings, cacheRevision) { mutableStateOf(false) }
-    var loadFailed by remember(real, keys, window, feeds, revision) { mutableStateOf(false) }
-    var loading by remember(real, keys, window, feeds, revision) { mutableStateOf(true) }
+    var loadFailed by remember(real, window, feeds, revision) { mutableStateOf(false) }
+    var loading by remember(real, window, feeds, revision) { mutableStateOf(true) }
     run {
         LaunchedEffect(real, keys, window, feeds, mappings, cacheRevision) {
             try { cached = real.cachedSchedules(keys, window) }
@@ -122,7 +125,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             catch (_: Exception) { cached = null }
             finally { cacheReadComplete = true }
         }
-        LaunchedEffect(real, keys, window, feeds, revision) {
+        LaunchedEffect(real, window, feeds, revision) {
             try {
                 // Never write cached rows from this effect: only the publication reader owns them.
                 real.schedules(keys, window)
@@ -146,6 +149,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var selected by remember(channels, initialId) { mutableStateOf(channels.getOrNull(startIndex)?.ref?.stableId) }
     var programmeId by remember(window, real) { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    var pendingTimeFocus by remember(real) { mutableStateOf<String?>(null) }
     val channelWidth = if (embedded) 168.dp else 140.dp
     val rowHeight = if (embedded) 34.dp else 40.dp
     val selectedRow = channels.firstOrNull { it.ref.stableId == selected }
@@ -156,13 +160,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         programmeId = entry?.id
         onChannelFocus(row)
     }
-    LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect } }
     BackHandler(enabled = !embedded) { onClose() }
     val date = remember(window) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(window.startMs)) }
-    val time = { value: Long -> DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) }
+    val formatter = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val time = { value: Long -> formatter.format(Date(value)) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (preview != null) Box(Modifier.weight(0.34f).height(112.dp)) { preview() }
+            if (preview != null) Box(Modifier.weight(0.34f).aspectRatio(16f / 9f)) { preview() }
             Column(Modifier.weight(if (preview != null) 0.66f else 1f).heightIn(min = 100.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 val current = GuidePolicy.current(selectedSchedule, now)
@@ -187,7 +192,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     }
                 } else if (cacheReadComplete && !loading && data is VodLoad.Ready)
                     Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     CompactAction("−1", stringResource(R.string.guide_previous_day), { day--; slot = 0 }, enabled = day > -7)
                     CompactAction("‹", stringResource(R.string.guide_previous_time), { moveTime(-1) }, enabled = slot > 0 || day > -7)
                     CompactAction("●", stringResource(R.string.guide_now), { day = 0; slot = currentSlot(now) })
@@ -218,7 +223,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().onFocusChanged { if (!it.hasFocus) onChannelFocus(null) }.focusGroup(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(channels, key = { it.ref.stableId }) { row ->
                 val channel = GuideChannelKey.live(row)
                 val cells = remember(window, schedules[channel]) { GuidePolicy.cells(window, schedules[channel]) }
@@ -232,7 +237,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             .focusRequester(contextFocus).then(channelModifier)
                             .then(if (onGroups != null) Modifier.openMenuOnLeft(onGroups) else Modifier)
                             .returnFocus().onFocusChanged {
-                                if (it.isFocused) select(row, null) else onChannelFocus(null)
+                                if (it.isFocused) select(row, null)
                             }.testTag("channel_" + row.ref.stableId).lunaFocusFrame(), colors = lunaButtonColors(),
                         shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
@@ -256,6 +261,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             val entry = cell.programme
                             val live = now >= cell.startMs && now < cell.endMs
                             val cellFocus = remember(row.ref, index) { FocusRequester() }
+                            if (index == 0 && pendingTimeFocus == row.ref.stableId) LaunchedEffect(window, pendingTimeFocus) {
+                                withFrameNanos {}
+                                runCatching { cellFocus.requestFocus() }
+                                pendingTimeFocus = null
+                            }
                             val choose = { select(row, entry); if (live) onWatch(row) }
                             val cellContext = if (onContext != null) Modifier.contextPress(choose) { onContext(row, cellFocus) } else Modifier
                             Button(onClick = choose,
@@ -266,15 +276,22 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                             event.key == Key.DirectionLeft && index == 0 && !embedded -> -1
                                             else -> 0
                                         }
-                                        if (direction != 0 && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) moveTime(direction)
+                                        if (direction != 0 && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                                            if (direction > 0) {
+                                                if (slot + 1 < slots(now, day) || day < 7) {
+                                                    pendingTimeFocus = row.ref.stableId
+                                                    repeat(4) { moveTime(1) }
+                                                }
+                                            } else moveTime(direction)
+                                        }
                                         direction != 0
                                     }.onFocusChanged {
-                                        if (it.isFocused) select(row, entry) else onChannelFocus(null)
+                                        if (it.isFocused) select(row, entry)
                                     }.lunaFocusFrame(),
                                 colors = lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
-                                Text(entry?.title ?: stringResource(R.string.guide_no_information), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(entry?.title ?: if (!cacheReadComplete && schedules[channel] == null) "…" else stringResource(R.string.guide_no_information), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
