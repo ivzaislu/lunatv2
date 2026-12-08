@@ -95,4 +95,18 @@ class XmltvHttpLoaderTest {
             }
         } finally { directory.deleteRecursively() }
     }
+    @Test fun activeParsingIsNotLimitedByTotalElapsedTime() {
+        var now = 0L
+        val watchdog = XmltvProgressWatchdog(180_000) { now }
+        repeat(40 * 60) {
+            now += 1_000_000_000L
+            watchdog.check()
+            watchdog.progress()
+        }
+        now += 179_999_000_000L
+        watchdog.check()
+        now += 1_000_000L
+        val failure = assertThrows(XmltvLoadException::class.java) { watchdog.check() }
+        assertEquals(XmltvFailure.TIMEOUT, failure.reason)
+    }
 }

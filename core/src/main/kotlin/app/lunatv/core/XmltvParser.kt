@@ -147,6 +147,7 @@ object XmltvParser {
         limits: XmltvLimits = XmltvLimits(),
         checkCanceled: () -> Unit = {},
         onChannel: (XmltvChannel) -> Unit = {},
+        onReadProgress: () -> Unit = {},
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
         require(fromMs >= 0 && toMs > fromMs && shiftMinutes in -1440..1440)
@@ -154,7 +155,11 @@ object XmltvParser {
         val bounded = object : FilterInputStream(input) {
             private var count = 0L
             private fun account(n: Int) {
-                if (n > 0) { count += n; if (count > limits.maxBytes) throw IOException("XMLTV size limit") }
+                if (n > 0) {
+                    count += n
+                    if (count > limits.maxBytes) throw IOException("XMLTV size limit")
+                    onReadProgress()
+                }
             }
             override fun read(): Int { checkCanceled(); return super.read().also { if (it >= 0) account(1) } }
             override fun read(b: ByteArray, off: Int, len: Int): Int {
@@ -185,6 +190,7 @@ object XmltvParser {
             if (a >= 0 && b > a && b > fromMs && a < toMs) {
                 if (++emitted > limits.maxMatched) throw SAXException("XMLTV matched limit")
                 onProgramme(XmltvProgramme(id, a, b, name, desc))
+                onReadProgress()
             } else skipped++
         }
         val handler = object : DefaultHandler2() {

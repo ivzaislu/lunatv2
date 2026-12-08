@@ -24,7 +24,8 @@ data class XmltvHttpLimits(
     val totalTimeoutMs: Long = 900_000,
     val maxRedirects: Int = 5,
     val xml: XmltvLimits = XmltvLimits(),
-    val parseTimeoutMs: Long = 900_000
+    // Cooperative idle timeout, not a limit on total parsing duration.
+    val parseTimeoutMs: Long = 180_000
 ) {
     init { require(maxWireBytes > 0 && totalTimeoutMs in 1..1_800_000 && parseTimeoutMs in 1..1_800_000 && maxRedirects in 0..10) }
 }
@@ -140,10 +141,10 @@ class XmltvHttpLoad internal constructor(
                             active.compareAndSet(call, null)
                             processing = true
                             val parseStart = System.nanoTime()
+                            val watchdog = XmltvProgressWatchdog(limits.parseTimeoutMs)
                             fun checkParse() {
                                 if (canceled.get()) throw CancellationException("XMLTV canceled")
-                                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - parseStart) >= limits.parseTimeoutMs)
-                                    throw XmltvLoadException(XmltvFailure.TIMEOUT)
+                                watchdog.check()
                             }
                             onDownloaded(TimeUnit.NANOSECONDS.toMillis(parseStart - started))
                             PushbackInputStream(BufferedInputStream(FileInputStream(temporary), buffer.size), 2).use { stream ->
@@ -158,7 +159,8 @@ class XmltvHttpLoad internal constructor(
                                 val decoded = if (gzipped) GZIPInputStream(stream, buffer.size) else stream
                                 decoded.use {
                                     return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
-                                        limits.xml, ::checkParse, onChannel, onProgramme)
+                                        limits.xml, ::checkParse, onChannel, onReadProgress = watchdog::progress,
+                                        onProgramme = onProgramme)
                                 }
                             }
                         } finally {

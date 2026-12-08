@@ -455,4 +455,23 @@ class CatalogReaderTest {
             assertEquals(10, cache.progress.value?.errorCode)
         }
     }
+    @Test fun bulkProgrammeInsertPreservesDuplicatesNullsAndTail() = runBlocking {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val cache = EpgCacheStore(epgDb)
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            val from = XmltvTime.parse("20261206120000")!!
+            val rows = (0 until 251).map { i ->
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", from + i * 1000L,
+                    "programme-$i", from + (i + 1) * 1000L, "Title $i",
+                    if (i % 2 == 0) null else "Description $i")
+            }
+            cache.append(rows + rows.take(7))
+            val snapshot = EpgSnapshot(GLOBAL_EPG_SCOPE, "fingerprint", generation, from, from + 3600000, from)
+            cache.publish(snapshot) {}
+            assertEquals(251L, cache.counts(GLOBAL_EPG_SCOPE, "fingerprint")!!.first)
+            val result = cache.programmes(snapshot, "id-0", from, from + 3600000)
+            assertEquals(rows.map { it.programmeId }, result.map { it.programmeId })
+            assertEquals(rows.map { it.description }, result.map { it.description })
+        }
+    }
 }

@@ -147,7 +147,48 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         else { dao.deleteOthers(source, old.generation); dao.deleteOtherNames(source, old.generation) }
         UUID.randomUUID().toString()
     }
-    fun append(rows: List<EpgProgrammeRow>) = dao.append(rows)
+    /** Execute up to 100 rows per statement (800 binds, below old Android's 999 limit).
+     * One transaction per bounded batch; same primary key and INSERT OR IGNORE semantics.
+     * Room's normal DAO path remains available for single rows.
+     */
+    fun append(rows: List<EpgProgrammeRow>) {
+        if (rows.size < 2) { dao.append(rows); return }
+        transaction {
+            val sql = db.openHelper.writableDatabase
+            val full = 100
+            fun statement(count: Int) = sql.compileStatement(
+                "INSERT OR IGNORE INTO epg_programmes " +
+                    "(sourceId,generation,channelId,startMs,programmeId,endMs,title,description) VALUES " +
+                    List(count) { "(?,?,?,?,?,?,?,?)" }.joinToString(","))
+            fun insert(stmt: androidx.sqlite.db.SupportSQLiteStatement, start: Int, count: Int) {
+                var bind = 1
+                for (i in start until start + count) {
+                    val row = rows[i]
+                    stmt.bindString(bind++, row.sourceId)
+                    stmt.bindString(bind++, row.generation)
+                    stmt.bindString(bind++, row.channelId)
+                    stmt.bindLong(bind++, row.startMs)
+                    stmt.bindString(bind++, row.programmeId)
+                    stmt.bindLong(bind++, row.endMs)
+                    stmt.bindString(bind++, row.title)
+                    val description = row.description
+                    if (description == null) stmt.bindNull(bind++) else stmt.bindString(bind++, description)
+                }
+                stmt.executeInsert()
+                stmt.clearBindings()
+            }
+            var offset = 0
+            if (rows.size >= full) statement(full).use { stmt ->
+                while (offset + full <= rows.size) {
+                    insert(stmt, offset, full)
+                    offset += full
+                }
+            }
+            if (offset < rows.size) statement(rows.size - offset).use { stmt ->
+                insert(stmt, offset, rows.size - offset)
+            }
+        }
+    }
     fun appendNames(rows: List<EpgChannelNameRow>) = dao.appendNames(rows)
     fun publish(snapshot: EpgSnapshot, checkActive: () -> Unit) {
         transaction {
