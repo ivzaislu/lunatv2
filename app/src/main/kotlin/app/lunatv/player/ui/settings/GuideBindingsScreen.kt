@@ -126,7 +126,7 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
                                 { returnIndex = index; mapping = issue.row },
                                 if (index == restore) Modifier.focusRequester(itemFocus) else Modifier,
                                 value = stringResource(issue.label()),
-                                hint = issue.match.id?.take(160))
+                                hint = issue.match.id?.take(160), channelTitle = true)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
