@@ -121,7 +121,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingRow(title, ::open, Modifier.weight(1f).focusRequester(node).returnFocus()
                                 .contextPress(::open) { context = ContextTarget(entry, node) },
-                                value = metadata, symbol = if (canPlay) "▶" else "›")
+                                value = metadata, symbol = if (canPlay) "▶" else "›", channelTitle = canPlay)
                             CompactAction("×", stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) })
                         }
                     }
