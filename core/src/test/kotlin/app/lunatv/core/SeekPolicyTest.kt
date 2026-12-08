@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SeekPolicyTest {
+    @Test fun liveStreamBufferIsNotAMediaSeekTimeline() {
+        assertFalse(SeekPolicy.showMediaSeek(PlaybackKind.LIVE))
+        assertTrue(SeekPolicy.showMediaSeek(PlaybackKind.VOD))
+        assertTrue(SeekPolicy.showMediaSeek(PlaybackKind.RECORDING))
+    }
     @Test fun stepsAccelerate() {
         assertEquals(10000L, SeekPolicy.stepMs(0))
         assertEquals(30000L, SeekPolicy.stepMs(1500))

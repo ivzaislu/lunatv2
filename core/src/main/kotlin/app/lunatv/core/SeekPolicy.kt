@@ -2,6 +2,10 @@ package app.lunatv.core
 
 /** Remote scrub steps. Preview is local; the engine is asked to seek only on commit. */
 object SeekPolicy {
+    /** A live HLS/DASH window may report a duration but is not a programme timeline.
+     * Future catch-up must use its own programme-relative seeking policy. */
+    fun showMediaSeek(kind: PlaybackKind): Boolean = kind == PlaybackKind.VOD || kind == PlaybackKind.RECORDING
+
     fun stepMs(heldMs: Long): Long = when {
         heldMs < 1500 -> 10000L
         heldMs < 4000 -> 30000L

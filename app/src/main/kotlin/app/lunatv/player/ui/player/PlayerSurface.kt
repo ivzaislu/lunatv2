@@ -57,8 +57,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     var focusTimeline by remember { mutableStateOf(false) }
     var pendingSeek by remember { mutableStateOf<Long?>(null) }
     var lastSeekEvent by remember { mutableLongStateOf(0L) }
-    val canSeek = state.seekable && (state.durationMs ?: 0L) > 0 && !waiting && !terminal
-    val finite = state.kind == PlaybackKind.VOD || state.kind == PlaybackKind.RECORDING
+    val finite = SeekPolicy.showMediaSeek(state.kind)
+    val canSeek = finite && state.seekable && (state.durationMs ?: 0L) > 0 && !waiting && !terminal
     val options = overlay == Overlay.OPTIONS
     val showControls = options || terminal
     val gestures = remember { RemoteGestures() }
@@ -283,7 +283,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     val selectedSubtitle = state.tracks.firstOrNull { it.kind == TrackKind.SUBTITLE && it.selected }?.label
                     val items = buildList {
                         add(OsdItem("transport", transportLabel, null, if (playing) OsdIcon.PAUSE else OsdIcon.PLAY) { toggle() })
-                        if (state.seekable && !canSeek) {
+                        if (finite && state.seekable && !canSeek) {
                             add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(state.positionMs - 10000); interaction++ })
                             add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
                         }

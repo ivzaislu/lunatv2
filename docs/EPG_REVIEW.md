@@ -171,3 +171,7 @@ User Back from a live fullscreen session opened from the TV catalog now switches
 
 ## Fullscreen translucent player guide
 The separate guide opened from fullscreen playback now uses an edge-to-edge modal dialog with a transparent window, no Android dim-behind layer, and a 60%-opaque dark scrim. Regular programme/channel containers are translucent (32%/36%), live cells 50%, selected channel 75%; the focused programme retains the opaque Luna focus color and full-opacity text/frame. Secondary text is brightened for video contrast. Video remains in the same underlying player session; the modal focus boundary prevents D-pad navigation from changing live channels underneath the guide. Statistics are hidden behind the guide; channel number/logo appearance settings remain respected. Embedded channel browser and non-player guide colors are unchanged. Values are design defaults, not device-measured contrast; validate SurfaceView visibility, bright scenes, system bars and focus on real TV.
+
+
+## Live OSD timeline
+Hide the generic media seek timeline and its keyboard focus/hints/±10-second fallback controls for live TV, even when the stream exposes a finite seekable HLS/DASH buffer. Horizontal remote navigation returns to channel switching when the OSD is not in options mode. Existing EPG now/next programme progress remains intact; VOD and recordings retain media seeking. Catch-up must later provide programme-relative seek controls using the EPG time range, not the live buffer. No archive playback implemented here. Core policy regression test added.
