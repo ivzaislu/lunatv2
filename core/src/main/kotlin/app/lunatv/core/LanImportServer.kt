@@ -1,0 +1,215 @@
+package app.lunatv.core
+
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** No remote reads, deletes or arbitrary settings operations. Never log request data. */
+sealed class LanImportRequest {
+    class Playlist(val name: String, val url: String) : LanImportRequest()
+    class Guide(val url: String) : LanImportRequest()
+    final override fun toString() = "LanImportRequest(redacted)"
+}
+enum class LanImportResult { SAVED, IMPORTED, SAVED_IMPORT_FAILED, FAILED }
+
+object LanImportPolicy {
+    const val PORT = 9118
+    fun privateIpv4(address: InetAddress): Boolean {
+        if (address !is Inet4Address) return false
+        val b = address.address.map { it.toInt() and 255 }
+        return b[0] == 10 || b[0] == 172 && b[1] in 16..31 || b[0] == 192 && b[1] == 168
+    }
+    fun sameSubnet(local: Inet4Address, peer: InetAddress, prefix: Int): Boolean {
+        if (peer !is Inet4Address || prefix !in 1..32) return false
+        for (i in 0 until prefix) {
+            val mask = 1 shl (7 - i % 8)
+            if ((local.address[i / 8].toInt() and mask) != (peer.address[i / 8].toInt() and mask)) return false
+        }
+        return true
+    }
+}
+
+/** Small single-client HTTP/1.1 endpoint, explicitly bound to a private IPv4 interface.
+ * One request per connection. No CORS, cookies, file access, reflection, or remote shutdown.
+ * Caller owns lifecycle; close interrupts active request and releases the port.
+ */
+class LanImportServer(
+    private val address: Inet4Address,
+    private val prefix: Int,
+    private val port: Int = LanImportPolicy.PORT,
+    private val handle: (LanImportRequest) -> LanImportResult
+) : Closeable {
+    private val closed = AtomicBoolean()
+    private val lock = Any()
+    private var listener: ServerSocket? = null
+    private var active: Socket? = null
+    private var worker: Thread? = null
+    private var writes = 0
+
+    val url: String get() = synchronized(lock) {
+        "http://${address.hostAddress}:${checkNotNull(listener).localPort}"
+    }
+
+    fun start() = synchronized(lock) {
+        check(!closed.get() && listener == null)
+        require(prefix in 1..32 && (LanImportPolicy.privateIpv4(address) || address.isLoopbackAddress))
+        val socket = ServerSocket()
+        try {
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(address, port), 4)
+            listener = socket
+            val authority = "${address.hostAddress}:${socket.localPort}"
+            worker = Thread({ serve(socket, authority) }, "LunaLanImport").apply { isDaemon = true; start() }
+        } catch (e: Exception) { socket.close(); throw e }
+    }
+
+    private fun serve(server: ServerSocket, authority: String) {
+        while (!closed.get()) {
+            val peer = try { server.accept() } catch (_: IOException) { break }
+            synchronized(lock) {
+                if (closed.get()) { peer.close(); return }
+                active = peer
+            }
+            try {
+                peer.use {
+                    if (!LanImportPolicy.sameSubnet(address, it.inetAddress, prefix) ||
+                        !(LanImportPolicy.privateIpv4(it.inetAddress) || address.isLoopbackAddress && it.inetAddress.isLoopbackAddress)) return@use
+                    it.soTimeout = 5000
+                    try { request(it, authority) }
+                    catch (e: Rejected) { respond(it, e.status, "<p>Request rejected.</p>") }
+                    catch (_: IOException) { /* closed or slow client */ }
+                    catch (_: Exception) { if (!closed.get()) respond(it, 500, "<p>Request failed.</p>") }
+                }
+            } catch (_: Exception) { /* do not log client inputs */ }
+            finally { synchronized(lock) { if (active === peer) active = null } }
+        }
+    }
+
+    private class Rejected(val status: Int = 400) : IOException()
+    private fun requireHttp(ok: Boolean, status: Int = 400) { if (!ok) throw Rejected(status) }
+
+    private fun request(socket: Socket, authority: String) {
+        val input = BufferedInputStream(socket.getInputStream())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        fun byte(): Int {
+            if (closed.get() || System.nanoTime() > deadline) throw IOException("Request timeout")
+            return input.read()
+        }
+        fun line(): String {
+            val result = StringBuilder()
+            while (true) {
+                val n = byte()
+                if (n < 0) throw IOException("Incomplete request")
+                if (n == 13) { requireHttp(byte() == 10); return result.toString() }
+                requireHttp(n in 32..126 && result.length < 4096)
+                result.append(n.toChar())
+            }
+        }
+        val request = line().split(' ')
+        requireHttp(request.size == 3 && request[2] == "HTTP/1.1")
+        val headers = linkedMapOf<String, String>()
+        var headerBytes = 0
+        while (true) {
+            val row = line()
+            if (row.isEmpty()) break
+            headerBytes += row.length + 2
+            requireHttp(headerBytes <= 16_384 && headers.size < 40, 431)
+            val split = row.indexOf(':')
+            requireHttp(split > 0)
+            val key = row.substring(0, split).lowercase(Locale.ROOT)
+            requireHttp(key.matches(Regex("[a-z0-9-]+")) && key !in headers)
+            headers[key] = row.substring(split + 1).trim()
+        }
+        requireHttp(headers["host"] == authority, 403)
+        requireHttp("transfer-encoding" !in headers && "expect" !in headers)
+        if (request[0] == "GET" && request[1] == "/") {
+            requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
+            respond(socket, 200, PAGE); return
+        }
+        requireHttp(request[0] == "POST", 405)
+        requireHttp(request[1] in setOf("/playlist", "/epg"), 404)
+        // Browsers include Origin on POST; require exact same origin to block cross-site forms/DNS rebinding.
+        requireHttp(headers["origin"] == "http://$authority", 403)
+        requireHttp(headers["sec-fetch-site"] == null || headers["sec-fetch-site"] == "same-origin", 403)
+        requireHttp(headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ==
+            "application/x-www-form-urlencoded", 415)
+        val count = headers["content-length"]?.toIntOrNull() ?: throw Rejected(411)
+        requireHttp(count in 1..65_536, 413)
+        val bytes = ByteArray(count)
+        for (i in bytes.indices) { val n = byte(); if (n < 0) throw IOException("Incomplete body"); bytes[i] = n.toByte() }
+        val fields = linkedMapOf<String, String>()
+        try {
+            for (part in String(bytes, Charsets.UTF_8).split('&')) {
+                val idx = part.indexOf('=')
+                requireHttp(idx > 0 && fields.size < 3)
+                val key = URLDecoder.decode(part.substring(0, idx), "UTF-8")
+                requireHttp(key !in fields)
+                fields[key] = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+            }
+        } catch (_: IllegalArgumentException) { throw Rejected() }
+        val payload = try {
+            val url = fields["url"]?.trim() ?: throw Rejected()
+            require(url.length <= 8192 && PlaylistStreamPolicy.validUrl(url))
+            if (request[1] == "/playlist") {
+                require(fields.keys == setOf("name", "url"))
+                LanImportRequest.Playlist(SourceInput.name(fields.getValue("name")), SourceInput.validate(SourceKind.M3U, Connection(url)).endpoint)
+            } else {
+                require(fields.keys == setOf("url"))
+                LanImportRequest.Guide(GuideFeeds.validate(listOf(url)).single())
+            }
+        } catch (_: IllegalArgumentException) { throw Rejected() }
+        requireHttp(!closed.get(), 503)
+        requireHttp(writes < 64, 429)
+        writes++
+        val result = handle(payload)
+        val (status, message) = when (result) {
+            LanImportResult.SAVED -> 200 to "Source saved."
+            LanImportResult.IMPORTED -> 200 to "Playlist saved and imported."
+            LanImportResult.SAVED_IMPORT_FAILED -> 202 to "Playlist saved. Import failed; retry in LunaTV settings."
+            LanImportResult.FAILED -> 500 to "Could not save source."
+        }
+        respond(socket, status, "<p>$message</p><p><a href='/'>Add another source</a></p>")
+    }
+
+    private fun respond(socket: Socket, status: Int, content: String) {
+        val body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+            "<title>LunaTV import</title><style>body{font:16px system-ui;background:#171b20;color:#e8eded;max-width:38rem;margin:2rem auto;padding:0 1rem}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
+            "<h1>LunaTV</h1>$content</html>").toByteArray(Charsets.UTF_8)
+        val reason = when (status) { 200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"; 413 -> "Content Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 500 -> "Internal Server Error"; else -> "Bad Request" }
+        val out = socket.getOutputStream()
+        out.write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
+            "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        out.write(body); out.flush()
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        synchronized(lock) {
+            runCatching { listener?.close() }
+            runCatching { active?.close() }
+            worker?.interrupt()
+        }
+    }
+
+    companion object {
+        private const val PAGE = """<p>Add sources to your TV. No existing settings are exposed.</p>
+<fieldset><legend>M3U playlist</legend><form method="post" action="/playlist">
+<label>Name<input name="name" required maxlength="120" autocomplete="off"></label>
+<label>M3U URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
+<button type="submit">Add and import playlist</button></form></fieldset>
+<fieldset><legend>Shared EPG</legend><form method="post" action="/epg">
+<label>XMLTV / XMLTV.GZ URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
+<button type="submit">Add EPG source</button></form></fieldset>
+<p>Keep the TV import screen open until finished.</p>"""
+    }
+}

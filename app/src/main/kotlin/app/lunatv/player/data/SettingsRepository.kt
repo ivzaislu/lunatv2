@@ -37,6 +37,14 @@ class SettingsRepository(context: Context) {
             p.remove(oldGuideFeedsKey)
         }
     }
+    internal suspend fun addGuideFeed(url: String) {
+        val valid = GuideFeeds.validate(listOf(url)).single()
+        store.edit { p ->
+            val next = GuideFeeds.validate((decodeFeeds(p) + valid).distinct())
+            p[guideFeedsKey] = JSONArray(next).toString()
+            p.remove(oldGuideFeedsKey)
+        }
+    }
     private val guideMappingsKey = stringPreferencesKey("guide_channel_mappings_v1")
     private fun decodeMappings(p: Preferences): Map<String, String> {
         val json = JSONObject(p[guideMappingsKey] ?: "{}")
