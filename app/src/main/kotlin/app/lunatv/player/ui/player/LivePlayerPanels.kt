@@ -58,7 +58,8 @@ internal val liveOverlayPanelShape = RoundedCornerShape(6.dp)
 internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                            selected: Boolean = false, symbol: String = "", subtitle: String? = null,
                            currentProgress: Float? = null, supportingText: String? = null,
-                           leading: (@Composable () -> Unit)? = null, programmeTitle: Boolean = false) {
+                           leading: (@Composable () -> Unit)? = null, programmeTitle: Boolean = false,
+                           trailing: (@Composable () -> Unit)? = null) {
     Button(onClick = onClick, modifier = modifier.fillMaxWidth()
         .heightIn(min = if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
@@ -84,6 +85,7 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                     }
                 }
             }
+            trailing?.invoke()
             if (symbol.isNotEmpty()) Text(symbol, color = C.Text, fontSize = 12.sp)
         }
     }
