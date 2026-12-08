@@ -369,22 +369,7 @@ internal class XmltvGuideRepository(
                 val active = java.util.concurrent.atomic.AtomicReference<XmltvHttpLoad?>()
                 continuation.invokeOnCancellation { active.get()?.cancel() }
                 val result = runCatching {
-                    val batch = ArrayList<EpgProgrammeRow>(4000)
-                    var batchChars = 0L
-                    var storageNs = 0L
-                    var batches = 0
                     val maxEntries = if (input.shared) globalBudget else 500_000
-                    fun flush() {
-                        if (batch.isEmpty()) return
-                        if (!continuation.isActive) throw CancellationException("EPG canceled")
-                        if (++batches % 16 == 1 && spool?.usableSpace?.let { it < 128L * 1024 * 1024 } == true)
-                            throw XmltvLoadException(XmltvFailure.STORAGE)
-                        val before = System.nanoTime()
-                        cache.append(batch)
-                        storageNs += System.nanoTime() - before
-                        batch.clear()
-                        batchChars = 0
-                    }
                     val remainingIds = ids?.toMutableSet()
                     val covered = hashSetOf<String>()
                     var total = 0
@@ -410,7 +395,6 @@ internal class XmltvGuideRepository(
                             DiagnosticField.FEED to feed, DiagnosticField.FEEDS to input.urls.size.toLong())
                         var written = 0L
                         var downloadMs = 0L
-                        val storageBefore = storageNs
                         var lastParseLog = feedStart
                         var receivedBytes = 0L
                         var contentBytes = -1L
@@ -419,6 +403,23 @@ internal class XmltvGuideRepository(
                         val matched = hashSetOf<String>()
                         val declared = linkedMapOf<String, XmltvChannel>()
                         var metadataChars = 0L
+                        var batch = ArrayList<EpgProgrammeRow>(4000)
+                        var batchChars = 0L
+                        var batches = 0 // writer thread only
+                        val writer = EpgBatchWriter<EpgProgrammeRow>({ continuation.isActive }) { rows ->
+                            if (++batches % 16 == 1 && spool?.usableSpace?.let { it < 128L * 1024 * 1024 } == true)
+                                throw XmltvLoadException(XmltvFailure.STORAGE)
+                            try { cache.append(rows) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { throw XmltvLoadException(XmltvFailure.STORAGE) }
+                        }
+                        fun flush() {
+                            if (batch.isEmpty()) return
+                            val transferred = batch
+                            batch = ArrayList(4000)
+                            batchChars = 0
+                            writer.submit(transferred)
+                        }
                         try {
                             val stats = load.execute(remainingIds, start, end, if (input.shared) 0 else input.shiftMinutes,
                                 onProgress = { p ->
@@ -462,7 +463,9 @@ internal class XmltvGuideRepository(
                                         DiagnosticField.FEED to feed, DiagnosticField.ENTRIES to written,
                                         DiagnosticField.CHANNELS to matched.size.toLong(),
                                         DiagnosticField.PARSE_MS to (feedElapsed() - downloadMs).coerceAtLeast(0),
-                                        DiagnosticField.STORAGE_MS to ((storageNs - storageBefore) / 1_000_000L),
+                                        DiagnosticField.STORAGE_MS to (writer.storageNs / 1_000_000L),
+                                        DiagnosticField.QUEUE_WAIT_MS to (writer.waitNs / 1_000_000L),
+                                        DiagnosticField.WRITTEN to writer.written,
                                         DiagnosticField.ELAPSED_MS to feedElapsed())
                                 }
                             }
@@ -470,6 +473,7 @@ internal class XmltvGuideRepository(
                             remainingIds?.removeAll(matched)
                             covered.addAll(matched)
                             flush()
+                            writer.finish()
                             run {
                                 val names = ArrayList<EpgChannelNameRow>(500)
                                 for (id in matched) {
@@ -498,6 +502,8 @@ internal class XmltvGuideRepository(
                                 DiagnosticField.STORAGE_MS to ((storageNs - storageBefore) / 1_000_000L),
                                 DiagnosticField.ELAPSED_MS to feedElapsed())
                         } catch (e: Exception) {
+                            // Ensure diagnostics reflect completed writes and no writer survives failure.
+                            writer.close()
                             if (e !is CancellationException) EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_FAILED,
                                 DiagnosticField.OPERATION to operation, DiagnosticField.FEED to feed,
                                 DiagnosticField.HTTP_CODE to ((e as? XmltvLoadException)?.httpCode?.toLong() ?: 0L),
@@ -509,6 +515,7 @@ internal class XmltvGuideRepository(
                                 DiagnosticField.ELAPSED_MS to feedElapsed())
                             throw e
                         } finally {
+                            writer.close()
                             active.compareAndSet(load, null)
                             load.cancel()
                         }
