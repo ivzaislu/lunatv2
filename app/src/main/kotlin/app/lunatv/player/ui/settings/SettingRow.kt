@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
@@ -21,7 +22,7 @@ import app.lunatv.player.ui.theme.LunaDimensions as D
 @Composable
 internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                         value: String? = null, hint: String? = null, symbol: String = "›",
-                        selected: Boolean = false, enabled: Boolean = true) {
+                        selected: Boolean = false, enabled: Boolean = true, channelTitle: Boolean = false) {
     Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 40.dp)
         .lunaFocusFrame(enabled = enabled),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
@@ -31,7 +32,10 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, color = if (enabled) C.Text else C.Secondary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(label, color = if (!enabled) C.Secondary else if (channelTitle) C.Accent else C.Text,
+                    fontSize = if (channelTitle) 16.sp else 14.sp,
+                    fontWeight = if (channelTitle) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (value != null) Text(value, color = C.Accent, fontSize = 12.sp)
                 if (hint != null) Text(hint, color = C.Secondary, fontSize = 11.sp)
             }
