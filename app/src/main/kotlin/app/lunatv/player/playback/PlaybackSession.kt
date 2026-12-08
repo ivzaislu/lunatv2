@@ -34,6 +34,7 @@ class PlaybackSession(
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
     private var archiveOffsetMs = 0L
+    private var pendingArchiveResumeMs = 0L
     private var archiveServerSeek = false
     private var quality: VideoQuality? = null
     private val rememberedTracks = mutableMapOf<TrackKind, TrackIdentity?>()
@@ -49,7 +50,8 @@ class PlaybackSession(
         rememberedTracks.clear()
         this.launch = launch
         lastPosition = null
-        archiveOffsetMs = 0L
+        archiveOffsetMs = launch.archiveInitialOffsetMs
+        pendingArchiveResumeMs = launch.archiveNativeResumeMs
         archiveServerSeek = false
         quality = launch.preferences.quality
         requestedAudio = launch.preferences.audioLanguage
@@ -91,7 +93,21 @@ class PlaybackSession(
                         applyLanguages()
                         restoreTracks()
                         applySpeed()
-                        val playback = engine.state.value
+                        var playback = engine.state.value
+                        val pendingProgramme = launch.archiveProgramme
+                        if (pendingArchiveResumeMs > 0L && pendingProgramme != null && playback.phase == PlayPhase.PLAYING) {
+                            val limit = ArchiveSeekPolicy.segmentLimit(pendingProgramme, offset, playback.durationMs,
+                                playback.seekable, playback.dynamicWindow)
+                            val position = pendingArchiveResumeMs
+                            pendingArchiveResumeMs = 0L
+                            // Do not request a native offset before Media3 has reported its real timeline.
+                            if (limit != null) {
+                                engine.seekTo(position.coerceIn(0L, limit))
+                                engine.refreshState()
+                                playback = engine.state.value
+                                monitor.reset()
+                            }
+                        }
                         if (playback.phase == PlayPhase.PLAYING || playback.phase == PlayPhase.PAUSED ||
                             (playback.seekable && playback.phase == PlayPhase.BUFFERING)) {
                             val programme = launch.archiveProgramme
@@ -257,6 +273,7 @@ class PlaybackSession(
         rememberedTracks.clear()
         lastPosition = null
         archiveOffsetMs = 0L
+        pendingArchiveResumeMs = 0L
         archiveServerSeek = false
         quality = null
         requestedSpeed = 1f

@@ -21,6 +21,8 @@ import androidx.tv.material3.Text
 import app.lunatv.core.MediaKind
 import app.lunatv.player.R
 import app.lunatv.player.data.LibraryEntry
+import app.lunatv.player.data.LibrarySnapshot
+import app.lunatv.player.data.ArchiveHistoryEntry
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.*
@@ -33,12 +35,26 @@ import java.text.DateFormat
 import java.util.Date
 
 private enum class LibraryFilter(val label: Int) {
-    ALL(R.string.ui_all), TV(R.string.nav_tv), MOVIES(R.string.nav_movies), SERIES(R.string.nav_series);
+    ALL(R.string.ui_all), TV(R.string.nav_tv), MOVIES(R.string.nav_movies), SERIES(R.string.nav_series), ARCHIVE(R.string.library_archive);
     fun includes(kind: MediaKind) = when (this) {
         ALL -> true
         TV -> kind == MediaKind.LIVE
         MOVIES -> kind == MediaKind.MOVIE
         SERIES -> kind == MediaKind.SERIES || kind == MediaKind.EPISODE
+        ARCHIVE -> false
+    }
+    fun includesArchive() = this == ALL || this == TV || this == ARCHIVE
+}
+
+private sealed interface LibraryDisplayRow {
+    val key: String
+    val timestamp: Long
+    data class Regular(val entry: LibraryEntry, override val timestamp: Long) : LibraryDisplayRow {
+        override val key get() = "regular:" + entry.item.key.digest
+    }
+    data class Archive(val entry: ArchiveHistoryEntry) : LibraryDisplayRow {
+        override val key get() = "archive:" + entry.item.key.digest
+        override val timestamp get() = entry.watchedAt
     }
 }
 
@@ -46,7 +62,7 @@ private enum class LibraryFilter(val label: Int) {
 internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Unit,
                            vm: LibraryViewModel = viewModel()) {
     val error by vm.error.collectAsStateWithLifecycle()
-    val flow = remember(vm) { vm.entries.map<List<LibraryEntry>, VodLoad<List<LibraryEntry>>> { VodLoad.Ready(it) }
+    val flow = remember(vm) { vm.snapshots.map<LibrarySnapshot, VodLoad<LibrarySnapshot>> { VodLoad.Ready(it) }
         .catch { emit(VodLoad.Failed) } }
     val state by flow.collectAsStateWithLifecycle(initialValue = VodLoad.Loading)
     var confirm by remember(favorite) { mutableStateOf(false) }
@@ -65,18 +81,22 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
             VodLoad.Failed -> Text(stringResource(R.string.ui_library_error), color = C.Secondary)
             is VodLoad.Ready -> {
-                val all = if (favorite) load.data.filter { it.favoriteAt != null }.sortedByDescending { it.favoriteAt }
-                    else load.data.filter { it.watchedAt != null }.sortedByDescending { it.watchedAt }
-                val rows = all.filter { filter.includes(it.item.key.kind) }
+                val all = if (favorite) load.data.entries.filter { it.favoriteAt != null }.sortedByDescending { it.favoriteAt }
+                    else load.data.entries.filter { it.watchedAt != null }.sortedByDescending { it.watchedAt }
+                val archives = if (favorite) emptyList() else load.data.archives
+                val rows = (all.filter { filter.includes(it.item.key.kind) }.map {
+                    LibraryDisplayRow.Regular(it, (if (favorite) it.favoriteAt else it.watchedAt) ?: 0L)
+                } + if (filter.includesArchive()) archives.map { LibraryDisplayRow.Archive(it) } else emptyList())
+                    .sortedByDescending { it.timestamp }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    items(LibraryFilter.entries, key = { it.name }) { type ->
-                        val count = all.count { type.includes(it.item.key.kind) }
+                    items(LibraryFilter.entries.filter { !favorite || it != LibraryFilter.ARCHIVE }, key = { it.name }) { type ->
+                        val count = all.count { type.includes(it.item.key.kind) } + if (type.includesArchive()) archives.size else 0
                         TvButton(stringResource(type.label) + " · " + count, { filter = type },
                             Modifier.then(if (type == filter) Modifier.focusRequester(first) else Modifier),
                             selected = type == filter)
                     }
-                    if (!favorite && all.isNotEmpty()) item {
+                    if (!favorite && (all.isNotEmpty() || archives.isNotEmpty())) item {
                         TvButton(stringResource(R.string.ui_clear_history), { confirm = true })
                     }
                 }
@@ -93,7 +113,28 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 if (rows.isEmpty()) Text(stringResource(R.string.ui_library_empty), color = C.Secondary)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(rows, key = { it.item.key.digest }) { entry ->
+                    items(rows, key = { it.key }) { row ->
+                        if (row is LibraryDisplayRow.Archive) {
+                            val entry = row.entry
+                            val node = remember(entry.item.key) { FocusRequester() }
+                            val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                                .format(Date(entry.item.key.startMs))
+                            val progress = if (entry.progress.completed) stringResource(R.string.ui_library_watched)
+                                else entry.progress.durationMs?.takeIf { it > 0L }?.let {
+                                    stringResource(R.string.ui_library_progress,
+                                        (100.0 * entry.progress.positionMs / it).toInt().coerceIn(0, 100))
+                                }
+                            val metadata = listOfNotNull(stringResource(R.string.library_archive),
+                                entry.item.channelTitle, date, progress).joinToString(" · ")
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SettingRow(entry.item.title.ifBlank { stringResource(R.string.ui_unknown_title) },
+                                    { vm.playArchive(entry, onPlayback) }, Modifier.weight(1f).focusRequester(node).returnFocus(),
+                                    value = metadata, symbol = "▶")
+                                CompactAction("×", stringResource(R.string.ui_remove), { vm.removeArchive(entry.item.key) })
+                            }
+                        } else {
+                        val entry = (row as LibraryDisplayRow.Regular).entry
                         val node = remember(entry.item.key) { FocusRequester() }
                         val canPlay = entry.item.key.kind == MediaKind.LIVE
                         val title = entry.item.title.ifBlank { stringResource(R.string.ui_unknown_title) }
@@ -123,6 +164,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                                 .contextPress(::open) { context = ContextTarget(entry, node) },
                                 value = metadata, symbol = if (canPlay) "▶" else "›", channelTitle = canPlay)
                             CompactAction("×", stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) })
+                        }
                         }
                     }
                 }

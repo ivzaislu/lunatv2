@@ -388,4 +388,5 @@
     <string name="archive_requested_start">Angeforderter Start</string>
     <string name="archive_previous">Vorherige</string>
     <string name="archive_next">Nächste</string>
+    <string name="library_archive">Archiv</string>
 </resources>

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.LibraryEntry
+import app.lunatv.player.data.ArchiveHistoryEntry
 import app.lunatv.player.playback.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val library = graph.library
     private val reader = graph.catalogReader
     val entries = library.entries
+    val snapshots = library.snapshots
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
     private var playJob: Job? = null
@@ -24,6 +26,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun toggle(item: LibraryItem) = mutate { library.toggle(item) }
     fun remove(key: LibraryKey, favorite: Boolean) = mutate { library.remove(key, favorite) }
     fun clearHistory() = mutate { library.clearHistory() }
+    fun removeArchive(key: ArchiveHistoryKey) = mutate { library.removeArchive(key) }
     fun dismissError() { mutableError.value = false }
     private fun mutate(action: suspend () -> Unit) {
         if (mutation?.isActive == true) return
@@ -34,6 +37,33 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
     fun cancelLaunch() { playJob?.cancel() }
+
+    fun playArchive(entry: ArchiveHistoryEntry, launch: (PlaybackLaunch) -> Unit) {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            try {
+                val key = entry.item.key
+                val source = reader.sources.first().firstOrNull { it.sourceId == key.channel.sourceId }
+                    ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val index = reader.index(source)
+                val rows = index.filtered(null, CatalogQuery())
+                val position = rows.indexOfFirst { it.ref.stableId == key.channel.mediaId }
+                if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val programme = entry.item.programme()
+                val capability = reader.resolveArchiveSegment(rows[position].ref, programme, 0L)
+                val preferences = graph.settings.playback.first()
+                val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups)
+                val next = queue.archiveLaunch(position, programme, preferences,
+                    segmentResolver = { ref, item, offset -> reader.resolveArchiveSegment(ref, item, offset) },
+                    resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek) { ref, item ->
+                    reader.resolveArchive(ref, item)
+                } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                launch(next)
+                mutableError.value = false
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { mutableError.value = true }
+        }
+    }
     fun play(entry: LibraryEntry, launch: (PlaybackLaunch) -> Unit) {
         playJob?.cancel()
         playJob = viewModelScope.launch {

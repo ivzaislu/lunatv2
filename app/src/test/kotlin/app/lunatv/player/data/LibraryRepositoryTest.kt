@@ -15,6 +15,40 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class LibraryRepositoryTest {
+    @Test fun archiveHistoryIsSeparateRetainsVerifiedProgressAndClearsWithHistory() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("source", "Source", SourceKind.M3U)
+            db.sources().insert(SourceRow.from(source))
+            val repository = LibraryRepository(db)
+            val live = LibraryItem(LibraryKey("source", MediaKind.LIVE, "channel"), "Live")
+            val archive = ArchiveHistoryItem.from(
+                GuideProgramme(GuideChannelKey("source", "channel"), "past", 1_000L, 301_000L, "Past"), "Channel")
+            repository.toggle(live)
+            repository.record(live, WatchProgress(), 100L)
+            repository.recordArchive(archive, WatchProgress(120_000L, 300_000L), 200L)
+            repository.recordArchive(archive, WatchProgress(), 300L)
+            repository.recordArchive(archive, WatchProgress(10_000L, 300_000L), 150L)
+            val snapshot = repository.snapshots.first()
+            assertEquals(1, snapshot.entries.size)
+            assertEquals(1, snapshot.archives.size)
+            assertEquals(archive, snapshot.archives.single().item)
+            assertEquals(120_000L, snapshot.archives.single().progress.resumeMs)
+            assertEquals(300L, snapshot.archives.single().watchedAt)
+            repository.removeArchive(archive.key)
+            assertTrue(repository.snapshots.first().archives.isEmpty())
+            repository.recordArchive(archive, WatchProgress(120_000L, 300_000L), 400L)
+            repository.clearHistory()
+            val cleared = repository.snapshots.first()
+            assertTrue(cleared.archives.isEmpty())
+            assertNotNull(cleared.entries.single().favoriteAt)
+            assertNull(cleared.entries.single().watchedAt)
+            repository.recordArchive(archive, WatchProgress(), 500L)
+            db.sources().delete(source.id)
+            assertTrue(repository.snapshots.first().archives.isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun flagsAreIndependentAndDeletingSourceCascades() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {

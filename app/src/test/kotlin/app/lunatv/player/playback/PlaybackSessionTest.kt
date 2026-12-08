@@ -70,6 +70,38 @@ class PlaybackSessionTest {
             PlayableStream("https://example.test/stream")
         }, PlaybackPreferences())
 
+    @Test fun archiveHistoryResumeUsesServerOffsetOrVerifiedNativeSeek() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val row = PlaylistListing(PlaylistRef("source", "generation", 0, "channel"), "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 1_000L, 301_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        val offsets = mutableListOf<Long>()
+        try {
+            val server = queue.archiveLaunch(0, programme, PlaybackPreferences(),
+                segmentResolver = { _, _, offset ->
+                    offsets.add(offset)
+                    ResolvedArchiveSegment(PlayableStream("https://example.test/archive"), true)
+                }, resumeMs = 150_500L, serverResume = true) { _, _ ->
+                error("Segment resolver must be used")
+            }!!
+            session.start(server)
+            runCurrent()
+            assertEquals(listOf(150_000L), offsets)
+            assertEquals(150_000L, session.state.value.archiveOffsetMs)
+            assertEquals(0L, engine.state.value.positionMs)
+            val native = queue.archiveLaunch(0, programme, PlaybackPreferences(), resumeMs = 30_000L) { _, _ ->
+                PlayableStream("https://example.test/archive")
+            }!!
+            session.start(native)
+            runCurrent()
+            assertEquals(0L, session.state.value.archiveOffsetMs)
+            assertEquals(30_000L, engine.state.value.positionMs)
+            assertEquals(listOf(0L, 0L), engine.starts)
+        } finally { session.release() }
+    }
+
     @Test fun serverSeekReopensOnlyWhenNativeSeekCannotReachProgrammePosition() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

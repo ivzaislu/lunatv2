@@ -10,12 +10,14 @@ internal enum class PlaybackMode { PREVIEW, FULLSCREEN }
 /** Single main-thread playback owner across catalog and fullscreen. Preview never records history. */
 internal class PlaybackOwner(val session: PlaybackSession,
     private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val recordArchive: (ArchiveHistoryItem, WatchProgress) -> Unit = { _, _ -> },
     private val record: (LibraryItem, WatchProgress) -> Unit) {
     var launch by mutableStateOf<PlaybackLaunch?>(null)
         private set
     var mode by mutableStateOf<PlaybackMode?>(null)
         private set
     private var tracker: HistoryTracker? = null
+    private var archiveTracker: ArchiveHistoryTracker? = null
     var previousLive by mutableStateOf<LiveTarget?>(null)
         private set
 
@@ -33,18 +35,28 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (!reusable) {
             tracker?.close()
             tracker = null
+            archiveTracker?.close()
+            archiveTracker = null
             session.start(value)
         }
         launch = value
         mode = destination
         if (destination == PlaybackMode.FULLSCREEN) {
             tracker = value.libraryItem?.let { item -> HistoryTracker(item) { record(item, it) } }
+            archiveTracker = value.archiveProgramme?.let { programme ->
+                val item = ArchiveHistoryItem.from(programme, value.info?.sourceName.orEmpty())
+                ArchiveHistoryTracker(item) { recordArchive(item, it) }
+            }
             observe(session.state.value)
         }
     }
 
     fun observe(state: SessionState) {
-        if (mode == PlaybackMode.FULLSCREEN) tracker?.observe(state.playback, nowMs())
+        if (mode == PlaybackMode.FULLSCREEN) {
+            val now = nowMs()
+            tracker?.observe(state.playback, now)
+            archiveTracker?.observe(state, now)
+        }
     }
     fun promote() { if (mode == PlaybackMode.PREVIEW) launch?.let { open(it, PlaybackMode.FULLSCREEN) } }
 
@@ -94,7 +106,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
         val current = launch?.liveTarget ?: return false
         val row = queue.rows.getOrNull(index) ?: return false
         if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
-        val next = queue.archiveLaunch(index, programme, preferences, segmentResolver, resolveArchive) ?: return false
+        val next = queue.archiveLaunch(index, programme, preferences, segmentResolver, resolveArchive = resolveArchive) ?: return false
         open(next, PlaybackMode.FULLSCREEN)
         return true
     }
@@ -114,6 +126,8 @@ internal class PlaybackOwner(val session: PlaybackSession,
     fun stop() {
         tracker?.close()
         tracker = null
+        archiveTracker?.close()
+        archiveTracker = null
         mode = null
         launch = null
         previousLive = null

@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 @Entity(tableName = "library_entries", primaryKeys = ["sourceId", "kind", "mediaKey"],
     foreignKeys = [ForeignKey(entity = SourceRow::class, parentColumns = ["id"],
@@ -39,6 +40,9 @@ interface LibraryDao {
 internal data class LibraryEntry(val item: LibraryItem, val favoriteAt: Long?, val watchedAt: Long?, val progress: WatchProgress) {
     override fun toString() = "LibraryEntry(redacted)"
 }
+internal data class ArchiveHistoryEntry(val item: ArchiveHistoryItem, val watchedAt: Long, val progress: WatchProgress)
+internal data class LibrarySnapshot(val entries: List<LibraryEntry>, val archives: List<ArchiveHistoryEntry>)
+
 internal class LibraryRepository(private val db: LunaDatabase,
     private val now: () -> Long = System::currentTimeMillis) {
     private val dao = db.library()
@@ -55,7 +59,50 @@ internal class LibraryRepository(private val db: LunaDatabase,
             item.title.take(512).filterNot { it.isISOControl() }, progress.positionMs, progress.durationMs,
             progress.completed, favoriteAt, watchedAt)
     }
-    val entries = dao.observe().map { rows -> rows.map(::decode) }.flowOn(Dispatchers.IO)
+    private val archiveKind = "ARCHIVE"
+    private fun decodeArchive(row: LibraryRow): ArchiveHistoryEntry? = runCatching {
+        val data = JSONObject(row.mediaId)
+        val key = ArchiveHistoryKey(GuideChannelKey(row.sourceId, data.getString("channel")),
+            data.getString("programme"), data.getLong("start"), data.getLong("end"))
+        require(key.digest == row.mediaKey && row.favoriteAt == null)
+        ArchiveHistoryEntry(ArchiveHistoryItem(key, row.title, data.getString("channelTitle")),
+            requireNotNull(row.watchedAt), WatchProgress(row.positionMs, row.durationMs, row.completed))
+    }.getOrNull()
+    val snapshots = dao.observe().map { rows ->
+        LibrarySnapshot(rows.filter { it.kind != archiveKind }.map(::decode),
+            rows.filter { it.kind == archiveKind && it.watchedAt != null }.mapNotNull(::decodeArchive))
+    }.flowOn(Dispatchers.IO)
+    val entries = snapshots.map { it.entries }
+
+    suspend fun recordArchive(item: ArchiveHistoryItem, progress: WatchProgress, at: Long = now()) =
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                val key = item.key
+                val source = db.sources().get(key.channel.sourceId)
+                if (source == null || !source.enabled || !source.loadLive) return@withTransaction
+                val old = dao.get(key.channel.sourceId, archiveKind, key.digest)
+                if (old?.watchedAt != null && old.watchedAt > at) return@withTransaction
+                // An unknown position must not erase a verified checkpoint from a previous viewing.
+                val previous = old?.let(::decodeArchive)?.progress
+                val safe = if (progress.durationMs == key.durationMs)
+                    WatchProgress(progress.positionMs.coerceIn(0L, key.durationMs), key.durationMs, progress.completed)
+                    else previous ?: WatchProgress()
+                val metadata = JSONObject().put("channel", key.channel.mediaId).put("programme", key.programmeId)
+                    .put("start", key.startMs).put("end", key.endMs)
+                    .put("channelTitle", item.channelTitle.take(512).filterNot { it.isISOControl() })
+                dao.put(LibraryRow(key.channel.sourceId, archiveKind, key.digest, metadata.toString(),
+                    item.title.take(512).filterNot { it.isISOControl() }, safe.positionMs, safe.durationMs,
+                    safe.completed, null, at))
+                dao.trimHistory(); dao.pruneEmpty()
+            }
+        }
+
+    suspend fun removeArchive(key: ArchiveHistoryKey) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            dao.removeHistory(key.channel.sourceId, archiveKind, key.digest)
+            dao.pruneEmpty()
+        }
+    }
     private suspend fun allowed(key: LibraryKey): Boolean {
         val source = db.sources().get(key.sourceId) ?: return false
         if (!source.enabled) return false

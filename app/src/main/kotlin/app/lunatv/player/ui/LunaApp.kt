@@ -133,7 +133,15 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
-    val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context))) { item, progress ->
+    val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context)),
+        recordArchive = { item, progress ->
+            val at = System.currentTimeMillis()
+            graph.historyScope.launch {
+                try { graph.library.recordArchive(item, progress, at) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* history must not interrupt playback */ }
+            }
+        }) { item, progress ->
         val at = System.currentTimeMillis()
         graph.historyScope.launch {
             try { graph.library.record(item, progress, at) }

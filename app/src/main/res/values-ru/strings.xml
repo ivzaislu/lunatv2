@@ -388,4 +388,5 @@
     <string name="archive_requested_start">Запрошенное начало</string>
     <string name="archive_previous">Предыдущая</string>
     <string name="archive_next">Следующая</string>
+    <string name="library_archive">Архив</string>
 </resources>
