@@ -58,7 +58,7 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         data.current?.let {
-            Text(stringResource(R.string.guide_current, it.title), color = C.Text,
+            Text(stringResource(R.string.guide_current, it.title), color = C.Accent,
                 fontSize = if (compact) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (prefs.showProgress && now >= it.startMs && now < it.endMs) {
                 val fraction = ((now - it.startMs).toDouble() / (it.endMs - it.startMs)).toFloat().coerceIn(0f, 1f)
