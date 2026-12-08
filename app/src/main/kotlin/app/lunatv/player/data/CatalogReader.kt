@@ -184,7 +184,11 @@ internal class CatalogReader(
     /** Resolve fresh archive metadata on every attempt. Never forward live credentials
      * to a different origin, and never fall back silently to the live URL. */
     suspend fun resolveArchive(ref: PlaylistRef, programme: GuideProgramme,
-                               now: Long = System.currentTimeMillis()): PlayableStream = withContext(Dispatchers.IO) {
+                               now: Long = System.currentTimeMillis()): PlayableStream =
+        resolveArchiveSegment(ref, programme, 0L, now).stream
+
+    suspend fun resolveArchiveSegment(ref: PlaylistRef, programme: GuideProgramme, offsetMs: Long,
+                                      now: Long = System.currentTimeMillis()): ResolvedArchiveSegment = withContext(Dispatchers.IO) {
         try {
             if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) throw CatalogChanged()
             val (row, connection) = transaction {
@@ -195,7 +199,7 @@ internal class CatalogReader(
             }
             val metadata = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
             val archive = M3uCatchupResolver.resolve(row.url, metadata, programme.startMs,
-                programme.endMs, now, connection.epgShiftMinutes) as? CatchupResult.Ready
+                programme.endMs, now, connection.epgShiftMinutes, offsetMs) as? CatchupResult.Ready
                 ?: throw CatalogChanged()
             val requestHeaders = if (archive.sameOrigin) headers(row).toMutableMap() else mutableMapOf()
             if (archive.sameOrigin && requestHeaders.keys.none { it.equals("User-Agent", true) }) {
@@ -207,7 +211,7 @@ internal class CatalogReader(
             }
             currentCoroutineContext().ensureActive()
             transaction { validate(ref.sourceId, ref.generation) }
-            PlayableStream(archive.url, requestHeaders)
+            ResolvedArchiveSegment(PlayableStream(archive.url, requestHeaders), archive.serverSeek)
         } catch (e: CancellationException) { throw e }
           catch (_: CatalogChanged) { throw ProviderException(ProviderFailure.UNSUPPORTED) }
           catch (_: Exception) { throw ProviderException(ProviderFailure.STORAGE) }
