@@ -43,6 +43,7 @@ data class PlaybackState(
     val downloadBitsPerSecond: Double? = null,
     val downloadedBytes: Long? = null,
     val estimatedBandwidthBitsPerSecond: Long? = null,
+    val dynamicWindow: Boolean = false,
 )
 
 /** Main-thread interface, one instance per playback session/pane.
