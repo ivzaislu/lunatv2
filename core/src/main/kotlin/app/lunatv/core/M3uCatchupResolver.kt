@@ -45,7 +45,7 @@ object M3uCatchupResolver {
         if (mode in setOf("none", "off", "disabled", "0") || days == 0 ||
             (mode.isEmpty() && explicit == null && days == null))
             return unavailable(CatchupUnavailable.NO_METADATA)
-        if (mode !in setOf("", "default", "append", "shift"))
+        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic"))
             return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         if (days == null || days !in 1..365) return unavailable(CatchupUnavailable.UNKNOWN_DEPTH)
         if (startMs < 0 || endMs <= startMs || nowMs < 0 || epgShiftMinutes !in -1440..1440)
@@ -80,7 +80,23 @@ object M3uCatchupResolver {
                 explicit.startsWith("?") || explicit.startsWith("&") -> "append"
                 else -> "default"
             }
+        } else if (mode == "fs" || mode == "flussonic") {
+            if (explicit == null) "flussonic"
+            else if (explicit.startsWith("?") || explicit.startsWith("&")) "append" else "default"
         } else mode
+
+        // Derive only documented, finite DVR endpoints. Never use an unbounded
+        // timeshift stream for a finished EPG programme. Preserve the encoded
+        // stream path and query verbatim through the HTTP URL builder.
+        if (resolvedMode == "flussonic") {
+            val serverSeek = startMs % 1000L == 0L && durationMs >= 2000L
+            if (offsetMs > 0L && !serverSeek) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
+            val archive = flussonicArchive(live, start, duration)
+                ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            if (archive.toString().length > MAX_URL || archive == live)
+                return unavailable(CatchupUnavailable.UNSAFE_URL)
+            return CatchupResult.Ready(archive.toString(), startMs, endMs, true, serverSeek)
+        }
         val template = when (resolvedMode) {
             "default" -> explicit ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
             "append" -> explicit ?: return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
@@ -137,6 +153,25 @@ object M3uCatchupResolver {
         if (archive == live) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
         val sameOrigin = live.scheme == archive.scheme && live.host == archive.host && live.port == archive.port
         return CatchupResult.Ready(archive.toString(), startMs, endMs, sameOrigin, serverSeek)
+    }
+
+    private fun flussonicArchive(live: HttpUrl, start: Long, duration: Long): HttpUrl? {
+        // Use the canonical archive manifest for index, retain mono/video
+        // selection, fMP4 packaging and DASH where the live endpoint specifies it.
+        val parts = live.encodedPathSegments
+        if (parts.size < 2 || parts.dropLast(1).any { it.isEmpty() }) return null
+        val suffix = parts.last()
+        val stem = when {
+            suffix == "index.m3u8" -> "archive-$start-$duration.m3u8"
+            suffix == "index.fmp4.m3u8" -> "archive-$start-$duration.fmp4.m3u8"
+            suffix == "index.mpd" -> "archive-$start-$duration.mpd"
+            suffix == "mpegts" || suffix == "mpegts.ts" -> "archive-$start-$duration.ts"
+            suffix == "mono.m3u8" || suffix == "video.m3u8" ||
+                suffix.matches(Regex("video[1-9][0-9]*\\.m3u8")) ->
+                suffix.removeSuffix(".m3u8") + "-$start-$duration.m3u8"
+            else -> return null
+        }
+        return live.newBuilder().setEncodedPathSegment(parts.lastIndex, stem).build()
     }
 
     private fun safeUrl(raw: String): HttpUrl? {

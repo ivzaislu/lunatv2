@@ -61,7 +61,60 @@ class M3uCatchupResolverTest {
         val result = ready(resolve("shift", null))
         assertEquals("$live&utc=${start / 1000}&lutc=${now / 1000}", result.url)
         assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(resolve("xc", null)))
-        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(resolve("fs", null)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("fs", null)))
+    }
+
+    @Test fun flussonicDerivesBoundedManifestAndPreservesEncodedPathAndQuery() {
+        val root = "https://provider.test:8443/group/Channel%20HD/"
+        val query = "?token=a%2Bb&filter.tracks=v1a2&token=second"
+        val utc = start / 1000
+        val cases = mapOf(
+            "index.m3u8" to "archive-$utc-3600.m3u8",
+            "index.fmp4.m3u8" to "archive-$utc-3600.fmp4.m3u8",
+            "index.mpd" to "archive-$utc-3600.mpd",
+            "mono.m3u8" to "mono-$utc-3600.m3u8",
+            "video.m3u8" to "video-$utc-3600.m3u8",
+            "video2.m3u8" to "video2-$utc-3600.m3u8",
+            "mpegts" to "archive-$utc-3600.ts",
+            "mpegts.ts" to "archive-$utc-3600.ts")
+        for (alias in listOf("fs", "Flussonic")) for ((input, output) in cases) {
+            val result = ready(resolve(alias, null, url = root + input + query))
+            assertEquals(root + output + query, result.url)
+            assertTrue(result.sameOrigin)
+            assertTrue(result.serverSeek)
+            assertEquals(start, result.programmeStartMs)
+            assertEquals(end, result.programmeEndMs)
+        }
+    }
+
+    @Test fun flussonicSeekKeepsEndAndUsesCorrectedUtc() {
+        val metadata = M3uCatchup("fs", null, 3, "-1.5")
+        val url = "https://provider.test/channel/index.m3u8?token=secret"
+        val result = ready(M3uCatchupResolver.resolve(url, metadata, start, end, now,
+            epgShiftMinutes = 120, offsetMs = 600_000L))
+        val utc = start / 1000 + 600 - 1800
+        assertEquals("https://provider.test/channel/archive-$utc-3000.m3u8?token=secret", result.url)
+        assertEquals(start, result.programmeStartMs)
+        assertEquals(end, result.programmeEndMs)
+        assertEquals(CatchupUnavailable.INVALID_TIME, reason(M3uCatchupResolver.resolve(
+            url, metadata, start, end, now, offsetMs = 3_600_000L)))
+        assertEquals(CatchupUnavailable.OUTSIDE_WINDOW, reason(M3uCatchupResolver.resolve(
+            url, metadata, now - 4 * 86_400_000L, now - 4 * 86_400_000L + 3_600_000L, now, offsetMs = 600_000L)))
+    }
+
+    @Test fun flussonicHonoursExplicitTemplatesAndRejectsUnknownEndpoints() {
+        val root = "https://provider.test/channel/"
+        assertEquals(root + "custom/" + start / 1000,
+            ready(resolve("fs", root + "custom/{utc}", url = root + "index.m3u8")).url)
+        assertEquals(root + "index.m3u8?utc=" + start / 1000,
+            ready(resolve("flussonic", "?utc={utc}", url = root + "index.m3u8")).url)
+        for (suffix in listOf("unknown.m3u8", "42.ts", "timeshift_abs-1.ts", "index-1-60.m3u8", ""))
+            assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("fs", null, url = root + suffix)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("fs", null, url = "https://provider.test/index.m3u8")))
+        assertEquals(CatchupUnavailable.UNKNOWN_DEPTH, reason(resolve("fs", null, days = null, url = root + "index.m3u8")))
+        assertEquals(CatchupUnavailable.NOT_FINISHED, reason(resolve("fs", null, to = now + 1000L, url = root + "index.m3u8")))
+        assertEquals(CatchupUnavailable.UNSAFE_URL, reason(resolve("fs", null, url = "file:///channel/index.m3u8")))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("fs", root + "static.m3u8", url = root + "index.m3u8")))
     }
 
     @Test fun calendarTokensUseUtcAndUndoGuideAndProviderCorrection() {
