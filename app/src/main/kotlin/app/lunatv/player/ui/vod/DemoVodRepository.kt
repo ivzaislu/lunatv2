@@ -9,6 +9,7 @@ import app.lunatv.player.R
 internal class DemoVodRepository(private val context: Context) : VodCatalogRepository {
     init { check(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) }
     override val sourceId = "debug-preview"
+    override val supportsTmdb = false
     override val supportedOrders = VodOrder.entries.toSet()
     override val supportsSearch = true
     override val supportsYearFilter = true

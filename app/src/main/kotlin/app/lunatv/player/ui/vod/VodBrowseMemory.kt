@@ -57,6 +57,28 @@ internal class VodBrowseMemory {
         activeSeries?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.SERIES) }
     }
 
+    private data class Combined(val sources: List<MovieSource>, val repository: CombinedVodRepository)
+    private val combined = mutableMapOf<MediaKind, Combined>()
+
+    fun all(sources: List<MovieSource>, kind: MediaKind, repository: SourceRepository): CombinedVodRepository {
+        combined[kind]?.takeIf { it.sources == sources }?.let { return it.repository }
+        clearAll(kind)
+        if (kind == MediaKind.SERIES) activeSeries?.let { clear(it.first.id, kind) }
+        else activeMovie?.let { clear(it.first.id, kind) }
+        val parts = sources.map { source ->
+            if (kind == MediaKind.SERIES) XtreamSeriesRepository(source, repository)
+            else XtreamMovieRepository(source, repository)
+        }
+        val value = CombinedVodRepository(parts, allRevision(sources))
+        combined[kind] = Combined(sources.toList(), value)
+        return value
+    }
+
+    fun clearAll(kind: MediaKind) {
+        combined.remove(kind)
+        sessions.keys.removeAll { it.first == "vod:all" && it.second == kind }
+    }
+
     private val sessions = LinkedHashMap<Triple<String, MediaKind, String>, VodBrowseSession>(3, 0.75f, true)
     fun session(source: String, kind: MediaKind, revision: String = ""): VodBrowseSession {
         sessions.values.forEach { it.trim() }
@@ -71,3 +93,6 @@ internal class VodBrowseMemory {
         if (kind == MediaKind.SERIES && activeSeries?.first?.id == source) activeSeries = null
     }
 }
+
+internal fun allRevision(sources: List<MovieSource>): String =
+    PlaylistIdentity.digest("vod.all.revision", *sources.flatMap { listOf(it.id, it.revision) }.toTypedArray())

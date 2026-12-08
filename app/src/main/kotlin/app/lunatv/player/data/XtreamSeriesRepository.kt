@@ -4,9 +4,7 @@ import app.lunatv.core.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal interface XtreamPlayableRepository : VodCatalogRepository {
-    suspend fun resolve(key: VodKey): PlayableStream
-}
+internal interface XtreamPlayableRepository : PlayableVodRepository
 
 internal class XtreamSeriesRepository(
     private val source: MovieSource,

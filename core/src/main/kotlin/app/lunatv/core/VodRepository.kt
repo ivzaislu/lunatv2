@@ -7,6 +7,8 @@ data class VodSeason(val number: Int, val title: String? = null)
 
 interface VodCatalogRepository {
     val sourceId: String
+    val sourceIds: Set<String> get() = setOf(sourceId)
+    val supportsTmdb: Boolean get() = true
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
     val supportsYearFilter: Boolean get() = false
@@ -22,13 +24,21 @@ interface VodCatalogRepository {
     suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage
 }
 
+/** Common playback contract for all real VOD providers. */
+interface PlayableVodRepository : VodCatalogRepository {
+    suspend fun resolve(key: VodKey): PlayableStream
+}
+
 /** Rendering boundary: reject wrong source/kind, duplicate keys and episodes from another series.
  * An adapter must give multiple playable variants distinct stable keys when they are separate items.
  */
 object VodPagePolicy {
-    fun catalog(sourceId: String, kind: MediaKind, page: VodPage): VodPage {
+    fun catalog(sourceId: String, kind: MediaKind, page: VodPage): VodPage =
+        catalog(setOf(sourceId), kind, page)
+
+    fun catalog(sourceIds: Set<String>, kind: MediaKind, page: VodPage): VodPage {
         require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
-        require(page.items.all { it.key.sourceId == sourceId && it.key.kind == kind })
+        require(page.items.all { it.key.sourceId in sourceIds && it.key.kind == kind })
         require(page.items.map { it.key }.distinct().size == page.items.size)
         return page
     }

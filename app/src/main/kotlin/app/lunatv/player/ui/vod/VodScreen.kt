@@ -57,12 +57,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.XtreamMovieRepository
 import app.lunatv.player.data.XtreamSeriesRepository
-import app.lunatv.player.data.XtreamPlayableRepository
 import app.lunatv.player.data.messageRes
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackRequest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,53 +86,74 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     val memory = LocalVodBrowseMemory.current
     val sourceFlow = if (kind == MediaKind.SERIES) graph.sources.seriesSources else graph.sources.movieSources
     val loaded by sourceFlow.collectAsStateWithLifecycle(initialValue = null)
-    var selectedId by rememberSaveable(section) { mutableStateOf<String?>(null) }
+    var selectedId by rememberSaveable(section) { mutableStateOf<String?>("") }
+    val drawer = LocalLeftDrawer.current
     val sources = loaded
     if (sources == null) {
         Text(stringResource(R.string.ui_loading), color = C.Secondary)
         return
     }
-    LaunchedEffect(kind, sources) {
+    val activeId = if (selectedId == null) null else
+        sources.firstOrNull { it.id == selectedId }?.id ?: sources.firstOrNull()?.id
+    LaunchedEffect(kind, sources, activeId) {
         if (kind == MediaKind.SERIES) memory?.pruneSeries(sources) else memory?.pruneMovies(sources)
-        if (selectedId != null && sources.none { it.id == selectedId }) selectedId = null
+        if (activeId != null || sources.isEmpty()) memory?.clearAll(kind)
+        if (selectedId != null && activeId != null && selectedId != activeId) selectedId = activeId
     }
-    val selectedSource = sources.firstOrNull { it.id == selectedId }
-    if (selectedSource != null) {
-        val repository: XtreamPlayableRepository = remember(selectedSource, memory, kind) {
-            if (kind == MediaKind.SERIES)
+    val selectedSource = sources.firstOrNull { it.id == activeId }
+    if (sources.isNotEmpty()) {
+        val repository: PlayableVodRepository = remember(sources, activeId, memory, kind) {
+            if (selectedSource == null) {
+                memory?.all(sources, kind, graph.sources) ?: CombinedVodRepository(sources.map { source ->
+                    if (kind == MediaKind.SERIES) XtreamSeriesRepository(source, graph.sources)
+                    else XtreamMovieRepository(source, graph.sources)
+                }, allRevision(sources))
+            } else if (kind == MediaKind.SERIES)
                 memory?.series(selectedSource, graph.sources) ?: XtreamSeriesRepository(selectedSource, graph.sources)
             else memory?.movies(selectedSource, graph.sources) ?: XtreamMovieRepository(selectedSource, graph.sources)
         }
         val scope = rememberCoroutineScope()
         var opening by remember(repository) { mutableStateOf(false) }
         var failed by remember(repository) { mutableStateOf(false) }
+        var playbackJob by remember(repository) { mutableStateOf<Job?>(null) }
+        DisposableEffect(repository) { onDispose { playbackJob?.cancel() } }
+        val allLabel = stringResource(R.string.catalog_all_playlists)
+        val playlistLabel = selectedSource?.name ?: allLabel
+        val sourceRows = listOf(DrawerCategory(null, allLabel)) + sources.map { DrawerCategory(it.id, it.name) }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 13.sp)
             if (opening) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 13.sp)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                VodCatalog(repository, kind, onExit = {
-                    selectedId = null
-                    memory?.clear(repository.sourceId, kind)
-                }, browseRevision = selectedSource.revision, onPlay = { key ->
-                    if (!opening) {
-                        opening = true
-                        failed = false
-                        scope.launch {
-                            try {
-                                val item = repository.details(key)
-                                val history = graph.library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
-                                val prefs = graph.settings.playback.first()
-                                if (kind == MediaKind.SERIES) graph.sources.checkSeriesSource(selectedSource)
-                                else graph.sources.checkMovieSource(selectedSource)
-                                onPlayback(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, history?.progress?.resumeMs ?: 0L) {
-                                    repository.resolve(key)
-                                }, prefs, PlaybackInfo(item.title, selectedSource.name), LibraryItem(LibraryKey.vod(key), item.title)))
-                            } catch (e: CancellationException) { throw e }
-                              catch (_: Exception) { failed = true }
-                            finally { opening = false }
+                VodCatalog(repository, kind, onExit = { drawer?.main() },
+                    browseRevision = selectedSource?.revision ?: allRevision(sources),
+                    playlistLabel = playlistLabel, sourceRows = sourceRows, selectedSourceId = activeId,
+                    onSourceSelect = { id ->
+                        if (id != activeId) {
+                            playbackJob?.cancel()
+                            selectedId = id
                         }
-                    }
-                })
+                    }, onPlay = { key ->
+                        val source = sources.firstOrNull { it.id == key.sourceId }
+                        if (!opening && source != null && key.sourceId in repository.sourceIds) {
+                            opening = true
+                            failed = false
+                            playbackJob = scope.launch {
+                                try {
+                                    val item = repository.details(key)
+                                    val history = graph.library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
+                                    val prefs = graph.settings.playback.first()
+                                    if (kind == MediaKind.SERIES) graph.sources.checkSeriesSource(source)
+                                    else graph.sources.checkMovieSource(source)
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    onPlayback(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, history?.progress?.resumeMs ?: 0L) {
+                                        repository.resolve(key)
+                                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(LibraryKey.vod(key), item.title)))
+                                } catch (e: CancellationException) { throw e }
+                                  catch (_: Exception) { failed = true }
+                                finally { opening = false }
+                            }
+                        }
+                    })
             }
         }
     } else if (debug && demo) {
@@ -159,7 +181,9 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
 /** Source-independent browser. The repository, not Compose, owns catalog content. */
 @Composable
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
-                        onPlay: ((VodKey) -> Unit)? = null, browseRevision: String = "") {
+                        onPlay: ((VodKey) -> Unit)? = null, browseRevision: String = "",
+                        playlistLabel: String = "", sourceRows: List<DrawerCategory> = emptyList(),
+                        selectedSourceId: String? = null, onSourceSelect: ((String?) -> Unit)? = null) {
     val drawer = LocalLeftDrawer.current
     val categoriesOpen = drawer?.level != null
     fun openCategories() { drawer?.groups() }
@@ -192,7 +216,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         try {
             val cursor = feed.next
             val page = withContext(Dispatchers.IO) {
-                VodPagePolicy.catalog(repository.sourceId, kind, repository.queryPage(kind, category, query, cursor))
+                VodPagePolicy.catalog(repository.sourceIds, kind, repository.queryPage(kind, category, query, cursor))
             }
             feed = feed.append(cursor, page)
         } catch (e: CancellationException) { throw e }
@@ -218,7 +242,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         stringResource(R.string.ui_categories),
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
         category, { id -> if (category != id) { category = id; restore = null } },
-        loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed, retry = { revision++ })
+        loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed, retry = { revision++ },
+        sources = sourceRows, selectedSource = selectedSourceId, onSourceSelect = onSourceSelect)
         else null)
     if (key != null) {
         VodDetails(repository, key, onPlay)
@@ -230,23 +255,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         if (searching) {
             CatalogSearch(query.text, onApply = { query = query.copy(text = it); restore = null; searching = false },
                 onCancel = { searching = false })
-        } else if (yearPicker) {
-            YearFilter(query.year, onApply = { query = query.copy(year = it); restore = null; yearPicker = false },
-                onCancel = { yearPicker = false })
-        } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                item {
-                    val label = when (categoryLoad) {
-                        is VodLoad.Ready -> categoryLoad.data.firstOrNull { it.id == category }?.title
-                        else -> null
-                    } ?: stringResource(R.string.ui_all)
-                    TvButton("≡ " + label.take(32),
-                        { openCategories() }, Modifier.openMenuOnLeft { openCategories() })
-                }
-                feed.total?.let { total -> item { Text(stringResource(R.string.ui_catalog_total, total), color = C.Secondary, fontSize = 12.sp) } }
-                if (repository.supportsSearch) item {
-                    CompactAction("⌕", stringResource(R.string.ui_search), { searching = true }, selected = query.text.isNotEmpty())
-                }
                 if (repository.supportedOrders.size > 1) item {
                     val orders = VodOrder.entries.filter { it in repository.supportedOrders }
                     CompactAction("⇅", stringResource(when (query.order) {
@@ -258,14 +267,30 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     }), { query = query.copy(order = orders[(orders.indexOf(query.order) + 1) % orders.size]); restore = null })
                 }
                 if (repository.supportsYearFilter) item {
-                    TvButton(query.year?.toString() ?: stringResource(R.string.ui_year), { yearPicker = true },
-                        selected = query.year != null)
+                    TvButton(query.year?.toString() ?: stringResource(R.string.ui_year), {
+                        searching = false; yearPicker = true
+                    }, selected = query.year != null)
                 }
                 if (query != VodQuery()) item {
-                    CompactAction("×", stringResource(R.string.ui_clear), { query = VodQuery(); restore = null })
+                    CompactAction("×", stringResource(R.string.ui_clear), {
+                        query = VodQuery(); restore = null; searching = false
+                    })
                 }
             }
-            if (query.text.isNotEmpty()) Text(query.text, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else if (yearPicker) {
+            YearFilter(query.year, onApply = { query = query.copy(year = it); restore = null; yearPicker = false },
+                onCancel = { yearPicker = false })
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvButton(playlistLabel.ifBlank { stringResource(R.string.ui_categories) },
+                    { openCategories() }, Modifier.weight(1f, fill = false)
+                        .openMenuOnLeft { openCategories() }.testTag("vod_playlist_name"))
+                Spacer(Modifier.weight(1f))
+                if (repository.supportsSearch) TvButton(stringResource(R.string.ui_search),
+                    { searching = true }, Modifier.widthIn(min = 132.dp).testTag("vod_search"),
+                    selected = query != VodQuery())
+            }
         }
         if (!searching && !yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
             if (feed.items.isEmpty()) {
@@ -278,7 +303,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 VodGrid(feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
                     onCategories = { openCategories() }, onContext = { contextTarget = it },
-                    allowTmdbArtwork = repository is XtreamPlayableRepository && !categoriesOpen && contextTarget == null)
+                    allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
+                    restoreFocusAllowed = !categoriesOpen && contextTarget == null)
                 if (failed) RetryVod { request++ }
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
                 LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen, contextTarget != null) {
@@ -319,7 +345,7 @@ private fun RetryVod(retry: () -> Unit) {
 private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
                     appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
                     onSelect: (VodKey) -> Unit, onCategories: () -> Unit, onContext: (ContextTarget<VodItem>) -> Unit,
-                    allowTmdbArtwork: Boolean) {
+                    allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
@@ -357,12 +383,12 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
         derivedStateOf {
             val current = backdropKey
             if (current == null) null else grid.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.key == current.mediaId }
+                .firstOrNull { it.key == vodGridKey(current) }
                 ?.let { rows.getOrNull(it.index) }?.takeIf { it.key == current }
         }
     }
     val focus = remember { FocusRequester() }
-    val target = remember(grid) { rows.firstOrNull { it.key == restore }?.key ?: rows.first().key }
+    val target = rows.firstOrNull { it.key == restore }?.key ?: rows.first().key
     Box(modifier.fillMaxWidth()) {
         val selected = backdropItem
         if (active != null && selected != null) {
@@ -375,19 +401,20 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
         LazyVerticalGrid(columns = GridCells.Fixed(appearance.posterColumns), modifier = Modifier.fillMaxSize(),
             state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
             verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
-            items(rows, key = { it.key.mediaId }) { item ->
+            items(rows, key = { vodGridKey(it.key) }) { item ->
                 PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
                     .onFocusChanged { if (it.isFocused) onFocus(item.key) }
                     .onPreviewKeyEvent { event ->
                         val leftEdge = event.key == Key.DirectionLeft &&
-                            grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key.mediaId }?.column == 0
+                            grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == vodGridKey(item.key) }?.column == 0
                         if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
                         leftEdge
                     }, appearance, onContext, posterOverride = artwork[item.key]?.poster) { onSelect(item.key) }
             }
         }
     }
-    LaunchedEffect(grid) {
+    LaunchedEffect(grid, restoreFocusAllowed) {
+        if (!restoreFocusAllowed) return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == target }
         if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
         repeat(10) {
@@ -439,7 +466,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
     val providerItem = (load as? VodLoad.Ready)?.data
     val metadata = loadVod(providerItem, tmdb, locale) {
         val prefs = tmdb
-        if (providerItem != null && prefs != null && prefs.active && repository is XtreamPlayableRepository)
+        if (providerItem != null && prefs != null && prefs.active && repository.supportsTmdb)
             graph.tmdb.lookup(providerItem, prefs, locale)
         else null
     }
@@ -458,7 +485,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
                             down = if (seasonsReady) seasonFocus else FocusRequester.Default
                         })
-                        if (tmdb?.active == true && repository is XtreamPlayableRepository) {
+                        if (tmdb?.active == true && repository.supportsTmdb) {
                             val label = when (metadata) {
                                 VodLoad.Loading -> R.string.tmdb_checking
                                 VodLoad.Failed -> R.string.tmdb_invalid_response
