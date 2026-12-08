@@ -4,6 +4,26 @@ plugins {
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Robolectric downloads SDK jars at test runtime by default, bypassing Gradle's
+// dependency cache. In CI resolve the two SDKs used by Robolectric 4.14.1
+// up front through Gradle/Maven Central, then run tests using the local jars.
+if (providers.environmentVariable("CI").orNull == "true") {
+    val sdkJars = listOf("11-robolectric-6757853-i7", "15-robolectric-12650502-i7").map { version ->
+        configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:$version")
+        ).apply { isTransitive = false }
+    }
+    val sdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
+    val stageSdkJars = tasks.register<org.gradle.api.tasks.Sync>("stageRobolectricSdkJars") {
+        sdkJars.forEach { from(it) }
+        into(sdkDirectory)
+    }
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        dependsOn(stageSdkJars)
+        systemProperty("robolectric.dependency.dir", sdkDirectory.get().asFile.absolutePath)
+    }
+}
+
 android {
     namespace = "app.lunatv.player"
     compileSdk = 35

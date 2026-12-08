@@ -97,14 +97,16 @@ class LanImportServerTest {
         assertFalse(LanImportPolicy.sameSubnet(ip("192.168.1.2") as Inet4Address, ip("192.168.2.44"), 24))
         val server = LanImportServer(loopback, 8, 0) { LanImportResult.SAVED }
         server.start()
-        val port = URI(server.url).port
+        assertTrue(server.isListening)
         server.close()
-        // The kernel may assign the released ephemeral port to another test/client.
-        // Check the old listener is gone, then verify restart on a fresh ephemeral port.
-        assertThrows(java.io.IOException::class.java) {
-            Socket().use { it.connect(java.net.InetSocketAddress(loopback, port), 500) }
+        // Assert this actual ServerSocket closed, not whether an unrelated process
+        // has already bound the released ephemeral port.
+        assertFalse(server.isListening)
+        assertThrows(IllegalStateException::class.java) { server.start() }
+        LanImportServer(loopback, 8, 0) { LanImportResult.SAVED }.use {
+            it.start()
+            assertTrue(it.isListening)
         }
-        LanImportServer(loopback, 8, 0) { LanImportResult.SAVED }.use { it.start() }
         assertEquals(9118, LanImportPolicy.PORT)
     }
 }

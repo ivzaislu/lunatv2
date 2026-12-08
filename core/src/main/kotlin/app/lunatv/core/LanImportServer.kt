@@ -63,6 +63,11 @@ class LanImportServer(
         "http://${address.hostAddress}:${checkNotNull(listener).localPort}"
     }
 
+    /** State of this listener, independent of other users of its former port. */
+    internal val isListening: Boolean get() = synchronized(lock) {
+        listener?.let { it.isBound && !it.isClosed } == true
+    }
+
     fun start() = synchronized(lock) {
         check(!closed.get() && listener == null)
         require(prefix in 1..32 && (LanImportPolicy.privateIpv4(address) || address.isLoopbackAddress))
