@@ -206,12 +206,17 @@ internal class XmltvGuideRepository(
                 val active = java.util.concurrent.atomic.AtomicReference<XmltvHttpLoad?>()
                 continuation.invokeOnCancellation { active.get()?.cancel() }
                 val result = runCatching {
-                    val batch = ArrayList<EpgProgrammeRow>(500)
+                    val batch = ArrayList<EpgProgrammeRow>(2000)
+                    var batchChars = 0L
+                    var storageNs = 0L
                     fun flush() {
                         if (batch.isEmpty()) return
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
+                        val before = System.nanoTime()
                         cache.append(batch)
+                        storageNs += System.nanoTime() - before
                         batch.clear()
+                        batchChars = 0
                     }
                     val remainingIds = ids?.toMutableSet()
                     val covered = hashSetOf<String>()
@@ -224,10 +229,11 @@ internal class XmltvGuideRepository(
                         if (remainingIds?.isEmpty() == true) break
                         if (!continuation.isActive) throw CancellationException("EPG canceled")
                         val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val remainingTime = 300_000L - elapsed
+                        val remainingTime = 3_600_000L - elapsed
                         if (remainingTime <= 0 || total >= 500_000)
                             throw IllegalStateException("EPG aggregate limit")
-                        val load = XmltvHttpLoader(XmltvHttpLimits(totalTimeoutMs = remainingTime,
+                        val load = XmltvHttpLoader(XmltvHttpLimits(totalTimeoutMs = minOf(900_000L, remainingTime),
+                            parseTimeoutMs = minOf(900_000L, remainingTime),
                             xml = XmltvLimits(maxMatched = 500_000 - total, maxTextChars = 2048))).newLoad(url)
                         active.set(load)
                         if (!continuation.isActive) load.cancel()
@@ -237,6 +243,8 @@ internal class XmltvGuideRepository(
                         EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_START, DiagnosticField.OPERATION to operation,
                             DiagnosticField.FEED to feed, DiagnosticField.FEEDS to input.urls.size.toLong())
                         var written = 0L
+                        var downloadMs = 0L
+                        val storageBefore = storageNs
                         var lastParseLog = feedStart
                         var receivedBytes = 0L
                         var contentBytes = -1L
@@ -256,6 +264,13 @@ internal class XmltvGuideRepository(
                                         DiagnosticField.FEED to feed, DiagnosticField.HTTP_CODE to p.httpCode.toLong(),
                                         DiagnosticField.BYTES to p.receivedBytes, DiagnosticField.TOTAL_BYTES to p.contentBytes,
                                         DiagnosticField.ELAPSED_MS to feedElapsed())
+                                }, spoolDirectory = cache.spoolDirectory, onDownloaded = { duration ->
+                                    downloadMs = duration
+                                    cache.report(progressBase.copy(stage = EpgImportStage.PARSING, bytes = receivedBytes,
+                                        totalBytes = contentBytes, httpCode = 200))
+                                    EpgDiagnostics.event(DiagnosticEvent.EPG_DOWNLOAD_DONE, DiagnosticField.OPERATION to operation,
+                                        DiagnosticField.FEED to feed, DiagnosticField.BYTES to receivedBytes,
+                                        DiagnosticField.DOWNLOAD_MS to duration)
                                 }, onChannel = { c ->
                                     if (input.shared && c.id !in covered && c.id !in declared) {
                                         metadataChars += c.id.length + c.names.sumOf { it.length }.toLong()
@@ -270,7 +285,8 @@ internal class XmltvGuideRepository(
                                 batch.add(EpgProgrammeRow(scope, generation, p.channelId, p.startMs,
                                     id, p.endMs, p.title, p.description))
                                 written++
-                                if (batch.size >= 500) flush()
+                                batchChars += p.title.length + (p.description?.length ?: 0) + p.channelId.length
+                                if (batch.size >= 2000 || batchChars >= 1_000_000L) flush()
                                 val nowNs = System.nanoTime()
                                 if (nowNs - lastParseLog >= 2_000_000_000L) {
                                     lastParseLog = nowNs
@@ -306,6 +322,8 @@ internal class XmltvGuideRepository(
                                 DiagnosticField.FEED to feed, DiagnosticField.ENTRIES to written,
                                 DiagnosticField.SCANNED to stats.scanned.toLong(), DiagnosticField.SKIPPED to stats.skipped.toLong(),
                                 DiagnosticField.CHANNELS to matched.size.toLong(), DiagnosticField.BYTES to receivedBytes,
+                                DiagnosticField.DOWNLOAD_MS to downloadMs, DiagnosticField.PARSE_MS to (feedElapsed() - downloadMs).coerceAtLeast(0),
+                                DiagnosticField.STORAGE_MS to ((storageNs - storageBefore) / 1_000_000L),
                                 DiagnosticField.ELAPSED_MS to feedElapsed())
                         } catch (e: Exception) {
                             if (e !is CancellationException) EpgDiagnostics.event(DiagnosticEvent.EPG_FEED_FAILED,

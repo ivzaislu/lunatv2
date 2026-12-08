@@ -22,17 +22,62 @@ class XmltvProgramme(
 }
 
 object XmltvTime {
-    private val syntax = Regex("""(\d{12}|\d{14})(?:\s+([+-]\d{4}|Z|UTC))?""")
+    /** Allocation-free Gregorian conversion, independent of default device timezone.
+     * XMLTV timestamps are modern dates, so no Julian calendar cutover is needed.
+     */
     fun parse(value: String?): Long? {
-        val match = syntax.matchEntire(value?.trim() ?: return null) ?: return null
-        val digits = match.groupValues[1]
-        val offset = match.groupValues[2].let { if (it.isEmpty() || it == "Z" || it == "UTC") "+0000" else it }
-        if (offset.substring(1, 3).toInt() > 23 || offset.substring(3).toInt() > 59) return null
-        val format = SimpleDateFormat(if (digits.length == 14) "yyyyMMddHHmmss Z" else "yyyyMMddHHmm Z", Locale.US)
-        format.isLenient = false
-        format.timeZone = TimeZone.getTimeZone("UTC")
-        return try { format.parse("$digits $offset")?.time?.takeIf { it >= 0 } }
-        catch (_: java.text.ParseException) { null }
+        val raw = value ?: return null
+        var left = 0
+        var right = raw.length
+        while (left < right && raw[left].isWhitespace()) left++
+        while (right > left && raw[right - 1].isWhitespace()) right--
+        var end = left
+        while (end < right && raw[end] in '0'..'9') end++
+        val digits = end - left
+        if (digits != 12 && digits != 14) return null
+        fun number(at: Int, count: Int): Int {
+            var result = 0
+            for (i in at until at + count) {
+                val n = raw[i] - '0'
+                if (n !in 0..9) return -1
+                result = result * 10 + n
+            }
+            return result
+        }
+        val year = number(left, 4)
+        val month = number(left + 4, 2)
+        val day = number(left + 6, 2)
+        val hour = number(left + 8, 2)
+        val minute = number(left + 10, 2)
+        val second = if (digits == 14) number(left + 12, 2) else 0
+        if (year < 1969 || month !in 1..12 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
+        val leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        val daysInMonth = when (month) { 2 -> if (leap) 29 else 28; 4, 6, 9, 11 -> 30; else -> 31 }
+        if (day !in 1..daysInMonth) return null
+        var offset = 0
+        if (end < right) {
+            if (!raw[end].isWhitespace()) return null
+            while (end < right && raw[end].isWhitespace()) end++
+            if (right - end == 1 && raw[end] == 'Z' ||
+                right - end == 3 && raw.regionMatches(end, "UTC", 0, 3)) {
+                offset = 0
+            } else {
+                if (right - end != 5 || raw[end] != '+' && raw[end] != '-') return null
+                val h = number(end + 1, 2)
+                val m = number(end + 3, 2)
+                if (h !in 0..23 || m !in 0..59) return null
+                offset = (h * 60 + m) * if (raw[end] == '-') -1 else 1
+            }
+        }
+        val before = year.toLong() - 1
+        val days = (year - 1970L) * 365 + before / 4 - before / 100 + before / 400 - 477
+        val monthStart = when (month) {
+            1 -> 0; 2 -> 31; 3 -> 59; 4 -> 90; 5 -> 120; 6 -> 151
+            7 -> 181; 8 -> 212; 9 -> 243; 10 -> 273; 11 -> 304; else -> 334
+        }
+        val epochDay = days + monthStart + day - 1 + if (leap && month > 2) 1 else 0
+        val epoch = (epochDay * 86400 + hour * 3600 + minute * 60 + second - offset * 60) * 1000
+        return epoch.takeIf { it >= 0 }
     }
 }
 
@@ -133,6 +178,7 @@ object XmltvParser {
         var start: Long? = null
         var end: Long? = null
         var missingStop = false
+        var captureProgramme = false
         var title: String? = null
         var description: String? = null
         var capture: String? = null
@@ -189,9 +235,12 @@ object XmltvParser {
                             else skipped++
                         }
                     }
+                    val a = start; val b = end
+                    captureProgramme = a != null && a >= 0 && a < toMs &&
+                        (b != null && b > a && b > fromMs || missingStop && a >= (fromMs - 12 * 3600000L).coerceAtLeast(0))
                     title = null; description = null
                 }
-                if (depth == 3 && channel != null &&
+                if (depth == 3 && captureProgramme && channel != null &&
                     ((qName == "title" && title == null) || (qName == "desc" && description == null))) {
                     capture = qName
                     buffer.setLength(0)

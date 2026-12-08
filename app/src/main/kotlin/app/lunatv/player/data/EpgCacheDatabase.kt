@@ -96,7 +96,7 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
 }
 
-internal class EpgCacheStore(private val db: EpgCacheDatabase) {
+internal class EpgCacheStore(private val db: EpgCacheDatabase, val spoolDirectory: java.io.File? = null) {
     private val mutableRevision = MutableStateFlow(0L)
     val revision = mutableRevision.asStateFlow()
     private val mutableProgress = MutableStateFlow<EpgImportProgress?>(null)

@@ -1,6 +1,10 @@
 package app.lunatv.core
 
-import java.io.FilterInputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.PushbackInputStream
 import java.util.concurrent.CancellationException
@@ -17,11 +21,12 @@ import okhttp3.Request
 
 data class XmltvHttpLimits(
     val maxWireBytes: Long = 64L * 1024 * 1024,
-    val totalTimeoutMs: Long = 300_000,
+    val totalTimeoutMs: Long = 900_000,
+    val parseTimeoutMs: Long = 900_000,
     val maxRedirects: Int = 5,
     val xml: XmltvLimits = XmltvLimits()
 ) {
-    init { require(maxWireBytes > 0 && totalTimeoutMs in 1..300_000 && maxRedirects in 0..10) }
+    init { require(maxWireBytes > 0 && totalTimeoutMs in 1..1_800_000 && parseTimeoutMs in 1..1_800_000 && maxRedirects in 0..10) }
 }
 
 /** Only fixed failure categories and numeric HTTP status leave the transport. */
@@ -57,6 +62,8 @@ class XmltvHttpLoad internal constructor(
     fun execute(
         wantedIds: Set<String>?, fromMs: Long, toMs: Long, shiftMinutes: Int = 0,
         onProgress: (XmltvTransferProgress) -> Unit = {},
+        spoolDirectory: File? = null,
+        onDownloaded: (Long) -> Unit = {},
         onChannel: (XmltvChannel) -> Unit = {},
         onProgramme: (XmltvProgramme) -> Unit
     ): XmltvResult {
@@ -94,15 +101,23 @@ class XmltvHttpLoad internal constructor(
                         if (response.code != 200) throw XmltvLoadException(XmltvFailure.HTTP_STATUS, response.code)
                         val body = response.body ?: throw XmltvLoadException(XmltvFailure.EMPTY_BODY)
                         if (body.contentLength() > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
-                        var received = 0L
-                        var lastReport = System.nanoTime()
                         val length = body.contentLength()
-                        onProgress(XmltvTransferProgress(response.code, 0, length))
-                        val wire = object : FilterInputStream(body.byteStream()) {
-                            fun account(n: Int) {
-                                if (n > 0) {
+                        val temporary = File.createTempFile("luna-xmltv-", ".tmp", spoolDirectory)
+                        try {
+                            var received = 0L
+                            var lastReport = System.nanoTime()
+                            onProgress(XmltvTransferProgress(response.code, 0, length))
+                            val buffer = ByteArray(64 * 1024)
+                            BufferedOutputStream(FileOutputStream(temporary), buffer.size).use { output ->
+                                val stream = body.byteStream()
+                                while (true) {
+                                    checkActive()
+                                    val n = stream.read(buffer)
+                                    if (n < 0) break
+                                    if (n == 0) continue
                                     received += n
                                     if (received > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
+                                    output.write(buffer, 0, n)
                                     val now = System.nanoTime()
                                     if (now - lastReport >= 2_000_000_000L) {
                                         lastReport = now
@@ -110,27 +125,37 @@ class XmltvHttpLoad internal constructor(
                                     }
                                 }
                             }
-                            override fun read(): Int { checkActive(); return super.read().also { if (it >= 0) account(1) } }
-                            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                                checkActive(); return super.read(b, off, len).also { account(it) }
-                            }
-                        }
-                        val stream = PushbackInputStream(wire, 2)
-                        val first = stream.read()
-                        val second = stream.read()
-                        if (second >= 0) stream.unread(second)
-                        if (first >= 0) stream.unread(first)
-                        val gzipped = first == 0x1f && second == 0x8b
-                        val encoding = response.header("Content-Encoding")?.trim()?.lowercase(java.util.Locale.ROOT)
-                        if (encoding != null && encoding != "identity" && (encoding != "gzip" || !gzipped))
-                            throw XmltvLoadException(XmltvFailure.ENCODING)
-                        processing = true
-                        val decoded = if (gzipped) GZIPInputStream(stream) else stream
-                        decoded.use {
-                            val result = XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
-                                limits.xml, ::checkActive, onChannel, onProgramme)
+                            if (length >= 0 && length != received) throw XmltvLoadException(XmltvFailure.NETWORK)
+                            if (received == 0L) throw XmltvLoadException(XmltvFailure.EMPTY_BODY)
                             onProgress(XmltvTransferProgress(response.code, received, length))
-                            return result
+                            // The HTTP body has reached EOF. Release network resources before parsing.
+                            response.close()
+                            active.compareAndSet(call, null)
+                            processing = true
+                            val parseStart = System.nanoTime()
+                            fun checkParse() {
+                                if (canceled.get()) throw CancellationException("XMLTV canceled")
+                                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - parseStart) >= limits.parseTimeoutMs)
+                                    throw XmltvLoadException(XmltvFailure.TIMEOUT)
+                            }
+                            onDownloaded(TimeUnit.NANOSECONDS.toMillis(parseStart - started))
+                            PushbackInputStream(BufferedInputStream(FileInputStream(temporary), buffer.size), 2).use { stream ->
+                                val first = stream.read()
+                                val second = stream.read()
+                                if (second >= 0) stream.unread(second)
+                                if (first >= 0) stream.unread(first)
+                                val gzipped = first == 0x1f && second == 0x8b
+                                val encoding = response.header("Content-Encoding")?.trim()?.lowercase(java.util.Locale.ROOT)
+                                if (encoding != null && encoding != "identity" && (encoding != "gzip" || !gzipped))
+                                    throw XmltvLoadException(XmltvFailure.ENCODING)
+                                val decoded = if (gzipped) GZIPInputStream(stream, buffer.size) else stream
+                                decoded.use {
+                                    return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
+                                        limits.xml, ::checkParse, onChannel, onProgramme)
+                                }
+                            }
+                        } finally {
+                            temporary.delete()
                         }
                     }
                 }
@@ -139,7 +164,8 @@ class XmltvHttpLoad internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            checkActive()
+            if (canceled.get()) throw CancellationException("XMLTV canceled")
+            if (!processing) checkActive()
             // Never propagate a transport or parser exception containing URL, header or XML content.
             if (e is XmltvLoadException) throw e
             throw XmltvLoadException(when {

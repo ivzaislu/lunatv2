@@ -26,7 +26,7 @@ class AppGraph(app: Application) {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .fallbackToDestructiveMigration().build()
     }
-    internal val epgCache by lazy { EpgCacheStore(epgDatabase) }
+    internal val epgCache by lazy { EpgCacheStore(epgDatabase, app.cacheDir) }
     internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
