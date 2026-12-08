@@ -382,4 +382,7 @@
     <string name="epg_binding_empty">Keine Sender für diesen Filter auf dieser Seite.</string>
     <string name="epg_binding_previous">Vorherige Seite</string>
     <string name="epg_binding_next">Nächste Seite</string>
+    <string name="archive_position_unknown">Der Archivstream meldet keine feste Sendungsposition.</string>
+    <string name="archive_seek_unavailable">Dieser Archivstream unterstützt kein Spulen.</string>
+    <string name="archive_seek_until">Spulen möglich bis %1$s</string>
 </resources>
