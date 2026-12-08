@@ -1,5 +1,7 @@
 package app.lunatv.player.ui.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,7 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +44,8 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private enum class LiveLevel { CHANNELS, GROUPS, MAIN }
@@ -52,8 +56,10 @@ internal val liveOverlayPanelShape = RoundedCornerShape(6.dp)
 @Composable
 internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                            selected: Boolean = false, symbol: String = "", subtitle: String? = null,
-                           currentProgress: Float? = null) {
-    Button(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 34.dp).lunaFocusFrame(),
+                           currentProgress: Float? = null, supportingText: String? = null,
+                           leading: (@Composable () -> Unit)? = null) {
+    Button(onClick = onClick, modifier = modifier.fillMaxWidth()
+        .heightIn(min = if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         colors = ButtonDefaults.colors(containerColor = if (selected) C.Focus.copy(alpha = .60f) else C.Surface.copy(alpha = .18f),
             contentColor = C.Text, focusedContainerColor = C.Focus, focusedContentColor = C.Text,
@@ -62,9 +68,12 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (subtitle != null) Text(subtitle, color = C.Text, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(label, color = C.Text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(label, color = C.Text, fontSize = 12.sp, maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (supportingText != null) Text(supportingText, color = C.Text, fontSize = 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 currentProgress?.let { progress ->
                     Box(Modifier.fillMaxWidth().height(2.dp).background(C.Divider)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(C.Accent))
@@ -135,75 +144,108 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                 true
             }
         }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.weight(.30f).fillMaxHeight().background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(stringResource(when (level) {
-                    LiveLevel.CHANNELS -> R.string.osd_channels
-                    LiveLevel.GROUPS -> R.string.ui_groups
-                    LiveLevel.MAIN -> R.string.brand
-                }), fontSize = 19.sp, color = C.Text)
-                if (level == LiveLevel.CHANNELS) Text(groups.firstOrNull { it.id == group }?.name?.takeIf { it.isNotBlank() }
-                    ?: stringResource(if (group == null) R.string.catalog_all else R.string.catalog_ungrouped),
-                    fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                key(level) {
-                    val menuFocus = remember { FocusRequester() }
-                    val menuList = rememberLazyListState()
-                    val list = if (level == LiveLevel.CHANNELS) channelList else menuList
-                    val active = when (level) {
-                        LiveLevel.CHANNELS -> focusedIndex.coerceIn(rows.indices)
-                        LiveLevel.GROUPS -> groups.indexOfFirst { it.id == group } + 1
-                        LiveLevel.MAIN -> 0
-                    }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        when (level) {
-                            LiveLevel.CHANNELS -> itemsIndexed(rows, key = { _, row -> row.ref.stableId }) { i, row ->
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    if (showLogos) LiveLogo(row.ref, Modifier.size(36.dp, 28.dp))
-                                    LiveOverlayRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString("  ").ifBlank {
+            if (level == LiveLevel.CHANNELS && epgFocused && focusedRow != null) {
+                // Only one left-hand panel exists in the focus tree at any time.
+                val enteredAt = remember(focusedRow.ref) { now }
+                val slide = remember { Animatable(-1f) }
+                LaunchedEffect(Unit) { slide.animateTo(0f, tween(180)) }
+                LiveProgrammeColumns(focusedRow, repository, now, enteredAt, true, { selectChannel(focusedIndex) },
+                    Modifier.weight(.38f).fillMaxHeight().graphicsLayer { translationX = size.width * slide.value },
+                    Modifier.weight(.62f).fillMaxHeight(), showLogos = showLogos)
+            } else {
+                Column(Modifier.weight(.38f).fillMaxHeight().background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(stringResource(when (level) {
+                        LiveLevel.CHANNELS -> R.string.osd_channels
+                        LiveLevel.GROUPS -> R.string.ui_groups
+                        LiveLevel.MAIN -> R.string.brand
+                    }), fontSize = 19.sp, color = C.Text)
+                    if (level == LiveLevel.CHANNELS) Text(groups.firstOrNull { it.id == group }?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(if (group == null) R.string.catalog_all else R.string.catalog_ungrouped),
+                        fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    key(level) {
+                        val menuFocus = remember { FocusRequester() }
+                        val menuList = rememberLazyListState()
+                        val list = if (level == LiveLevel.CHANNELS) channelList else menuList
+                        val active = when (level) {
+                            LiveLevel.CHANNELS -> focusedIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
+                            LiveLevel.GROUPS -> groups.indexOfFirst { it.id == group } + 1
+                            LiveLevel.MAIN -> 0
+                        }
+                        // Read current programmes only for the visible page and its neighbours.
+                        // The published cache is the sole source; scrolling never requests a refresh.
+                        val programmes = if (level == LiveLevel.CHANNELS) {
+                            val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+                            val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
+                            val revision by repository.cacheRevision.collectAsStateWithLifecycle()
+                            val page by remember(channelList) { derivedStateOf { (channelList.firstVisibleItemIndex / 25) * 25 } }
+                            val keys = remember(rows, page) {
+                                val start = page.coerceIn(0, rows.size)
+                                rows.subList(start, minOf(rows.size, start + 50)).map(GuideChannelKey::live).distinct()
+                            }
+                            var current by remember(repository, feeds, mappings, revision) {
+                                mutableStateOf<Map<GuideChannelKey, GuideProgramme>>(emptyMap())
+                            }
+                            LaunchedEffect(repository, keys, now, feeds, mappings, revision) {
+                                try {
+                                    val schedules = repository.cachedSchedules(keys, GuideWindow(now, now + 1L))
+                                    current = schedules.orEmpty().mapNotNull { schedule ->
+                                        GuidePolicy.current(schedule, now)?.let { schedule.channel to it }
+                                    }.toMap()
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { current = emptyMap() }
+                            }
+                            current
+                        } else emptyMap()
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            when (level) {
+                                LiveLevel.CHANNELS -> itemsIndexed(rows, key = { _, row -> row.ref.stableId }) { i, row ->
+                                    val programme = programmes[GuideChannelKey.live(row)]
+                                        ?.takeIf { now in it.startMs until it.endMs }
+                                    LiveOverlayRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString(" · ").ifBlank {
                                         stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
                                     }, { selectChannel(i) },
-                                        Modifier.weight(1f).focusProperties { canFocus = !epgFocused }
-                                            .then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
+                                        Modifier.then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
                                             .onFocusChanged { if (it.isFocused) focusedIndex = i },
-                                        selected = i == activeIndex || (epgFocused && i == focusedIndex),
-                                        symbol = if (i == activeIndex) "▶" else "")
+                                        selected = i == activeIndex,
+                                        symbol = if (i == activeIndex) "▶" else "",
+                                        supportingText = programme?.title.orEmpty(),
+                                        leading = { if (showLogos) LiveLogo(row.ref, Modifier.size(44.dp, 40.dp)) })
                                 }
-                            }
-                            LiveLevel.GROUPS -> {
-                                item { LiveOverlayRow(stringResource(R.string.catalog_all), { selectGroup(null) },
-                                    if (active == 0) Modifier.focusRequester(menuFocus) else Modifier, selected = group == null) }
-                                itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
-                                    LiveOverlayRow(g.name.ifBlank { stringResource(R.string.catalog_ungrouped) }, { selectGroup(g.id) },
-                                        if (i + 1 == active) Modifier.focusRequester(menuFocus) else Modifier, selected = group == g.id)
+                                LiveLevel.GROUPS -> {
+                                    item { LiveOverlayRow(stringResource(R.string.catalog_all), { selectGroup(null) },
+                                        if (active == 0) Modifier.focusRequester(menuFocus) else Modifier, selected = group == null) }
+                                    itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
+                                        LiveOverlayRow(g.name.ifBlank { stringResource(R.string.catalog_ungrouped) }, { selectGroup(g.id) },
+                                            if (i + 1 == active) Modifier.focusRequester(menuFocus) else Modifier, selected = group == g.id)
+                                    }
                                 }
-                            }
-                            LiveLevel.MAIN -> itemsIndexed(Section.entries.toList(), key = { _, section -> section.name }) { i, section ->
-                                LiveOverlayRow(stringResource(when (section) {
-                                    Section.TV -> R.string.nav_tv
-                                    Section.MOVIES -> R.string.nav_movies
-                                    Section.SERIES -> R.string.nav_series
-                                    Section.FAVORITES -> R.string.nav_favorites
-                                    Section.HISTORY -> R.string.nav_history
-                                    Section.SETTINGS -> R.string.nav_settings
-                                }), { close { onNavigate?.invoke(section) } },
-                                    if (i == 0) Modifier.focusRequester(menuFocus) else Modifier)
+                                LiveLevel.MAIN -> itemsIndexed(Section.entries.toList(), key = { _, section -> section.name }) { i, section ->
+                                    LiveOverlayRow(stringResource(when (section) {
+                                        Section.TV -> R.string.nav_tv
+                                        Section.MOVIES -> R.string.nav_movies
+                                        Section.SERIES -> R.string.nav_series
+                                        Section.FAVORITES -> R.string.nav_favorites
+                                        Section.HISTORY -> R.string.nav_history
+                                        Section.SETTINGS -> R.string.nav_settings
+                                    }), { close { onNavigate?.invoke(section) } },
+                                        if (i == 0) Modifier.focusRequester(menuFocus) else Modifier)
+                                }
                             }
                         }
-                    }
-                    LaunchedEffect(level, selectedQueue, epgFocused) {
-                        if (level == LiveLevel.CHANNELS && epgFocused) return@LaunchedEffect
-                        list.scrollToItem(active)
-                        val focus = if (level == LiveLevel.CHANNELS) channelFocus else menuFocus
-                        repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
+                        LaunchedEffect(level, selectedQueue) {
+                            if (level == LiveLevel.CHANNELS && rows.isEmpty()) return@LaunchedEffect
+                            // Reuse the channel list state after EPG closes; do not jump to the top.
+                            withFrameNanos {}
+                            if (list.layoutInfo.visibleItemsInfo.none { it.index == active }) list.scrollToItem(active)
+                            val focus = if (level == LiveLevel.CHANNELS) channelFocus else menuFocus
+                            repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
+                        }
                     }
                 }
+                Spacer(Modifier.weight(.62f))
             }
-            if (level == LiveLevel.CHANNELS && focusedRow != null) {
-                LiveProgrammeColumns(focusedRow, repository, now, openedAt, epgFocused, { selectChannel(focusedIndex) },
-                    Modifier.weight(.27f).fillMaxHeight(), Modifier.weight(.43f).fillMaxHeight())
-            } else Spacer(Modifier.weight(.70f))
         }
     }
 }
