@@ -40,7 +40,7 @@ import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
-import app.lunatv.player.ui.components.CatalogSearch
+import app.lunatv.player.ui.components.InlineVodSearch
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
@@ -191,7 +191,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     val session = remember(memory, repository.sourceId, kind, browseRevision) { memory?.session(repository.sourceId, kind, browseRevision) ?: VodBrowseSession() }
     var category by session::category
     var query by session::query
-    var searching by remember(repository, kind) { mutableStateOf(false) }
+    var searchDraft by remember(session) { mutableStateOf(query.text) }
+    var searchFocused by remember(session) { mutableStateOf(false) }
     var yearPicker by remember(repository, kind) { mutableStateOf(false) }
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
@@ -209,6 +210,14 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var contextTarget by remember(repository, kind, category, query) { mutableStateOf<ContextTarget<VodItem>?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
+    fun applySearch() {
+        val text = searchDraft.trim()
+        if (query.text != text) { query = query.copy(text = text); restore = null }
+    }
+    LaunchedEffect(session, searchDraft) {
+        delay(350)
+        applySearch()
+    }
     LaunchedEffect(repository, kind, category, query, request) {
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
@@ -226,9 +235,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
 
     fun back() {
         if (selected != null) { restore = selected; selected = null }
-        else if (searching) searching = false
         else if (yearPicker) yearPicker = false
-        else if (query != VodQuery()) { query = VodQuery(); restore = null }
+        else if (query != VodQuery() || searchDraft.isNotBlank()) { searchDraft = ""; query = VodQuery(); restore = null }
         else if (category != null) { category = null; restore = null }
         else onExit()
     }
@@ -238,7 +246,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
         else -> emptyList()
     }
-    RegisterDrawerCategories(if (key == null && !searching && !yearPicker) DrawerCategories(
+    RegisterDrawerCategories(if (key == null && !yearPicker) DrawerCategories(
         stringResource(R.string.ui_categories),
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
         category, { id -> if (category != id) { category = id; restore = null } },
@@ -252,47 +260,22 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
 
-        if (searching) {
-            CatalogSearch(query.text, onApply = { query = query.copy(text = it); restore = null; searching = false },
-                onCancel = { searching = false })
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (repository.supportedOrders.size > 1) item {
-                    val orders = VodOrder.entries.filter { it in repository.supportedOrders }
-                    CompactAction("⇅", stringResource(when (query.order) {
-                        VodOrder.SOURCE -> R.string.ui_order_source
-                        VodOrder.TITLE_ASC -> R.string.ui_order_asc
-                        VodOrder.TITLE_DESC -> R.string.ui_order_desc
-                        VodOrder.YEAR_DESC -> R.string.ui_order_year
-                        VodOrder.RATING_DESC -> R.string.ui_order_rating
-                    }), { query = query.copy(order = orders[(orders.indexOf(query.order) + 1) % orders.size]); restore = null })
-                }
-                if (repository.supportsYearFilter) item {
-                    TvButton(query.year?.toString() ?: stringResource(R.string.ui_year), {
-                        searching = false; yearPicker = true
-                    }, selected = query.year != null)
-                }
-                if (query != VodQuery()) item {
-                    CompactAction("×", stringResource(R.string.ui_clear), {
-                        query = VodQuery(); restore = null; searching = false
-                    })
-                }
-            }
-        } else if (yearPicker) {
+        if (yearPicker) {
             YearFilter(query.year, onApply = { query = query.copy(year = it); restore = null; yearPicker = false },
                 onCancel = { yearPicker = false })
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvButton(playlistLabel.ifBlank { stringResource(R.string.ui_categories) },
-                    { openCategories() }, Modifier.weight(1f, fill = false)
-                        .openMenuOnLeft { openCategories() }.testTag("vod_playlist_name"))
-                Spacer(Modifier.weight(1f))
-                if (repository.supportsSearch) TvButton(stringResource(R.string.ui_search),
-                    { searching = true }, Modifier.widthIn(min = 132.dp).testTag("vod_search"),
-                    selected = query != VodQuery())
+                Box(Modifier.weight(1f)) {
+                    TvButton(playlistLabel.ifBlank { stringResource(R.string.ui_categories) },
+                        { openCategories() }, Modifier.openMenuOnLeft { openCategories() }.testTag("vod_playlist_name"))
+                }
+                if (repository.supportsSearch) InlineVodSearch(searchDraft, { searchDraft = it },
+                    onSubmit = { applySearch() }, onFocus = { searchFocused = it },
+                    modifier = Modifier.width(220.dp))
             }
         }
-        if (!searching && !yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
+        if (!yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
             if (feed.items.isEmpty()) {
                 when {
                     failed -> RetryVod { request++ }
@@ -304,7 +287,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
                     onCategories = { openCategories() }, onContext = { contextTarget = it },
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
-                    restoreFocusAllowed = !categoriesOpen && contextTarget == null)
+                    restoreFocusAllowed = !categoriesOpen && contextTarget == null,
+                    searchFocused = searchFocused)
                 if (failed) RetryVod { request++ }
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
                 LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen, contextTarget != null) {
@@ -325,6 +309,26 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         }, false))
         if (item.key.kind == MediaKind.MOVIE && onPlay != null)
             add(ContextAction(stringResource(R.string.ui_watch), { onPlay.invoke(item.key) }, false))
+        if (repository.supportedOrders.size > 1) {
+            val orders = VodOrder.entries.filter { it in repository.supportedOrders }
+            val nextOrder = orders[(orders.indexOf(query.order) + 1) % orders.size]
+            val label = when (nextOrder) {
+                VodOrder.SOURCE -> R.string.ui_order_source
+                VodOrder.TITLE_ASC -> R.string.ui_order_asc
+                VodOrder.TITLE_DESC -> R.string.ui_order_desc
+                VodOrder.YEAR_DESC -> R.string.ui_order_year
+                VodOrder.RATING_DESC -> R.string.ui_order_rating
+            }
+            add(ContextAction("⇅ " + stringResource(label), {
+                query = query.copy(order = nextOrder); restore = null
+            }, false))
+        }
+        if (repository.supportsYearFilter) add(ContextAction(stringResource(R.string.ui_year), {
+            searchFocused = false; yearPicker = true
+        }, false))
+        if (query != VodQuery() || searchDraft.isNotBlank()) add(ContextAction(stringResource(R.string.ui_clear), {
+            searchDraft = ""; query = VodQuery(); restore = null
+        }, false))
         item.year?.takeIf { repository.supportsYearFilter && query.year != it }?.let { year ->
             add(ContextAction(stringResource(R.string.ui_context_year, year), {
                 query = query.copy(year = year); restore = null
@@ -345,7 +349,8 @@ private fun RetryVod(retry: () -> Unit) {
 private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
                     appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
                     onSelect: (VodKey) -> Unit, onCategories: () -> Unit, onContext: (ContextTarget<VodItem>) -> Unit,
-                    allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean) {
+                    allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean, searchFocused: Boolean) {
+    val editingSearch by rememberUpdatedState(searchFocused)
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
@@ -414,12 +419,12 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
         }
     }
     LaunchedEffect(grid, restoreFocusAllowed) {
-        if (!restoreFocusAllowed) return@LaunchedEffect
+        if (!restoreFocusAllowed || editingSearch) return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == target }
         if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
         repeat(10) {
             withFrameNanos { }
-            if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (editingSearch || runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
         }
     }
 }
