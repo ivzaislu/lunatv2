@@ -38,6 +38,35 @@ class PlaybackOwnerTest {
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
 
+    @Test fun combinedQueueAllowsCrossPlaylistGroupSelectionButNotForeignQueue() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session) { _, _ -> }
+        val first = row(0)
+        val second = PlaylistListing(PlaylistRef("other", "g2", 0, "other0"), "Other", null, "other-group")
+        val rows = listOf(first, second)
+        val selected = mutableListOf<PlaylistRef>()
+        val queue = LiveZap(rows, "First", { PlayableStream("https://test.example/" + it.sourceId) },
+            groups = listOf(PlaylistGroup("group", "Group", 1), PlaylistGroup("other-group", "Other", 1)),
+            sourceNames = mapOf("source" to "First", "other" to "Second"), onRefSelected = { selected.add(it) })
+        val prefs = PlaybackPreferences()
+        try {
+            owner.open(queue.launch(0, prefs)!!, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertTrue(owner.selectLive(queue.forGroup("other-group")!!, 0, prefs))
+            runCurrent()
+            assertSame(second.ref, owner.launch!!.liveTarget!!.ref)
+            assertEquals("Second", owner.launch!!.info!!.sourceName)
+            assertEquals(listOf(first.ref, second.ref), selected)
+            val foreign = LiveZap(listOf(first), "First", { error("Unrelated queue") })
+            assertFalse(owner.selectLive(foreign, 0, prefs))
+            assertTrue(owner.selectLive(queue, 0, prefs))
+            runCurrent()
+            assertSame(first.ref, owner.launch!!.liveTarget!!.ref)
+        } finally { owner.release() }
+    }
+
     @Test fun archiveLifecycleFlushesLatestCheckpointAndRejectsStaleProgrammeSelection() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

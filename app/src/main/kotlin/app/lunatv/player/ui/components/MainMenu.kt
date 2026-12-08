@@ -27,7 +27,9 @@ internal enum class LeftLevel { GROUPS, MAIN }
 internal data class DrawerCategory(val id: String?, val title: String)
 internal data class DrawerCategories(val title: String, val rows: List<DrawerCategory>,
     val selected: String?, val onSelect: (String?) -> Unit,
-    val loading: Boolean = false, val failed: Boolean = false, val retry: () -> Unit = {})
+    val loading: Boolean = false, val failed: Boolean = false, val retry: () -> Unit = {},
+    val sources: List<DrawerCategory> = emptyList(), val selectedSource: String? = null,
+    val onSourceSelect: ((String?) -> Unit)? = null)
 
 internal class LeftDrawerState {
     var level by mutableStateOf<LeftLevel?>(null)
@@ -123,23 +125,32 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
             } else if (model != null) {
                 val focus = remember { FocusRequester() }
                 val list = rememberLazyListState()
-                val active = model.rows.indexOfFirst { it.id == model.selected }.coerceAtLeast(0)
+                var choosingSource by remember { mutableStateOf(false) }
+                val showSources = choosingSource && model.sources.isNotEmpty()
+                val displayed = if (showSources) model.sources else model.rows
+                val selected = if (showSources) model.selectedSource else model.selected
+                val active = displayed.indexOfFirst { it.id == selected }.coerceAtLeast(0)
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(model.title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    if (model.sources.isNotEmpty()) {
+                        val sourceTitle = model.sources.firstOrNull { it.id == model.selectedSource }?.title.orEmpty()
+                        TvButton(sourceTitle.take(60) + if (showSources) "  ⌃" else "  ⌄", { choosingSource = !choosingSource },
+                            Modifier.fillMaxWidth().testTag("catalog_playlist_selector"))
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(model.rows, key = { it.id?.let { id -> "id:$id" } ?: "all" }) { row ->
-                            TvButton(row.title.take(100), { if (!closing) { model.onSelect(row.id); dismiss() } },
-                                Modifier.fillMaxWidth().then(if (row.id == model.rows.getOrNull(active)?.id)
+                        items(displayed, key = { (if (showSources) "source:" else "group:") + (it.id?.let { id -> "id:$id" } ?: "all") }) { row ->
+                            TvButton(row.title.take(100), { if (!closing) { if (showSources) { model.onSourceSelect?.invoke(row.id); choosingSource = false } else { model.onSelect(row.id); dismiss() } } },
+                                Modifier.fillMaxWidth().then(if (row.id == displayed.getOrNull(active)?.id)
                                     Modifier.focusRequester(focus) else Modifier),
-                                selected = row.id == model.selected)
+                                selected = row.id == selected)
                         }
-                        if (model.loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
-                        if (model.failed) item { TvButton(stringResource(R.string.catalog_reload), model.retry) }
+                        if (!showSources && model.loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
+                        if (!showSources && model.failed) item { TvButton(stringResource(R.string.catalog_reload), model.retry) }
                     }
                 }
-                LaunchedEffect(active) {
-                    if (model.rows.isNotEmpty()) {
+                LaunchedEffect(active, showSources, model.selectedSource) {
+                    if (displayed.isNotEmpty()) {
                         list.scrollToItem(active)
                         repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
                     }

@@ -22,6 +22,25 @@ class PlaylistIndexTest {
         assertEquals(1, index.pageOf(even, index.page(even, 1).single().ref.stableId))
     }
 
+    @Test fun combinedPlaylistsMergeEqualGroupNamesWithoutChangingRefs() {
+        val one = PlaylistIndex.build("one", "g1", listOf(seed(0, group = "News", tvg = "same"),
+            seed(1, group = "Sport")))
+        val two = PlaylistIndex.build("two", "g2", listOf(seed(0, group = "News", tvg = "same"),
+            seed(1, group = "Films")))
+        val all = PlaylistIndex.combine(listOf(one, two))
+        assertEquals(4, all.count)
+        assertEquals(listOf("News", "Sport", "Films"), all.groups.map { it.name })
+        val news = all.filtered(all.groups.first().id, CatalogQuery())
+        assertEquals(2, news.size)
+        assertSame(one.page(null, 0).first().ref, news.first().ref)
+        assertSame(two.page(null, 0).first().ref, news.last().ref)
+        assertNotEquals(news.first().ref.stableId, news.last().ref.stableId)
+        assertThrows(IllegalArgumentException::class.java) { PlaylistIndex.combine(listOf(one, one)) }
+        assertThrows(CancellationException::class.java) {
+            PlaylistIndex.combine(listOf(one, two)) { throw CancellationException() }
+        }
+    }
+
     @Test fun stableUniqueTvgSurvivesOrderTitleAndTokenChanges() {
         val first = PlaylistIndex.build("source", "old", listOf(seed(0, tvg = "id"),
             seed(1, tvg = "other")))

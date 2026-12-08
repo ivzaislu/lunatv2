@@ -80,6 +80,31 @@ class PlaylistIndex private constructor(
         return rows.indexOfFirst { it.ref.stableId == stableId }.takeIf { it >= 0 }?.div(size)
     }
     companion object {
+        /** Aggregate navigation only: retain original source/generation/ordinal/stableId on every ref.
+         * Equal group names are merged without deduplicating channels from different sources. */
+        fun combine(indexes: List<PlaylistIndex>, checkCanceled: () -> Unit = {}): PlaylistIndex {
+            require(indexes.isNotEmpty() && indexes.map { it.sourceId }.distinct().size == indexes.size)
+            require(indexes.sumOf { it.count.toLong() } in 1L..100_000L)
+            val names = linkedMapOf<String, String>()
+            val buckets = linkedMapOf<String, MutableList<PlaylistListing>>()
+            val all = ArrayList<PlaylistListing>()
+            for (index in indexes) {
+                val groupNames = index.groups.associate { it.id to it.name }
+                for (row in index.all) {
+                    if (all.size % 128 == 0) checkCanceled()
+                    val name = groupNames.getValue(row.groupId)
+                    val group = names.getOrPut(name) { PlaylistIdentity.digest("group.all.v1", name) }
+                    val merged = PlaylistListing(row.ref, row.title, row.number, group)
+                    all.add(merged)
+                    buckets.getOrPut(group) { arrayListOf() }.add(merged)
+                }
+            }
+            val labels = names.entries.associate { it.value to it.key }
+            return PlaylistIndex("", PlaylistIdentity.digest("catalog.all.v1",
+                *indexes.flatMap { listOf(it.sourceId, it.generation) }.toTypedArray()),
+                buckets.map { (id, rows) -> PlaylistGroup(id, labels.getValue(id), rows.size) }, all, buckets)
+        }
+
         fun build(sourceId: String, generation: String, seeds: List<PlaylistSeed>, checkCanceled: () -> Unit = {}): PlaylistIndex {
             require(seeds.size in 1..100_000 && seeds.withIndex().all { it.index == it.value.ordinal })
             val bases = seeds.mapIndexed { i, seed ->

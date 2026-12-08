@@ -63,6 +63,16 @@ internal class XmltvGuideRepository(
             require(channels.size <= 50 && channels.distinct().size == channels.size)
             if (channels.isEmpty()) return@withContext emptyList()
             val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+            val partitions = requested.groupBy { it.sourceId to it.generation }
+            if (partitions.size > 1) {
+                val result = ArrayList<GuideSchedule>()
+                for (part in partitions.values) {
+                    val keys = part.map { GuideChannelKey(it.sourceId, it.stableId) }
+                    result.addAll(cachedSchedules(keys, window) ?: return@withContext null)
+                }
+                val byKey = result.associateBy { it.channel }
+                return@withContext GuidePolicy.validate(channels, channels.map { byKey.getValue(it) })
+            }
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
@@ -84,6 +94,18 @@ internal class XmltvGuideRepository(
             require(channels.size <= 50 && channels.distinct().size == channels.size)
             if (channels.isEmpty()) return@withContext emptyList()
             val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+            val partitions = requested.groupBy { it.sourceId to it.generation }
+            if (partitions.size > 1) {
+                val force = refresh.getAndSet(false)
+                val result = ArrayList<GuideSchedule>()
+                for (part in partitions.values) {
+                    if (force) refresh.set(true)
+                    val keys = part.map { GuideChannelKey(it.sourceId, it.stableId) }
+                    result.addAll(schedules(keys, window))
+                }
+                val byKey = result.associateBy { it.channel }
+                return@withContext GuidePolicy.validate(channels, channels.map { byKey.getValue(it) })
+            }
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {

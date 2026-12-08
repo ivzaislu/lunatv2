@@ -423,4 +423,5 @@
     <string name="tmdb_enable">Включить TMDB</string>
     <string name="tmdb_disable">Выключить TMDB</string>
     <string name="tmdb_attribution_pending">Активация пока недоступна: необходимо добавить официальную атрибуцию TMDB.</string>
+    <string name="catalog_all_playlists">Все плейлисты</string>
 </resources>

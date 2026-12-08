@@ -423,4 +423,5 @@
     <string name="tmdb_enable">TMDB aktivieren</string>
     <string name="tmdb_disable">TMDB deaktivieren</string>
     <string name="tmdb_attribution_pending">Aktivierung erst nach Einbindung der offiziellen TMDB-Attribution verfügbar.</string>
+    <string name="catalog_all_playlists">Alle Playlists</string>
 </resources>

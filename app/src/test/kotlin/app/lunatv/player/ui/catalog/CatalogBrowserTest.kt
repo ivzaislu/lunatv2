@@ -78,6 +78,37 @@ class CatalogBrowserTest {
         assertNull(browser.state.value.sourceId)
     }
 
+    @Test fun allPlaylistsMergeGroupsAndKeepSourceScopedPlaybackFocus() = runTest {
+        val browser = CatalogBrowser(this, StandardTestDispatcher(testScheduler)) { index(it) }
+        val one = source("one", "g1", 3)
+        val two = source("two", "g2", 5)
+        browser.sources(listOf(one, two)); browser.activate(); runCurrent()
+        assertEquals("one", browser.state.value.sourceId)
+        browser.source(null); runCurrent()
+        assertNull(browser.state.value.sourceId)
+        assertEquals(8, browser.state.value.allRows.size)
+        assertEquals(listOf(5, 3), browser.state.value.groups.map { it.count })
+        val second = browser.state.value.allRows.last()
+        assertEquals("two", second.ref.sourceId)
+        browser.playbackFocus("two", "g2", second.ref.stableId)
+        assertEquals(second.ref.stableId, browser.state.value.focusedId)
+        browser.playbackFocus("two", "old", second.ref.stableId)
+        assertNull(browser.sourceRows("two", "old"))
+        browser.deactivate(); browser.activate(); runCurrent()
+        assertEquals(second.ref.stableId, browser.state.value.focusedId)
+        browser.group(browser.state.value.groups.first().id)
+        assertEquals(5, browser.state.value.allRows.size)
+        browser.source("two"); runCurrent()
+        assertEquals("two", browser.state.value.sourceId)
+        assertEquals(5, browser.state.value.allRows.size)
+        assertTrue(browser.state.value.allRows.all { it.ref.sourceId == "two" })
+        browser.source(null); runCurrent()
+        browser.sources(listOf(one)); runCurrent()
+        assertNull(browser.state.value.sourceId)
+        assertEquals(3, browser.state.value.allRows.size)
+        browser.deactivate()
+    }
+
     @Test fun newGenerationRestoresStableFocusWhileReplacingOpaqueReference() = runTest {
         val browser = CatalogBrowser(this) { index(it) }
         browser.sources(listOf(source())); browser.activate(); runCurrent()

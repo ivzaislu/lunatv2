@@ -30,7 +30,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     fun activate() = browser.activate()
     fun cancelLaunch() { launchJob?.cancel() }
     fun deactivate() { launchJob?.cancel(); browser.deactivate() }
-    fun source(id: String) { launchJob?.cancel(); browser.source(id) }
+    fun source(id: String?) { launchJob?.cancel(); browser.source(id) }
     fun group(id: String?) { launchJob?.cancel(); browser.group(id) }
     fun query(value: app.lunatv.core.CatalogQuery) { launchJob?.cancel(); browser.query(value) }
     fun page(page: Int) { launchJob?.cancel(); browser.page(page) }
@@ -49,8 +49,9 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
         if (index < 0) return null
         val all = browser.sourceRows(row.ref.sourceId, row.ref.generation) ?: return null
         return LiveZap(rows, source.name, reader::resolve,
-            { id -> browser.playbackFocus(row.ref.sourceId, row.ref.generation, id) }, snapshot.groups,
-            all, snapshot.groupId).launch(index, preferences)
+            groups = snapshot.groups, sourceRows = all, groupId = snapshot.groupId,
+            sourceNames = snapshot.sources.associate { it.sourceId to it.name },
+            onRefSelected = { ref -> browser.playbackFocus(ref.sourceId, ref.generation, ref.stableId) }).launch(index, preferences)
     }
     fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
         if (state.value.allRows.none { it.ref === row.ref }) return

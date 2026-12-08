@@ -87,7 +87,8 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
         val row = queue.rows.getOrNull(index) ?: return false
-        if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
+        if (queue.sourceRows !== current.queue.sourceRows &&
+            (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation)) return false
         if (queue === current.queue) return selectLive(index, preferences)
         val next = queue.launch(index, preferences) ?: return false
         if (launch?.request?.kind == PlaybackKind.LIVE && current.sameChannel(next.liveTarget) &&
@@ -103,7 +104,8 @@ internal class PlaybackOwner(val session: PlaybackSession,
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
         val row = queue.rows.getOrNull(index) ?: return false
-        if (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation) return false
+        if (queue.sourceRows !== current.queue.sourceRows &&
+            (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation)) return false
         val next = queue.archiveLaunch(index, programme, preferences, segmentResolver, resolveArchive = resolveArchive) ?: return false
         open(next, PlaybackMode.FULLSCREEN)
         return true

@@ -54,36 +54,47 @@ internal class CatalogBrowser(
         if (mutable.value.filtering) invalidateFilter()
         mutable.value = mutable.value.copy(loading = false, filtering = false)
     }
+    private var allSelected = false
+    private fun selectedSources(state: CatalogBrowseState): List<CatalogSource> =
+        if (allSelected) state.sources else state.sources.filter { it.sourceId == state.sourceId }
+
     fun sources(sources: List<CatalogSource>) {
         val old = mutable.value
-        val selected = sources.firstOrNull { it.sourceId == old.sourceId } ?: sources.firstOrNull()
-        val previous = old.sources.firstOrNull { it.sourceId == old.sourceId }
-        mutable.value = old.copy(sources = sources)
-        if (selected == null) {
+        val before = selectedSources(old)
+        val selected = if (allSelected) null else sources.firstOrNull { it.sourceId == old.sourceId } ?: sources.firstOrNull()
+        mutable.value = old.copy(sources = sources, sourceId = selected?.sourceId)
+        if (sources.isEmpty()) {
             epoch++; job?.cancel(); index = null; invalidateFilter()
             mutable.value = CatalogBrowseState(sources = sources)
-        } else if (previous == null || selected.sourceId != previous.sourceId || selected.generation != previous.generation ||
-            selected.entries != previous.entries) {
-            if (selected.sourceId != old.sourceId)
+        } else if (before != selectedSources(mutable.value)) {
+            if (selected?.sourceId != old.sourceId)
                 mutable.value = mutable.value.copy(groupId = null, focusedId = null, page = 0, query = CatalogQuery())
-            mutable.value = mutable.value.copy(sourceId = selected.sourceId)
             refresh()
         }
     }
-    fun source(id: String) {
-        if (id == mutable.value.sourceId || mutable.value.sources.none { it.sourceId == id }) return
+    fun source(id: String?) {
+        if (id == null && allSelected || id != null && id == mutable.value.sourceId) return
+        if (id != null && mutable.value.sources.none { it.sourceId == id }) return
+        allSelected = id == null
         mutable.value = mutable.value.copy(sourceId = id, groupId = null, page = 0, focusedId = null, query = CatalogQuery())
         refresh()
     }
     fun refresh() {
         epoch++; job?.cancel(); index = null; invalidateFilter()
-        val source = mutable.value.sources.firstOrNull { it.sourceId == mutable.value.sourceId } ?: return
+        val sources = selectedSources(mutable.value)
+        if (sources.isEmpty()) return
+        val aggregate = allSelected
         val ticket = epoch
         mutable.value = mutable.value.copy(rows = emptyList(), allRows = emptyList(), groups = emptyList(), loading = active, failed = false, filtering = false, resultCount = 0, pages = 0)
         if (!active) return
         job = scope.launch {
             try {
-                val result = load(source)
+                val result = if (aggregate) {
+                    require(sources.sumOf { it.entries.toLong() } <= 100_000L)
+                    val parts = sources.map { load(it) }
+                    val context = currentCoroutineContext()
+                    withContext(filterDispatcher) { PlaylistIndex.combine(parts) { context.ensureActive() } }
+                } else load(sources.single())
                 ensureActive()
                 if (epoch != ticket || !active) return@launch
                 index = result
@@ -161,14 +172,16 @@ internal class CatalogBrowser(
         }
     }
     fun sourceRows(sourceId: String, generation: String): List<PlaylistListing>? =
-        index?.takeIf { it.sourceId == sourceId && it.generation == generation }?.filtered(null, CatalogQuery())
+        index?.takeIf { selectedSources(mutable.value).any { source ->
+            source.sourceId == sourceId && source.generation == generation
+        } }?.filtered(null, CatalogQuery())
 
     /** Called by a fullscreen queue even when the catalog is not composed. */
     fun playbackFocus(sourceId: String, generation: String, id: String) {
-        val current = index?.takeIf { it.sourceId == sourceId && it.generation == generation } ?: return
-        if (mutable.value.sourceId != sourceId) return
+        val current = index ?: return
+        if (selectedSources(mutable.value).none { it.sourceId == sourceId && it.generation == generation }) return
+        val row = current.find(id)?.takeIf { it.ref.sourceId == sourceId && it.ref.generation == generation } ?: return
         if (filtered?.any { it.ref.stableId == id } == true) { focus(id); return }
-        val row = current.find(id) ?: return
         mutable.value = mutable.value.copy(groupId = row.groupId.takeIf { group -> current.groups.any { it.id == group } },
             query = CatalogQuery(), focusedId = id, page = 0)
         rebuild(0, preserveFocus = true)

@@ -87,7 +87,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         // Never keep a returned session for an obsolete/removed catalog generation.
         if (preview && playingRef != null && !state.loading && !state.filtering &&
             (state.sources.none { it.sourceId == playingRef.sourceId && it.generation == playingRef.generation } ||
-                state.sourceId != playingRef.sourceId || state.revision != playingRef.generation ||
+                (state.sourceId != null && (state.sourceId != playingRef.sourceId || state.revision != playingRef.generation)) ||
                 state.allRows.none { it.ref.sameChannel(playingRef) })) {
             owner.closePreview()
             confirmedPreview = null
@@ -175,7 +175,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         stringResource(R.string.ui_groups),
         listOf(DrawerCategory(null, stringResource(R.string.catalog_all))) + groupRows,
         state.groupId, { id -> if (id != state.groupId) vm.group(id) },
-        loading = state.loading, failed = state.failed, retry = vm::refresh) else null)
+        loading = state.loading, failed = state.failed, retry = vm::refresh,
+        sources = listOf(DrawerCategory(null, stringResource(R.string.catalog_all_playlists))) + state.sources.map { DrawerCategory(it.sourceId, it.name) },
+        selectedSource = state.sourceId, onSourceSelect = vm::source) else null)
     BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null) {
         when {
             preview -> stopPreview()
@@ -208,6 +210,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 if (state.query.text.isNotEmpty()) TvButton(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) })
                 // Recovery controls only when there are no programme cells to focus.
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item { TvButton(stringResource(R.string.catalog_all_playlists), { vm.source(null) }, selected = state.sourceId == null) }
                     items(state.sources, key = { it.sourceId }) { source ->
                         TvButton(source.name.take(40), { vm.source(source.sourceId) }, selected = source.sourceId == state.sourceId)
                     }
@@ -246,7 +249,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                     Text(stringResource(R.string.ui_start_preview), color = C.Secondary, fontSize = 12.sp)
                                 }
                             }) else null,
-                            sourceLabel = listOfNotNull(state.sources.firstOrNull { it.sourceId == state.sourceId }?.name,
+                            sourceLabel = listOfNotNull(state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists),
                                 state.groups.firstOrNull { it.id == state.groupId }?.name).joinToString("  ·  "),
                             returnToNow = returnToNow, refreshRequest = refreshRequest)
                     }
@@ -286,6 +289,8 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val sourceFocus = sourceMenuFocus
     ItemContextPanel(if (sourceFocus != null) stringResource(R.string.guide_select_source) else null,
         sourceFocus, if (sourceFocus == null) emptyList() else buildList {
+            add(ContextAction((if (state.sourceId == null) "✓  " else "") + stringResource(R.string.catalog_all_playlists),
+                { vm.source(null) }, state.sourceId == null))
             state.sources.forEach { source ->
                 add(ContextAction((if (source.sourceId == state.sourceId) "✓  " else "") + source.name,
                     { vm.source(source.sourceId) }, source.sourceId == state.sourceId))
@@ -307,7 +312,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         vm.play(row, onPlayback)
                     }, repository = repository, showNumbers = appearance.showChannelNumbers,
                     showLogos = appearance.showChannelLogos, isFavorite = { LibraryKey.live(it) in favorites },
-                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name.orEmpty())
+                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists))
             }
         }
     }

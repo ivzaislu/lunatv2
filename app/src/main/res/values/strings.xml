@@ -424,4 +424,5 @@
     <string name="tmdb_disable">Disable TMDB</string>
     <string name="tmdb_attribution_pending">Activation is unavailable until the official TMDB attribution is bundled.</string>
     <string name="tmdb_attribution_notice" translatable="false">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
+    <string name="catalog_all_playlists">All playlists</string>
 </resources>
