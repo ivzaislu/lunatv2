@@ -148,7 +148,7 @@ class PlaybackSession(
         val playback = engine.state.value
         val current = launch
         val programme = current?.archiveProgramme
-        val target = if (programme != null) {
+        val target = if (current != null && programme != null) {
             val relative = ArchiveSeekPolicy.position(programme, ms)
             val limit = ArchiveSeekPolicy.segmentLimit(programme, archiveOffsetMs,
                 playback.durationMs, playback.seekable, playback.dynamicWindow)
