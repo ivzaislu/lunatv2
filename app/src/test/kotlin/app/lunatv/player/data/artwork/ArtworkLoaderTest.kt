@@ -1,0 +1,51 @@
+package app.lunatv.player.data.artwork
+
+import android.app.Application
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = Application::class)
+class ArtworkLoaderTest {
+    @Test fun concurrentMissingLogosShareOneRequestAndRetryAfterExpiry() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(8) { server.enqueue(MockResponse().setResponseCode(404)) }
+            var clock = 1000L
+            val loader = ArtworkLoader(nowMs = { clock })
+            val url = server.url("/logo.png").toString()
+            val results = List(3) { async { loader.load("epg-live", listOf(url), 128) } }.awaitAll()
+            assertTrue(results.all { it == null })
+            assertEquals(1, server.requestCount)
+            clock += 29_999L
+            assertNull(loader.load("epg-live", listOf(url), 128))
+            assertEquals(1, server.requestCount)
+            clock++
+            assertNull(loader.load("epg-live", listOf(url), 128))
+            assertEquals(2, server.requestCount)
+            assertNull(loader.load("another-source", listOf(url), 128))
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun missingPreferredLogoDoesNotSuppressDifferentFallback() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(4) { server.enqueue(MockResponse().setResponseCode(404)) }
+            val loader = ArtworkLoader(nowMs = { 1000L })
+            val first = server.url("/preferred.png").toString()
+            val second = server.url("/fallback.png").toString()
+            assertNull(loader.load("logos", listOf(first, second), 128))
+            assertEquals("/preferred.png", server.takeRequest().path)
+            assertEquals("/fallback.png", server.takeRequest().path)
+            assertNull(loader.load("logos", listOf(first, second), 128))
+            assertEquals(2, server.requestCount)
+        }
+    }
+}

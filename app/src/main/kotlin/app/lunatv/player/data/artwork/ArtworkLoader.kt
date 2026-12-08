@@ -9,20 +9,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Process-local, source-scoped bitmap cache. No files or provider credentials are written. */
-internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp()) {
+internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
+                             private val nowMs: () -> Long = SystemClock::elapsedRealtime) {
     private data class Cached(val bitmap: Bitmap, val createdAt: Long)
     private val cache = object : LruCache<String, Cached>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Cached) = value.bitmap.allocationByteCount
     }
     private val permits = Semaphore(3)
+    // Fixed stripes avoid an unbounded per-URL mutex map. A cancelled caller
+    // releases its stripe, so another visible row can retry independently.
+    private val stripes = Array(64) { Mutex() }
+    private val misses = LruCache<String, Long>(512)
+
+    private fun recentMiss(key: String): Boolean {
+        val at = misses.get(key) ?: return false
+        val age = nowMs() - at
+        if (age in 0L until 30_000L) return true
+        misses.remove(key)
+        return false
+    }
 
     private fun cached(key: String): Bitmap? {
         val entry = cache.get(key) ?: return null
-        if (SystemClock.elapsedRealtime() - entry.createdAt < 15 * 60 * 1000L) return entry.bitmap
+        if (nowMs() - entry.createdAt in 0L until (15 * 60 * 1000L)) return entry.bitmap
         cache.remove(key)
         return null
     }
@@ -32,12 +47,17 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp()) {
         for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {
             val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
             cached(key)?.let { return it }
-            val bitmap = permits.withPermit {
-                cached(key) ?: run {
+            if (recentMiss(key)) continue
+            val stripe = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
+            val bitmap = stripe.withLock {
+                cached(key) ?: if (recentMiss(key)) null else permits.withPermit {
                     val bytes = http.fetch(url)
                     val decoded = bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
                     currentCoroutineContext().ensureActive()
-                    if (decoded != null) cache.put(key, Cached(decoded, SystemClock.elapsedRealtime()))
+                    if (decoded != null) {
+                        misses.remove(key)
+                        cache.put(key, Cached(decoded, nowMs()))
+                    } else misses.put(key, nowMs())
                     decoded
                 }
             }
