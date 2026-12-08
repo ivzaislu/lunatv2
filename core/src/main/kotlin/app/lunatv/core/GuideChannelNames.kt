@@ -7,7 +7,32 @@ import java.util.Locale
  * suffixes; do not guess between two channels sharing a display name. */
 object GuideChannelNames {
     private val separators = Regex("[^\\p{L}\\p{N}+]+")
-    private val quality = Regex("(?:\\s+(?:hd|fhd|uhd|sd|4k|8k|hevc|h264|h265|1080p|720p|2160p))+$")
+    private val quality = Regex("(?:\\s+(?:hd|fhd|uhd|sd|4k|8k|hevc|h264|h265|1080p|720p|2160p))+(?:\\s+orig)?$")
+    private val hd = setOf("hd", "fhd", "1080p", "720p")
+    private val uhd = setOf("uhd", "4k", "2160p")
+    private fun forms(value: String, playlist: Boolean): List<String> {
+        val normal = normalize(value)
+        if (normal.isEmpty() || shift.containsMatchIn(value)) return emptyList()
+        return if (playlist) listOf(normal, normalize(value.replaceFirst(prefix, ""))).distinct() else listOf(normal)
+    }
+    /** Match technical quality variants before discarding quality altogether.
+     * E.g. First FHD prefers First HD over First SD, while First +2 stays distinct.
+     */
+    fun qualityKeys(value: String, playlist: Boolean = true): List<String> =
+        forms(value, playlist).mapNotNull { form ->
+            val suffix = quality.find(form) ?: return@mapNotNull null
+            val base = form.substring(0, suffix.range.first).replace(" ", "")
+            if (base.length < 2) return@mapNotNull null
+            val tokens = suffix.value.trim().split(" ")
+            val group = when {
+                "8k" in tokens -> "8k"
+                tokens.any { it in uhd } -> "uhd"
+                tokens.any { it in hd } -> "hd"
+                "sd" in tokens -> "sd"
+                else -> return@mapNotNull null
+            }
+            "$base:$group"
+        }.distinct()
     private val prefix = Regex("^\\s*(?:\\[[a-zA-Z]{2,3}\\]|[a-zA-Z]{2,3}\\s*[:|])\\s*")
     private val shift = Regex("[-+]\\s*\\d")
     fun normalize(value: String): String = Normalizer.normalize(value.takeIf { it.length <= 512 }.orEmpty(), Normalizer.Form.NFKC)
@@ -17,10 +42,7 @@ object GuideChannelNames {
      * Remove explicit provider prefix tags only on the playlist side.
      */
     fun relaxedKeys(value: String, playlist: Boolean = true): List<String> {
-        val normal = normalize(value)
-        if (normal.isEmpty() || shift.containsMatchIn(value)) return emptyList()
-        val forms = if (playlist) listOf(normal, normalize(value.replaceFirst(prefix, ""))) else listOf(normal)
-        return forms.flatMap { form -> listOf(form, form.replace(quality, "").trim()) }
+        return forms(value, playlist).flatMap { form -> listOf(form, form.replace(quality, "").trim()) }
             .map { it.replace(" ", "") }.filter { it.length >= 2 }.distinct()
     }
     /** Textual provider ID, never a numeric opaque ID, URL or signed token.

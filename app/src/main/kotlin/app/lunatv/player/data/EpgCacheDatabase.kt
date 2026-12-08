@@ -62,9 +62,9 @@ internal interface EpgCacheDao {
     fun foldedIds(source: String, generation: String, id: String): List<String>
     @Query("SELECT COUNT(*) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasCount(source: String, generation: String): Int
-    @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)+COALESCE(length(iconUrl),0)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliasChars(source: String, generation: String): Long
-    @Query("SELECT * FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    @Query("SELECT sourceId,generation,channelId,normalized,label,NULL AS iconUrl FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
     fun aliases(source: String, generation: String): List<EpgChannelNameRow>
     @Query("SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId = :id AND startMs < :to AND endMs > :from)")
     fun hasProgramme(source: String, generation: String, id: String, from: Long, to: Long): Boolean

@@ -24,4 +24,23 @@ class EpgAliasIndexTest {
         assertEquals(EpgMatchKind.MISSING, index.identifier("123456").kind)
         assertEquals(EpgMatchKind.AMBIGUOUS, index.identifier("Shared.name").kind)
     }
+    @Test fun fhdPrefersHdOverOtherQualityAndOrigIsTechnicalSuffix() {
+        val index = EpgAliasIndex(listOf(row("first-hd", "Первый канал HD"),
+            row("first-sd", "Первый канал SD"), row("ntv", "НТВ HD"),
+            row("ntv-shift", "НТВ +2 HD"), row("russia1", "Россия 1 HD"),
+            row("russia24", "Россия 24 HD")))
+        assertEquals(EpgMatch("first-hd", EpgMatchKind.RELAXED), index.names(listOf("Первый канал FHD")))
+        assertEquals(EpgMatch("ntv", EpgMatchKind.RELAXED), index.names(listOf("НТВ HD orig")))
+        assertEquals(EpgMatch("ntv", EpgMatchKind.RELAXED), index.names(listOf("НТВ")))
+        assertEquals(EpgMatch("russia1", EpgMatchKind.RELAXED), index.names(listOf("Россия 1 FHD")))
+        assertEquals(EpgMatchKind.MISSING, index.names(listOf("НТВ +3 FHD")).kind)
+        assertEquals(EpgMatchKind.AMBIGUOUS, index.names(listOf("Первый канал")).kind)
+    }
+    @Test fun displayNameWinsOverRawIdentifierAliasButRealDuplicatesStayAmbiguous() {
+        val raw = EpgChannelNameRow("global", "generation", "Первый канал", "", "Первый канал")
+        val index = EpgAliasIndex(listOf(raw, row("correct", "Первый канал")))
+        assertEquals(EpgMatch("correct", EpgMatchKind.NAME), index.names(listOf("Первый канал")))
+        val duplicate = EpgAliasIndex(listOf(row("a", "Первый канал HD"), row("b", "Первый канал HD")))
+        assertEquals(EpgMatchKind.AMBIGUOUS, duplicate.names(listOf("Первый канал FHD")).kind)
+    }
 }
