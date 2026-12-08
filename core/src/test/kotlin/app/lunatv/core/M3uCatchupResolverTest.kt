@@ -17,6 +17,20 @@ class M3uCatchupResolverTest {
     private fun ready(result: CatchupResult) = result as CatchupResult.Ready
     private fun reason(result: CatchupResult) = (result as CatchupResult.Unavailable).reason
 
+    @Test fun staticArchiveMarkCacheNeverIncludesClockDependentTemplates() {
+        fun static(mode: String, template: String?) =
+            M3uCatchupResolver.hasStaticArchiveUrl(M3uCatchup(mode, template, 3, null))
+        assertTrue(static("default", "https://archive.test/{utc}/{duration}"))
+        assertTrue(static("append", "?id={catchup-id}&duration={duration:60}"))
+        assertTrue(static("fs", null))
+        assertTrue(static("xc", null))
+        assertTrue(static("vod", null))
+        assertFalse(static("shift", null))
+        for (placeholder in listOf("lutc", "now", "timestamp", "offset:60", "unknown"))
+            assertFalse(static("append", "?utc={utc}&t={$placeholder}"))
+        assertFalse(static("unknown", "?utc={utc}"))
+    }
+
     @Test fun serverSeekMovesStartAndShortensDurationWithoutChangingOriginalProgramme() {
         val metadata = M3uCatchup("append", "?utc={utc}&end={end}&duration={duration}", 3, null)
         val result = ready(M3uCatchupResolver.resolve(live, metadata, start, end, now, offsetMs = 600_000L))

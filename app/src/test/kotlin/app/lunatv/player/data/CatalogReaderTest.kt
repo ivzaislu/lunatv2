@@ -73,6 +73,26 @@ class CatalogReaderTest {
             listOf(GuideSchedule(key, listOf(programme.copy(catchupId = null)))), now).isEmpty())
     }
 
+    @Test fun staticArchiveMarksDoNotOutliveRetentionOrAppearBeforeProgrammeEnds() = runBlocking {
+        val channel = M3uChannel("Archive", "https://stream.test/live", null, "id", null,
+            null, null, emptyMap(), M3uCatchup("default", "https://archive.test/{utc}", 1, null), emptyMap())
+        val ticket = publish(listOf(channel))
+        val reader = reader()
+        val row = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
+        val key = GuideChannelKey.live(row)
+        val start = 1_800_000_000_000L
+        val programme = GuideProgramme(key, "record", start, start + 3_600_000L, "Record")
+        suspend fun marks(now: Long) = reader.archiveProgrammeIds(
+            listOf(row.ref), listOf(GuideSchedule(key, listOf(programme))), now)
+        assertTrue(marks(programme.endMs - 1).isEmpty())
+        assertEquals(mapOf(key to setOf("record")), marks(programme.endMs))
+        assertEquals(mapOf(key to setOf("record")), marks(start + 86_400_000L))
+        assertTrue(marks(start + 86_400_001L).isEmpty())
+        // Wall-clock adjustment must not reuse expired eligibility.
+        assertEquals(mapOf(key to setOf("record")), marks(programme.endMs))
+        assertTrue(marks(programme.endMs - 1).isEmpty())
+    }
+
     @Test fun archiveResolveChecksProgrammeAndDoesNotLeakCrossOriginHeaders() = runBlocking {
         fun channel(i: Int, metadata: M3uCatchup) = M3uChannel(
             "Archive channel $i", "https://stream.test/$i?token=private", null, "id-$i", null,

@@ -31,6 +31,20 @@ object M3uCatchupResolver {
     private val dateTokens = mapOf("Y" to "yyyy", "m" to "MM", "d" to "dd",
         "H" to "HH", "M" to "mm", "S" to "ss")
 
+    /** Only static URL templates can reuse a validation result after retention
+     * has been checked for the current time. Implicit shift contains lutc. */
+    fun hasStaticArchiveUrl(metadata: M3uCatchup): Boolean {
+        val mode = metadata.type?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val explicit = metadata.sourceTemplate?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicit == null) return mode in setOf("fs", "flussonic", "xc", "vod")
+        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc", "vod")) return false
+        return token.findAll(explicit).all {
+            val name = it.groupValues[1]
+            name in setOf("utc", "start", "utcend", "end", "duration", "catchup-id") ||
+                name in dateTokens || name.startsWith("duration:")
+        }
+    }
+
     private fun unavailable(reason: CatchupUnavailable) = CatchupResult.Unavailable(reason)
 
     /** EPG timestamps include the displayed guide shift. Undo that shift and the

@@ -21,6 +21,7 @@ internal class CatalogReader(
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
+    private val archiveMarks = ArchiveMarkCache()
     val sources = dao.available().distinctUntilChanged()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
 
@@ -150,12 +151,24 @@ internal class CatalogReader(
             }
             for (schedule in batch) {
                 val row = metadata[byKey.getValue(schedule.channel).ordinal] ?: continue
-                if ((row.catchupDays ?: 0) <= 0) continue
-                val catchup = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
+                val days = row.catchupDays?.takeIf { it in 1..365 } ?: continue
+                val catchup = M3uCatchup(row.catchupType, row.catchupSource, days, row.catchupCorrection)
+                val scope = if (M3uCatchupResolver.hasStaticArchiveUrl(catchup))
+                    PlaylistIdentity.digest("archive.mark.v1", id, generation, row.ordinal.toString(),
+                        row.url, row.catchupType.orEmpty(), row.catchupSource.orEmpty(),
+                        days.toString(), row.catchupCorrection.orEmpty(), shift.toString()) else null
+                val oldest = (now - days * 86_400_000L).coerceAtLeast(0L)
                 val ids = schedule.programmes.filter {
                     context.ensureActive()
-                    it.endMs <= now && M3uCatchupResolver.resolve(row.url, catchup,
-                        it.startMs, it.endMs, now, shift, catchupId = it.catchupId) is CatchupResult.Ready
+                    // Eligibility is always checked at the actual current time.
+                    // Cache only the static template validation, never a playback URL.
+                    if (now < 0L || it.endMs > now || it.startMs < oldest) false
+                    else {
+                        fun resolve() = M3uCatchupResolver.resolve(row.url, catchup,
+                            it.startMs, it.endMs, now, shift, catchupId = it.catchupId) is CatchupResult.Ready
+                        if (scope == null) resolve()
+                        else archiveMarks.getOrCompute(scope, it, ::resolve)
+                    }
                 }.mapTo(mutableSetOf()) { it.id }
                 if (ids.isNotEmpty()) result[schedule.channel] = ids
             }
