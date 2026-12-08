@@ -69,7 +69,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                     info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(
                         if (info == null) R.string.test_playback else R.string.catalog_channel_title)).joinToString("  "),
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = C.Text, fontSize = if (liveRef != null) 24.sp else if (compact) 20.sp else 23.sp,
+                    color = if (state.kind == PlaybackKind.ARCHIVE) C.Accent else C.Text, fontSize = if (liveRef != null) 24.sp else if (compact) 20.sp else 23.sp,
                     fontWeight = if (liveRef != null) FontWeight.Bold else FontWeight.SemiBold)
                 val badges = listOfNotNull(
                     state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
