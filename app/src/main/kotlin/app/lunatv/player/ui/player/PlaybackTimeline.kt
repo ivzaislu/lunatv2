@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import app.lunatv.player.R
+import app.lunatv.core.ArchiveSeekPolicy
+import app.lunatv.core.GuideProgramme
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -24,18 +28,33 @@ import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
 internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: Boolean,
-                              focus: FocusRequester, onFocused: (Boolean) -> Unit) {
-    val duration = state.durationMs?.takeIf { it > 0 } ?: return
-    if (!state.seekable) return
-    val position = (target ?: state.positionMs).coerceIn(0, duration)
-    val actualMs = state.positionMs.coerceIn(0, duration)
+                              focus: FocusRequester, programme: GuideProgramme? = null, onFocused: (Boolean) -> Unit) {
+    val mediaDuration = state.durationMs?.takeIf { it > 0 }
+    val duration = programme?.let(ArchiveSeekPolicy::duration) ?: mediaDuration ?: return
+    val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    if (programme != null) {
+        Text(dateTime.format(Date(programme.startMs)) + " – " + dateTime.format(Date(programme.endMs)),
+            color = C.Secondary, fontSize = 12.sp)
+        if (state.dynamicWindow || mediaDuration == null) {
+            Text(stringResource(R.string.archive_position_unknown), color = C.Secondary, fontSize = 12.sp)
+            return
+        }
+    } else if (!state.seekable) return
+    val available = minOf(duration, mediaDuration ?: duration)
+    val position = (target ?: state.positionMs).coerceIn(0, available)
+    val actualMs = state.positionMs.coerceIn(0, available)
     val fraction = (position.toDouble() / duration).toFloat()
     val actual = (actualMs.toDouble() / duration).toFloat()
-    val buffered = ((actualMs + state.bufferedMs.coerceIn(0, duration - actualMs)).toDouble() / duration).toFloat()
+    val buffered = ((actualMs + state.bufferedMs.coerceIn(0, available - actualMs)).toDouble() / duration).toFloat()
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(timelineTime(position), color = if (target != null) C.Accent else C.Text, fontSize = 14.sp)
+        Column {
+            Text(if (programme == null) timelineTime(position) else clock.format(Date(ArchiveSeekPolicy.timestamp(programme, position))),
+                color = if (target != null) C.Accent else C.Text, fontSize = 14.sp)
+            if (programme != null) Text(timelineTime(position), color = C.Secondary, fontSize = 10.sp)
+        }
         val input = if (interactive) Modifier.focusRequester(focus).onFocusChanged {
             focused = it.isFocused
             onFocused(it.isFocused)
@@ -59,9 +78,15 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(timelineTime(duration), color = C.Secondary, fontSize = 14.sp)
+            Text(if (programme == null) timelineTime(duration) else clock.format(Date(programme.endMs)),
+                color = C.Secondary, fontSize = 14.sp)
             Text(stringResource(R.string.osd_remaining, timelineTime(duration - position)), color = C.Secondary, fontSize = 10.sp)
         }
+    }
+    if (programme != null) {
+        if (!state.seekable) Text(stringResource(R.string.archive_seek_unavailable), color = C.Secondary, fontSize = 11.sp)
+        else if (available < duration) Text(stringResource(R.string.archive_seek_until,
+            clock.format(Date(ArchiveSeekPolicy.timestamp(programme, available)))), color = C.Secondary, fontSize = 11.sp)
     }
 }
 
