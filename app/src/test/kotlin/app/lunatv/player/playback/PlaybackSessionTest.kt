@@ -70,6 +70,32 @@ class PlaybackSessionTest {
             PlayableStream("https://example.test/stream")
         }, PlaybackPreferences())
 
+    @Test fun archiveNativeSeekClampsToProgrammeAndRejectsMovingWindows() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val ref = PlaylistRef("source", "generation", 0, "channel")
+        val row = PlaylistListing(ref, "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 1_000L, 61_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        try {
+            val archive = queue.archiveLaunch(0, programme, PlaybackPreferences()) { _, _ ->
+                PlayableStream("https://example.test/archive")
+            }!!
+            session.start(archive)
+            runCurrent()
+            assertEquals(PlaybackKind.ARCHIVE, session.state.value.playback.kind)
+            session.seekTo(100_000L)
+            assertEquals(60_000L, engine.state.value.positionMs)
+            engine.state.value = engine.state.value.copy(durationMs = 30_000L)
+            session.seekTo(50_000L)
+            assertEquals(30_000L, engine.state.value.positionMs)
+            engine.state.value = engine.state.value.copy(dynamicWindow = true)
+            session.seekTo(0L)
+            assertEquals(30_000L, engine.state.value.positionMs)
+        } finally { session.release() }
+    }
+
     @Test fun reconnectResolvesAgainAndKeepsLastObservedPosition() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()
