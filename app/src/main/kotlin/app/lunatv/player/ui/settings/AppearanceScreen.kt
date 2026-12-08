@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.AppearancePreferences
+import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.PreviewMode
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
@@ -66,6 +67,14 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
         SettingRow(stringResource(R.string.settings_show_logos), { change { it.copy(showChannelLogos = !it.showChannelLogos) } },
             value = stringResource(if (p.showChannelLogos) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showChannelLogos) "●" else "○")
+        if (p.showChannelLogos)
+            SettingChoice(stringResource(R.string.settings_logo_source), ChannelLogoSource.entries.toList(),
+                p.channelLogoSource, { source -> stringResource(when (source) {
+                    ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
+                    ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
+                    ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
+                    ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
+                }) }) { source -> change { it.copy(channelLogoSource = source) } }
         SettingRow(stringResource(R.string.settings_show_numbers), { change { it.copy(showChannelNumbers = !it.showChannelNumbers) } },
             value = stringResource(if (p.showChannelNumbers) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showChannelNumbers) "●" else "○")

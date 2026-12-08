@@ -90,6 +90,7 @@ class SettingsRepository(context: Context) {
     private val yearKey = booleanPreferencesKey("appearance_year")
     private val ratingKey = booleanPreferencesKey("appearance_rating")
     private val logosKey = booleanPreferencesKey("appearance_logos")
+    private val logoSourceKey = stringPreferencesKey("appearance_logo_source")
     private val previewKey = booleanPreferencesKey("appearance_preview")
     private val previewAutomaticKey = booleanPreferencesKey("appearance_preview_automatic")
     private val previewDelayKey = intPreferencesKey("appearance_preview_delay")
@@ -102,7 +103,7 @@ class SettingsRepository(context: Context) {
         p[columnsKey] ?: 8, p[yearKey] ?: true, p[ratingKey] ?: true, p[logosKey] ?: true, p[previewKey] ?: true,
         p[previewAutomaticKey] ?: false, p[previewDelayKey] ?: 1500, p[numbersKey] ?: true,
         p[clockKey] ?: true, p[technicalKey] ?: true,
-        OsdLayout(p[osdOrderKey]?.split(',') ?: OsdLayout.DEFAULT_ORDER, p[osdHiddenKey].orEmpty())).normalized()
+        OsdLayout(p[osdOrderKey]?.split(',') ?: OsdLayout.DEFAULT_ORDER, p[osdHiddenKey].orEmpty()), ChannelLogoSource.fromStored(p[logoSourceKey])).normalized()
     val appearance = store.data.map(::decodeAppearance)
     val vodColumns = appearance.map { it.posterColumns }
     suspend fun setVodColumns(value: Int) = updateAppearance { it.copy(posterColumns = value) }
@@ -113,6 +114,7 @@ class SettingsRepository(context: Context) {
             p[yearKey] = next.showYear
             p[ratingKey] = next.showRating
             p[logosKey] = next.showChannelLogos
+            p[logoSourceKey] = next.channelLogoSource.name
             p[previewKey] = next.previewEnabled
             p[previewAutomaticKey] = next.previewAutomatic
             p[previewDelayKey] = next.previewDelayMs

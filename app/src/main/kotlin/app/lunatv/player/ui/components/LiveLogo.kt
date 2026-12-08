@@ -10,25 +10,38 @@ import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.lunatv.core.PlaylistRef
+import app.lunatv.core.ChannelLogoSource
+import app.lunatv.core.LogoOrigin
 import app.lunatv.player.LunaApplication
 
-/** Prefer playlist artwork; use the matched published XMLTV channel icon as fallback. */
+/** All live channel surfaces share the configured logo source and existing bounded cache. */
 @Composable
 internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val publication by graph.epg.revision.collectAsStateWithLifecycle()
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val policyFlow = remember(graph) { graph.settings.appearance.map { it.channelLogoSource }.distinctUntilChanged() }
+    val policy by policyFlow.collectAsStateWithLifecycle(initialValue = null)
+    val selected = policy ?: run {
+        ArtworkImage("logo-settings-loading", modifier, load = { null }, placeholder = placeholder)
+        return
+    }
+    val useEpg = LogoOrigin.EPG in selected.origins
+    val publication = if (useEpg) graph.epg.revision.collectAsStateWithLifecycle().value else 0L
+    val feeds = if (useEpg) graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList()).value else emptyList()
     val mappingFlow = remember(graph, ref.stableId) { graph.settings.guideMappings.map { it[ref.stableId] }.distinctUntilChanged() }
-    val mapping by mappingFlow.collectAsStateWithLifecycle(initialValue = null)
-    val key = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, publication, feeds, mapping)
+    val mapping = if (useEpg) mappingFlow.collectAsStateWithLifecycle(initialValue = null).value else null
+    val key = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, selected, publication, feeds, mapping)
     ArtworkImage(key, modifier, load = {
-        val url = graph.catalogReader.logo(ref)
-        val primary = graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128)
-        primary ?: run {
-            val icon = try { graph.epg.channelIcon(ref) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-            graph.artwork.load("epg-live", listOf(icon), 128)
+        selected.firstAvailable { origin ->
+            when (origin) {
+                LogoOrigin.PLAYLIST -> graph.artwork.load("live:${ref.sourceId}:${ref.generation}",
+                    listOf(graph.catalogReader.logo(ref)), 128)
+                LogoOrigin.EPG -> {
+                    val icon = try { graph.epg.channelIcon(ref) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    graph.artwork.load("epg-live", listOf(icon), 128)
+                }
+            }
         }
     }, placeholder = placeholder)
 }

@@ -389,4 +389,9 @@
     <string name="archive_previous">Vorherige</string>
     <string name="archive_next">Nächste</string>
     <string name="library_archive">Archiv</string>
+    <string name="settings_logo_source">Senderlogo-Quelle</string>
+    <string name="logo_playlist_first">Zuerst M3U, dann EPG</string>
+    <string name="logo_epg_first">Zuerst EPG, dann M3U</string>
+    <string name="logo_playlist_only">Nur M3U</string>
+    <string name="logo_epg_only">Nur EPG</string>
 </resources>

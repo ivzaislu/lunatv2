@@ -2,6 +2,15 @@ package app.lunatv.core
 import org.junit.Assert.*
 import org.junit.Test
 class AppearancePreferencesTest {
+    @Test fun logoSourceDefaultsAndNormalizesWithoutChangingPreference() {
+        assertEquals(ChannelLogoSource.PLAYLIST_FIRST, AppearancePreferences().channelLogoSource)
+        assertEquals(ChannelLogoSource.PLAYLIST_FIRST, ChannelLogoSource.fromStored(null))
+        assertEquals(ChannelLogoSource.PLAYLIST_FIRST, ChannelLogoSource.fromStored("invalid"))
+        for (source in ChannelLogoSource.entries) {
+            assertEquals(source, ChannelLogoSource.fromStored(source.name))
+            assertEquals(source, AppearancePreferences(channelLogoSource = source).normalized().channelLogoSource)
+        }
+    }
     @Test fun normalizesDensityWithoutLosingDisplayFlags() {
         val p = AppearancePreferences(99, false, false, false, false).normalized()
         assertEquals(8, p.posterColumns)
