@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -13,12 +14,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -50,6 +53,8 @@ import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 private fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
     timeInMillis = now
@@ -171,6 +176,30 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     // but give the channel and programme grid more room and larger typography.
     val channelWidth = if (embedded) 192.dp else 168.dp
     val rowHeight = if (embedded) 44.dp else 48.dp
+    val inlineDetails = videoOverlay && !embedded
+    val detailsHeight = rowHeight * 2 + 4.dp
+    val expandedHeightPx = with(LocalDensity.current) { (rowHeight + detailsHeight + 4.dp).roundToPx() }
+    // Wait for the selected item to be measured with its detail panel. Only
+    // scroll the amount needed to reveal it, never on a description change.
+    LaunchedEffect(inlineDetails, cursor.rowId, expandedHeightPx, list) {
+        if (inlineDetails) {
+            val rowIndex = positions[cursor.rowId] ?: return@LaunchedEffect
+            val delta = snapshotFlow {
+                val info = list.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == rowIndex && it.size >= expandedHeightPx - 2 }
+                item?.let {
+                    val available = info.viewportEndOffset - info.viewportStartOffset
+                    when {
+                        it.size > available -> 0
+                        it.offset < info.viewportStartOffset -> it.offset - info.viewportStartOffset
+                        it.offset + it.size > info.viewportEndOffset -> it.offset + it.size - info.viewportEndOffset
+                        else -> 0
+                    }
+                }
+            }.filterNotNull().first()
+            if (delta != 0) list.scrollBy(delta.toFloat())
+        }
+    }
     val channelFontSize = 14.sp
     val programmeFontSize = 13.sp
     val rulerFontSize = 13.sp
@@ -193,7 +222,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val display = selectedRead?.schedule?.let {
         GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
     }
-    val selectedArchiveIds = if (!embedded && selectedWindow != baseWindow && selectedRow != null)
+    val selectedArchiveIds = if (!inlineDetails && !embedded && selectedWindow != baseWindow && selectedRow != null)
         rememberArchiveIndicators(graph.catalogReader, listOf(selectedRow.ref),
             listOfNotNull(selectedRead?.schedule), now, cacheRevision)[GuideChannelKey.live(selectedRow)].orEmpty()
         else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
@@ -201,7 +230,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!inlineDetails) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (preview != null) Box(Modifier.weight(0.34f).aspectRatio(16f / 9f)) { preview() }
             Column(Modifier.weight(if (preview != null) 0.66f else 1f).heightIn(min = 70.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -256,7 +285,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             loadFailed -> R.string.ui_load_failed
             else -> null
         }
-        statusText?.let { Text(stringResource(it), color = secondary, fontSize = 11.sp, maxLines = 1) }
+        if (!inlineDetails) statusText?.let { Text(stringResource(it), color = secondary, fontSize = 11.sp, maxLines = 1) }
 
         // This is the ruler of the focused row, not a shared scroll position.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -333,6 +362,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
 
                 // The row frame is visual only: the programme remains the sole focus target.
                 // Draw above the child backgrounds without changing the guide's column widths.
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth().then(if (isSelected) Modifier.border(
                     width = 1.5.dp, color = C.Accent, shape = RoundedCornerShape(5.dp)) else Modifier),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -445,6 +475,46 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             }
                         }
                     }
+                }
+                if (inlineDetails && isSelected) {
+                    // Use the focused row's actual cells rather than an asynchronous
+                    // header snapshot; loading/empty descriptions keep the same height.
+                    val entry = cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme
+                    val notice = if (archiveNotice && entry != null && entry.endMs <= now) {
+                        if (onArchive == null) R.string.guide_archive_pending
+                        else archiveDiagnosticMessage(graph.catalogReader, row.ref, entry, now, cacheRevision)
+                    } else if (entry != null && entry.endMs <= now && entry.id in rowArchiveIds)
+                        R.string.guide_archive_available else statusText
+                    Column(Modifier.fillMaxWidth().height(detailsHeight)
+                        .clipToBounds()
+                        .background(C.Background.copy(alpha = .88f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("guide_inline_details"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(entry?.title ?: row.title, color = C.Text, fontSize = 16.sp,
+                                lineHeight = 19.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (entry != null) Text(time(entry.startMs) + " – " + time(entry.endMs),
+                                color = C.Text, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (prefs.showProgress && entry != null && now in entry.startMs until entry.endMs) {
+                            val fraction = ((now - entry.startMs).toDouble() / (entry.endMs - entry.startMs))
+                                .toFloat().coerceIn(0f, 1f)
+                            Box(Modifier.fillMaxWidth().height(3.dp).background(C.Divider)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(C.Accent))
+                            }
+                        } else Spacer(Modifier.height(3.dp))
+                        Text(entry?.description?.takeIf { it.isNotBlank() }
+                            ?: stringResource(if (read.complete) R.string.guide_no_information else R.string.ui_loading),
+                            color = C.Text, fontSize = 13.sp, lineHeight = 16.sp,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (notice != null) Text(stringResource(notice), color = C.Text,
+                            fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 }
             }
         }
