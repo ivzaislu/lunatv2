@@ -214,6 +214,8 @@ class XtreamApi(connection: Connection) {
             var releaseYear: Int? = null
             var explicitYear: Int? = null
             var ext: String? = null
+            var tmdb: Long? = null
+            var imdb: String? = null
             reader.beginObject()
             while (reader.hasNext()) when (reader.nextName()) {
                 "stream_id" -> id = scalar(reader)
@@ -225,6 +227,8 @@ class XtreamApi(connection: Connection) {
                 "year" -> explicitYear = year(scalar(reader))
                 "release_date", "releasedate" -> releaseYear = year(scalar(reader))
                 "container_extension" -> ext = extension(scalar(reader))
+                "tmdb", "tmdb_id" -> tmdb = externalTmdb(scalar(reader))
+                "imdb_id", "imdb" -> imdb = externalImdb(scalar(reader))
                 else -> reader.skipValue()
             }
             reader.endObject()
@@ -233,7 +237,8 @@ class XtreamApi(connection: Connection) {
             val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
             rows.add(Movie(streamId, title, validId(category),
                 VodMetadata(overview = clean(overview, 4096), year = explicitYear ?: releaseYear,
-                    rating = rating, poster = movieArtwork(poster)), ext))
+                    rating = rating, poster = movieArtwork(poster),
+                    externalIds = externalIds(MetadataKind.MOVIE, tmdb, imdb)), ext))
         }
         reader.endArray()
         rows
@@ -256,6 +261,8 @@ class XtreamApi(connection: Connection) {
             var genre: String? = null
             var cast: String? = null
             var runtime: Int? = null
+            var tmdb: Long? = null
+            var imdb: String? = null
             reader.beginObject()
             while (reader.hasNext()) when (reader.nextName()) {
                 "movie_data" -> {
@@ -275,6 +282,8 @@ class XtreamApi(connection: Connection) {
                         reader.beginObject()
                         while (reader.hasNext()) when (reader.nextName()) {
                             "name", "title" -> infoTitle = scalar(reader)
+                            "tmdb", "tmdb_id" -> tmdb = externalTmdb(scalar(reader))
+                            "imdb_id", "imdb" -> imdb = externalImdb(scalar(reader))
                             "movie_image", "cover_big" -> poster = scalar(reader)
                             "plot", "description" -> plot = scalar(reader)
                             "releasedate", "release_date", "year" -> releaseYear = year(scalar(reader))
@@ -307,7 +316,8 @@ class XtreamApi(connection: Connection) {
             Movie(id, name, validId(category), VodMetadata(
                 overview = clean(plot, 4096), year = releaseYear, runtimeMinutes = runtime,
                 poster = movieArtwork(poster), backdrop = backdrop, genres = names(genre),
-                rating = rating, cast = names(cast)), ext)
+                rating = rating, cast = names(cast),
+                externalIds = externalIds(MetadataKind.MOVIE, tmdb, imdb)), ext)
         }
     }
 
@@ -352,6 +362,8 @@ class XtreamApi(connection: Connection) {
         var explicitYear: Int? = null
         var genre: String? = null
         var cast: String? = null
+        var tmdb: Long? = null
+        var imdb: String? = null
         reader.beginObject()
         while (reader.hasNext()) when (reader.nextName()) {
             "series_id" -> id = scalar(reader)
@@ -364,6 +376,8 @@ class XtreamApi(connection: Connection) {
             "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
             "genre" -> genre = scalar(reader)
             "cast" -> cast = scalar(reader)
+            "tmdb", "tmdb_id" -> tmdb = externalTmdb(scalar(reader))
+            "imdb_id", "imdb" -> imdb = externalImdb(scalar(reader))
             "backdrop_path" -> {
                 if (reader.peek() == JsonToken.BEGIN_ARRAY) {
                     reader.beginArray()
@@ -383,7 +397,8 @@ class XtreamApi(connection: Connection) {
         fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
         return Series(key, title, validId(category), VodMetadata(overview = clean(plot, 4096),
             year = explicitYear ?: releaseYear, poster = movieArtwork(poster), backdrop = backdrop,
-            rating = rating, genres = names(genre), cast = names(cast)))
+            rating = rating, genres = names(genre), cast = names(cast),
+            externalIds = externalIds(MetadataKind.TV, tmdb, imdb)))
     }
 
     suspend fun series(): List<Series> = request("get_series", MAX_LIVE_BYTES) { reader ->
@@ -507,6 +522,11 @@ class XtreamApi(connection: Connection) {
         return PlayableStream(url.toString(),
             if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
     }
+
+    private fun externalTmdb(raw: String?): Long? = raw?.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+    private fun externalImdb(raw: String?): String? = raw?.takeIf { it.matches(Regex("tt[0-9]{7,12}")) }
+    private fun externalIds(kind: MetadataKind, tmdb: Long?, imdb: String?): ExternalMediaIds? =
+        if (tmdb == null && imdb == null) null else ExternalMediaIds(kind, tmdb, imdb)
 
     private fun readAccess(reader: JsonReader): Access {
         var auth: String? = null

@@ -197,6 +197,23 @@ class XtreamApiTest {
         }
     }
 
+    @Test fun providerExternalIdsRemainTypedAndNeverReplacePlaybackIdentity() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":42,"name":"Movie","tmdb":"123","imdb_id":"tt1234567"},{"stream_id":43,"name":"No match","tmdb":"0","imdb_id":"bad"}]"""))
+            val rows = api.movies()
+            assertEquals(ExternalMediaIds(MetadataKind.MOVIE, 123, "tt1234567"), rows.first().metadata.externalIds)
+            assertEquals("42", rows.first().id)
+            assertNull(rows.last().metadata.externalIds)
+            server.enqueue(body("""{"info":{"tmdb_id":321,"imdb_id":"tt7654321"},"movie_data":{"stream_id":42,"name":"Movie","container_extension":"mp4"}}"""))
+            val movie = api.movieInfo("42")
+            assertEquals(ExternalMediaIds(MetadataKind.MOVIE, 321, "tt7654321"), movie.metadata.externalIds)
+            assertTrue(api.movieStream(movie).url.endsWith("/42.mp4"))
+            server.enqueue(body("""[{"series_id":12,"name":"Show","tmdb":456}]"""))
+            assertEquals(ExternalMediaIds(MetadataKind.TV, 456), api.series().single().metadata.externalIds)
+        }
+    }
+
     @Test fun authenticationAndTransportErrorsAreSafe() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)

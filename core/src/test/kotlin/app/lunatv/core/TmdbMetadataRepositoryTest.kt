@@ -1,0 +1,107 @@
+package app.lunatv.core
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+
+class TmdbMetadataRepositoryTest {
+    private fun item(kind: MediaKind, ids: ExternalMediaIds?) =
+        VodItem(VodKey("private-source", kind, "private-provider-id"), "Private provider title",
+            VodMetadata(overview = "Provider description", externalIds = ids))
+
+    private fun response(json: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(json)
+
+    @Test fun exactMovieIdLocalizesMetadataAndCachesWithoutSendingProviderData() = runBlocking {
+        MockWebServer().use { server ->
+            val api = TmdbMetadataRepository("test-token", server.url("/3/"))
+            val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+            server.enqueue(response("""{"id":42,"title":"Film DE","original_title":"Original","overview":"Beschreibung","release_date":"2024-01-02","runtime":100,"poster_path":"/poster.jpg","backdrop_path":"/background.jpg","vote_count":100,"vote_average":7.5,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor"}]}}"""))
+            val metadata = api.find(movie, "de-DE")!!
+            assertEquals("Film DE", metadata.title)
+            assertEquals("Original", metadata.originalTitle)
+            assertEquals("Beschreibung", metadata.overview)
+            assertEquals(2024, metadata.year)
+            assertEquals(100, metadata.runtimeMinutes)
+            assertEquals("https://image.tmdb.org/t/p/w500/poster.jpg", metadata.poster)
+            assertEquals("https://image.tmdb.org/t/p/w780/background.jpg", metadata.backdrop)
+            assertEquals(listOf("Drama"), metadata.genres)
+            assertEquals(listOf("Actor"), metadata.cast)
+            assertEquals(7.5, metadata.rating!!, 0.001)
+            val request = server.takeRequest()
+            assertEquals("/3/movie/42", request.requestUrl!!.encodedPath)
+            assertEquals("de-DE", request.requestUrl!!.queryParameter("language"))
+            assertEquals("credits", request.requestUrl!!.queryParameter("append_to_response"))
+            assertEquals("Bearer test-token", request.getHeader("Authorization"))
+            assertFalse(request.path!!.contains("private"))
+            assertFalse(request.path!!.contains("test-token"))
+            assertEquals(metadata, api.find(movie, "de-DE"))
+            assertEquals(1, server.requestCount)
+            server.enqueue(response("""{"id":42,"title":"Film EN"}"""))
+            assertEquals("Film EN", api.find(movie, "en-US")!!.title)
+            assertEquals(2, server.requestCount)
+            assertEquals(movie.key, movie.copy(enrichment = metadata).key)
+            assertFalse(api.toString().contains("test-token"))
+        }
+    }
+
+    @Test fun onlyTypedExactIdsCanMatchAndImdbAmbiguityIsNotGuessed() = runBlocking {
+        MockWebServer().use { server ->
+            val api = TmdbMetadataRepository("test-token", server.url("/3/"))
+            assertNull(api.find(item(MediaKind.MOVIE, null), "en-US"))
+            assertNull(api.find(item(MediaKind.SERIES, ExternalMediaIds(MetadataKind.MOVIE, 42)), "en-US"))
+            assertNull(api.find(item(MediaKind.EPISODE, ExternalMediaIds(MetadataKind.TV, 42)), "en-US"))
+            assertEquals(0, server.requestCount)
+            val tv = item(MediaKind.SERIES, ExternalMediaIds(MetadataKind.TV, imdbId = "tt1234567"))
+            server.enqueue(response("""{"movie_results":[{"id":99}],"tv_results":[{"id":7}]}"""))
+            server.enqueue(response("""{"id":7,"name":"Show","first_air_date":"2020-01-01","poster_path":"https://other.test/x.jpg","backdrop_path":"/../x.jpg","vote_count":0,"vote_average":9.0}"""))
+            val result = api.find(tv, "ru-RU")!!
+            assertEquals("Show", result.title)
+            assertEquals(2020, result.year)
+            assertNull(result.poster)
+            assertNull(result.backdrop)
+            assertNull(result.rating)
+            val find = server.takeRequest().requestUrl!!
+            assertEquals("/3/find/tt1234567", find.encodedPath)
+            assertEquals("imdb_id", find.queryParameter("external_source"))
+            assertEquals("/3/tv/7", server.takeRequest().requestUrl!!.encodedPath)
+            server.enqueue(response("""{"tv_results":[{"id":1},{"id":2}]}"""))
+            val ambiguous = item(MediaKind.SERIES, ExternalMediaIds(MetadataKind.TV, imdbId = "tt7654321"))
+            assertNull(api.find(ambiguous, "ru-RU"))
+            assertNull(api.find(ambiguous, "ru-RU"))
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun failuresBackOffWithoutHidingProviderAndRedirectsNeverCarryToken() = runBlocking {
+        MockWebServer().use { server ->
+            MockWebServer().use { other ->
+                var now = 0L
+                val api = TmdbMetadataRepository("test-token", server.url("/3/")) { now }
+                val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+                server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", other.url("/capture")))
+                assertNull(api.find(movie, "en-US"))
+                assertEquals(0, other.requestCount)
+                assertNull(api.find(movie, "en-US"))
+                assertEquals(1, server.requestCount)
+                now += 30_001L
+                server.enqueue(MockResponse().setResponseCode(429))
+                assertNull(api.find(movie, "en-US"))
+                now += 119_999L
+                assertNull(api.find(movie, "en-US"))
+                assertEquals(2, server.requestCount)
+                now += 2L
+                server.enqueue(response("""{"id":99,"title":"Wrong film"}"""))
+                assertNull(api.find(movie, "en-US"))
+                assertEquals("Private provider title", movie.title)
+                now += 30_001L
+                server.enqueue(response(" ".repeat(1_048_577)))
+                assertNull(api.find(movie, "en-US"))
+                now += 30_001L
+                server.enqueue(response("""{"id":42,"title":"Correct"}"""))
+                assertEquals("Correct", api.find(movie, "en-US")!!.title)
+            }
+        }
+    }
+}
