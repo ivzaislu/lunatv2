@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -57,7 +58,7 @@ internal val liveOverlayPanelShape = RoundedCornerShape(6.dp)
 internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                            selected: Boolean = false, symbol: String = "", subtitle: String? = null,
                            currentProgress: Float? = null, supportingText: String? = null,
-                           leading: (@Composable () -> Unit)? = null) {
+                           leading: (@Composable () -> Unit)? = null, programmeTitle: Boolean = false) {
     Button(onClick = onClick, modifier = modifier.fillMaxWidth()
         .heightIn(min = if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
@@ -71,8 +72,11 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
             leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (subtitle != null) Text(subtitle, color = C.Text, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(label, color = C.Text, fontSize = 12.sp, maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
-                if (supportingText != null) Text(supportingText, color = C.Text, fontSize = 10.sp,
+                Text(label, color = if (programmeTitle) C.Accent else C.Text,
+                    fontSize = if (supportingText != null) 14.sp else 12.sp,
+                    fontWeight = if (supportingText != null) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (supportingText != null) Text(supportingText, color = C.Accent, fontSize = 11.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 currentProgress?.let { progress ->
                     Box(Modifier.fillMaxWidth().height(2.dp).background(C.Divider)) {
