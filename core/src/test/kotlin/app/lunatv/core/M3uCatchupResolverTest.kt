@@ -178,6 +178,44 @@ class M3uCatchupResolverTest {
         assertFalse(crossOrigin.sameOrigin)
     }
 
+    @Test fun timedVodUsesSeparateHttpResourceWithoutServerSeek() {
+        val template = "https://archive.test/recording/{utc}/{duration}.m3u8"
+        val result = ready(resolve("vod", template))
+        assertEquals("https://archive.test/recording/${start / 1000}/3600.m3u8", result.url)
+        assertFalse(result.sameOrigin)
+        assertFalse(result.serverSeek)
+        assertEquals(start, result.programmeStartMs)
+        assertEquals(end, result.programmeEndMs)
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(M3uCatchupResolver.resolve(
+            live, M3uCatchup("vod", template, 3, null), start, end, now, offsetMs = 60_000L)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("vod", null)))
+        assertEquals(CatchupUnavailable.INVALID_TEMPLATE, reason(resolve("vod", "{catchup-id}")))
+        assertEquals(CatchupUnavailable.UNSAFE_URL, reason(resolve("vod", "plugin://test/{utc}")))
+        assertEquals(CatchupUnavailable.UNKNOWN_DEPTH, reason(resolve("vod", template, days = null)))
+        assertEquals(CatchupUnavailable.NOT_FINISHED, reason(resolve("vod", template, to = now + 1000L)))
+    }
+
+    @Test fun legacyTimeshiftIsResolvedFromParsedMetadataWithoutGuessingOtherDepthHints() {
+        val rows = mutableListOf<M3uChannel>()
+        M3uParser.parse(StringReader("""
+            #EXTM3U
+            #EXTINF:-1 timeshift="3",Legacy
+            https://provider.test/live.ts?token=secret
+            #EXTINF:-1 timeshift="0",Disabled
+            https://provider.test/live.ts
+            #EXTINF:-1 catchup-days="3",Depth only
+            https://provider.test/live.ts
+            #EXTINF:-1 tvg-rec="3",Recording hint
+            https://provider.test/live.ts
+        """.trimIndent()), onEntry = { rows.add(it) })
+        fun entry(i: Int) = M3uCatchupResolver.resolve(rows[i].url, rows[i].catchup, start, end, now)
+        assertEquals("https://provider.test/live.ts?token=secret&utc=${start / 1000}&lutc=${now / 1000}",
+            ready(entry(0)).url)
+        assertEquals(CatchupUnavailable.NO_METADATA, reason(entry(1)))
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(entry(2)))
+        assertEquals(CatchupUnavailable.UNSUPPORTED_MODE, reason(entry(3)))
+    }
+
     @Test fun worksWithInheritedMetadataFromM3uParser() {
         val rows = mutableListOf<M3uChannel>()
         M3uParser.parse(StringReader("""

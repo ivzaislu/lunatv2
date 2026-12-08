@@ -125,6 +125,31 @@ class M3uParserTest {
         assertNull(channels[1].catchup.days)
     }
 
+    @Test fun legacyTimeshiftInfersShiftOnlyFromSelectedDepthTag() {
+        val (_, channels) = read("""
+            #EXTM3U timeshift="3"
+            #EXTINF:-1,Inherited legacy
+            https://cdn.test/one
+            #EXTINF:-1 timeshift="0",Disabled
+            https://cdn.test/two
+            #EXTINF:-1 catchup-days="4",Depth only
+            https://cdn.test/three
+            #EXTINF:-1 tvg-rec="5",Recording hint only
+            https://cdn.test/four
+            #EXTINF:-1 catchup="none" timeshift="7",Explicit opt out
+            https://cdn.test/five
+            #EXTINF:-1 catchup="fs" timeshift="7",Explicit Flussonic
+            https://cdn.test/six
+            #EXTINF:-1 timeshift="3" catchup-source="?utc={utc}",Explicit template
+            https://cdn.test/seven
+            #EXTINF:-1 timeshift="bad",Malformed depth
+            https://cdn.test/eight
+        """.trimIndent())
+        assertEquals(listOf("shift", "shift", null, null, "none", "fs", null, "shift"),
+            channels.map { it.catchup.type })
+        assertEquals(listOf(3, 0, 4, 5, 7, 7, 3, null), channels.map { it.catchup.days })
+    }
+
     @Test fun rejectsHtmlEmptyInputAndHlsIncludingLateTags() {
         fails(M3uFailure.INVALID_HEADER) { read("<html>login required</html>") }
         fails(M3uFailure.INVALID_HEADER) { read("") }

@@ -187,12 +187,18 @@ object M3uParser {
                     fun attr(key: String) = item.attrs[key]?.takeIf { it.isNotBlank() }
                     fun inherited(vararg keys: String): String? =
                         keys.firstNotNullOfOrNull { attr(it) } ?: keys.firstNotNullOfOrNull { globals[it]?.takeIf(String::isNotBlank) }
-                    val days = inherited("catchup-days", "timeshift", "tvg-rec")?.toIntOrNull()?.takeIf { it in 0..365 }
+                    val depthKeys = listOf("catchup-days", "timeshift", "tvg-rec")
+                    val depthKey = depthKeys.firstOrNull { attr(it) != null }
+                        ?: depthKeys.firstOrNull { !globals[it].isNullOrBlank() }
+                    val days = depthKey?.let { inherited(it) }?.toIntOrNull()?.takeIf { it in 0..365 }
+                    val archiveTemplate = inherited("catchup-source")
+                    val archiveMode = inherited("catchup", "catchup-type")
+                        ?: "shift".takeIf { depthKey == "timeshift" && archiveTemplate == null }
                     val title = item.title.takeIf { it.isNotBlank() } ?: attr("tvg-name") ?: ""
                     val channel = M3uChannel(title, url, attr("group-title") ?: item.group, attr("tvg-id"), attr("tvg-name"),
                         (attr("tvg-logo") ?: attr("logo"))?.let { http(it, base) },
                         attr("tvg-chno") ?: attr("channel-number") ?: attr("tvg-num"), headers.toMap(),
-                        M3uCatchup(inherited("catchup", "catchup-type"), inherited("catchup-source"), days, inherited("catchup-correction")),
+                        M3uCatchup(archiveMode, archiveTemplate, days, inherited("catchup-correction")),
                         item.attrs.toMap())
                     checkCanceled()
                     onEntry(channel)

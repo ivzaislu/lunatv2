@@ -46,7 +46,7 @@ object M3uCatchupResolver {
         if (mode in setOf("none", "off", "disabled", "0") || days == 0 ||
             (mode.isEmpty() && explicit == null && days == null))
             return unavailable(CatchupUnavailable.NO_METADATA)
-        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc"))
+        if (mode !in setOf("", "default", "append", "shift", "fs", "flussonic", "xc", "vod"))
             return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         if (days == null || days !in 1..365) return unavailable(CatchupUnavailable.UNKNOWN_DEPTH)
         if (startMs < 0 || endMs <= startMs || nowMs < 0 || epgShiftMinutes !in -1440..1440)
@@ -84,6 +84,11 @@ object M3uCatchupResolver {
         } else if (mode in setOf("fs", "flussonic", "xc")) {
             if (explicit == null) (if (mode == "xc") "xc" else "flussonic")
             else if (explicit.startsWith("?") || explicit.startsWith("&")) "append" else "default"
+        } else if (mode == "vod") {
+            // A VOD recording is a separate media resource, not a server-side
+            // timeshift session. A complete HTTP(S) time template is required.
+            if (explicit == null) return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            "default"
         } else mode
 
         // Derive only documented, finite DVR endpoints. Never use an unbounded
@@ -120,7 +125,7 @@ object M3uCatchupResolver {
         if (template.length > MAX_URL || template.any { it.isWhitespace() || it.isISOControl() || it == '|' || it == '\\' || it == '#' })
             return unavailable(CatchupUnavailable.INVALID_TEMPLATE)
 
-        val serverSeek = startMs % 1000L == 0L && durationMs >= 2000L &&
+        val serverSeek = mode != "vod" && startMs % 1000L == 0L && durationMs >= 2000L &&
             token.findAll(template).any { it.groupValues[1] in setOf("utc", "start") }
         if (offsetMs > 0 && !serverSeek) return unavailable(CatchupUnavailable.UNSUPPORTED_MODE)
         var hasStart = false
