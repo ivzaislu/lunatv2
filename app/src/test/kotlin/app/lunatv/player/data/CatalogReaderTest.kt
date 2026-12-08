@@ -52,6 +52,35 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db)
 
+    @Test fun archiveResolveChecksProgrammeAndDoesNotLeakCrossOriginHeaders() = runBlocking {
+        fun channel(i: Int, metadata: M3uCatchup) = M3uChannel(
+            "Archive channel $i", "https://stream.test/$i?token=private", null, "id-$i", null,
+            null, null, mapOf("Authorization" to "Bearer private", "Cookie" to "session=private"), metadata, emptyMap())
+        val ticket = publish(listOf(
+            channel(0, M3uCatchup("append", "?utc={utc}&duration={duration}", 3, null)),
+            channel(1, M3uCatchup("default", "https://archive.test/{utc}", 3, null))))
+        val reader = reader()
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+        val now = 1_800_000_000_000L
+        fun programme(row: PlaylistListing) = GuideProgramme(GuideChannelKey.live(row), "past",
+            now - 7_200_000L, now - 3_600_000L, "Past")
+        val first = reader.resolveArchive(rows[0].ref, programme(rows[0]), now)
+        assertEquals("https://stream.test/0?token=private&utc=" + (now - 7_200_000L) / 1000L + "&duration=3600", first.url)
+        assertEquals("Bearer private", first.headers["Authorization"])
+        assertEquals("Playlist UA", first.headers["User-Agent"])
+        val second = reader.resolveArchive(rows[1].ref, programme(rows[1]), now)
+        assertTrue(second.headers.isEmpty())
+        try {
+            reader.resolveArchive(rows[0].ref, programme(rows[1]), now)
+            fail("Wrong channel")
+        } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+        publish(listOf(channel(0, M3uCatchup("append", "?utc={utc}", 3, null))))
+        try {
+            reader.resolveArchive(rows[0].ref, programme(rows[0]), now)
+            fail("Stale generation")
+        } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+    }
+
     @Test fun archiveMarksRequireSupportedMetadataFinishedProgrammeAndPublishedGeneration() = runBlocking {
         fun channel(i: Int, metadata: M3uCatchup) = M3uChannel(
             "Archive channel $i", "https://stream.test/$i", null, "id-$i", null,
