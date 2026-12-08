@@ -105,6 +105,13 @@ internal class EpgService(
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             .refreshSource(source, force = true)
 
+    suspend fun feedUpdates(): Map<String, Long> = withContext(Dispatchers.IO) {
+        reader.globalGuideInput()?.urls.orEmpty().mapNotNull { url ->
+            val scope = epgFeedScope(url)
+            cache.snapshot(scope)?.takeIf { it.fingerprint == scope }?.let { url to it.loadedMs }
+        }.toMap()
+    }
+
     suspend fun refreshFeed(url: String): GuideCacheStatus =
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             .refreshGlobal(force = true, onlyUrl = url)

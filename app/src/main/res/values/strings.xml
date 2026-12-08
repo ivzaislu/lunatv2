@@ -342,7 +342,7 @@
     <string name="lan_import_failed">Could not start the server on port 9118. Check the network and whether the port is in use.</string>
     <string name="guide_refreshing_cache">Updating programme data; showing saved schedule.</string>
     <string name="epg_source_count">Global sources: %1$d</string>
-    <string name="epg_cached_counts">Saved: %1$d programmes, %2$d channels</string>
+    <string name="epg_cached_counts">Stored across sources: %1$d programmes, %2$d channel entries</string>
     <string name="epg_stage_connect">Connecting to XMLTV</string>
     <string name="epg_stage_download">Downloading XMLTV</string>
     <string name="epg_stage_parse">Parsing programmes</string>

@@ -179,7 +179,10 @@ internal class XmltvGuideRepository(
         if (!force && onlyUrl == null && !legacy && old != null && initial.size == input.urls.size &&
             initial.all { it.second.fresh(clock(), prefs.refreshMs) && !cache.backoff(it.second.sourceId, it.second.fingerprint) }) {
             // Recover from a process death between feed and manifest publication, or a reorder.
-            val result = cache.publishManifest(fingerprint, initial) { }
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            if (reader.globalGuideInput()?.fingerprint(null) != fingerprint) throw CatalogChanged()
+            val result = cache.publishManifest(fingerprint, initial) { context.ensureActive() }
             mutableStatus.value = GuideCacheStatus.READY
             cache.pruneFeeds(input.urls.map(::epgFeedScope).toSet())
             return result

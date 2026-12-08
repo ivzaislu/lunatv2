@@ -375,8 +375,16 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
         requestCleanup()
     }
-    private fun members(snapshot: EpgSnapshot): List<EpgMember> =
-        if (snapshot.sourceId == GLOBAL_EPG_SCOPE) dao.members(snapshot.generation) else emptyList()
+    private var memberKey: String? = null
+    private var memberRows: List<EpgMember> = emptyList()
+    private fun members(snapshot: EpgSnapshot): List<EpgMember> {
+        if (snapshot.sourceId != GLOBAL_EPG_SCOPE) return emptyList()
+        if (memberKey != snapshot.generation) {
+            memberRows = dao.members(snapshot.generation)
+            memberKey = snapshot.generation
+        }
+        return memberRows
+    }
 
     fun isManifest(snapshot: EpgSnapshot) = transaction { members(snapshot).isNotEmpty() }
 
@@ -424,6 +432,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     private fun location(snapshot: EpgSnapshot, id: String): Pair<String,String>? =
         if (members(snapshot).isEmpty()) snapshot.sourceId to snapshot.generation
+        else if (aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null) aliasOwners[id]
         else dao.owner(snapshot.generation, id)?.let { it.sourceId to it.generation }
 
     private fun rowsFor(snapshot: EpgSnapshot, id: String, from: Long, to: Long): List<EpgProgrammeRow> =
@@ -451,6 +460,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     // Access only inside a database transaction; generation keys prevent stale mappings.
     private var aliasKey: Pair<String, String>? = null
     private var aliasIndex: EpgAliasIndex? = null
+    private var aliasOwners: Map<String, Pair<String,String>> = emptyMap()
     private fun index(snapshot: EpgSnapshot): EpgAliasIndex? {
         val key = snapshot.sourceId to snapshot.generation
         if (aliasKey == key) return aliasIndex
@@ -461,9 +471,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (parts.isEmpty()) dao.aliasChars(snapshot.sourceId, snapshot.generation)
             else parts.sumOf { dao.aliasChars(it.sourceId, it.generation) }
         } else Long.MAX_VALUE
-        aliasIndex = if (count in 1..30_000 && chars <= 4_000_000L)
-            EpgAliasIndex(if (parts.isEmpty()) dao.aliases(snapshot.sourceId, snapshot.generation)
-                else dao.manifestAliases(snapshot.generation)) else null
+        val rows = if (count in 1..30_000 && chars <= 4_000_000L)
+            if (parts.isEmpty()) dao.aliases(snapshot.sourceId, snapshot.generation)
+                else dao.manifestAliases(snapshot.generation) else null
+        aliasOwners = if (parts.isNotEmpty() && rows != null)
+            rows.filter { it.normalized.isEmpty() }.associate { it.channelId to (it.sourceId to it.generation) }
+            else emptyMap()
+        aliasIndex = rows?.let(::EpgAliasIndex)
         aliasKey = key
         EpgDiagnostics.event(DiagnosticEvent.EPG_ALIAS_INDEX, DiagnosticField.ENTRIES to count.toLong(),
             DiagnosticField.SKIPPED to if (aliasIndex == null) 1L else 0L)

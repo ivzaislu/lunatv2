@@ -28,6 +28,13 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val saved by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+    val publication by graph.epg.revision.collectAsStateWithLifecycle()
+    var updated by remember(saved, publication) { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    LaunchedEffect(saved, publication) {
+        updated = try { graph.epg.feedUpdates() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { emptyMap() }
+    }
     var busy by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<Int?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -82,6 +89,11 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
                     SettingRow(stringResource(R.string.guide_feed_item, index + 1, host),
                         { draft = url; editor = index }, enabled = !busy,
                         hint = stringResource(R.string.guide_feed_edit))
+                    updated[url]?.let { loaded ->
+                        Text(stringResource(R.string.guide_last_update, java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(loaded))),
+                            color = C.Secondary, fontSize = 12.sp)
+                    }
                     SettingRow(stringResource(R.string.guide_feed_refresh), {
                         busy = true
                         message = null
