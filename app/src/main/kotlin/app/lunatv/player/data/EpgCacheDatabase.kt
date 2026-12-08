@@ -5,6 +5,9 @@ import app.lunatv.core.GuideChannelNames
 import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Disposable, source-scoped EPG cache. Kept separate from user-owned luna.db;
  * no migrations or destructive resets of sources, catalog, favourites or history.
@@ -90,6 +93,9 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
 }
 
 internal class EpgCacheStore(private val db: EpgCacheDatabase) {
+    private val mutableRevision = MutableStateFlow(0L)
+    val revision = mutableRevision.asStateFlow()
+    private fun changed() { mutableRevision.update { it + 1 } }
     val mutex = Mutex() // shared across guide instances, protects staging and publication
     private val failures = mutableMapOf<String, Pair<String, Long>>()
     // Access only while holding mutex. Monotonic time avoids wall-clock jumps.
@@ -112,12 +118,15 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     }
     fun append(rows: List<EpgProgrammeRow>) = dao.append(rows)
     fun appendNames(rows: List<EpgChannelNameRow>) = dao.appendNames(rows)
-    fun publish(snapshot: EpgSnapshot, checkActive: () -> Unit) = transaction {
-        checkActive()
-        dao.putSnapshot(snapshot)
-        dao.deleteOthers(snapshot.sourceId, snapshot.generation)
-        dao.deleteOtherNames(snapshot.sourceId, snapshot.generation)
-        checkActive()
+    fun publish(snapshot: EpgSnapshot, checkActive: () -> Unit) {
+        transaction {
+            checkActive()
+            dao.putSnapshot(snapshot)
+            dao.deleteOthers(snapshot.sourceId, snapshot.generation)
+            dao.deleteOtherNames(snapshot.sourceId, snapshot.generation)
+            checkActive()
+        }
+        changed()
     }
     fun discard(source: String, generation: String) = transaction {
         if (dao.snapshot(source)?.generation != generation) {
@@ -155,7 +164,26 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
         dao.programmes(scope, snapshot.generation, id, from, to)
     }
 
-    fun clear(source: String? = null) = transaction {
+    /** Read a complete batch from exactly one published generation; never take import mutex. */
+    fun readSchedules(scope: String, fingerprint: String, from: Long, to: Long,
+                      keys: List<app.lunatv.core.GuideChannelKey>, input: GuideInput,
+                      overrides: Map<String, String>): Pair<EpgSnapshot, List<app.lunatv.core.GuideSchedule>>? = transaction {
+        val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) }
+            ?: return@transaction null
+        val schedules = keys.map { key ->
+            val id = if (input.shared) resolveChannel(snapshot, input.ids[key], input.names[key].orEmpty(),
+                overrides[key.mediaId]) else input.ids[key]
+            val rows = if (id == null) emptyList() else dao.programmes(scope, snapshot.generation, id, from, to)
+            app.lunatv.core.GuideSchedule(key, rows.map {
+                app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
+                    it.endMs + input.offsetMs, it.title, it.description)
+            })
+        }
+        snapshot to schedules
+    }
+
+    fun clear(source: String? = null) {
+        transaction {
         val ids = if (source == null) dao.sourceIds() else listOf(source)
         if (source == null) failures.clear() else failures.remove(source)
         ids.forEach {
@@ -163,6 +191,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
             dao.deleteNames(it)
             dao.deleteSnapshot(it)
         }
+        }
+        changed()
     }
 
     fun prune(keep: Set<String>) = transaction {

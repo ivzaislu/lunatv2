@@ -38,6 +38,9 @@ import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.vod.VodLoad
 import app.lunatv.player.ui.vod.loadVod
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lunatv.player.LunaApplication
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -108,15 +111,44 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         val from = batchStart.coerceIn(0, channels.size)
         channels.subList(from, minOf(channels.size, from + 50)).map(GuideChannelKey::live)
     }
-    val data = loadVod(activeRepository, keys, window, revision) {
-        GuidePolicy.validate(keys, activeRepository?.schedules(keys, window).orEmpty())
+    // Cached rows and network refresh are independent effects. Publication never clears
+    // an already visible compatible window while the replacement is being read.
+    val graph = (context.applicationContext as LunaApplication).graph
+    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val cacheRevision = real?.cacheRevision?.collectAsState()?.value
+    var cached by remember(real, keys, window, feeds, mappings) {
+        mutableStateOf<List<GuideSchedule>?>(null)
     }
+    var loadFailed by remember(real, keys, window, feeds, revision) { mutableStateOf(false) }
+    var loading by remember(real, keys, window, feeds, revision) { mutableStateOf(true) }
+    if (real != null) {
+        LaunchedEffect(real, keys, window, feeds, mappings, cacheRevision) {
+            try { cached = real.cachedSchedules(keys, window) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { cached = null }
+        }
+        LaunchedEffect(real, keys, window, feeds, revision) {
+            try {
+                // Initial cache read also completes immediately if the import lock is held.
+                cached = real.cachedSchedules(keys, window)
+                real.schedules(keys, window)
+                cached = real.cachedSchedules(keys, window)
+                loadFailed = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { loadFailed = true }
+            finally { loading = false }
+        }
+    }
+    val data: VodLoad<List<GuideSchedule>> = if (real == null) loadVod(activeRepository, keys, window, revision) {
+        GuidePolicy.validate(keys, activeRepository?.schedules(keys, window).orEmpty())
+    } else cached?.let { VodLoad.Ready(it) } ?: if (loadFailed) VodLoad.Failed else VodLoad.Loading
     val schedules = when (data) {
         is VodLoad.Ready -> data.data.associateBy { it.channel }
         else -> emptyMap()
     }
     var selected by remember(channels, initialId) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
-    var programme by remember(window, activeRepository, keys) { mutableStateOf<GuideProgramme?>(null) }
+    var programme by remember(window, activeRepository, keys, feeds, mappings, cacheRevision) { mutableStateOf<GuideProgramme?>(null) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     BackHandler { onClose() }
@@ -134,13 +166,15 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             Text(time(window.startMs) + " – " + time(window.endMs), color = C.Text, fontSize = 14.sp)
             TvButton("›", { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
             if (real != null) TvButton(stringResource(R.string.guide_refresh),
-                { real.requestRefresh(); revision++ }, enabled = data !is VodLoad.Loading)
+                { real.requestRefresh(); revision++ }, enabled = !loading && data !is VodLoad.Loading)
             if (debug) TvButton(stringResource(if (demo) R.string.ui_demo_close else R.string.ui_demo_open),
                 { demo = !demo }, selected = demo)
         }
         if (demo) Text(stringResource(R.string.guide_demo_banner), color = C.Accent, fontSize = 12.sp)
         if (activeRepository == null) Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
-        if (cacheStatus == GuideCacheStatus.STALE)
+        if (real != null && loading && cached != null)
+            Text(stringResource(R.string.guide_refreshing_cache), color = C.Secondary, fontSize = 12.sp)
+        if (cacheStatus == GuideCacheStatus.STALE || loadFailed && cached != null)
             Text(stringResource(R.string.guide_stale), color = C.Secondary, fontSize = 12.sp)
         if (cacheStatus == GuideCacheStatus.NO_SOURCE)
             Text(stringResource(R.string.guide_no_source), color = C.Secondary, fontSize = 12.sp)

@@ -340,4 +340,5 @@
     <string name="lan_import_warning">No login or PIN. Anyone on the same subnet can submit sources while the server is running. Only use a trusted network. HTTP is not encrypted.</string>
     <string name="lan_import_no_network">No private IPv4 Wi-Fi or Ethernet address found.</string>
     <string name="lan_import_failed">Could not start the server on port 9118. Check the network and whether the port is in use.</string>
+    <string name="guide_refreshing_cache">Updating programme data; showing saved schedule.</string>
 </resources>

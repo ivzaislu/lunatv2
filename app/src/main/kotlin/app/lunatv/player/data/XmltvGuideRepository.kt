@@ -46,6 +46,29 @@ internal class XmltvGuideRepository(
     private val mutableStatus = MutableStateFlow(GuideCacheStatus.READY)
     val status = mutableStatus.asStateFlow()
     fun requestRefresh() { refresh.set(true) }
+    val cacheRevision = cache.revision
+
+    /** Null means no compatible published window. Empty schedules are a valid cached result. */
+    suspend fun cachedSchedules(channels: List<GuideChannelKey>, window: GuideWindow): List<GuideSchedule>? =
+        withContext(Dispatchers.IO) {
+            require(channels.size <= 50 && channels.distinct().size == channels.size)
+            if (channels.isEmpty()) return@withContext emptyList()
+            val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+            val first = requested.first()
+            val input = reader.guideInput(requested)
+            if (input == null) {
+                mutableStatus.value = GuideCacheStatus.NO_SOURCE
+                return@withContext channels.map { GuideSchedule(it, emptyList()) }
+            }
+            val raw = input.rawWindow(window)
+            val result = cache.readSchedules(input.scope(first), input.fingerprint(first), raw.startMs, raw.endMs,
+                channels, input, mappings()) ?: return@withContext null
+            currentCoroutineContext().ensureActive()
+            val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
+            if (fresh.fingerprint(first) != input.fingerprint(first) || fresh.ids != input.ids ||
+                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names) throw CatalogChanged()
+            GuidePolicy.validate(channels, result.second)
+        }
 
     override suspend fun schedules(channels: List<GuideChannelKey>, window: GuideWindow): List<GuideSchedule> =
         withContext(Dispatchers.IO) {
@@ -60,15 +83,10 @@ internal class XmltvGuideRepository(
                     return@withLock channels.map { GuideSchedule(it, emptyList()) }
                 }
                 val raw = input.rawWindow(window)
-                val snapshot = ensureSnapshot(first, requested, input, raw, refresh.getAndSet(false))
-                val overrides = mappings()
-                channels.map { channel ->
-                    val id = if (input.shared) cache.resolveChannel(snapshot, input.ids[channel], input.names[channel].orEmpty(), overrides[channel.mediaId]) else input.ids[channel]
-                    val rows = if (id == null) emptyList() else cache.programmes(snapshot, id, raw.startMs, raw.endMs)
-                    GuideSchedule(channel, rows.map {
-                        GuideProgramme(channel, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
-                    })
-                }.let { GuidePolicy.validate(channels, it) }
+                ensureSnapshot(first, requested, input, raw, refresh.getAndSet(false))
+                val rows = cache.readSchedules(input.scope(first), input.fingerprint(first), raw.startMs, raw.endMs,
+                    channels, input, mappings()) ?: throw CatalogChanged()
+                GuidePolicy.validate(channels, rows.second)
             }
         }
 
