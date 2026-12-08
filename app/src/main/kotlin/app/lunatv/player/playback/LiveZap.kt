@@ -19,6 +19,14 @@ internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: 
         val start = (index - 25).coerceIn(0, (rows.size - 50).coerceAtLeast(0))
         return rows.subList(start, minOf(rows.size, start + 50))
     }
+    fun archiveLaunch(index: Int, programme: GuideProgramme, preferences: PlaybackPreferences,
+                      resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): PlaybackLaunch? {
+        val row = rows.getOrNull(index) ?: return null
+        if (programme.channel != GuideChannelKey.live(row)) return null
+        return PlaybackLaunch(PlaybackRequest(PlaybackKind.ARCHIVE) { resolveArchive(row.ref, programme) },
+            preferences, PlaybackInfo(programme.title, row.title), null, LiveTarget(this, index, row.ref))
+    }
+
     fun launch(index: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
         val row = rows.getOrNull(index) ?: return null
         onSelected(row.ref.stableId)
