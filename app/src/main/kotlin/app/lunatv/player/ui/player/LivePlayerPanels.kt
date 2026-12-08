@@ -74,7 +74,7 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                 if (subtitle != null) Text(subtitle, color = C.Text, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = if (programmeTitle) C.Accent else C.Text,
                     fontSize = if (supportingText != null) 14.sp else 12.sp,
-                    fontWeight = if (supportingText != null) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (supportingText != null) FontWeight.Bold else null,
                     maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                 if (supportingText != null) Text(supportingText, color = C.Accent, fontSize = 11.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
