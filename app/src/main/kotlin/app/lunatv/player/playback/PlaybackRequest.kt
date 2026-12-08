@@ -7,6 +7,7 @@ import app.lunatv.core.PlaybackLocator
 import app.lunatv.core.Provider
 import app.lunatv.core.LibraryItem
 import app.lunatv.core.GuideProgramme
+import app.lunatv.core.ResolvedArchiveSegment
 
 /** The resolver is invoked on every connection attempt. Neither resolved URLs nor request
  * headers belong in saved state, navigation arguments, or application logs. */
