@@ -59,22 +59,24 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                            selected: Boolean = false, symbol: String = "", subtitle: String? = null,
                            currentProgress: Float? = null, supportingText: String? = null,
                            leading: (@Composable () -> Unit)? = null, programmeTitle: Boolean = false,
-                           trailing: (@Composable () -> Unit)? = null, categoryTitle: Boolean = false) {
+                           trailing: (@Composable () -> Unit)? = null, categoryTitle: Boolean = false,
+                           guideRow: Boolean = false) {
     Button(onClick = onClick, modifier = modifier.fillMaxWidth()
-        .heightIn(min = if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
+        .heightIn(min = if (guideRow) 44.dp else if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         colors = ButtonDefaults.colors(containerColor = if (selected) C.Focus.copy(alpha = .60f) else C.Surface.copy(alpha = .18f),
             contentColor = C.Text, focusedContainerColor = C.Focus, focusedContentColor = C.Text,
             pressedContainerColor = C.Focus, pressedContentColor = C.Text),
         scale = ButtonDefaults.scale(focusedScale = 1f),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().then(if (guideRow) Modifier.height(IntrinsicSize.Min) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (subtitle != null) Text(subtitle, color = C.Text, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) Text(subtitle, color = C.Text, fontSize = if (guideRow) 12.sp else 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label, color = if (programmeTitle) C.Accent else C.Text,
-                    fontSize = if (categoryTitle) 15.sp else if (supportingText != null) 14.sp else 12.sp,
+                    fontSize = if (guideRow) 14.sp else if (categoryTitle) 15.sp else if (supportingText != null) 14.sp else 12.sp,
                     fontWeight = if (categoryTitle || supportingText != null) FontWeight.Bold else null,
                     maxLines = if (supportingText != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                 if (supportingText != null) Text(supportingText, color = C.Accent, fontSize = 11.sp,

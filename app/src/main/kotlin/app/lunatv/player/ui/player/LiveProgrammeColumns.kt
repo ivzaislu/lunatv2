@@ -2,6 +2,7 @@ package app.lunatv.player.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,6 +16,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,10 +108,10 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
     Column(listModifier.background(liveOverlayPanelColor, liveOverlayPanelShape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (showLogos) LiveLogo(row.ref, Modifier.size(44.dp, 40.dp))
+            if (showLogos) LiveLogo(row.ref, Modifier.size(48.dp, 44.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(row.title, color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 11.sp)
+                Text(row.title, color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(date.format(Date(window.startMs)), color = C.Text, fontSize = 13.sp)
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -145,20 +147,29 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                         }
                     }, selected = live || (active && index == selectedIndex),
                     subtitle = if (read == DayRead.READY) range(cell) + if (live) " · " + stringResource(R.string.guide_now) else "" else null,
-                    currentProgress = progress, programmeTitle = programme != null,
+                    currentProgress = progress, programmeTitle = programme != null, guideRow = true,
                     trailing = if (programme != null) ({
                         val start = Date(programme.startMs)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) {
-                                if (archived) Text("↶", color = C.Accent, fontSize = 14.sp)
+                        // One non-focusable date column, aligned across rows. The
+                        // archive icon stays on the programme side of the divider.
+                        Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+                                if (archived) Text("↶", color = C.Accent, fontSize = 16.sp)
                             }
-                        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(weekday.format(start), color = C.Text, fontSize = 11.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(shortDate.format(start), color = C.Text, fontSize = 11.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(C.Divider))
+                            Column(Modifier.width(66.dp).fillMaxHeight()
+                                .background(C.Raised.copy(alpha = .65f), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
+                                Text(weekday.format(start), color = C.Text, fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
+                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(shortDate.format(start), color = C.Text, fontSize = 13.sp,
+                                    lineHeight = 15.sp, textAlign = TextAlign.Center,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }) else null)
             }
@@ -167,10 +178,10 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
     Box(detailModifier, contentAlignment = Alignment.TopCenter) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.55f).background(liveOverlayPanelColor, liveOverlayPanelShape).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(row.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(selected?.title ?: noData, fontSize = 19.sp, color = if (selected != null) C.Accent else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(row.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = C.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selected?.title ?: noData, fontSize = 21.sp, color = if (selected != null) C.Accent else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             selected?.let { entry ->
-                Text(dateTime.format(Date(entry.startMs)) + " – " + time.format(Date(entry.endMs)), fontSize = 12.sp, color = C.Text)
+                Text(dateTime.format(Date(entry.startMs)) + " – " + time.format(Date(entry.endMs)), fontSize = 14.sp, color = C.Text)
                 if (now in entry.startMs until entry.endMs && prefs.showProgress) {
                     val fraction = ((now - entry.startMs).toDouble() / (entry.endMs - entry.startMs)).toFloat().coerceIn(0f, 1f)
                     Box(Modifier.fillMaxWidth().height(3.dp).background(C.Divider)) {
@@ -180,17 +191,17 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
                     val remaining = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
                         else "%02d:%02d".format(seconds / 60, seconds % 60)
                     Text(stringResource(R.string.osd_remaining, remaining),
-                        fontSize = 11.sp, color = C.Text)
+                        fontSize = 13.sp, color = C.Text)
                 }
                 if (entry.id in archiveIds && entry.endMs <= now)
-                    Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 12.sp)
+                    Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 14.sp)
                 if (notice && entry.endMs <= now) {
                     val message = if (onArchive == null) R.string.guide_archive_pending
                         else archiveDiagnosticMessage(graph.catalogReader, row.ref, entry, now, revision)
-                    Text(stringResource(message), color = C.Accent, fontSize = 12.sp)
+                    Text(stringResource(message), color = C.Accent, fontSize = 14.sp)
                 }
                 Text(entry.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_no_information),
-                    color = C.Text, fontSize = 12.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
+                    color = C.Text, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 9, overflow = TextOverflow.Ellipsis)
             }
         }
     }
