@@ -128,7 +128,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         }
     }
     Box(detailModifier, contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.50f).background(panelColor, panelShape).padding(12.dp),
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.50f).background(liveOverlayPanelColor, liveOverlayPanelShape).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(row.title, fontSize = 12.sp, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(selected?.title ?: noData, fontSize = 19.sp, color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
