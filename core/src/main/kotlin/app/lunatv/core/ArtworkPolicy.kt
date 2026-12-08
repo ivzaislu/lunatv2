@@ -16,6 +16,11 @@ object ArtworkPolicy {
         return parsed.toString()
     }
 
+    /** TMDB uses the same ten-minute RAM policy for metadata and images.
+     * Other provider artwork keeps its existing fifteen-minute lifetime. */
+    fun cacheTtlMs(url: String): Long =
+        if (url.toHttpUrlOrNull()?.host == "image.tmdb.org") 600_000L else 900_000L
+
     fun cacheKey(scope: String, url: String, maxSide: Int): String =
         PlaylistIdentity.digest("artwork.v1", scope, url, maxSide.toString())
 

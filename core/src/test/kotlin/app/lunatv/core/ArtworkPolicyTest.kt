@@ -23,6 +23,13 @@ class ArtworkPolicyTest {
         assertNotEquals(key, ArtworkPolicy.cacheKey("source1", url, 512))
     }
 
+    @Test fun tmdbImagesExpireAfterTenMinutesOnlyForExactImageHost() {
+        assertEquals(600_000L, ArtworkPolicy.cacheTtlMs("https://image.tmdb.org/t/p/w500/poster.jpg"))
+        assertEquals(600_000L, ArtworkPolicy.cacheTtlMs("https://image.tmdb.org/t/p/w780/backdrop.jpg"))
+        assertEquals(900_000L, ArtworkPolicy.cacheTtlMs("https://image.tmdb.org.other.test/logo.png"))
+        assertEquals(900_000L, ArtworkPolicy.cacheTtlMs("https://img.test/logo.png"))
+    }
+
     @Test fun boundsAndSampleAreCheckedBeforeDecoding() {
         assertEquals(4, ArtworkPolicy.sampleSize(1280, 720, 320))
         assertEquals(1, ArtworkPolicy.sampleSize(200, 300, 320))

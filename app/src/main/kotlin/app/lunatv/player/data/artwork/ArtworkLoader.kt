@@ -35,9 +35,9 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         return false
     }
 
-    private fun cached(key: String): Bitmap? {
+    private fun cached(key: String, ttlMs: Long): Bitmap? {
         val entry = cache.get(key) ?: return null
-        if (nowMs() - entry.createdAt in 0L until (15 * 60 * 1000L)) return entry.bitmap
+        if (nowMs() - entry.createdAt in 0L until ttlMs) return entry.bitmap
         cache.remove(key)
         return null
     }
@@ -46,11 +46,12 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         require(maxSide in 32..1024)
         for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {
             val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
-            cached(key)?.let { return it }
+            val ttlMs = ArtworkPolicy.cacheTtlMs(url)
+            cached(key, ttlMs)?.let { return it }
             if (recentMiss(key)) continue
             val stripe = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
             val bitmap = stripe.withLock {
-                cached(key) ?: if (recentMiss(key)) null else permits.withPermit {
+                cached(key, ttlMs) ?: if (recentMiss(key)) null else permits.withPermit {
                     val bytes = http.fetch(url)
                     val decoded = bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
                     currentCoroutineContext().ensureActive()
