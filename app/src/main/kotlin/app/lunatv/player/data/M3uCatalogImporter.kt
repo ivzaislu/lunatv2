@@ -212,11 +212,11 @@ internal object CatalogPayload {
             channel.archiveDays?.let { put("tv_archive", 1); put("tv_archive_duration", it) }
         }
         // No credential-bearing playback URL stored. Archive capability is kept
-        // separately until Xtream archive resolution is connected.
+        // as local capability metadata.
         return CatalogEntryRow(ticket.source.id, ticket.generation, ordinal,
             channel.title, category, channel.number, channel.epgId,
             PlaylistIdentity.digest("xtream.live.v1", channel.id), locator, channel.logo, channel.title,
-            "{}", attributes.toString(), null, null, null, null, null, null)
+            "{}", attributes.toString(), channel.archiveDays?.let { "xc" }, null, channel.archiveDays, null, null, null)
     }
 
     fun header(header: M3uHeader): String = JSONObject().apply {

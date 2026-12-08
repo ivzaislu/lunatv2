@@ -112,6 +112,27 @@ class XtreamApi(connection: Connection) {
             if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
     }
 
+    /** Automatic XMLTV address is generated only when needed, never persisted. */
+    fun xmltvUrl(): String = api.newBuilder()
+        .setPathSegment(api.pathSegments.lastIndex, "xmltv.php")
+        .addQueryParameter("username", saved.username)
+        .addQueryParameter("password", saved.password).build().toString()
+
+    fun archiveStream(locator: String, days: Int?, startMs: Long, endMs: Long,
+                      nowMs: Long, shift: Int, offsetMs: Long): ResolvedArchiveSegment {
+        val result = archiveCheck(locator, days, startMs, endMs, nowMs, shift, offsetMs)
+            as? CatchupResult.Ready ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+        val route = result.url.toHttpUrlOrNull()?.pathSegments ?: error("Invalid archive route")
+        require(route.size == 6 && route.first() == "timeshift")
+        require(saved.username !in setOf(".", "..") && saved.password !in setOf(".", ".."))
+        val url = api.newBuilder().removePathSegment(api.pathSegments.lastIndex)
+            .addPathSegment("timeshift").addPathSegment(saved.username).addPathSegment(saved.password)
+            .addPathSegment(route[3]).addPathSegment(route[4]).addPathSegment(route[5]).build()
+        return ResolvedArchiveSegment(PlayableStream(url.toString(),
+            if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent)),
+            result.serverSeek, result.serverSeekStepMs)
+    }
+
     suspend fun liveChannels(): List<LiveChannel> = request("get_live_streams", MAX_LIVE_BYTES) { reader ->
         val rows = ArrayList<LiveChannel>()
         val ids = HashSet<String>()
@@ -271,6 +292,18 @@ class XtreamApi(connection: Connection) {
         private const val MAX_LIVE_BYTES = 32L * 1024 * 1024
         private const val MAX_CATEGORIES = 10_000
         private val ID = Regex("[0-9]{1,32}")
+        private val LOCATOR = Regex("xtream:([0-9]{1,32}):(ts|m3u8)")
+
+        /** Pure eligibility check: synthetic origin, no access to credentials. */
+        fun archiveCheck(locator: String, days: Int?, startMs: Long, endMs: Long,
+                         nowMs: Long, shift: Int, offsetMs: Long = 0L): CatchupResult {
+            if (days == null || days == 0) return CatchupResult.Unavailable(CatchupUnavailable.NO_METADATA)
+            val match = LOCATOR.matchEntire(locator)
+                ?: return CatchupResult.Unavailable(CatchupUnavailable.INVALID_TEMPLATE)
+            val stub = "https://xtream.invalid/live/u/p/${match.groupValues[1]}.${match.groupValues[2]}"
+            return M3uCatchupResolver.resolve(stub, M3uCatchup("xc", null, days, null),
+                startMs, endMs, nowMs, shift, offsetMs)
+        }
         // Query credentials must never be forwarded to a redirected endpoint.
         private val http = OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false)

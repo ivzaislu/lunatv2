@@ -109,7 +109,10 @@ internal class CatalogReader(
         transaction {
             val run = validate(first.sourceId, first.generation)
             val connection = dao.connection(first.sourceId) ?: throw CatalogUnreadable()
-            val urls = global?.urls ?: GuideFeeds.resolve(null, connection.epgUrl, headerFeeds(run))
+            val automatic = global == null && connection.epgUrl.isBlank() &&
+                dao.source(first.sourceId)?.kind == "XTREAM"
+            val urls = if (automatic) listOf(XtreamApi(openXtreamConnection(connection)).xmltvUrl())
+                else global?.urls ?: GuideFeeds.resolve(null, connection.epgUrl, headerFeeds(run))
             if (urls.isEmpty()) return@transaction null
             require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
             val metadata = dao.guideEntries(first.sourceId, first.generation, refs.map { it.ordinal }).associateBy { it.ordinal }
@@ -121,7 +124,8 @@ internal class CatalogReader(
                 row.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.let { key to it }
             }.toMap()
             val names = rows.mapValues { (_, row) -> listOfNotNull(row.tvgName, row.title) }
-            GuideInput(urls, connection.epgShiftMinutes, ids, shared = global != null, names = names)
+            GuideInput(urls, connection.epgShiftMinutes, ids, shared = global != null, names = names,
+                authenticatedXmltv = automatic)
         }
     }
 
@@ -141,7 +145,9 @@ internal class CatalogReader(
                     val connection = dao.connection(ref.sourceId) ?: throw CatalogUnreadable()
                     row to connection.epgShiftMinutes
                 }
-                val result = M3uCatchupResolver.resolve(row.url,
+                val result = if (row.url.startsWith("xtream:"))
+                    XtreamApi.archiveCheck(row.url, row.catchupDays, programme.startMs, programme.endMs, now, shift)
+                else M3uCatchupResolver.resolve(row.url,
                     M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection),
                     programme.startMs, programme.endMs, now, shift, catchupId = programme.catchupId)
                 currentCoroutineContext().ensureActive()
@@ -192,8 +198,10 @@ internal class CatalogReader(
                     // Cache only the static template validation, never a playback URL.
                     if (now < 0L || it.endMs > now || it.startMs < oldest) false
                     else {
-                        fun resolve() = M3uCatchupResolver.resolve(row.url, catchup,
-                            it.startMs, it.endMs, now, shift, catchupId = it.catchupId) is CatchupResult.Ready
+                        fun resolve() = (if (row.url.startsWith("xtream:"))
+                            XtreamApi.archiveCheck(row.url, days, it.startMs, it.endMs, now, shift)
+                        else M3uCatchupResolver.resolve(row.url, catchup,
+                            it.startMs, it.endMs, now, shift, catchupId = it.catchupId)) is CatchupResult.Ready
                         if (scope == null) resolve()
                         else archiveMarks.getOrCompute(scope, it, ::resolve)
                     }
@@ -238,6 +246,13 @@ internal class CatalogReader(
                 (dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()) to
                     (dao.connection(ref.sourceId) ?: throw CatalogUnreadable())
             }
+            if (row.url.startsWith("xtream:")) {
+                val segment = XtreamApi(openXtreamConnection(connection)).archiveStream(row.url, row.catchupDays,
+                    programme.startMs, programme.endMs, now, connection.epgShiftMinutes, offsetMs)
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                return@withContext segment
+            }
             val metadata = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
             val archive = M3uCatchupResolver.resolve(row.url, metadata, programme.startMs,
                 programme.endMs, now, connection.epgShiftMinutes, offsetMs, programme.catchupId) as? CatchupResult.Ready
@@ -255,6 +270,7 @@ internal class CatalogReader(
             ResolvedArchiveSegment(PlayableStream(archive.url, requestHeaders), archive.serverSeek, archive.serverSeekStepMs)
         } catch (e: CancellationException) { throw e }
           catch (_: CatalogChanged) { throw ProviderException(ProviderFailure.UNSUPPORTED) }
+          catch (e: ProviderException) { throw e }
           catch (_: Exception) { throw ProviderException(ProviderFailure.STORAGE) }
     }
 

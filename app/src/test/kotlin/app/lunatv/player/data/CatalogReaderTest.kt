@@ -262,8 +262,10 @@ class CatalogReaderTest {
         assertTrue(reader.sources.first().isEmpty())
         db.sources().update(SourceRow.from(source.copy(loadLive = false)))
         assertTrue(reader.sources.first().isEmpty())
-        db.sources().update(SourceRow.from(source.copy(kind = SourceKind.XTREAM)))
+        db.sources().update(SourceRow.from(source.copy(kind = SourceKind.STALKER)))
         assertTrue(reader.sources.first().isEmpty())
+        db.sources().update(SourceRow.from(source.copy(kind = SourceKind.XTREAM)))
+        assertEquals(source.id, reader.sources.first().single().sourceId)
     }
 
     @Test fun guideLoadsRealProgrammesWithExactIdsAndCachesAdjacentWindow() = runBlocking {

@@ -72,11 +72,33 @@ class CatalogStoreTest {
             assertEquals("News", stored.groupName)
             assertEquals("news.test", stored.tvgId)
             assertEquals(7, JSONObject(stored.attributesJson).getInt("tv_archive_duration"))
+            assertEquals(7, stored.catchupDays)
+            assertEquals("xc", stored.catchupType)
             assertFalse(stored.url.contains("private-password"))
             val reader = CatalogReader(db, openXtreamConnection = { connection })
             val source = reader.sources.first().single { it.sourceId == "xc" }
             val row = reader.index(source).page(null, 0).single()
             assertEquals(endpoint + "live/login/private-password/42.m3u8", reader.resolve(row.ref).url)
+            val guide = reader.guideInput(listOf(row.ref))!!
+            assertTrue(guide.authenticatedXmltv)
+            assertEquals(listOf(endpoint + "xmltv.php?username=login&password=private-password"), guide.urls)
+            assertFalse(guide.fingerprint(row.ref).contains("private-password"))
+            assertNull(db.catalog().run("xc")?.headerJson)
+            val now = 1_800_000_000_000L
+            val key = GuideChannelKey.live(row)
+            val programme = GuideProgramme(key, "past", now - 7_200_000L, now - 3_600_000L, "Past")
+            assertEquals(mapOf(key to setOf("past")), reader.archiveProgrammeIds(
+                listOf(row.ref), listOf(GuideSchedule(key, listOf(programme))), now))
+            assertEquals(ArchiveDiagnostic.READY, reader.archiveDiagnostic(row.ref, programme, now))
+            val archive = reader.resolveArchiveSegment(row.ref, programme, 60_000L, now)
+            assertTrue(archive.stream.url.startsWith(endpoint + "timeshift/login/private-password/59/"))
+            assertTrue(archive.stream.url.endsWith("/42.m3u8"))
+            assertEquals(60_000L, archive.serverSeekStepMs)
+            val manual = CatalogReader(db, openXtreamConnection = { error("Global guide needs no decryption") }) {
+                listOf("https://guide.test/xmltv")
+            }.guideInput(listOf(row.ref))!!
+            assertFalse(manual.authenticatedXmltv)
+            assertTrue(manual.shared)
             server.enqueue(login())
             server.enqueue(categories())
             server.enqueue(MockResponse().setBody("""[{"stream_id":43,"name":"Valid"},{"stream_id":null,"name":"Broken"}]"""))

@@ -17,13 +17,14 @@ internal const val EPG_FEED_SCOPE_PREFIX = "global-feed:"
 internal fun epgFeedScope(url: String) = EPG_FEED_SCOPE_PREFIX + PlaylistIdentity.digest("epg.feed.v1", url)
 
 internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>,
-                          val shared: Boolean = false, val names: Map<GuideChannelKey, List<String>> = emptyMap()) {
+                          val shared: Boolean = false, val names: Map<GuideChannelKey, List<String>> = emptyMap(),
+                          val authenticatedXmltv: Boolean = false) {
     val offsetMs get() = if (shared) shiftMinutes * 60_000L else 0L
     fun scope(ref: PlaylistRef?): String = if (shared) GLOBAL_EPG_SCOPE else requireNotNull(ref).sourceId
     fun fingerprint(ref: PlaylistRef?): String =
         if (shared) PlaylistIdentity.digest("epg.global.v1", *urls.toTypedArray())
         else requireNotNull(ref).let { PlaylistIdentity.digest("epg.cache.v2", it.sourceId, it.generation,
-            shiftMinutes.toString(), *urls.toTypedArray()) }
+            shiftMinutes.toString(), *(if (authenticatedXmltv) (listOf("xtream.auto") + urls).toTypedArray() else urls.toTypedArray())) }
     fun rawWindow(window: GuideWindow) = GuideWindow(
         (window.startMs - offsetMs).coerceAtLeast(0),
         (window.endMs - offsetMs).coerceAtLeast(1))
@@ -383,6 +384,7 @@ internal class XmltvGuideRepository(
                         if (total >= maxEntries)
                             throw IllegalStateException("EPG aggregate limit")
                         val load = XmltvHttpLoader(XmltvHttpLimits(totalTimeoutMs = 900_000L,
+                            maxRedirects = if (input.authenticatedXmltv) 0 else 5,
                             parseTimeoutMs = 180_000L,
                             xml = XmltvLimits(maxBytes = if (input.shared) 768L * 1024 * 1024 else 128L * 1024 * 1024,
                                 maxMatched = maxEntries - total, maxTextChars = 2048))).newLoad(url)

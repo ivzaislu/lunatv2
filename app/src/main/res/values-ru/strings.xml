@@ -406,7 +406,7 @@
     <string name="archive_diag_source_changed">A09: Плейлист изменился. Откройте телегид заново.</string>
     <string name="archive_diag_read_failed">A10: Не удалось прочитать параметры архива.</string>
     <string name="xtream_check_verified">Доступ Xtream подтверждён</string>
-    <string name="xtream_check_hint">Проверьте доступ или импортируйте телеканалы. Фильмы, сериалы и архив пока не подключены.</string>
+    <string name="xtream_check_hint">Проверьте доступ или импортируйте телеканалы. EPG и поддерживаемые архивы подключены. Фильмы и сериалы запланированы.</string>
     <string name="xtream_check_response_error">Некорректный или неподдерживаемый ответ Xtream API.</string>
     <string name="xtream_import_count">Каналов: %1$d</string>
 </resources>

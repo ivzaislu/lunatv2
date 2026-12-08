@@ -91,6 +91,32 @@ class XtreamApiTest {
         }
     }
 
+    @Test fun xmltvAndArchiveUseConfiguredPrefixAndEncodedCredentials() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            val xmltv = api.xmltvUrl().toHttpUrlOrNull()!!
+            assertEquals("/panel/xmltv.php", xmltv.encodedPath)
+            assertEquals("user&name", xmltv.queryParameter("username"))
+            assertEquals("p+?ss", xmltv.queryParameter("password"))
+            val now = 1_800_000_000_000L
+            val start = now - 7_200_000L
+            val end = now - 3_600_000L
+            val archive = api.archiveStream("xtream:42:ts", 7, start, end, now, 0, 60_000L)
+            val url = archive.stream.url.toHttpUrlOrNull()!!
+            assertEquals(listOf("panel", "timeshift", "user&name", "p+?ss", "59"), url.pathSegments.take(5))
+            assertEquals("42.ts", url.pathSegments.last())
+            assertEquals(60_000L, archive.serverSeekStepMs)
+            assertTrue(archive.serverSeek)
+            assertEquals(CatchupResult.Unavailable(CatchupUnavailable.NO_METADATA),
+                XtreamApi.archiveCheck("xtream:42:ts", null, start, end, now, 0))
+            assertEquals(CatchupResult.Unavailable(CatchupUnavailable.INVALID_TIME),
+                XtreamApi.archiveCheck("xtream:42:ts", 7, start + 1000, end, now, 0))
+            assertEquals(CatchupResult.Unavailable(CatchupUnavailable.OUTSIDE_WINDOW),
+                XtreamApi.archiveCheck("xtream:42:ts", 1, start, end, now + 86_400_000L, 0))
+            assertEquals(0, server.requestCount)
+        }
+    }
+
     @Test fun authenticationAndTransportErrorsAreSafe() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)
