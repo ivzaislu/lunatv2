@@ -147,6 +147,52 @@ class CatalogStoreTest {
         }
     }
 
+    @Test fun xtreamSeriesUsesRealEpisodesAndResolvesHistoryAgainstCurrentProvider() = runBlocking {
+        MockWebServer().use { server ->
+            val cipher = ConnectionCipher(
+                encryptPayload = { _, data -> EncryptedPayload(byteArrayOf(1), data.copyOf()) },
+                decryptPayload = { _, _, data -> data.copyOf() })
+            val sources = SourceRepository(db, cipher)
+            val source = sources.add("Shows", SourceKind.XTREAM,
+                Connection(server.url("/panel/").toString(), "user", "private-password"),
+                live = false, movies = false, series = true)
+            assertTrue(sources.movieSources.first().isEmpty())
+            val selected = sources.seriesSources.first().single()
+            val repo = XtreamSeriesRepository(selected, sources)
+            server.enqueue(MockResponse().setBody("""[{"series_id":12,"name":"Show","category_id":"1","year":2024}]"""))
+            val series = repo.queryPage(MediaKind.SERIES, "1", VodQuery(text = "show"), null).items.single().key
+            val episodeJson = (1..52).joinToString(",", "[", "]") { i ->
+                """{"id":"$i","episode_num":$i,"title":"Episode $i","season":1,"container_extension":"mp4"}"""
+            }
+            val info = """{"info":{"name":"Show"},"seasons":[{"season_number":2}],"episodes":{"1":$episodeJson}}"""
+            server.enqueue(MockResponse().setBody(info))
+            assertEquals(listOf(VodSeason(1)), repo.seasons(series))
+            assertEquals("Show", repo.details(series).title)
+            val first = repo.episodes(series, 1, null)
+            assertEquals(50, first.items.size)
+            val last = repo.episodes(series, 1, first.next)
+            assertEquals(2, last.items.size)
+            val key = last.items.last().key
+            assertEquals("12:52", key.mediaId)
+            assertEquals(2, server.requestCount)
+            val history = XtreamSeriesRepository(selected, sources)
+            server.enqueue(MockResponse().setBody(info))
+            assertEquals(server.url("/panel/series/user/private-password/52.mp4").toString(), history.resolve(key).url)
+            server.enqueue(MockResponse().setBody("""{"info":{"name":"Show"},"episodes":{}}"""))
+            try {
+                history.resolve(key)
+                fail("Removed episode must not play")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+            sources.setEnabled(source.id, false)
+            assertTrue(sources.seriesSources.first().isEmpty())
+            try {
+                repo.seasons(series)
+                fail("Disabled source must not read cached data")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun stagingIsInvisibleAndPartialMetadataPublishesTogether() {
         val first = publish()
         val second = store.begin(source.id)

@@ -7,6 +7,8 @@ import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.LibraryEntry
 import app.lunatv.player.data.XtreamMovieRepository
+import app.lunatv.player.data.XtreamSeriesRepository
+import app.lunatv.player.data.XtreamPlayableRepository
 import app.lunatv.player.data.ArchiveHistoryEntry
 import app.lunatv.player.playback.*
 import kotlinx.coroutines.CancellationException
@@ -77,11 +79,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         playJob = viewModelScope.launch {
             try {
                 val key = entry.item.key
-                if (key.kind == MediaKind.MOVIE) {
-                    val source = graph.sources.movieSources.first().firstOrNull { it.id == key.sourceId }
+                if (key.kind == MediaKind.MOVIE || key.kind == MediaKind.EPISODE) {
+                    val episodes = key.kind == MediaKind.EPISODE
+                    val available = if (episodes) graph.sources.seriesSources else graph.sources.movieSources
+                    val source = available.first().firstOrNull { it.id == key.sourceId }
                         ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                    val repository = XtreamMovieRepository(source, graph.sources)
-                    val vod = VodKey(key.sourceId, MediaKind.MOVIE, key.mediaId)
+                    val repository: XtreamPlayableRepository = if (episodes) XtreamSeriesRepository(source, graph.sources)
+                        else XtreamMovieRepository(source, graph.sources)
+                    val vod = VodKey(key.sourceId, key.kind, key.mediaId)
                     val item = repository.details(vod)
                     val prefs = graph.settings.playback.first()
                     launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, entry.progress.resumeMs) {

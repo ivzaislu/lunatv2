@@ -12,6 +12,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
     internal val movieSources = dao.movieSources()
+    internal val seriesSources = dao.seriesSources()
 
     internal suspend fun openMovieSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
         val row = db.withTransaction {
@@ -23,6 +24,18 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
 
     internal suspend fun checkMovieSource(expected: MovieSource) {
         if (dao.movieSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
+    }
+
+    internal suspend fun openSeriesSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
+        val row = db.withTransaction {
+            if (dao.seriesSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
+            dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)
+        }
+        cipher.open(row)
+    }
+
+    internal suspend fun checkSeriesSource(expected: MovieSource) {
+        if (dao.seriesSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
     /** Metadata and encrypted payload are inserted in one database transaction. */

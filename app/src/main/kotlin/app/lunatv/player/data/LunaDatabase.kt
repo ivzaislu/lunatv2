@@ -51,6 +51,13 @@ interface SourceDao {
     @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind = 'XTREAM'""")
     suspend fun movieSource(id: String): MovieSource?
+    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.enabled = 1 AND s.loadSeries = 1 AND s.kind = 'XTREAM'
+        ORDER BY s.name COLLATE NOCASE, s.id""")
+    fun seriesSources(): Flow<List<MovieSource>>
+    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.id = :id AND s.enabled = 1 AND s.loadSeries = 1 AND s.kind = 'XTREAM'""")
+    suspend fun seriesSource(id: String): MovieSource?
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE, id")
     fun observe(): Flow<List<SourceRow>>
     @Query("SELECT * FROM sources WHERE id = :id")

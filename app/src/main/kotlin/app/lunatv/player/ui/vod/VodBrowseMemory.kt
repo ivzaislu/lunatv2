@@ -6,6 +6,7 @@ import app.lunatv.core.*
 import app.lunatv.player.data.MovieSource
 import app.lunatv.player.data.SourceRepository
 import app.lunatv.player.data.XtreamMovieRepository
+import app.lunatv.player.data.XtreamSeriesRepository
 
 /** Session-only UI state. Two catalogs, three recent category/query views each.
  * No streams, credentials or on-disk catalog copies. Large inactive feeds are dropped.
@@ -19,6 +20,7 @@ internal class VodViewport {
 }
 
 internal class VodBrowseSession {
+    var selected by mutableStateOf<VodKey?>(null)
     var category by mutableStateOf<String?>(null)
     var query by mutableStateOf(VodQuery())
     private val views = LinkedHashMap<Pair<String?, VodQuery>, VodViewport>(4, 0.75f, true)
@@ -45,6 +47,16 @@ internal class VodBrowseMemory {
         activeMovie?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.MOVIE) }
     }
 
+    private var activeSeries: Pair<MovieSource, XtreamSeriesRepository>? = null
+    fun series(source: MovieSource, repository: SourceRepository): XtreamSeriesRepository {
+        activeSeries?.takeIf { it.first == source }?.let { return it.second }
+        activeSeries?.let { clear(it.first.id, MediaKind.SERIES) }
+        return XtreamSeriesRepository(source, repository).also { activeSeries = source to it }
+    }
+    fun pruneSeries(available: List<MovieSource>) {
+        activeSeries?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.SERIES) }
+    }
+
     private val sessions = LinkedHashMap<Triple<String, MediaKind, String>, VodBrowseSession>(3, 0.75f, true)
     fun session(source: String, kind: MediaKind, revision: String = ""): VodBrowseSession {
         sessions.values.forEach { it.trim() }
@@ -56,5 +68,6 @@ internal class VodBrowseMemory {
     fun clear(source: String, kind: MediaKind) {
         sessions.keys.removeAll { it.first == source && it.second == kind }
         if (kind == MediaKind.MOVIE && activeMovie?.first?.id == source) activeMovie = null
+        if (kind == MediaKind.SERIES && activeSeries?.first?.id == source) activeSeries = null
     }
 }

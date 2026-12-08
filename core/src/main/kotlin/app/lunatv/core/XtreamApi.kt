@@ -322,6 +322,192 @@ class XtreamApi(connection: Connection) {
             if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
     }
 
+    class Series(val id: String, val name: String, val category: String?, val metadata: VodMetadata) {
+        fun item(source: String) = VodItem(VodKey(source, MediaKind.SERIES, id), name, metadata, categoryId = category)
+        override fun toString() = "XtreamSeries(redacted)"
+    }
+
+    class Episode(val seriesId: String, val id: String, val season: Int, val number: Int,
+                  val title: String, val extension: String?, val metadata: VodMetadata) {
+        // The parent series is part of the stable key: history can re-resolve
+        // the episode after process death without persisting an URL.
+        fun item(source: String) = VodItem(VodKey(source, MediaKind.EPISODE, "$seriesId:$id"), title,
+            metadata, parentSeriesId = seriesId, season = season, episode = number)
+        override fun toString() = "XtreamEpisode(redacted)"
+    }
+
+    class SeriesInfo(val series: Series, val episodes: List<Episode>) {
+        override fun toString() = "XtreamSeriesInfo(redacted)"
+    }
+
+    private fun readSeries(reader: JsonReader, expectedId: String? = null): Series {
+        var id: String? = null
+        var name: String? = null
+        var category: String? = null
+        var poster: String? = null
+        var plot: String? = null
+        var backdrop: String? = null
+        var rating: Double? = null
+        var releaseYear: Int? = null
+        var explicitYear: Int? = null
+        var genre: String? = null
+        var cast: String? = null
+        reader.beginObject()
+        while (reader.hasNext()) when (reader.nextName()) {
+            "series_id" -> id = scalar(reader)
+            "name", "title" -> name = scalar(reader)
+            "category_id" -> category = scalar(reader)
+            "cover" -> poster = scalar(reader)
+            "plot", "description" -> plot = scalar(reader)
+            "year" -> explicitYear = year(scalar(reader))
+            "releaseDate", "release_date", "releasedate" -> releaseYear = year(scalar(reader))
+            "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
+            "genre" -> genre = scalar(reader)
+            "cast" -> cast = scalar(reader)
+            "backdrop_path" -> {
+                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        val value = scalar(reader)
+                        if (backdrop == null) backdrop = movieArtwork(value)
+                    }
+                    reader.endArray()
+                } else backdrop = movieArtwork(scalar(reader))
+            }
+            else -> reader.skipValue()
+        }
+        reader.endObject()
+        if (id != null && expectedId != null && id != expectedId) invalid()
+        val key = validId(id ?: expectedId) ?: invalid()
+        val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
+        fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
+        return Series(key, title, validId(category), VodMetadata(overview = clean(plot, 4096),
+            year = explicitYear ?: releaseYear, poster = movieArtwork(poster), backdrop = backdrop,
+            rating = rating, genres = names(genre), cast = names(cast)))
+    }
+
+    suspend fun series(): List<Series> = request("get_series", MAX_LIVE_BYTES) { reader ->
+        val rows = ArrayList<Series>()
+        val ids = HashSet<String>()
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (rows.size >= 100_000) invalid()
+            val item = readSeries(reader)
+            if (!ids.add(item.id)) invalid()
+            rows.add(item)
+        }
+        reader.endArray()
+        rows
+    }
+
+    private fun readEpisode(reader: JsonReader, seriesId: String, season: Int): Episode {
+        var id: String? = null
+        var number: Int? = null
+        var explicitSeason: Int? = null
+        var name: String? = null
+        var ext: String? = null
+        var plot: String? = null
+        var image: String? = null
+        var runtime: Int? = null
+        reader.beginObject()
+        while (reader.hasNext()) when (reader.nextName()) {
+            "id" -> id = scalar(reader)
+            "episode_num" -> number = scalar(reader)?.toIntOrNull()
+            "season" -> explicitSeason = scalar(reader)?.toIntOrNull() ?: invalid()
+            "title" -> name = scalar(reader)
+            "container_extension" -> ext = extension(scalar(reader))
+            "info" -> {
+                if (reader.peek() == JsonToken.NULL) reader.nextNull()
+                else if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    // Some panels use [] for absent episode metadata.
+                    reader.beginArray()
+                    if (reader.hasNext()) invalid()
+                    reader.endArray()
+                } else {
+                    reader.beginObject()
+                    while (reader.hasNext()) when (reader.nextName()) {
+                        "plot" -> plot = scalar(reader)
+                        "movie_image" -> image = scalar(reader)
+                        "duration_secs" -> runtime = scalar(reader)?.toIntOrNull()?.takeIf { it in 60..86400 }?.div(60)
+                        else -> reader.skipValue()
+                    }
+                    reader.endObject()
+                }
+            }
+            else -> reader.skipValue()
+        }
+        reader.endObject()
+        if (explicitSeason != null && explicitSeason != season) invalid()
+        val key = validId(id) ?: invalid()
+        val episode = number?.takeIf { it in 0..100_000 } ?: invalid()
+        val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
+        return Episode(seriesId, key, season, episode, title, ext,
+            VodMetadata(overview = clean(plot, 4096), backdrop = movieArtwork(image), runtimeMinutes = runtime))
+    }
+
+    suspend fun seriesInfo(id: String): SeriesInfo {
+        require(validId(id) != null)
+        return request("get_series_info", MAX_LIVE_BYTES, mapOf("series_id" to id)) { reader ->
+            var series: Series? = null
+            var episodesSeen = false
+            val rows = ArrayList<Episode>()
+            val ids = HashSet<String>()
+            fun seasonRows(season: Int) {
+                if (season !in 0..10_000) invalid()
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (rows.size >= 20_000) invalid()
+                    val row = readEpisode(reader, id, season)
+                    if (!ids.add(row.id)) invalid()
+                    rows.add(row)
+                }
+                reader.endArray()
+            }
+            reader.beginObject()
+            while (reader.hasNext()) when (reader.nextName()) {
+                "info" -> {
+                    if (series != null) invalid()
+                    series = readSeries(reader, id)
+                }
+                "episodes" -> {
+                    if (episodesSeen) invalid()
+                    episodesSeen = true
+                    if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                        reader.beginObject()
+                        val seasons = HashSet<Int>()
+                        while (reader.hasNext()) {
+                            val season = reader.nextName().toIntOrNull() ?: invalid()
+                            if (!seasons.add(season)) invalid()
+                            seasonRows(season)
+                        }
+                        reader.endObject()
+                    } else {
+                        // PHP panels may emit a sequential array of season arrays.
+                        reader.beginArray()
+                        var season = 0
+                        while (reader.hasNext()) seasonRows(season++)
+                        reader.endArray()
+                    }
+                }
+                else -> reader.skipValue()
+            }
+            reader.endObject()
+            if (!episodesSeen) invalid()
+            SeriesInfo(series ?: invalid(), rows.sortedWith(compareBy<Episode> { it.season }.thenBy { it.number }))
+        }
+    }
+
+    fun episodeStream(episode: Episode): PlayableStream {
+        require(validId(episode.id) != null)
+        val ext = extension(episode.extension) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+        require(saved.username !in setOf(".", "..") && saved.password !in setOf(".", ".."))
+        val url = api.newBuilder().removePathSegment(api.pathSegments.lastIndex)
+            .addPathSegment("series").addPathSegment(saved.username).addPathSegment(saved.password)
+            .addPathSegment("${episode.id}.$ext").build()
+        return PlayableStream(url.toString(),
+            if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
+    }
+
     private fun readAccess(reader: JsonReader): Access {
         var auth: String? = null
         var status: String? = null

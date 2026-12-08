@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.XtreamMovieRepository
+import app.lunatv.player.data.XtreamSeriesRepository
+import app.lunatv.player.data.XtreamPlayableRepository
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackRequest
@@ -78,12 +80,19 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     var demo by rememberSaveable(section) { mutableStateOf(false) }
     val kind = if (section == Section.SERIES) MediaKind.SERIES else MediaKind.MOVIE
     val memory = LocalVodBrowseMemory.current
-    val sources by graph.sources.movieSources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val sourceFlow = if (kind == MediaKind.SERIES) graph.sources.seriesSources else graph.sources.movieSources
+    val sources by sourceFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var selectedId by rememberSaveable(section) { mutableStateOf<String?>(null) }
-    LaunchedEffect(sources) { memory?.pruneMovies(sources) }
-    val selectedSource = sources.firstOrNull { it.id == selectedId }?.takeIf { kind == MediaKind.MOVIE }
+    LaunchedEffect(kind, sources) {
+        if (kind == MediaKind.SERIES) memory?.pruneSeries(sources) else memory?.pruneMovies(sources)
+    }
+    val selectedSource = sources.firstOrNull { it.id == selectedId }
     if (selectedSource != null) {
-        val repository = remember(selectedSource, memory) { memory?.movies(selectedSource, graph.sources) ?: XtreamMovieRepository(selectedSource, graph.sources) }
+        val repository: XtreamPlayableRepository = remember(selectedSource, memory, kind) {
+            if (kind == MediaKind.SERIES)
+                memory?.series(selectedSource, graph.sources) ?: XtreamSeriesRepository(selectedSource, graph.sources)
+            else memory?.movies(selectedSource, graph.sources) ?: XtreamMovieRepository(selectedSource, graph.sources)
+        }
         val scope = rememberCoroutineScope()
         var opening by remember(repository) { mutableStateOf(false) }
         var failed by remember(repository) { mutableStateOf(false) }
@@ -103,7 +112,8 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                 val item = repository.details(key)
                                 val history = graph.library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
                                 val prefs = graph.settings.playback.first()
-                                graph.sources.checkMovieSource(selectedSource)
+                                if (kind == MediaKind.SERIES) graph.sources.checkSeriesSource(selectedSource)
+                                else graph.sources.checkMovieSource(selectedSource)
                                 onPlayback(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, history?.progress?.resumeMs ?: 0L) {
                                     repository.resolve(key)
                                 }, prefs, PlaybackInfo(item.title, selectedSource.name), LibraryItem(LibraryKey.vod(key), item.title)))
@@ -125,7 +135,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
         }
     } else {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (kind == MediaKind.MOVIE && sources.isNotEmpty()) {
+            if (sources.isNotEmpty()) {
                 item { Text(stringResource(R.string.choose_source), color = C.Text, fontSize = 18.sp) }
                 items(sources, key = { it.id }) { source -> TvButton(source.name, { selectedId = source.id }) }
             } else item {
@@ -162,7 +172,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var focused by viewport::focused
     DisposableEffect(session) { onDispose { session.trim() } }
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
-    var selected by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
+    var selected by session::selected
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var contextTarget by remember(repository, kind, category, query) { mutableStateOf<ContextTarget<VodItem>?>(null) }
     val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }

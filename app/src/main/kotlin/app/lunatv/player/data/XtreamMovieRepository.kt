@@ -9,7 +9,7 @@ import kotlinx.coroutines.sync.withLock
 internal class XtreamMovieRepository(
     private val source: MovieSource,
     private val sources: SourceRepository
-) : VodCatalogRepository {
+) : XtreamPlayableRepository {
     override val sourceId = source.id
     override val supportedOrders = VodOrder.entries.toSet()
     override val supportsSearch = true
@@ -66,7 +66,7 @@ internal class XtreamMovieRepository(
         return request { it.movieInfo(key.mediaId).item(sourceId) }
     }
 
-    suspend fun resolve(key: VodKey): PlayableStream {
+    override suspend fun resolve(key: VodKey): PlayableStream {
         key(key)
         return request { it.movieStream(it.movieInfo(key.mediaId)) }
     }

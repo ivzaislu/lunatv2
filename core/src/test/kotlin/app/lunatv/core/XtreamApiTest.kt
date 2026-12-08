@@ -157,6 +157,46 @@ class XtreamApiTest {
         }
     }
 
+    @Test fun seriesAndEpisodesUseProviderIdsAndIgnoreDirectSource() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"series_id":"12","name":"Show","category_id":"9","cover":"https://logos.test/cover.jpg","releaseDate":"2024-01-01","rating":"8.0"}]"""))
+            val series = api.series().single()
+            assertEquals("12", series.id)
+            assertEquals(2024, series.metadata.year)
+            assertEquals("9", series.category)
+            assertEquals("get_series", server.takeRequest().requestUrl!!.queryParameter("action"))
+            server.enqueue(body("""{"info":{"name":"Show","plot":"Story"},"seasons":[{"season_number":9}],"episodes":{"2":[{"id":"43","episode_num":2,"title":"Second","season":2,"container_extension":"mkv","direct_source":"https://other.test/private"},{"id":"42","episode_num":"1","title":"First","season":2,"container_extension":"mp4","info":{"plot":"Episode story"}}]}}"""))
+            val detail = api.seriesInfo("12")
+            val request = server.takeRequest().requestUrl!!
+            assertEquals("get_series_info", request.queryParameter("action"))
+            assertEquals("12", request.queryParameter("series_id"))
+            assertEquals(listOf("42","43"), detail.episodes.map { it.id })
+            val first = detail.episodes.first()
+            assertEquals(VodKey("source", MediaKind.EPISODE, "12:42"), first.item("source").key)
+            assertEquals("Episode story", first.metadata.overview)
+            assertEquals(listOf("panel","series","user&name","p+?ss","42.mp4"),
+                api.episodeStream(first).url.toHttpUrlOrNull()!!.pathSegments)
+            assertFalse(first.toString().contains("private"))
+        }
+    }
+
+    @Test fun seriesRejectsWrongSeasonDuplicateEpisodesAndWrongParent() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            for (json in listOf(
+                """{"info":{"series_id":13,"name":"Wrong"},"episodes":{}}""",
+                """{"info":{"name":"Show"},"episodes":{"1":[{"id":"42","episode_num":1,"title":"One","season":2}]}}""",
+                """{"info":{"name":"Show"},"episodes":{"1":[{"id":"42","episode_num":1,"title":"One"},{"id":"42","episode_num":2,"title":"Duplicate"}]}}""",
+                """{"info":{"name":"Show"}}""")) {
+                server.enqueue(body(json))
+                assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.seriesInfo("12") })
+            }
+            server.enqueue(body("""{"info":{"name":"Show"},"episodes":[[],[{"id":"42","episode_num":1,"title":"One","season":1,"info":[]}]]}"""))
+            assertEquals(1, api.seriesInfo("12").episodes.single().season)
+        }
+    }
+
     @Test fun authenticationAndTransportErrorsAreSafe() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)
