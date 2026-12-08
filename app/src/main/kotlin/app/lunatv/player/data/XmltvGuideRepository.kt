@@ -173,7 +173,8 @@ internal class XmltvGuideRepository(
                     DiagnosticField.ELAPSED_MS to elapsed())
                 throw e
             } catch (e: Exception) {
-                cache.finish(operation, EpgImportStage.FAILED, (e as? XmltvLoadException)?.reason?.code ?: if (e is EmptyEpgImport) 10 else 0)
+                cache.finish(operation, EpgImportStage.FAILED, (e as? XmltvLoadException)?.reason?.code ?: if (e is EmptyEpgImport) 10 else 0,
+                    (e as? XmltvLoadException)?.httpCode ?: 0)
                 EpgDiagnostics.event(DiagnosticEvent.EPG_REFRESH_FAILED, DiagnosticField.OPERATION to operation,
                     DiagnosticField.ELAPSED_MS to elapsed(), DiagnosticField.HAS_CACHE to if (old != null) 1L else 0L,
                     DiagnosticField.ERROR_CODE to ((e as? XmltvLoadException)?.reason?.code?.toLong() ?: if (e is EmptyEpgImport) 10L else 0L))

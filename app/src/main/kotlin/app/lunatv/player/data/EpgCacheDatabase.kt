@@ -102,8 +102,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     private val mutableProgress = MutableStateFlow<EpgImportProgress?>(null)
     val progress = mutableProgress.asStateFlow()
     fun report(progress: EpgImportProgress) { mutableProgress.value = progress }
-    fun finish(operation: Long, stage: EpgImportStage, error: Int = 0) {
-        mutableProgress.update { old -> if (old?.operation == operation) old.copy(stage = stage, errorCode = error) else old }
+    fun finish(operation: Long, stage: EpgImportStage, error: Int = 0, http: Int = 0) {
+        mutableProgress.update { old -> if (old?.operation == operation) old.copy(stage = stage, errorCode = error, httpCode = if (http != 0) http else old.httpCode) else old }
     }
     private fun changed() { mutableRevision.update { it + 1 } }
     val mutex = Mutex() // shared across guide instances, protects staging and publication

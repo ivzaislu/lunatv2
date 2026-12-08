@@ -458,3 +458,5 @@
 - [x] Local `performance` build type: release inheritance, non-debuggable/profileable, R8 optimized and resource shrinking, debug signing, same applicationId/versionCode, versionName suffix. No debug fixtures, no debugger needed. Existing debug/release unchanged. CI adds :app:minifyPerformanceWithR8 without packaging APK; keep schema guard. Test installation and actual TV performance separately; compare equivalent cache/network/settings. Debug-signed only for local testing, not distribution.
 
 - [x] EPG: separate published-window reads from import mutex; publication revision updates open guide, old compatible schedule stays visible during refresh, global refresh not canceled by unrelated playlist changes. Regression tests; physical TV measurements pending.
+
+- [x] Always-on safe EPG lifecycle Logcat tag LunaEPG with 2-second bounded progress and numeric failure categories; actual published counts and live import status in EPG settings; reject initial empty global refresh. Independent multi-source imports not implemented yet; prioritize diagnosing real provider import first.
