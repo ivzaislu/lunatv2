@@ -48,6 +48,7 @@ internal class EpgService(
         val now = System.currentTimeMillis()
         val overrides = mappings.first()
         val catalogs = sources.first()
+        EpgDiagnostics.event(DiagnosticEvent.EPG_MATCH_START, DiagnosticField.CHANNELS to catalogs.sumOf { it.entries.toLong() })
         val results = ArrayList<EpgPlaylistMatching>()
         val coverage = cache.coverage(snapshot)
         for (source in catalogs) {

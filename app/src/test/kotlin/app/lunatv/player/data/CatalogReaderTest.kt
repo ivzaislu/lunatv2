@@ -474,4 +474,42 @@ class CatalogReaderTest {
             assertEquals(rows.map { it.description }, result.map { it.description })
         }
     }
+    @Test fun matchingAuditDistinguishesCaseMismatchAndMissingCurrentProgrammes() = runBlocking {
+        val from = XmltvTime.parse("20261206120000")!!
+        val reader = CatalogReader(db) { listOf("https://example.test/guide") }
+        val ticket = publish(listOf(entry(0), entry(1), entry(2), entry(3)))
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 4)).page(null, 0)
+        val input = reader.guideInput(rows.map { it.ref })!!
+        val cache = EpgCacheStore(epgDb)
+        val keys = rows.map(GuideChannelKey::live)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            val snapshot = EpgSnapshot(GLOBAL_EPG_SCOPE, input.fingerprint(null), generation,
+                from - 86400000L, from + 86400000L, from)
+            fun programme(id: String, start: Long) = EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, id,
+                start, id, start + 3600000, "Test", null)
+            cache.append(listOf(programme("ID-0", from), programme("id-1", from - 7200000),
+                programme("other", from), programme("another", from)))
+            cache.appendNames(listOf(
+                EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "ID-0", "", "ID-0"),
+                EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "id-1", "", "id-1"),
+                EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "other", "channel 2", "Channel 2"),
+                EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "another", "channel 2", "Channel 2")))
+            cache.publish(snapshot) {}
+            val stats = cache.matchingStats(snapshot, keys, input, mapOf(keys[3].mediaId to "missing"), from)
+            assertEquals(4, stats.total)
+            assertEquals(2, stats.matched)
+            assertEquals(1, stats.withProgramme)
+            assertEquals(1, stats.exact)
+            assertEquals(1, stats.foldedId)
+            assertEquals(1, stats.ambiguous)
+            assertEquals(1, stats.invalidManual)
+            assertEquals(from - 7200000, cache.coverage(snapshot).firstMs)
+            assertEquals(from + 3600000, cache.coverage(snapshot).lastMs)
+            assertEquals("ID-0", cache.resolveChannel(snapshot, "id-0", emptyList(), null))
+        }
+        val service = EpgService(reader, cache)
+        assertEquals("Test", service.nowNext(rows[0].ref, from)?.current?.title)
+        assertNull(service.nowNext(rows[1].ref, from))
+    }
 }
