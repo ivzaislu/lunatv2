@@ -148,7 +148,6 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
     suspend fun lookup(item: VodItem, expected: TmdbPreferences, systemLocale: String): TmdbLookup =
         withContext(Dispatchers.IO) {
             if (!expected.active) return@withContext TmdbLookup(TmdbStatus.DISABLED)
-            if (item.providerMetadata.externalIds == null) return@withContext TmdbLookup(TmdbStatus.NO_ID)
             try {
                 val api = clientFor(expected) ?: return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
                 val result = api.lookup(item, systemLocale)

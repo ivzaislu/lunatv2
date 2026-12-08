@@ -54,9 +54,10 @@ data class VodItem(
 /** Keep the list response's explicit IDs if the detail endpoint omits them.
  * Never combine IDs from conflicting records or a different provider item. */
 fun VodItem.withCatalogIds(catalog: VodItem?): VodItem {
-    if (catalog == null || catalog.key != key || providerMetadata.externalIds != null) return this
-    val ids = catalog.providerMetadata.externalIds ?: return this
-    return copy(providerMetadata = providerMetadata.copy(externalIds = ids))
+    if (catalog == null || catalog.key != key) return this
+    val ids = providerMetadata.externalIds ?: catalog.providerMetadata.externalIds
+    val year = providerMetadata.year ?: catalog.providerMetadata.year
+    return copy(providerMetadata = providerMetadata.copy(externalIds = ids, year = year))
 }
 
 /** Future adapter: enrichment is optional; a null match must not hide a provider item.

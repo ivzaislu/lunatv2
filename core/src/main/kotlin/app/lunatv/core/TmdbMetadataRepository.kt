@@ -30,8 +30,9 @@ private fun ProviderFailure.tmdbStatus() = when (this) {
     else -> TmdbStatus.INVALID_RESPONSE
 }
 
-/** Optional description-only adapter. No IPTV connection, URL, credentials or provider title
- * enters a request. Explicit typed external IDs only; no speculative title matching. */
+/** Optional description-only adapter. Explicit typed IDs take precedence.
+ * When IDs are absent, send only a cleaned title and year to TMDB; never IPTV
+ * connection data, source IDs, playback URLs or credentials. */
 class TmdbMetadataRepository internal constructor(
     private val token: String,
     private val base: HttpUrl,
@@ -45,7 +46,8 @@ class TmdbMetadataRepository internal constructor(
         require(base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
     }
 
-    private data class Key(val kind: MetadataKind, val tmdb: Long?, val imdb: String?, val language: String)
+    private data class Key(val kind: MetadataKind, val tmdb: Long?, val imdb: String?,
+                           val language: String, val search: TmdbTitleQuery?)
     private data class Cached(val metadata: VodMetadata?, val expires: Long)
     private val lock = Mutex()
     private val cache = LinkedHashMap<Key, Cached>(128, .75f, true)
@@ -74,16 +76,18 @@ class TmdbMetadataRepository internal constructor(
             MediaKind.SERIES -> MetadataKind.TV
             else -> return TmdbLookup(TmdbStatus.NO_ID)
         }
-        val ids = item.providerMetadata.externalIds?.takeIf { it.kind == expected }
-            ?: return TmdbLookup(TmdbStatus.NO_ID)
-        val tmdb = ids.tmdbId?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-        val imdb = ids.imdbId?.takeIf { IMDB.matches(it) }
-        if (tmdb == null && imdb == null) return TmdbLookup(TmdbStatus.NO_ID)
+        val ids = item.providerMetadata.externalIds
+        if (ids != null && ids.kind != expected) return TmdbLookup(TmdbStatus.NO_ID)
+        val tmdb = ids?.tmdbId?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+        val imdb = ids?.imdbId?.takeIf { IMDB.matches(it) }
+        val search = if (tmdb == null && imdb == null && ids == null)
+            TmdbTitleQuery.from(item) else null
+        if (tmdb == null && imdb == null && search == null) return TmdbLookup(TmdbStatus.NO_ID)
         val parsed = Locale.forLanguageTag(locale)
         val language = parsed.language.takeIf { it.matches(Regex("[a-z]{2,3}")) }?.let {
             if (parsed.country.matches(Regex("[A-Z]{2}"))) "$it-${parsed.country}" else it
         } ?: "en-US"
-        val key = Key(expected, tmdb, imdb, language)
+        val key = Key(expected, tmdb, imdb, language, search)
         return lock.withLock {
             currentCoroutineContext().ensureActive()
             val now = clock()
@@ -93,7 +97,12 @@ class TmdbMetadataRepository internal constructor(
             if (now < blockedUntil) return@withLock TmdbLookup(blockedStatus)
             val result = try {
                 val id = tmdb ?: imdb?.let { lookup(it, expected, language) }
-                if (id == null) null else details(id, expected, language)
+                    ?: search?.let { searchId(it, expected, language) }
+                val metadata = id?.let { details(it, expected, language) }
+                // Validate details again after a title search, not just the search result.
+                if (search != null && metadata != null &&
+                    !search.matches(metadata.title, metadata.originalTitle, metadata.year)) null
+                else metadata
             } catch (e: ProviderException) {
                 // Optional enrichment must not stop provider browsing/playback.
                 // Do not cache transport/auth errors as permanent no-match.
@@ -118,6 +127,28 @@ class TmdbMetadataRepository internal constructor(
         if (entries.size() != 1) return null
         return entries[0].takeIf { it.isJsonObject }?.asJsonObject?.long("id")
             ?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+    }
+
+    private suspend fun searchId(search: TmdbTitleQuery, kind: MetadataKind, language: String): Long? {
+        val movie = kind == MetadataKind.MOVIE
+        val data = get(listOf("search", if (movie) "movie" else "tv"), mapOf(
+            "query" to search.title, "language" to language, "include_adult" to "false",
+            (if (movie) "primary_release_year" else "first_air_date_year") to search.year.toString(),
+            "page" to "1")) ?: return null
+        // Never pick the first/popular hit, nor claim uniqueness with unseen pages.
+        val entries = data.array("results") ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+        val pages = data.long("total_pages") ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+        if (pages != 1L || data.long("total_results") != entries.size().toLong() || entries.size() > 20) return null
+        val matches = entries.mapNotNull { value ->
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject
+                ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+            val year = row.text(if (movie) "release_date" else "first_air_date", 32)?.take(4)?.toIntOrNull()
+            if (!search.matches(row.text(if (movie) "title" else "name", 512),
+                    row.text(if (movie) "original_title" else "original_name", 512), year)) null
+            else row.long("id")?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+        }.distinct()
+        return matches.singleOrNull()
     }
 
     private suspend fun details(id: Long, kind: MetadataKind, language: String): VodMetadata? {

@@ -429,8 +429,8 @@
     <string name="tmdb_status_disabled">TMDB: deaktiviert</string>
     <string name="tmdb_connected">TMDB: verbunden</string>
     <string name="tmdb_found">TMDB: Metadaten geladen</string>
-    <string name="tmdb_no_id">TMDB: keine TMDB- oder IMDb-ID vom Anbieter</string>
-    <string name="tmdb_no_match">TMDB: kein passender Eintrag</string>
+    <string name="tmdb_no_id">TMDB: keine ID oder kein eindeutiger Titel mit Jahr</string>
+    <string name="tmdb_no_match">TMDB: kein eindeutiger Treffer</string>
     <string name="tmdb_auth_error">TMDB: ungültiger Schlüssel oder Zugriff verweigert</string>
     <string name="tmdb_network_error">TMDB: Netzwerk- oder Dienstfehler</string>
     <string name="tmdb_rate_limit">TMDB: Anfragelimit, später erneut versuchen</string>

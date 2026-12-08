@@ -49,6 +49,36 @@ class TmdbMetadataRepositoryTest {
         assertEquals(42L, listed.withCatalogIds(detail).providerMetadata.externalIds?.tmdbId)
     }
 
+    @Test fun titleYearFallbackRejectsAmbiguousAndIncompleteResults() = runBlocking {
+        MockWebServer().use { server ->
+            val api = TmdbMetadataRepository("test-token", server.url("/3/"))
+            val movie = item(MediaKind.MOVIE, null).copy(providerTitle = "RU: Example (2023) [4K]")
+            server.enqueue(response("""{"total_pages":1,"total_results":1,"results":[{"id":42,"title":"Example","release_date":"2023-01-01"}]}"""))
+            server.enqueue(response("""{"id":42,"title":"Пример","original_title":"Example","release_date":"2023-01-01"}"""))
+            assertEquals("Пример", api.find(movie, "ru-RU")?.title)
+            val search = server.takeRequest().requestUrl!!
+            assertEquals("/3/search/movie", search.encodedPath)
+            assertEquals("Example", search.queryParameter("query"))
+            assertEquals("2023", search.queryParameter("primary_release_year"))
+            assertEquals("false", search.queryParameter("include_adult"))
+            assertFalse(search.toString().contains("private-source"))
+            assertEquals("/3/movie/42", server.takeRequest().requestUrl!!.encodedPath)
+            assertEquals("Пример", api.find(movie, "ru-RU")?.title)
+            val series = item(MediaKind.SERIES, null).copy(providerTitle = "Show (2020)")
+            server.enqueue(response("""{"total_pages":1,"total_results":2,"results":[{"id":1,"name":"Show","first_air_date":"2020-01-01"},{"id":2,"name":"Show","first_air_date":"2020-02-01"}]}"""))
+            assertEquals(TmdbStatus.NO_MATCH, api.lookup(series, "en-US").status)
+            val tv = server.takeRequest().requestUrl!!
+            assertEquals("/3/search/tv", tv.encodedPath)
+            assertEquals("2020", tv.queryParameter("first_air_date_year"))
+            assertEquals(TmdbStatus.NO_ID, api.lookup(movie.copy(providerTitle = "Example"), "ru-RU").status)
+            assertEquals(TmdbStatus.NO_ID, api.lookup(movie.copy(providerTitle = "https://private.test (2023)"), "ru-RU").status)
+            assertEquals(TmdbStatus.NO_ID, api.lookup(movie.copy(providerMetadata = VodMetadata(year = 2022)), "ru-RU").status)
+            server.enqueue(response("""{"total_pages":2,"total_results":21,"results":[{"id":42,"title":"Example","release_date":"2023-01-01"}]}"""))
+            assertEquals(TmdbStatus.NO_MATCH, api.lookup(movie, "de-DE").status)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun exactMovieIdLocalizesMetadataAndCachesWithoutSendingProviderData() = runBlocking {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))

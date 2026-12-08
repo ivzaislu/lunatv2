@@ -430,8 +430,8 @@
     <string name="tmdb_status_disabled">TMDB: disabled</string>
     <string name="tmdb_connected">TMDB: connected</string>
     <string name="tmdb_found">TMDB: metadata loaded</string>
-    <string name="tmdb_no_id">TMDB: provider supplied no TMDB or IMDb ID</string>
-    <string name="tmdb_no_match">TMDB: no matching record</string>
+    <string name="tmdb_no_id">TMDB: no ID or reliable title and year</string>
+    <string name="tmdb_no_match">TMDB: no unique matching record</string>
     <string name="tmdb_auth_error">TMDB: invalid key or access denied</string>
     <string name="tmdb_network_error">TMDB: network or service error</string>
     <string name="tmdb_rate_limit">TMDB: rate limit, try again later</string>
