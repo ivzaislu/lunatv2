@@ -26,7 +26,8 @@ class AppGraph(app: Application) {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .fallbackToDestructiveMigration().build()
     }
-    internal val epgCache by lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download")) }
+    private val epgImportScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    internal val epgCache by lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
     internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })

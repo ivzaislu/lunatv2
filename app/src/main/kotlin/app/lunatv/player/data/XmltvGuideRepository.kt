@@ -31,6 +31,7 @@ internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids
 internal class EmptyEpgImport : IllegalStateException("No programmes in EPG window")
 
 internal enum class GuideCacheStatus { READY, UPDATING, STALE, NO_SOURCE }
+internal data class EpgImportOutcome(val snapshot: EpgSnapshot, val status: GuideCacheStatus)
 
 /** One source-wide XMLTV snapshot, shared across groups and screen reopenings.
  * Only the requested window and up to 50 channel schedules are read into memory.
@@ -81,18 +82,19 @@ internal class XmltvGuideRepository(
             if (channels.isEmpty()) return@withContext emptyList()
             val requested = channels.map { refs[it] ?: throw CatalogChanged() }
             val first = requested.first()
-            cache.mutex.withLock {
-                val input = reader.guideInput(requested)
-                if (input == null) {
-                    mutableStatus.value = GuideCacheStatus.NO_SOURCE
-                    return@withLock channels.map { GuideSchedule(it, emptyList()) }
-                }
-                val raw = input.rawWindow(window)
-                ensureSnapshot(first, requested, input, raw, refresh.getAndSet(false))
-                val rows = cache.readSchedules(input.scope(first), input.fingerprint(first), raw.startMs, raw.endMs,
-                    channels, input, mappings()) ?: throw CatalogChanged()
-                GuidePolicy.validate(channels, rows.second)
+            val input = reader.guideInput(requested)
+            if (input == null) {
+                mutableStatus.value = GuideCacheStatus.NO_SOURCE
+                return@withContext channels.map { GuideSchedule(it, emptyList()) }
             }
+            val raw = input.rawWindow(window)
+            obtainSnapshot(first, requested, input, raw, refresh.getAndSet(false))
+            val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
+            if (fresh.fingerprint(first) != input.fingerprint(first) || fresh.ids != input.ids ||
+                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names) throw CatalogChanged()
+            val rows = cache.readSchedules(input.scope(first), input.fingerprint(first), raw.startMs, raw.endMs,
+                channels, input, mappings()) ?: throw CatalogChanged()
+            GuidePolicy.validate(channels, rows.second)
         }
 
     /** Source-wide refresh without constructing a catalog index or reading UI schedules. */
@@ -102,27 +104,51 @@ internal class XmltvGuideRepository(
         val requested = listOf(ref)
         val now = clock()
         val window = GuideWindow(now, now + 2 * 3600000L)
-        cache.mutex.withLock {
-            val input = reader.guideInput(requested) ?: run {
-                EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 0L)
-                return@withLock GuideCacheStatus.NO_SOURCE
-            }
-            ensureSnapshot(ref, requested, input, window, force)
-            mutableStatus.value
+        val input = reader.guideInput(requested) ?: run {
+            EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 0L)
+            return@withContext GuideCacheStatus.NO_SOURCE
         }
+        obtainSnapshot(ref, requested, input, input.rawWindow(window), force)
+        mutableStatus.value
     }
 
     /** Download the global guide even when no playlist has been added. */
     suspend fun refreshGlobal(force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
-        cache.mutex.withLock {
-            val input = reader.globalGuideInput() ?: run {
-                EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 1L)
-                return@withLock GuideCacheStatus.NO_SOURCE
-            }
-            val now = clock()
-            ensureSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force)
-            mutableStatus.value
+        val input = reader.globalGuideInput() ?: run {
+            EpgDiagnostics.event(DiagnosticEvent.EPG_NO_SOURCE, DiagnosticField.GLOBAL to 1L)
+            return@withContext GuideCacheStatus.NO_SOURCE
         }
+        val now = clock()
+        obtainSnapshot(null, emptyList(), input, GuideWindow(now, now + 7200000L), force)
+        mutableStatus.value
+    }
+
+    /** Global import identity is independent of playlist refs and screen navigation.
+     * Shared work runs in the app scope; callers only await it.
+     * Retry once for a different date window if the joined import did not cover it.
+     */
+    private suspend fun obtainSnapshot(
+        ref: PlaylistRef?, requested: List<PlaylistRef>, input: GuideInput,
+        window: GuideWindow, force: Boolean
+    ): EpgSnapshot {
+        val importRef = if (input.shared) null else ref
+        val importRefs = if (input.shared) emptyList() else requested
+        val config = if (input.shared) GuideInput(input.urls, 0, emptyMap(), shared = true) else input
+        val fingerprint = config.fingerprint(importRef)
+        repeat(2) { attempt ->
+            val result = cache.sharedImport(fingerprint) {
+                cache.mutex.withLock {
+                    val fresh = currentInput(importRef, importRefs) ?: throw CatalogChanged()
+                    if (fresh.fingerprint(importRef) != fingerprint ||
+                        fresh.shiftMinutes != config.shiftMinutes || fresh.ids != config.ids) throw CatalogChanged()
+                    val snapshot = ensureSnapshot(importRef, importRefs, config, window, force && attempt == 0)
+                    EpgImportOutcome(snapshot, mutableStatus.value)
+                }
+            }
+            mutableStatus.value = result.status
+            if (result.snapshot.covers(fingerprint, window.startMs, window.endMs)) return result.snapshot
+        }
+        throw IllegalStateException("EPG snapshot does not cover requested window")
     }
 
     private suspend fun currentInput(ref: PlaylistRef?, requested: List<PlaylistRef>): GuideInput? =

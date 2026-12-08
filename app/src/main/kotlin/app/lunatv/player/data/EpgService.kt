@@ -22,7 +22,8 @@ internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme
 }
 
 /** Read-only now/next queries never trigger networking or wait for the import mutex.
- * Auto refresh runs only while the host activity is STARTED, once per source per pass.
+ * Auto refresh is scheduled while the host activity is STARTED. An in-flight import
+ * is process-owned and continues independently of Activity or screen cancellation.
  */
 internal class EpgService(
     private val reader: CatalogReader, private val cache: EpgCacheStore,
@@ -122,8 +123,8 @@ internal class EpgService(
                 DiagnosticField.TTL_HOURS to policy.second.toLong(), DiagnosticField.FEEDS to urls.size.toLong(),
                 DiagnosticField.GLOBAL to if (urls.isNotEmpty()) 1L else 0L)
             if (!policy.first) return@collectLatest
-            // Avoid competing with startup/playback initialization. New catalog generations
-            // cancel stale work, including active HTTP calls.
+            // Avoid competing with startup/playback initialization. Stopping this scheduler
+            // only cancels its waiter, not a process-owned import. Config is revalidated before publish.
             delay(3000)
             while (true) {
                 EpgDiagnostics.event(DiagnosticEvent.EPG_AUTO_PASS, DiagnosticField.FEEDS to urls.size.toLong(),

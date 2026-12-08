@@ -96,7 +96,11 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
 }
 
-internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spoolDirectory: java.io.File? = null) {
+internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spoolDirectory: java.io.File? = null,
+                             importScope: kotlinx.coroutines.CoroutineScope? = null) {
+    private val imports = importScope?.let { EpgImportCoordinator<EpgImportOutcome>(it) }
+    suspend fun sharedImport(key: String, action: suspend () -> EpgImportOutcome): EpgImportOutcome =
+        imports?.run(key, action) ?: action()
     private val mutableRevision = MutableStateFlow(0L)
     val revision = mutableRevision.asStateFlow()
     private val mutableProgress = MutableStateFlow<EpgImportProgress?>(null)
