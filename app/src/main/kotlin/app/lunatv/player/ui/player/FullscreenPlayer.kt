@@ -73,7 +73,8 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         appearance = appearance,
         archiveProgramme = launch.archiveProgramme,
         onArchive = if (live != null) ({ queue, index, programme ->
-            owner.selectArchive(queue, index, programme, prefs) { ref, entry ->
+            owner.selectArchive(queue, index, programme, prefs,
+                segmentResolver = { ref, entry, offset -> graph.catalogReader.resolveArchiveSegment(ref, entry, offset) }) { ref, entry ->
                 graph.catalogReader.resolveArchive(ref, entry)
             }
         }) else null,
