@@ -45,7 +45,9 @@ internal fun GuideSettingsScreen() {
     var matching by remember(feeds, publication, catalogs, overrides) { mutableStateOf<EpgMatchingReport?>(null) }
     var matchingLoading by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
     var matchingFailed by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
-    var matchingRequest by remember { mutableIntStateOf(0) }
+    // A publication invalidates the displayed report; do not launch another expensive
+    // audit automatically while the previous generation is being retired.
+    var matchingRequest by remember(feeds, publication, catalogs, overrides) { mutableIntStateOf(0) }
     LaunchedEffect(feeds, publication, catalogs, overrides, matchingRequest) {
         if (matchingRequest == 0 || feeds.isEmpty()) return@LaunchedEffect
         matchingLoading = true

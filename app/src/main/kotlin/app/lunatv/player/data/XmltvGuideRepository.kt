@@ -389,11 +389,16 @@ internal class XmltvGuideRepository(
             cache.report(EpgImportProgress(operation, EpgImportStage.PUBLISHING, feeds = input.urls.size,
                 entries = emitted.toLong()))
             val snapshot = EpgSnapshot(scope, fingerprint, generation, start, end, clock())
+            val publishStarted = System.nanoTime()
             cache.publish(snapshot) { context.ensureActive() }
+            val publishMs = (System.nanoTime() - publishStarted) / 1_000_000L
+            val countStarted = System.nanoTime()
             val published = cache.counts(scope, fingerprint)
+            val countMs = (System.nanoTime() - countStarted) / 1_000_000L
             EpgDiagnostics.event(DiagnosticEvent.EPG_PUBLISH, DiagnosticField.OPERATION to operation,
                 DiagnosticField.ENTRIES to (published?.first ?: 0L), DiagnosticField.CHANNELS to (published?.second?.toLong() ?: 0L),
-                DiagnosticField.EMITTED to emitted.toLong())
+                DiagnosticField.EMITTED to emitted.toLong(), DiagnosticField.PUBLISH_MS to publishMs,
+                DiagnosticField.COUNT_MS to countMs)
             return snapshot
         } finally {
             cache.discard(scope, generation)

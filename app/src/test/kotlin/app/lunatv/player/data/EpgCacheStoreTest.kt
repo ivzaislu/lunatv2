@@ -97,4 +97,29 @@ class EpgCacheStoreTest {
             }
     }
 
+    @Test fun publicationRetiresOldRowsWithoutDeletingThemAndCleanupIsBounded() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val old = cache.begin("source")
+                cache.append((0 until 11).map { row("source", old, "old-$it") })
+                cache.publish(EpgSnapshot("source", "key", old, 0, 1000, 100)) {}
+                val next = cache.begin("source")
+                cache.append(listOf(row("source", next, "new")))
+                cache.publish(EpgSnapshot("source", "key", next, 0, 1000, 200)) {}
+                assertEquals(11L, db.epg().countProgrammes("source", old))
+                assertEquals("new", cache.readPublished("source", "key", "channel", 100, 200).single().title)
+                assertEquals(3, cache.cleanupRetiredBatch(3))
+                assertEquals(8L, db.epg().countProgrammes("source", old))
+                while (cache.cleanupRetiredBatch(3) != null) { }
+                assertEquals(0L, db.epg().countProgrammes("source", old))
+                assertEquals(1L, db.epg().countProgrammes("source", next))
+                val abandoned = cache.begin("source")
+                cache.append(listOf(row("source", abandoned, "abandoned")))
+                val reopened = EpgCacheStore(db)
+                while (reopened.cleanupRetiredBatch(3) != null) { }
+                assertEquals(0L, db.epg().countProgrammes("source", abandoned))
+                assertEquals(1L, db.epg().countProgrammes("source", next))
+            }
+    }
 }

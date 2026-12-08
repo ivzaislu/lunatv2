@@ -5,6 +5,11 @@ import app.lunatv.core.GuideChannelNames
 import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -43,8 +48,27 @@ internal class EpgChannelChoice(val channelId: String, val label: String) {
 
 internal class EpgChannelSearchRow(val channelId: String, val name: String?, val fallback: String)
 
+/** Staging and retired generations are tracked durably. A published generation
+ * has no marker. The importer holds the shared mutex from begin to discard.
+ */
+@Entity(tableName = "epg_retired", primaryKeys = ["sourceId", "generation"])
+internal class EpgRetired(val sourceId: String, val generation: String)
+
 @Dao
 internal interface EpgCacheDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun retire(row: EpgRetired)
+    @Query("DELETE FROM epg_retired WHERE sourceId = :source AND generation = :generation")
+    fun unretire(source: String, generation: String)
+    @Query("SELECT * FROM epg_retired ORDER BY sourceId,generation LIMIT 1")
+    fun nextRetired(): EpgRetired?
+    @Query("SELECT sourceId FROM epg_snapshots")
+    fun publishedSources(): List<String>
+    @Query("DELETE FROM epg_programmes WHERE rowid IN (SELECT rowid FROM epg_programmes WHERE sourceId = :source AND generation = :generation LIMIT :limit)")
+    fun deleteProgrammeBatch(source: String, generation: String, limit: Int): Int
+    @Query("DELETE FROM epg_channel_names WHERE rowid IN (SELECT rowid FROM epg_channel_names WHERE sourceId = :source AND generation = :generation LIMIT :limit)")
+    fun deleteNameBatch(source: String, generation: String, limit: Int): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun appendNames(rows: List<EpgChannelNameRow>)
     @Query("SELECT iconUrl FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND channelId = :id AND normalized = ''")
@@ -107,10 +131,21 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class], version = 4, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class], version = 5, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
     companion object {
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS epg_retired (sourceId TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(sourceId,generation))")
+                // Recover a pre-upgrade staging generation left by a killed process.
+                // Only enumerate generations; never delete large tables during migration.
+                for (table in listOf("epg_programmes", "epg_channel_names")) {
+                    db.execSQL("INSERT OR IGNORE INTO epg_retired(sourceId,generation) SELECT DISTINCT r.sourceId,r.generation FROM " +
+                        table + " r LEFT JOIN epg_snapshots s ON s.sourceId=r.sourceId AND s.generation=r.generation WHERE s.sourceId IS NULL")
+                }
+            }
+        }
         val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE epg_channel_names ADD COLUMN feedPriority INTEGER")
@@ -169,11 +204,53 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val snapshot = dao.snapshot(source)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
         dao.countProgrammes(source, snapshot.generation) to dao.countChannels(source, snapshot.generation)
     }
+    private val cleanupSignal = Channel<Unit>(Channel.CONFLATED)
+    private fun requestCleanup() { cleanupSignal.trySend(Unit) }
+    init {
+        importScope?.launch {
+            requestCleanup() // resume work after a previous process was killed
+            for (signal in cleanupSignal) {
+                try {
+                    var removed = 0L
+                    val started = System.nanoTime()
+                    while (true) {
+                        val batch = mutex.withLock { cleanupRetiredBatch() } ?: break
+                        removed += batch
+                        delay(25) // release the writer and give readers/imports a turn
+                    }
+                    if (removed > 0) EpgDiagnostics.event(DiagnosticEvent.EPG_CLEANUP_DONE,
+                        DiagnosticField.ENTRIES to removed,
+                        DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    EpgDiagnostics.event(DiagnosticEvent.EPG_CLEANUP_FAILED)
+                    delay(30_000)
+                    requestCleanup()
+                }
+            }
+        }
+    }
+
+    /** Caller holds import mutex. Never deletes the published generation; a staging
+     * marker is eligible only after its owning importer releases the mutex. */
+    internal fun cleanupRetiredBatch(limit: Int = 1000): Int? = transaction {
+        require(limit in 1..4000)
+        val retired = dao.nextRetired() ?: return@transaction null
+        val source = retired.sourceId
+        val generation = retired.generation
+        if (dao.snapshot(source)?.generation == generation) {
+            dao.unretire(source, generation)
+            return@transaction 0
+        }
+        val rows = dao.deleteProgrammeBatch(source, generation, limit)
+        if (rows > 0) return@transaction rows
+        val names = dao.deleteNameBatch(source, generation, limit)
+        if (names == 0) dao.unretire(source, generation)
+        names
+    }
+
     fun begin(source: String): String = transaction {
-        val old = dao.snapshot(source)
-        if (old == null) { dao.deleteProgrammes(source); dao.deleteNames(source) }
-        else { dao.deleteOthers(source, old.generation); dao.deleteOtherNames(source, old.generation) }
-        UUID.randomUUID().toString()
+        UUID.randomUUID().toString().also { dao.retire(EpgRetired(source, it)) }
     }
     /** Execute up to 100 rows per statement (800 binds, below old Android's 999 limit).
      * One transaction per bounded batch; same primary key and INSERT OR IGNORE semantics.
@@ -221,21 +298,28 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     fun publish(snapshot: EpgSnapshot, checkActive: () -> Unit) {
         transaction {
             checkActive()
+            val old = dao.snapshot(snapshot.sourceId)
+            if (old != null && old.generation != snapshot.generation)
+                dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putSnapshot(snapshot)
-            dao.deleteOthers(snapshot.sourceId, snapshot.generation)
-            dao.deleteOtherNames(snapshot.sourceId, snapshot.generation)
+            dao.unretire(snapshot.sourceId, snapshot.generation)
             checkActive()
         }
         changed()
+        requestCleanup()
     }
-    fun discard(source: String, generation: String) = transaction {
-        if (dao.snapshot(source)?.generation != generation) {
-            dao.deleteGeneration(source, generation)
-            dao.deleteGenerationNames(source, generation)
+    fun discard(source: String, generation: String) {
+        transaction {
+            if (dao.snapshot(source)?.generation != generation)
+                dao.retire(EpgRetired(source, generation))
         }
+        requestCleanup()
     }
-    fun programmes(snapshot: EpgSnapshot, channel: String, from: Long, to: Long) =
-        dao.programmes(snapshot.sourceId, snapshot.generation, channel, from, to)
+    fun programmes(snapshot: EpgSnapshot, channel: String, from: Long, to: Long): List<EpgProgrammeRow> =
+        transaction {
+            if (dao.snapshot(snapshot.sourceId)?.generation != snapshot.generation) return@transaction emptyList()
+            dao.programmes(snapshot.sourceId, snapshot.generation, channel, from, to)
+        }
     /** Read a compatible published snapshot atomically, even while another generation imports. */
     fun readPublished(source: String, fingerprint: String, channel: String, from: Long, to: Long): List<EpgProgrammeRow> =
         transaction {
@@ -348,26 +432,27 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         snapshot to schedules
     }
 
+    private fun retirePublished(source: String) {
+        dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
+        dao.deleteSnapshot(source)
+    }
+
     fun clear(source: String? = null) {
         transaction {
-            val ids = if (source == null) dao.sourceIds() else listOf(source)
+            val ids = if (source == null) dao.publishedSources() else listOf(source)
             if (source == null) failures.clear() else failures.remove(source)
-            ids.forEach {
-                dao.deleteProgrammes(it)
-                dao.deleteNames(it)
-                dao.deleteSnapshot(it)
-            }
+            ids.forEach(::retirePublished)
         }
         mutableProgress.value = null
         changed()
+        requestCleanup()
     }
 
-    fun prune(keep: Set<String>) = transaction {
-        failures.keys.retainAll(keep)
-        dao.sourceIds().filterNot { it in keep }.forEach {
-            dao.deleteProgrammes(it)
-            dao.deleteNames(it)
-            dao.deleteSnapshot(it)
+    fun prune(keep: Set<String>) {
+        transaction {
+            failures.keys.retainAll(keep)
+            dao.publishedSources().filterNot { it in keep }.forEach(::retirePublished)
         }
+        requestCleanup()
     }
 }
