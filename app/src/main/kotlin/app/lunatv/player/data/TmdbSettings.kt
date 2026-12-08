@@ -19,9 +19,9 @@ internal data class TmdbPreferences(val hasToken: Boolean = false, val enabled: 
     val active get() = TmdbAttribution.ready && enabled && hasToken
 }
 
-/** Release gate: enable only together with the verified approved logo in About. */
+/** Release gate: enabled together with bundled TMDB logo and required notice in About. */
 internal object TmdbAttribution {
-    const val ready = false
+    const val ready = true
 }
 
 internal class TmdbSettings(context: Context, private val cipher: ConnectionCipher) {

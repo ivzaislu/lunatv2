@@ -1,6 +1,11 @@
 package app.lunatv.player.ui.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -76,9 +81,14 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.TMDB -> TmdbSettingsScreen()
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()
-        SettingsPage.ABOUT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("LunaTV", color = C.Text, fontSize = 24.sp)
+        SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("LunaTV", color = C.Text, fontSize = 32.sp)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            Image(painterResource(R.drawable.tmdb_attribution), contentDescription = "TMDB",
+                modifier = Modifier.width(84.dp).aspectRatio(190.24f / 81.52f), contentScale = ContentScale.Fit)
+            Text(stringResource(R.string.tmdb_attribution_notice), color = C.Text, fontSize = 14.sp)
+            Text("https://www.themoviedb.org", color = C.Secondary, fontSize = 13.sp)
         }
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(page.label), color = C.Text, fontSize = 23.sp)

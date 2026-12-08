@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class TmdbSettingsTest {
-    @Test fun tokenIsWriteOnlyAndAttributionGatePreventsNetworkActivation() = runBlocking {
+    @Test fun tokenIsWriteOnlyAndActivationRequiresExplicitOptIn() = runBlocking {
         var encryptedCalls = 0
         val cipher = ConnectionCipher(
             encryptPayload = { aad, data ->
@@ -43,13 +43,17 @@ class TmdbSettingsTest {
             val changed = settings.preferences.first()
             assertNotEquals(first.revision, changed.revision)
             assertEquals(2, encryptedCalls)
-            if (!TmdbAttribution.ready) {
-                try { settings.setEnabled(true); fail("Attribution required") }
-                catch (_: IllegalArgumentException) {}
-                val item = VodItem(VodKey("source", MediaKind.MOVIE, "42"), "Film",
-                    VodMetadata(externalIds = ExternalMediaIds(MetadataKind.MOVIE, 42)))
-                assertNull(settings.enrich(item, changed, "de-DE"))
-            }
+            assertTrue(TmdbAttribution.ready)
+            settings.setEnabled(true)
+            assertTrue(settings.preferences.first().active)
+            settings.setEnabled(false)
+            assertFalse(settings.preferences.first().active)
+            val item = VodItem(VodKey("source", MediaKind.MOVIE, "42"), "Film",
+                VodMetadata(externalIds = ExternalMediaIds(MetadataKind.MOVIE, 42)))
+            assertNull(settings.enrich(item, settings.preferences.first(), "de-DE"))
+            settings.setEnabled(true)
+            settings.saveToken("third-token")
+            assertFalse(settings.preferences.first().active)
             settings.clearToken()
             assertFalse(settings.preferences.first().hasToken)
             assertFalse(settings.preferences.first().active)

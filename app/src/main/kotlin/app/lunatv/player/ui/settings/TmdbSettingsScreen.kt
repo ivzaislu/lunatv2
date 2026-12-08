@@ -74,6 +74,7 @@ internal fun TmdbSettingsScreen() {
             { run { settings.setEnabled(!prefs.active) } },
             enabled = !busy && prefs.hasToken && TmdbAttribution.ready)
         if (!TmdbAttribution.ready) Text(stringResource(R.string.tmdb_attribution_pending), color = C.Secondary, fontSize = 13.sp)
+        Text(stringResource(R.string.tmdb_attribution_notice), color = C.Secondary, fontSize = 13.sp)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
     }
 }
