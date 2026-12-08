@@ -96,6 +96,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
     var level by remember { mutableStateOf(LiveLevel.CHANNELS) }
     var selectedQueue by remember(target.queue) { mutableStateOf(target.queue) }
     val rows = selectedQueue.rows
+    val guidePrefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
     val groups = target.queue.groups
     val group = selectedQueue.groupId
     val activeIndex = remember(selectedQueue, target.ref) {
@@ -207,14 +208,19 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                 LiveLevel.CHANNELS -> itemsIndexed(rows, key = { _, row -> row.ref.stableId }) { i, row ->
                                     val programme = programmes[GuideChannelKey.live(row)]
                                         ?.takeIf { now in it.startMs until it.endMs }
-                                    LiveOverlayRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString(" · ").ifBlank {
-                                        stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
-                                    }, { selectChannel(i) },
+                                    val title = row.title.ifBlank { stringResource(R.string.catalog_channel, row.ref.ordinal + 1) }
+                                    val number = if (showNumbers) row.number?.takeIf { it.isNotBlank() }
+                                        ?: (row.ref.ordinal + 1).toString() else null
+                                    val progress = programme?.takeIf { guidePrefs.showProgress }?.let {
+                                        ((now - it.startMs).toDouble() / (it.endMs - it.startMs)).toFloat().coerceIn(0f, 1f)
+                                    }
+                                    LiveOverlayRow(listOfNotNull(number, title).joinToString(" · "), { selectChannel(i) },
                                         Modifier.then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
                                             .onFocusChanged { if (it.isFocused) focusedIndex = i },
                                         selected = i == activeIndex,
                                         symbol = if (i == activeIndex) "▶" else "",
                                         supportingText = programme?.title.orEmpty(),
+                                        currentProgress = progress,
                                         leading = { if (showLogos) LiveLogo(row.ref, Modifier.size(44.dp, 40.dp)) })
                                 }
                                 LiveLevel.GROUPS -> {
