@@ -425,4 +425,17 @@
     <string name="tmdb_attribution_pending">Activation is unavailable until the official TMDB attribution is bundled.</string>
     <string name="tmdb_attribution_notice" translatable="false">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
     <string name="catalog_all_playlists">All playlists</string>
+    <string name="tmdb_checking">Checking TMDB…</string>
+    <string name="tmdb_not_checked">TMDB: not checked</string>
+    <string name="tmdb_status_disabled">TMDB: disabled</string>
+    <string name="tmdb_connected">TMDB: connected</string>
+    <string name="tmdb_found">TMDB: metadata loaded</string>
+    <string name="tmdb_no_id">TMDB: provider supplied no TMDB or IMDb ID</string>
+    <string name="tmdb_no_match">TMDB: no matching record</string>
+    <string name="tmdb_auth_error">TMDB: invalid key or access denied</string>
+    <string name="tmdb_network_error">TMDB: network or service error</string>
+    <string name="tmdb_rate_limit">TMDB: rate limit, try again later</string>
+    <string name="tmdb_invalid_response">TMDB: unexpected response</string>
+    <string name="tmdb_storage_error">TMDB: unable to read or save key</string>
+    <string name="tmdb_incomplete_key">Enter a complete API Key or Read Access Token</string>
 </resources>

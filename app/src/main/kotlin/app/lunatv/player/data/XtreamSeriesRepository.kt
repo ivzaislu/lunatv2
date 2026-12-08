@@ -84,7 +84,9 @@ internal class XtreamSeriesRepository(
     override suspend fun details(key: VodKey): VodItem {
         if (key.kind == MediaKind.SERIES) {
             requireSeries(key)
-            return info(key.mediaId).series.item(sourceId)
+            val detail = info(key.mediaId).series.item(sourceId)
+            val listed = catalogMutex.withLock { snapshot?.firstOrNull { it.key == key } }
+            return detail.withCatalogIds(listed)
         }
         val (seriesId, episodeId) = episodeIds(key)
         return info(seriesId).episodes.firstOrNull { it.id == episodeId }?.item(sourceId)

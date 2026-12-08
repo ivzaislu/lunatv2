@@ -263,6 +263,8 @@ class XtreamApi(connection: Connection) {
             var runtime: Int? = null
             var tmdb: Long? = null
             var imdb: String? = null
+            var dataTmdb: Long? = null
+            var dataImdb: String? = null
             reader.beginObject()
             while (reader.hasNext()) when (reader.nextName()) {
                 "movie_data" -> {
@@ -272,6 +274,8 @@ class XtreamApi(connection: Connection) {
                         "name" -> title = scalar(reader)
                         "category_id" -> category = scalar(reader)
                         "container_extension" -> ext = extension(scalar(reader))
+                        "tmdb", "tmdb_id" -> dataTmdb = externalTmdb(scalar(reader))
+                        "imdb_id", "imdb" -> dataImdb = externalImdb(scalar(reader))
                         else -> reader.skipValue()
                     }
                     reader.endObject()
@@ -317,7 +321,8 @@ class XtreamApi(connection: Connection) {
                 overview = clean(plot, 4096), year = releaseYear, runtimeMinutes = runtime,
                 poster = movieArtwork(poster), backdrop = backdrop, genres = names(genre),
                 rating = rating, cast = names(cast),
-                externalIds = externalIds(MetadataKind.MOVIE, tmdb, imdb)), ext)
+                externalIds = externalIds(MetadataKind.MOVIE, tmdb, imdb)
+                    ?: externalIds(MetadataKind.MOVIE, dataTmdb, dataImdb)), ext)
         }
     }
 

@@ -17,6 +17,19 @@ import java.io.StringReader
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+enum class TmdbStatus {
+    NOT_CHECKED, CHECKING, DISABLED, NO_TOKEN, CONNECTED, FOUND, NO_ID, NO_MATCH, AUTH_ERROR, NETWORK_ERROR, RATE_LIMIT, INVALID_RESPONSE, STORAGE_ERROR
+}
+
+data class TmdbLookup(val status: TmdbStatus, val metadata: VodMetadata? = null)
+
+private fun ProviderFailure.tmdbStatus() = when (this) {
+    ProviderFailure.AUTHENTICATION -> TmdbStatus.AUTH_ERROR
+    ProviderFailure.NETWORK -> TmdbStatus.NETWORK_ERROR
+    ProviderFailure.RATE_LIMIT -> TmdbStatus.RATE_LIMIT
+    else -> TmdbStatus.INVALID_RESPONSE
+}
+
 /** Optional description-only adapter. No IPTV connection, URL, credentials or provider title
  * enters a request. Explicit typed external IDs only; no speculative title matching. */
 class TmdbMetadataRepository internal constructor(
@@ -37,17 +50,35 @@ class TmdbMetadataRepository internal constructor(
     private val lock = Mutex()
     private val cache = LinkedHashMap<Key, Cached>(128, .75f, true)
     private var blockedUntil = Long.MIN_VALUE
+    private var blockedStatus = TmdbStatus.NETWORK_ERROR
 
-    override suspend fun find(item: VodItem, locale: String): VodMetadata? {
+    suspend fun checkConnection(): TmdbStatus = lock.withLock {
+        try {
+            val configuration = get(listOf("configuration"), emptyMap())
+            if (configuration?.obj("images")?.text("secure_base_url", 512) == null)
+                TmdbStatus.INVALID_RESPONSE
+            else {
+                blockedUntil = Long.MIN_VALUE
+                TmdbStatus.CONNECTED
+            }
+        } catch (e: ProviderException) {
+            e.reason.tmdbStatus()
+        }
+    }
+
+    override suspend fun find(item: VodItem, locale: String): VodMetadata? = lookup(item, locale).metadata
+
+    suspend fun lookup(item: VodItem, locale: String): TmdbLookup {
         val expected = when (item.key.kind) {
             MediaKind.MOVIE -> MetadataKind.MOVIE
             MediaKind.SERIES -> MetadataKind.TV
-            else -> return null
+            else -> return TmdbLookup(TmdbStatus.NO_ID)
         }
-        val ids = item.providerMetadata.externalIds?.takeIf { it.kind == expected } ?: return null
+        val ids = item.providerMetadata.externalIds?.takeIf { it.kind == expected }
+            ?: return TmdbLookup(TmdbStatus.NO_ID)
         val tmdb = ids.tmdbId?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
         val imdb = ids.imdbId?.takeIf { IMDB.matches(it) }
-        if (tmdb == null && imdb == null) return null
+        if (tmdb == null && imdb == null) return TmdbLookup(TmdbStatus.NO_ID)
         val parsed = Locale.forLanguageTag(locale)
         val language = parsed.language.takeIf { it.matches(Regex("[a-z]{2,3}")) }?.let {
             if (parsed.country.matches(Regex("[A-Z]{2}"))) "$it-${parsed.country}" else it
@@ -56,8 +87,10 @@ class TmdbMetadataRepository internal constructor(
         return lock.withLock {
             currentCoroutineContext().ensureActive()
             val now = clock()
-            cache[key]?.takeIf { now < it.expires }?.let { return@withLock it.metadata }
-            if (now < blockedUntil) return@withLock null
+            cache[key]?.takeIf { now < it.expires }?.let {
+                return@withLock TmdbLookup(if (it.metadata == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, it.metadata)
+            }
+            if (now < blockedUntil) return@withLock TmdbLookup(blockedStatus)
             val result = try {
                 val id = tmdb ?: imdb?.let { lookup(it, expected, language) }
                 if (id == null) null else details(id, expected, language)
@@ -69,12 +102,13 @@ class TmdbMetadataRepository internal constructor(
                     ProviderFailure.RATE_LIMIT -> 120_000L
                     else -> 30_000L
                 }
-                return@withLock null
+                blockedStatus = e.reason.tmdbStatus()
+                return@withLock TmdbLookup(blockedStatus)
             }
             currentCoroutineContext().ensureActive()
             cache[key] = Cached(result, clock() + if (result == null) 900_000L else 21_600_000L)
             while (cache.size > 128) cache.remove(cache.keys.first())
-            result
+            TmdbLookup(if (result == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, result)
         }
     }
 
@@ -121,9 +155,11 @@ class TmdbMetadataRepository internal constructor(
             val url = base.newBuilder().apply {
                 parts.forEach { addPathSegment(it) }
                 query.forEach { (key, value) -> addQueryParameter(key, value) }
+                if (isApiKey(token)) addQueryParameter("api_key", token)
             }.build()
-            val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
-                .header("Accept", "application/json").build()
+            val request = Request.Builder().url(url).apply {
+                if (!isApiKey(token)) header("Authorization", "Bearer $token")
+            }.header("Accept", "application/json").build()
             val call = HTTP.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -177,6 +213,11 @@ class TmdbMetadataRepository internal constructor(
     override fun toString() = "TmdbMetadataRepository(redacted)"
 
     companion object {
+        private val API_KEY = Regex("[0-9a-fA-F]{32}")
+        private val READ_TOKEN = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+        fun isApiKey(value: String) = API_KEY.matches(value)
+        fun isCompleteCredential(value: String) = value.length <= 8192 &&
+            (isApiKey(value) || READ_TOKEN.matches(value))
         private val IMDB = Regex("tt[0-9]{7,12}")
         private val IMAGE = Regex("/[A-Za-z0-9_-]{1,200}\\.(jpg|jpeg|png|webp)")
         private val HTTP = OkHttpClient.Builder()

@@ -51,6 +51,14 @@ data class VodItem(
     override fun toString() = "VodItem(redacted)"
 }
 
+/** Keep the list response's explicit IDs if the detail endpoint omits them.
+ * Never combine IDs from conflicting records or a different provider item. */
+fun VodItem.withCatalogIds(catalog: VodItem?): VodItem {
+    if (catalog == null || catalog.key != key || providerMetadata.externalIds != null) return this
+    val ids = catalog.providerMetadata.externalIds ?: return this
+    return copy(providerMetadata = providerMetadata.copy(externalIds = ids))
+}
+
 /** Future adapter: enrichment is optional; a null match must not hide a provider item.
  * Implementations must not use a provider's credentials when contacting metadata services.
  * Locale is a BCP-47 tag. Cancellation must propagate.

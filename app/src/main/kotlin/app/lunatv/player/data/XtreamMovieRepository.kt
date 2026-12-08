@@ -64,7 +64,9 @@ internal class XtreamMovieRepository(
 
     override suspend fun details(key: VodKey): VodItem {
         key(key)
-        return request { it.movieInfo(key.mediaId).item(sourceId) }
+        val detail = request { it.movieInfo(key.mediaId).item(sourceId) }
+        val listed = mutex.withLock { snapshot?.firstOrNull { it.key == key } }
+        return detail.withCatalogIds(listed)
     }
 
     override suspend fun resolve(key: VodKey): PlayableStream {

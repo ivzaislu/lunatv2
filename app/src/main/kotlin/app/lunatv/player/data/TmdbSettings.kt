@@ -5,8 +5,8 @@ import android.util.Base64
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import app.lunatv.core.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import app.lunatv.player.R
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +34,48 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
     private val aad = "luna.tmdb.token.v1"
     private val mutex = Mutex()
     private var client: Pair<String, TmdbMetadataRepository>? = null
+    // Independent of the settings screen: navigating away cannot cancel a completed key entry.
+    private val keyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var keyJob: Job? = null
+    private val connection = MutableStateFlow(TmdbStatus.NOT_CHECKED)
+    val connectionStatus = connection.asStateFlow()
+
+    /** Called only by the UI. Ignore partial input, debounce complete credentials. */
+    fun submitKey(raw: String) {
+        keyJob?.cancel()
+        val value = raw.trim()
+        if (!TmdbMetadataRepository.isCompleteCredential(value)) {
+            connection.value = TmdbStatus.NOT_CHECKED
+            return
+        }
+        connection.value = TmdbStatus.CHECKING
+        keyJob = keyScope.launch {
+            try {
+                delay(700)
+                saveToken(value, activate = true)
+                connection.value = checkConnection(preferences.first())
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { connection.value = TmdbStatus.STORAGE_ERROR }
+        }
+    }
+
+    /** Recheck a stored key on entry, including previously saved but disabled credentials. */
+    fun ensureConnection() {
+        if (keyJob?.isActive == true) return
+        keyJob = keyScope.launch {
+            try {
+                val prefs = preferences.first()
+                if (!prefs.hasToken) {
+                    connection.value = TmdbStatus.NO_TOKEN
+                    return@launch
+                }
+                connection.value = TmdbStatus.CHECKING
+                if (!prefs.enabled) setEnabled(true)
+                connection.value = checkConnection(preferences.first())
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { connection.value = TmdbStatus.STORAGE_ERROR }
+        }
+    }
 
     private fun decode(p: Preferences) = TmdbPreferences(
         hasToken = !p[nonce].isNullOrEmpty() && !p[encrypted].isNullOrEmpty(),
@@ -42,7 +84,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
         revision = p[revision].orEmpty())
     val preferences = store.data.map(::decode).distinctUntilChanged()
 
-    suspend fun saveToken(value: String) = withContext(Dispatchers.IO) {
+    suspend fun saveToken(value: String, activate: Boolean = false) = withContext(Dispatchers.IO) {
         val token = value.trim()
         require(token.length in 1..8192 && token.all { it.code in 33..126 })
         val bytes = token.toByteArray(Charsets.UTF_8)
@@ -51,7 +93,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
             it[nonce] = Base64.encodeToString(payload.nonce, Base64.NO_WRAP)
             it[encrypted] = Base64.encodeToString(payload.ciphertext, Base64.NO_WRAP)
             it[revision] = java.util.UUID.randomUUID().toString()
-            it[enabled] = false
+            it[enabled] = activate && TmdbAttribution.ready
         }
         mutex.withLock { client = null }
     }
@@ -74,26 +116,60 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
         if (!value) mutex.withLock { client = null }
     }
 
-    /** Fetch only for an open detail screen; configuration changes invalidate the result. */
-    suspend fun enrich(item: VodItem, expected: TmdbPreferences, systemLocale: String): VodMetadata? =
-        withContext(Dispatchers.IO) {
-            if (!expected.active || item.providerMetadata.externalIds == null) return@withContext null
-            try {
-                val p = store.data.first()
-                if (decode(p) != expected) return@withContext null
-                val api = mutex.withLock {
-                    if (preferences.first() != expected) return@withLock null
-                    client?.takeIf { it.first == expected.revision }?.second ?: run {
-                        val bytes = cipher.openBytes(aad,
-                            Base64.decode(p[nonce], Base64.NO_WRAP),
-                            Base64.decode(p[encrypted], Base64.NO_WRAP))
-                        val token = try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
-                        TmdbMetadataRepository(token).also { client = expected.revision to it }
-                    }
-                }
-                val result = api?.find(item, expected.language.tag ?: systemLocale)
-                if (preferences.first() == expected) result else null
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { null }
+    private suspend fun clientFor(expected: TmdbPreferences): TmdbMetadataRepository? {
+        val p = store.data.first()
+        if (decode(p) != expected || !expected.hasToken) return null
+        return mutex.withLock {
+            if (preferences.first() != expected) return@withLock null
+            client?.takeIf { it.first == expected.revision }?.second ?: run {
+                val bytes = cipher.openBytes(aad,
+                    Base64.decode(p[nonce], Base64.NO_WRAP),
+                    Base64.decode(p[encrypted], Base64.NO_WRAP))
+                val token = try { bytes.toString(Charsets.UTF_8) } finally { bytes.fill(0) }
+                TmdbMetadataRepository(token).also { client = expected.revision to it }
+            }
         }
+    }
+
+    suspend fun checkConnection(expected: TmdbPreferences): TmdbStatus = withContext(Dispatchers.IO) {
+        if (!expected.hasToken) return@withContext TmdbStatus.NO_TOKEN
+        try {
+            val api = clientFor(expected) ?: return@withContext TmdbStatus.NOT_CHECKED
+            val result = api.checkConnection()
+            if (preferences.first() == expected) result else TmdbStatus.NOT_CHECKED
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { TmdbStatus.STORAGE_ERROR }
+    }
+
+    suspend fun enrich(item: VodItem, expected: TmdbPreferences, systemLocale: String): VodMetadata? =
+        lookup(item, expected, systemLocale).metadata
+
+    /** Fetch only for an open detail screen; configuration changes invalidate the result. */
+    suspend fun lookup(item: VodItem, expected: TmdbPreferences, systemLocale: String): TmdbLookup =
+        withContext(Dispatchers.IO) {
+            if (!expected.active) return@withContext TmdbLookup(TmdbStatus.DISABLED)
+            if (item.providerMetadata.externalIds == null) return@withContext TmdbLookup(TmdbStatus.NO_ID)
+            try {
+                val api = clientFor(expected) ?: return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
+                val result = api.lookup(item, systemLocale)
+                if (preferences.first() == expected) result else TmdbLookup(TmdbStatus.NOT_CHECKED)
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { TmdbLookup(TmdbStatus.STORAGE_ERROR) }
+        }
+}
+
+internal fun TmdbStatus.messageRes(): Int = when (this) {
+    TmdbStatus.NOT_CHECKED -> R.string.tmdb_not_checked
+    TmdbStatus.CHECKING -> R.string.tmdb_checking
+    TmdbStatus.DISABLED -> R.string.tmdb_status_disabled
+    TmdbStatus.NO_TOKEN -> R.string.tmdb_token_missing
+    TmdbStatus.CONNECTED -> R.string.tmdb_connected
+    TmdbStatus.FOUND -> R.string.tmdb_found
+    TmdbStatus.NO_ID -> R.string.tmdb_no_id
+    TmdbStatus.NO_MATCH -> R.string.tmdb_no_match
+    TmdbStatus.AUTH_ERROR -> R.string.tmdb_auth_error
+    TmdbStatus.NETWORK_ERROR -> R.string.tmdb_network_error
+    TmdbStatus.RATE_LIMIT -> R.string.tmdb_rate_limit
+    TmdbStatus.INVALID_RESPONSE -> R.string.tmdb_invalid_response
+    TmdbStatus.STORAGE_ERROR -> R.string.tmdb_storage_error
 }

@@ -424,4 +424,17 @@
     <string name="tmdb_disable">TMDB deaktivieren</string>
     <string name="tmdb_attribution_pending">Aktivierung erst nach Einbindung der offiziellen TMDB-Attribution verfügbar.</string>
     <string name="catalog_all_playlists">Alle Playlists</string>
+    <string name="tmdb_checking">TMDB wird geprüft…</string>
+    <string name="tmdb_not_checked">TMDB: nicht geprüft</string>
+    <string name="tmdb_status_disabled">TMDB: deaktiviert</string>
+    <string name="tmdb_connected">TMDB: verbunden</string>
+    <string name="tmdb_found">TMDB: Metadaten geladen</string>
+    <string name="tmdb_no_id">TMDB: keine TMDB- oder IMDb-ID vom Anbieter</string>
+    <string name="tmdb_no_match">TMDB: kein passender Eintrag</string>
+    <string name="tmdb_auth_error">TMDB: ungültiger Schlüssel oder Zugriff verweigert</string>
+    <string name="tmdb_network_error">TMDB: Netzwerk- oder Dienstfehler</string>
+    <string name="tmdb_rate_limit">TMDB: Anfragelimit, später erneut versuchen</string>
+    <string name="tmdb_invalid_response">TMDB: unerwartete Antwort</string>
+    <string name="tmdb_storage_error">TMDB: Schlüssel konnte nicht gelesen oder gespeichert werden</string>
+    <string name="tmdb_incomplete_key">Vollständigen API Key oder Read Access Token eingeben</string>
 </resources>

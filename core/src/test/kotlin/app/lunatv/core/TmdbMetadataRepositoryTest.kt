@@ -13,6 +13,42 @@ class TmdbMetadataRepositoryTest {
 
     private fun response(json: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(json)
 
+    @Test fun connectionAndLookupExposeSafeStatusesAndApiKeyAuthentication() = runBlocking {
+        MockWebServer().use { server ->
+            val key = "a".repeat(32)
+            val api = TmdbMetadataRepository(key, server.url("/3/"))
+            server.enqueue(response("""{"images":{"secure_base_url":"https://image.tmdb.org/t/p/"}}"""))
+            assertEquals(TmdbStatus.CONNECTED, api.checkConnection())
+            val request = server.takeRequest()
+            assertEquals("/3/configuration", request.requestUrl!!.encodedPath)
+            assertEquals(key, request.requestUrl!!.queryParameter("api_key"))
+            assertNull(request.getHeader("Authorization"))
+            server.enqueue(MockResponse().setResponseCode(401))
+            assertEquals(TmdbStatus.AUTH_ERROR, api.checkConnection())
+            assertEquals(TmdbStatus.NO_ID, api.lookup(item(MediaKind.MOVIE, null), "en-US").status)
+            val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+            server.enqueue(MockResponse().setResponseCode(401))
+            assertEquals(TmdbStatus.AUTH_ERROR, api.lookup(movie, "en-US").status)
+            assertEquals(TmdbStatus.AUTH_ERROR, api.lookup(movie, "en-US").status)
+            assertEquals(3, server.requestCount)
+            server.enqueue(response("""{"images":{"secure_base_url":"https://image.tmdb.org/t/p/"}}"""))
+            assertEquals(TmdbStatus.CONNECTED, api.checkConnection())
+            server.enqueue(response("""{"id":42,"title":"Correct"}"""))
+            assertEquals(TmdbStatus.FOUND, api.lookup(movie, "en-US").status)
+            assertTrue(TmdbMetadataRepository.isCompleteCredential(key))
+            assertTrue(TmdbMetadataRepository.isCompleteCredential("abc.def.ghi"))
+            assertFalse(TmdbMetadataRepository.isCompleteCredential("partial"))
+        }
+    }
+
+    @Test fun missingDetailIdsUseOnlySameCatalogItem() {
+        val detail = item(MediaKind.MOVIE, null)
+        val listed = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+        assertEquals(42L, detail.withCatalogIds(listed).providerMetadata.externalIds?.tmdbId)
+        assertNull(detail.withCatalogIds(listed.copy(key = listed.key.copy(sourceId = "other"))).providerMetadata.externalIds)
+        assertEquals(42L, listed.withCatalogIds(detail).providerMetadata.externalIds?.tmdbId)
+    }
+
     @Test fun exactMovieIdLocalizesMetadataAndCachesWithoutSendingProviderData() = runBlocking {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))

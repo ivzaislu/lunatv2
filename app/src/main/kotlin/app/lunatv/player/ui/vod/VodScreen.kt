@@ -58,6 +58,7 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.XtreamMovieRepository
 import app.lunatv.player.data.XtreamSeriesRepository
 import app.lunatv.player.data.XtreamPlayableRepository
+import app.lunatv.player.data.messageRes
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackRequest
@@ -383,7 +384,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
     val metadata = loadVod(providerItem, tmdb, locale) {
         val prefs = tmdb
         if (providerItem != null && prefs != null && prefs.active && repository is XtreamPlayableRepository)
-            graph.tmdb.enrich(providerItem, prefs, locale)
+            graph.tmdb.lookup(providerItem, prefs, locale)
         else null
     }
     val first = remember(key) { FocusRequester() }
@@ -394,12 +395,21 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
             VodLoad.Failed -> RetryVod { revision++ }
             is VodLoad.Ready -> {
-                val item = load.data.copy(enrichment = (metadata as? VodLoad.Ready)?.data ?: load.data.enrichment)
+                val tmdbResult = (metadata as? VodLoad.Ready)?.data
+                val item = load.data.copy(enrichment = tmdbResult?.metadata ?: load.data.enrichment)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
                             down = if (seasonsReady) seasonFocus else FocusRequester.Default
                         })
+                        if (tmdb?.active == true && repository is XtreamPlayableRepository) {
+                            val label = when (metadata) {
+                                VodLoad.Loading -> R.string.tmdb_checking
+                                VodLoad.Failed -> R.string.tmdb_invalid_response
+                                is VodLoad.Ready -> tmdbResult?.status?.messageRes() ?: R.string.tmdb_not_checked
+                            }
+                            Text(stringResource(label), color = C.Secondary, fontSize = 12.sp)
+                        }
                         LaunchedEffect(key) {
                             repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                         }

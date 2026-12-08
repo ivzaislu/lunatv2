@@ -424,4 +424,17 @@
     <string name="tmdb_disable">Выключить TMDB</string>
     <string name="tmdb_attribution_pending">Активация пока недоступна: необходимо добавить официальную атрибуцию TMDB.</string>
     <string name="catalog_all_playlists">Все плейлисты</string>
+    <string name="tmdb_checking">Проверка TMDB…</string>
+    <string name="tmdb_not_checked">TMDB: не проверено</string>
+    <string name="tmdb_status_disabled">TMDB: отключён</string>
+    <string name="tmdb_connected">TMDB: подключение успешно</string>
+    <string name="tmdb_found">TMDB: метаданные получены</string>
+    <string name="tmdb_no_id">TMDB: провайдер не передал TMDB или IMDb ID</string>
+    <string name="tmdb_no_match">TMDB: запись не найдена</string>
+    <string name="tmdb_auth_error">TMDB: неверный ключ или доступ запрещён</string>
+    <string name="tmdb_network_error">TMDB: ошибка сети или сервиса</string>
+    <string name="tmdb_rate_limit">TMDB: лимит запросов, повторите позже</string>
+    <string name="tmdb_invalid_response">TMDB: некорректный ответ</string>
+    <string name="tmdb_storage_error">TMDB: не удалось прочитать или сохранить ключ</string>
+    <string name="tmdb_incomplete_key">Введите полный API Key или Read Access Token</string>
 </resources>
