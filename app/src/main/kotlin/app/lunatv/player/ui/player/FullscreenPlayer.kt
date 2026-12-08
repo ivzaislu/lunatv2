@@ -71,6 +71,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
         isFavorite = item != null && item.key in favorites,
         appearance = appearance,
+        archiveProgramme = launch.archiveProgramme,
         onArchive = if (live != null) ({ queue, index, programme ->
             owner.selectArchive(queue, index, programme, prefs) { ref, entry ->
                 graph.catalogReader.resolveArchive(ref, entry)
