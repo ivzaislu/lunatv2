@@ -71,6 +71,13 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
         isFavorite = item != null && item.key in favorites,
         appearance = appearance,
+        onArchive = if (live != null) ({ queue, index, programme ->
+            owner.selectArchive(queue, index, programme, prefs) { ref, entry ->
+                graph.catalogReader.resolveArchive(ref, entry)
+            }
+        }) else null,
+        onReturnLive = if (launch.request.kind == app.lunatv.core.PlaybackKind.ARCHIVE)
+            ({ owner.returnToLive(prefs) }) else null,
         onFavorite = item?.let { current -> {
             if (!favoriteBusy) {
                 favoriteBusy = true
