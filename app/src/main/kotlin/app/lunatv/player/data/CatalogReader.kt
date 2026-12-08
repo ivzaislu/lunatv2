@@ -181,6 +181,38 @@ internal class CatalogReader(
           catch (_: Exception) { null }
     }
 
+    /** Resolve fresh archive metadata on every attempt. Never forward live credentials
+     * to a different origin, and never fall back silently to the live URL. */
+    suspend fun resolveArchive(ref: PlaylistRef, programme: GuideProgramme,
+                               now: Long = System.currentTimeMillis()): PlayableStream = withContext(Dispatchers.IO) {
+        try {
+            if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) throw CatalogChanged()
+            val (row, connection) = transaction {
+                val run = validate(ref.sourceId, ref.generation)
+                if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+                (dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()) to
+                    (dao.connection(ref.sourceId) ?: throw CatalogUnreadable())
+            }
+            val metadata = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
+            val archive = M3uCatchupResolver.resolve(row.url, metadata, programme.startMs,
+                programme.endMs, now, connection.epgShiftMinutes) as? CatchupResult.Ready
+                ?: throw CatalogChanged()
+            val requestHeaders = if (archive.sameOrigin) headers(row).toMutableMap() else mutableMapOf()
+            if (archive.sameOrigin && requestHeaders.keys.none { it.equals("User-Agent", true) }) {
+                val agent = connection.userAgent
+                if (agent.isNotBlank()) {
+                    require(agent.all { it.code in 32..126 })
+                    requestHeaders["User-Agent"] = agent
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            transaction { validate(ref.sourceId, ref.generation) }
+            PlayableStream(archive.url, requestHeaders)
+        } catch (e: CancellationException) { throw e }
+          catch (_: CatalogChanged) { throw ProviderException(ProviderFailure.UNSUPPORTED) }
+          catch (_: Exception) { throw ProviderException(ProviderFailure.STORAGE) }
+    }
+
     /** Re-resolves an opaque reference on every player attempt, never an old URL captured by UI. */
     suspend fun resolve(ref: PlaylistRef): PlayableStream = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
