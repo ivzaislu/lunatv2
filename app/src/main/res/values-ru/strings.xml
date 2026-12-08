@@ -231,6 +231,8 @@
     <string name="guide_next">Далее: %1$s</string>
     <string name="guide_archive_pending">Архив пока не подключён</string>
     <string name="guide_archive_available">Архив по данным плейлиста</string>
+    <string name="guide_archive_unavailable">Архив этой передачи недоступен</string>
+    <string name="guide_return_live">Вернуться в прямой эфир</string>
     <string name="guide_watch_live">Смотреть эфир</string>
     <string name="ui_start_preview">Предпросмотр</string>
     <string name="ui_close_preview">Закрыть предпросмотр</string>
