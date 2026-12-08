@@ -318,6 +318,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             downloadBitsPerSecond = download?.times(8.0),
             downloadedBytes = received,
             estimatedBandwidthBitsPerSecond = estimatedBandwidth,
+            dynamicWindow = p.isCurrentMediaItemDynamic,
             canSetSpeed = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
                 p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
     }
