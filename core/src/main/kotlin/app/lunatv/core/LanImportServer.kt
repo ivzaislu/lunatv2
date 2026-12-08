@@ -10,6 +10,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.Locale
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -54,6 +55,9 @@ class LanImportServer(
     private var active: Socket? = null
     private var worker: Thread? = null
     private var writes = 0
+    // Invisible per-activation form token, not a pairing code or user authentication.
+    private val formToken = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
 
     val url: String get() = synchronized(lock) {
         "http://${address.hostAddress}:${checkNotNull(listener).localPort}"
@@ -85,7 +89,7 @@ class LanImportServer(
                         !(LanImportPolicy.privateIpv4(it.inetAddress) || address.isLoopbackAddress && it.inetAddress.isLoopbackAddress)) return@use
                     it.soTimeout = 5000
                     try { request(it, authority) }
-                    catch (e: Rejected) { respond(it, e.status, "<p>Request rejected.</p>") }
+                    catch (e: Rejected) { respond(it, e.status, "<p>Request rejected (HTTP ${e.status}).</p><p>${e.detail}</p><p><a href='/'>Back to import form</a></p>") }
                     catch (_: IOException) { /* closed or slow client */ }
                     catch (_: Exception) { if (!closed.get()) respond(it, 500, "<p>Request failed.</p>") }
                 }
@@ -94,8 +98,10 @@ class LanImportServer(
         }
     }
 
-    private class Rejected(val status: Int = 400) : IOException()
-    private fun requireHttp(ok: Boolean, status: Int = 400) { if (!ok) throw Rejected(status) }
+    private class Rejected(val status: Int = 400, val detail: String = "Invalid request or source URL.") : IOException()
+    private fun requireHttp(ok: Boolean, status: Int = 400, detail: String = "Invalid request or source URL.") {
+        if (!ok) throw Rejected(status, detail)
+    }
 
     private fun request(socket: Socket, authority: String) {
         val input = BufferedInputStream(socket.getInputStream())
@@ -110,7 +116,7 @@ class LanImportServer(
                 val n = byte()
                 if (n < 0) throw IOException("Incomplete request")
                 if (n == 13) { requireHttp(byte() == 10); return result.toString() }
-                requireHttp(n in 32..126 && result.length < 4096)
+                requireHttp((n in 32..126 || n == 9 || n in 128..255) && result.length < 4096)
                 result.append(n.toChar())
             }
         }
@@ -129,17 +135,22 @@ class LanImportServer(
             requireHttp(key.matches(Regex("[a-z0-9-]+")) && key !in headers)
             headers[key] = row.substring(split + 1).trim()
         }
-        requireHttp(headers["host"] == authority, 403)
+        requireHttp(headers["host"] == authority, 403, "Open the IP address shown on your TV.")
         requireHttp("transfer-encoding" !in headers && "expect" !in headers)
-        if (request[0] == "GET" && request[1] == "/") {
+        if (request[0] == "GET" && request[1] in setOf("/", "/playlist", "/epg")) {
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
-            respond(socket, 200, PAGE); return
+            respond(socket, 200, PAGE.replace("FORM_TOKEN", formToken)); return
         }
         requireHttp(request[0] == "POST", 405)
         requireHttp(request[1] in setOf("/playlist", "/epg"), 404)
-        // Browsers include Origin on POST; require exact same origin to block cross-site forms/DNS rebinding.
-        requireHttp(headers["origin"] == "http://$authority", 403)
-        requireHttp(headers["sec-fetch-site"] == null || headers["sec-fetch-site"] == "same-origin", 403)
+        // Referrer-Policy/no-referrer can cause real browser form submissions to send Origin: null.
+        // On plain LAN HTTP fetch metadata may also be absent. Validate an automatically issued
+        // form token below; still reject explicitly foreign origins and fetch sites.
+        val origin = headers["origin"]
+        requireHttp(origin == null || origin == "null" || origin == "http://$authority", 403,
+            "Open the import page directly on the TV address.")
+        requireHttp(headers["sec-fetch-site"] == null || headers["sec-fetch-site"] == "same-origin", 403,
+            "Cross-site form submission is not allowed.")
         requireHttp(headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ==
             "application/x-www-form-urlencoded", 415)
         val count = headers["content-length"]?.toIntOrNull() ?: throw Rejected(411)
@@ -156,6 +167,7 @@ class LanImportServer(
                 fields[key] = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
             }
         } catch (_: IllegalArgumentException) { throw Rejected() }
+        requireHttp(fields.remove("form_token") == formToken, 403, "Refresh the import page and submit again.")
         val payload = try {
             val url = fields["url"]?.trim() ?: throw Rejected()
             require(url.length <= 8192 && PlaylistStreamPolicy.validUrl(url))
@@ -188,7 +200,7 @@ class LanImportServer(
         val out = socket.getOutputStream()
         out.write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
             "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
-            "Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         out.write(body); out.flush()
     }
 
@@ -203,11 +215,11 @@ class LanImportServer(
 
     companion object {
         private const val PAGE = """<p>Add sources to your TV. No existing settings are exposed.</p>
-<fieldset><legend>M3U playlist</legend><form method="post" action="/playlist">
+<fieldset><legend>M3U playlist</legend><form method="post" action="/playlist" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">
 <label>Name<input name="name" required maxlength="120" autocomplete="off"></label>
 <label>M3U URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
 <button type="submit">Add and import playlist</button></form></fieldset>
-<fieldset><legend>Shared EPG</legend><form method="post" action="/epg">
+<fieldset><legend>Shared EPG</legend><form method="post" action="/epg" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">
 <label>XMLTV / XMLTV.GZ URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
 <button type="submit">Add EPG source</button></form></fieldset>
 <p>Keep the TV import screen open until finished.</p>"""

@@ -22,10 +22,17 @@ class LanImportServerTest {
             socket.getInputStream().bufferedReader(Charsets.UTF_8).readText()
         }
     }
-    private fun post(server: LanImportServer, path: String, body: String, origin: String = server.url,
-                     host: String = URI(server.url).authority, extra: String = ""): String =
-        send(server, "POST $path HTTP/1.1\r\nHost: $host\r\nOrigin: $origin\r\n" +
-            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.toByteArray().size}\r\n$extra\r\n$body")
+    private fun token(server: LanImportServer): String {
+        val page = send(server, "GET / HTTP/1.1\r\nHost: ${URI(server.url).authority}\r\n\r\n")
+        return Regex("""name="form_token" value="([a-f0-9]+)"""").find(page)!!.groupValues[1]
+    }
+    private fun post(server: LanImportServer, path: String, body: String, origin: String? = server.url,
+                     host: String = URI(server.url).authority, extra: String = "", validToken: Boolean = true): String {
+        val data = "form_token=" + (if (validToken) token(server) else "invalid") + "&" + body
+        val originHeader = if (origin == null) "" else "Origin: $origin\r\n"
+        return send(server, "POST $path HTTP/1.1\r\nHost: $host\r\n" + originHeader +
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ${data.toByteArray().size}\r\n$extra\r\n$data")
+    }
 
     @Test fun servesFormsAndAcceptsOnlyValidatedSourceAdds() {
         val received = CopyOnWriteArrayList<LanImportRequest>()
@@ -61,7 +68,22 @@ class LanImportServerTest {
             assertTrue(post(server, "/epg", "$form&$form").startsWith("HTTP/1.1 400"))
             assertTrue(post(server, "/settings", form).startsWith("HTTP/1.1 404"))
             assertTrue(post(server, "/epg", form, extra = "Transfer-Encoding: chunked\r\n").startsWith("HTTP/1.1 400"))
+            assertTrue(post(server, "/epg", form, origin = "null", validToken = false).startsWith("HTTP/1.1 403"))
             assertTrue(received.isEmpty())
+        }
+    }
+
+    @Test fun acceptsBrowserNullOrMissingOriginWithFreshFormToken() {
+        val received = CopyOnWriteArrayList<LanImportRequest>()
+        LanImportServer(loopback, 8, 0) { received.add(it); LanImportResult.SAVED }.use { server ->
+            server.start()
+            val form = "url=${encode("https://example.com/guide.xml.gz?key=a&mode=b")}"
+            val response = post(server, "/epg", form, origin = "null")
+            assertTrue(response.startsWith("HTTP/1.1 200"))
+            assertTrue(post(server, "/playlist", "name=TV&$form", origin = null,
+                extra = "User-Agent: Mozilla/5.0\r\nAccept-Language: ru,en;q=0.9\r\n").startsWith("HTTP/1.1 200"))
+            assertEquals(2, received.size)
+            assertEquals("https://example.com/guide.xml.gz?key=a&mode=b", (received[0] as LanImportRequest.Guide).url)
         }
     }
 
