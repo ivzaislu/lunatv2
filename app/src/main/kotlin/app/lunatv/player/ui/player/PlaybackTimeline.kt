@@ -28,22 +28,26 @@ import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
 internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: Boolean,
-                              focus: FocusRequester, programme: GuideProgramme? = null, onFocused: (Boolean) -> Unit) {
+                              focus: FocusRequester, programme: GuideProgramme? = null,
+                              archiveOffsetMs: Long = 0L, serverSeek: Boolean = false, onFocused: (Boolean) -> Unit) {
     val mediaDuration = state.durationMs?.takeIf { it > 0 }
     val duration = programme?.let(ArchiveSeekPolicy::duration) ?: mediaDuration ?: return
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val positionKnown = programme == null || (!state.dynamicWindow && mediaDuration != null)
     if (programme != null) {
         Text(dateTime.format(Date(programme.startMs)) + " – " + dateTime.format(Date(programme.endMs)),
             color = C.Secondary, fontSize = 12.sp)
-        if (state.dynamicWindow || mediaDuration == null) {
+        if (!positionKnown && !serverSeek) {
             Text(stringResource(R.string.archive_position_unknown), color = C.Secondary, fontSize = 12.sp)
             return
         }
     } else if (!state.seekable) return
-    val available = minOf(duration, mediaDuration ?: duration)
-    val position = (target ?: state.positionMs).coerceIn(0, available)
-    val actualMs = state.positionMs.coerceIn(0, available)
+    val segmentStart = if (programme != null) archiveOffsetMs.coerceIn(0L, duration) else 0L
+    val available = segmentStart + minOf(duration - segmentStart, mediaDuration ?: (duration - segmentStart))
+    val actualMs = if (positionKnown) segmentStart + state.positionMs.coerceIn(0L, available - segmentStart) else segmentStart
+    val targetLimit = if (programme != null && serverSeek) ArchiveSeekPolicy.serverLimit(programme) else available
+    val position = target?.coerceIn(0L, targetLimit) ?: actualMs
     val fraction = (position.toDouble() / duration).toFloat()
     val actual = (actualMs.toDouble() / duration).toFloat()
     val buffered = ((actualMs + state.bufferedMs.coerceIn(0, available - actualMs)).toDouble() / duration).toFloat()
@@ -53,7 +57,8 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
         Column {
             Text(if (programme == null) timelineTime(position) else clock.format(Date(ArchiveSeekPolicy.timestamp(programme, position))),
                 color = if (target != null) C.Accent else C.Text, fontSize = 14.sp)
-            if (programme != null) Text(timelineTime(position), color = C.Secondary, fontSize = 10.sp)
+            if (programme != null && (positionKnown || target != null)) Text(timelineTime(position), color = C.Secondary, fontSize = 10.sp)
+            else if (programme != null) Text(stringResource(R.string.archive_requested_start), color = C.Secondary, fontSize = 10.sp)
         }
         val input = if (interactive) Modifier.focusRequester(focus).onFocusChanged {
             focused = it.isFocused
@@ -71,21 +76,24 @@ internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: 
                     drawLine(color, Offset(left,y), Offset(left+length*end,y), 4.dp.toPx(), StrokeCap.Round)
                 }
                 line(1f, C.Raised)
-                line(buffered, C.Secondary.copy(alpha = 0.55f))
-                line(actual, C.Accent)
-                if (target != null) drawCircle(C.Text.copy(alpha = 0.8f), 3.dp.toPx(), Offset(left+length*actual,y))
+                if (positionKnown) {
+                    line(buffered, C.Secondary.copy(alpha = 0.55f))
+                    line(actual, C.Accent)
+                    if (target != null) drawCircle(C.Text.copy(alpha = 0.8f), 3.dp.toPx(), Offset(left+length*actual,y))
+                }
                 drawCircle(if (target != null) C.Text else C.Accent, if (focused || target != null) radius else 3.dp.toPx(), Offset(left+length*fraction,y))
             }
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(if (programme == null) timelineTime(duration) else clock.format(Date(programme.endMs)),
                 color = C.Secondary, fontSize = 14.sp)
-            Text(stringResource(R.string.osd_remaining, timelineTime(duration - position)), color = C.Secondary, fontSize = 10.sp)
+            if (positionKnown || target != null) Text(stringResource(R.string.osd_remaining, timelineTime(duration - position)), color = C.Secondary, fontSize = 10.sp)
         }
     }
     if (programme != null) {
-        if (!state.seekable) Text(stringResource(R.string.archive_seek_unavailable), color = C.Secondary, fontSize = 11.sp)
-        else if (available < duration) Text(stringResource(R.string.archive_seek_until,
+        if (serverSeek && !positionKnown) Text(stringResource(R.string.archive_position_unknown), color = C.Secondary, fontSize = 11.sp)
+        else if (!serverSeek && !state.seekable) Text(stringResource(R.string.archive_seek_unavailable), color = C.Secondary, fontSize = 11.sp)
+        else if (!serverSeek && available < duration) Text(stringResource(R.string.archive_seek_until,
             clock.format(Date(ArchiveSeekPolicy.timestamp(programme, available)))), color = C.Secondary, fontSize = 11.sp)
     }
 }
