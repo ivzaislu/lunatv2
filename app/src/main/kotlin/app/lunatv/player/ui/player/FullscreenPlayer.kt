@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.R
 import app.lunatv.core.LibraryKey
+import app.lunatv.core.GuideProgramme
+import app.lunatv.core.GuideSchedule
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.catch
 
@@ -60,6 +62,38 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
     val live = launch.liveTarget
+    val currentProgramme = launch.archiveProgramme
+    val neighbourRepository = remember(graph, live, currentProgramme) {
+        if (currentProgramme != null) live?.let { target ->
+            target.queue.rows.getOrNull(target.index)?.let { graph.guideRepository(listOf(it)) }
+        } else null
+    }
+    val neighbours = rememberArchiveNeighbours(graph.catalogReader, neighbourRepository, live?.ref, currentProgramme)
+    var archiveSwitchBusy by remember(launch) { mutableStateOf(false) }
+    fun switchArchive(candidate: GuideProgramme) {
+        val target = live ?: return
+        if (currentProgramme == null || archiveSwitchBusy || owner.launch !== launch) return
+        if (candidate != neighbours.previous && candidate != neighbours.next) return
+        archiveSwitchBusy = true
+        scope.launch {
+            try {
+                val ids = graph.catalogReader.archiveProgrammeIds(listOf(target.ref),
+                    listOf(GuideSchedule(candidate.channel, listOf(candidate))), System.currentTimeMillis())
+                if (owner.launch !== launch || owner.mode != PlaybackMode.FULLSCREEN) return@launch
+                if (candidate.id !in ids[candidate.channel].orEmpty() ||
+                    !owner.selectArchive(target.queue, target.index, candidate, prefs,
+                        segmentResolver = { ref, entry, offset -> graph.catalogReader.resolveArchiveSegment(ref, entry, offset) }) { ref, entry ->
+                        graph.catalogReader.resolveArchive(ref, entry)
+                    }) {
+                    android.widget.Toast.makeText(context, R.string.guide_archive_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (owner.launch === launch)
+                    android.widget.Toast.makeText(context, R.string.guide_archive_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+            } finally { archiveSwitchBusy = false }
+        }
+    }
     val favoriteKeys = remember(graph) { graph.library.entries.map { rows ->
         rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
     }.catch { emit(emptySet()) } }
@@ -71,7 +105,9 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
         isFavorite = item != null && item.key in favorites,
         appearance = appearance,
-        archiveProgramme = launch.archiveProgramme,
+        archiveProgramme = currentProgramme,
+        archiveNeighbours = neighbours,
+        onArchiveNeighbour = if (currentProgramme != null && !archiveSwitchBusy) ::switchArchive else null,
         onArchive = if (live != null) ({ queue, index, programme ->
             owner.selectArchive(queue, index, programme, prefs,
                 segmentResolver = { ref, entry, offset -> graph.catalogReader.resolveArchiveSegment(ref, entry, offset) }) { ref, entry ->

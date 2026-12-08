@@ -386,4 +386,6 @@
     <string name="archive_seek_unavailable">Этот архивный поток не поддерживает перемотку.</string>
     <string name="archive_seek_until">Перемотка доступна до %1$s</string>
     <string name="archive_requested_start">Запрошенное начало</string>
+    <string name="archive_previous">Предыдущая</string>
+    <string name="archive_next">Следующая</string>
 </resources>

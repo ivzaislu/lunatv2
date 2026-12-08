@@ -386,4 +386,6 @@
     <string name="archive_seek_unavailable">This archive stream does not support seeking.</string>
     <string name="archive_seek_until">Seeking available until %1$s</string>
     <string name="archive_requested_start">Requested start</string>
+    <string name="archive_previous">Previous</string>
+    <string name="archive_next">Next</string>
 </resources>

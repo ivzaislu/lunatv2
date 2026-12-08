@@ -386,4 +386,6 @@
     <string name="archive_seek_unavailable">Dieser Archivstream unterstützt kein Spulen.</string>
     <string name="archive_seek_until">Spulen möglich bis %1$s</string>
     <string name="archive_requested_start">Angeforderter Start</string>
+    <string name="archive_previous">Vorherige</string>
+    <string name="archive_next">Nächste</string>
 </resources>

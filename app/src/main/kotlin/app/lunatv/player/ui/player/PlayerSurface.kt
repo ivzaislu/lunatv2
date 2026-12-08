@@ -38,7 +38,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                            isFavorite: Boolean = false, onFavorite: (() -> Unit)? = null,
                            appearance: AppearancePreferences = AppearancePreferences(),
                            onArchive: ((LiveZap, Int, GuideProgramme) -> Unit)? = null,
-                           onReturnLive: (() -> Boolean)? = null, archiveProgramme: GuideProgramme? = null, onExit: () -> Unit) {
+                           onReturnLive: (() -> Boolean)? = null, archiveProgramme: GuideProgramme? = null,
+                           archiveNeighbours: ArchiveNeighbours = ArchiveNeighbours(),
+                           onArchiveNeighbour: ((GuideProgramme) -> Unit)? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
@@ -303,6 +305,18 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                             add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(state.positionMs - 10000); interaction++ })
                             add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
                         }
+                        if (archive != null && onArchiveNeighbour != null) {
+                            archiveNeighbours.previous?.let { entry ->
+                                add(OsdItem("archive_previous", stringResource(R.string.archive_previous), entry.title, OsdIcon.BACKWARD) {
+                                    onArchiveNeighbour(entry); show(Overlay.INFO)
+                                })
+                            }
+                            archiveNeighbours.next?.let { entry ->
+                                add(OsdItem("archive_next", stringResource(R.string.archive_next), entry.title, OsdIcon.FORWARD) {
+                                    onArchiveNeighbour(entry); show(Overlay.INFO)
+                                })
+                            }
+                        }
                         if (liveTarget != null) {
                             if (onReturnLive != null) add(OsdItem("return_live", stringResource(R.string.guide_return_live), null, OsdIcon.PLAY) {
                                 if (onReturnLive.invoke()) show(Overlay.INFO)
@@ -327,8 +341,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         add(OsdItem("stop", stopLabel, null, OsdIcon.STOP, onExit))
                     }
                     val arranged = appearance.osdLayout.arrange(items) { it.id }
-                    if (finite) VodActions(arranged, controls, lastCard) { lastCard = it; focusTimeline = false }
-                    else OsdCards(arranged, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    val archiveIds = setOf("archive_previous", "archive_next", "return_live")
+                    val visible = if (archive != null) arranged.filter { it.id in archiveIds } +
+                        arranged.filterNot { it.id in archiveIds } else arranged
+                    if (finite) VodActions(visible, controls, lastCard) { lastCard = it; focusTimeline = false }
+                    else OsdCards(visible, controls, lastCard) { lastCard = it; focusTimeline = false }
                 }
 
             }
@@ -463,6 +480,17 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         PlayError.DECODER -> R.string.play_decoder_error
                         else -> R.string.play_error
                     }), color = C.Secondary)
+                    if (archive != null && onArchiveNeighbour != null &&
+                        (archiveNeighbours.previous != null || archiveNeighbours.next != null)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            archiveNeighbours.previous?.let { entry ->
+                                TvButton(stringResource(R.string.archive_previous), { onArchiveNeighbour(entry); show(Overlay.INFO) })
+                            }
+                            archiveNeighbours.next?.let { entry ->
+                                TvButton(stringResource(R.string.archive_next), { onArchiveNeighbour(entry); show(Overlay.INFO) })
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (state.phase == PlayPhase.ERROR) TvButton(stringResource(R.string.play_retry), { session.retryNow(); show(Overlay.INFO) }, Modifier.focusRequester(controls))
                         if (onReturnLive != null) TvButton(stringResource(R.string.guide_return_live),
