@@ -70,7 +70,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
                     " · " + stringResource(when (checks[source.id]?.phase) {
                         CheckPhase.CHECKING -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
-                        CheckPhase.VERIFIED -> if (source.kind == SourceKind.XTREAM) R.string.xtream_check_verified
+                        CheckPhase.VERIFIED -> if (source.kind == SourceKind.XTREAM && checks[source.id]?.mode == CheckMode.CHECK) R.string.xtream_check_verified
                             else if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
                         CheckPhase.PARTIAL -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_partial else R.string.source_check_partial
                         CheckPhase.ERROR -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
@@ -128,9 +128,18 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     }
                     if (source.kind == SourceKind.XTREAM) {
                         Text(stringResource(R.string.xtream_check_hint), color = C.Secondary, fontSize = 13.sp)
-                        val checking = check?.phase == CheckPhase.CHECKING
+                        val importing = check?.phase == CheckPhase.CHECKING && check.mode == CheckMode.IMPORT
+                        val checking = check?.phase == CheckPhase.CHECKING && !importing
+                        if (source.loadLive) TvButton(stringResource(if (importing) R.string.cancel else R.string.source_import_action),
+                            { if (importing) onCancelCheck() else onImport(source) }, enabled = !busy && !checking)
                         TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
-                            { if (checking) onCancelCheck() else onCheck(source) }, enabled = !busy)
+                            { if (checking) onCancelCheck() else onCheck(source) }, enabled = !busy && !importing)
+                        progress?.takeIf { it.sourceId == source.id && importing }?.let {
+                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
+                        }
+                        check?.counts?.let {
+                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
+                        }
                         check?.failure?.let { failure ->
                             Text(stringResource(when (failure) {
                                 CheckFailure.STORAGE -> R.string.source_storage_error

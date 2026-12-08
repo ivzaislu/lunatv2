@@ -7,6 +7,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -27,6 +30,57 @@ internal class M3uCatalogImporter(
     private val mutableProgress = MutableStateFlow<ImportProgress?>(null)
     val progress = mutableProgress.asStateFlow()
     private val sequence = java.util.concurrent.atomic.AtomicLong()
+
+    suspend fun importXtream(sourceId: String): CatalogSummary = withContext(Dispatchers.IO) {
+        val operation = sequence.incrementAndGet()
+        val started = System.nanoTime()
+        var entries = 0
+        var storage = 0L
+        fun report(stage: ImportStage) {
+            val value = ImportProgress(sourceId, operation, stage, 0L, entries,
+                (System.nanoTime() - started) / 1_000_000L, 0L, storage / 1_000_000L)
+            mutableProgress.update { old -> if (old == null || old.operation <= operation) value else old }
+        }
+        val context = currentCoroutineContext()
+        report(ImportStage.CONNECTING)
+        var ticket: CatalogTicket? = null
+        try {
+            val current = store.begin(sourceId, SourceKind.XTREAM)
+            ticket = current
+            val api = XtreamApi(openConnection(current.connection))
+            val extension = api.liveExtension(api.validateAccess())
+            val categories = api.categories(MediaKind.LIVE).associateBy { it.id }
+            val channels = api.liveChannels()
+            if (channels.isEmpty()) throw ProviderException(ProviderFailure.INCOMPLETE)
+            report(ImportStage.PROCESSING)
+            channels.chunked(250).forEach { batch ->
+                context.ensureActive()
+                val start = System.nanoTime()
+                store.append(current, batch.mapIndexed { i, channel ->
+                    CatalogPayload.xtreamLive(current, current.nextOrdinal + i, channel,
+                        categories[channel.categoryId]?.name, extension)
+                })
+                storage += System.nanoTime() - start
+                entries = current.nextOrdinal
+                report(ImportStage.PROCESSING)
+            }
+            context.ensureActive()
+            report(ImportStage.PUBLISHING)
+            val result = store.publish(current, entries, 0, 0, checkCanceled = { context.ensureActive() })
+            report(ImportStage.DONE)
+            result
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
+            report(ImportStage.FAILED)
+            throw when (e) {
+                is ProviderException, is CatalogImportLimit, is StaleCatalogImport -> e
+                else -> CatalogStorageFailure()
+            }
+        } finally {
+            // Blocking cleanup on IO, even when cancellation is already set.
+            ticket?.let { try { store.discard(it) } catch (_: Exception) {} }
+        }
+    }
 
     suspend fun import(sourceId: String): CatalogSummary = suspendCancellableCoroutine { continuation ->
         val operation = sequence.incrementAndGet()
@@ -150,6 +204,21 @@ internal object CatalogPayload {
             entry.catchup.type, entry.catchup.sourceTemplate, entry.catchup.days, entry.catchup.correction,
             null, null)
     }
+    fun xtreamLive(ticket: CatalogTicket, ordinal: Int, channel: XtreamApi.LiveChannel,
+                   category: String?, extension: String): CatalogEntryRow {
+        require(ticket.source.kind == "XTREAM" && extension in setOf("ts", "m3u8"))
+        val locator = "xtream:${channel.id}:$extension"
+        val attributes = JSONObject().apply {
+            channel.archiveDays?.let { put("tv_archive", 1); put("tv_archive_duration", it) }
+        }
+        // No credential-bearing playback URL stored. Archive capability is kept
+        // separately until Xtream archive resolution is connected.
+        return CatalogEntryRow(ticket.source.id, ticket.generation, ordinal,
+            channel.title, category, channel.number, channel.epgId,
+            PlaylistIdentity.digest("xtream.live.v1", channel.id), locator, channel.logo, channel.title,
+            "{}", attributes.toString(), null, null, null, null, null, null)
+    }
+
     fun header(header: M3uHeader): String = JSONObject().apply {
         put("version", 1); put("epgUrls", org.json.JSONArray(header.epgUrls))
         put("attributes", JSONObject(header.attributes))

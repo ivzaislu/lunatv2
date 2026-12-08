@@ -1,6 +1,7 @@
 package app.lunatv.core
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
@@ -47,6 +48,46 @@ class XtreamApiTest {
             server.enqueue(body("""[{"category_id":"1","category_name":"OK"},{"category_id":"bad","category_name":"Broken"}]"""))
             assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.categories(MediaKind.LIVE) })
             assertEquals(ProviderFailure.UNSUPPORTED, failure { api.categories(MediaKind.EPISODE) })
+        }
+    }
+
+    @Test fun liveChannelsReadMetadataWithoutTrustingProviderPlaybackUrls() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":42,"name":"News HD","category_id":"9","num":5,"epg_channel_id":"news.example","stream_icon":"https://logos.test/news.png","tv_archive":1,"tv_archive_duration":"7","direct_source":"https://other.test/private"},{"stream_id":"43","name":"Local","tv_archive":0,"tv_archive_duration":7}]"""))
+            val channels = api.liveChannels()
+            assertEquals(2, channels.size)
+            val first = channels.first()
+            assertEquals("42", first.id)
+            assertEquals("News HD", first.title)
+            assertEquals("9", first.categoryId)
+            assertEquals("5", first.number)
+            assertEquals("news.example", first.epgId)
+            assertEquals("https://logos.test/news.png", first.logo)
+            assertEquals(7, first.archiveDays)
+            assertNull(channels.last().archiveDays)
+            assertEquals("get_live_streams", server.takeRequest().requestUrl!!.queryParameter("action"))
+            val stream = api.liveStream(first.id, "m3u8")
+            val url = stream.url.toHttpUrlOrNull()!!
+            assertEquals(listOf("panel", "live", "user&name", "p+?ss", "42.m3u8"), url.pathSegments)
+            assertEquals(server.url("/").host, url.host)
+            assertEquals("Test UA", stream.headers["User-Agent"])
+            assertFalse(stream.toString().contains("p+?ss"))
+            assertEquals("ts", api.liveExtension(XtreamApi.Access(setOf("ts", "m3u8"))))
+            assertEquals("m3u8", api.liveExtension(XtreamApi.Access(setOf("m3u8"))))
+        }
+    }
+
+    @Test fun malformedOrDuplicateLiveEntriesNeverProducePartialSuccess() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            for (json in listOf(
+                """[{"stream_id":42,"name":"Valid"},{"stream_id":42,"name":"Duplicate"}]""",
+                """[{"stream_id":42,"name":"Valid"},{"stream_id":"bad","name":"Invalid"}]""",
+                """{"user_info":{"auth":0}}""")) {
+                server.enqueue(body(json))
+                assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.liveChannels() })
+            }
         }
     }
 

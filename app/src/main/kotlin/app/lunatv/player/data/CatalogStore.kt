@@ -1,6 +1,7 @@
 package app.lunatv.player.data
 
 import androidx.room.*
+import app.lunatv.core.SourceKind
 import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.flow.Flow
@@ -52,7 +53,7 @@ data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: I
 interface CatalogDao {
     @Query("""SELECT s.id AS sourceId, s.name, r.publishedGeneration AS generation, r.entries
         FROM sources s JOIN catalog_runs r ON r.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadLive = 1 AND s.kind = 'M3U'
+        WHERE s.enabled = 1 AND s.loadLive = 1 AND s.kind IN ('M3U', 'XTREAM')
         AND r.publishedGeneration IS NOT NULL AND r.entries > 0
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun available(): Flow<List<CatalogSource>>
@@ -113,9 +114,9 @@ internal class CatalogStore(private val db: LunaDatabase) {
     val summaries = dao.summaries()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
 
-    fun begin(id: String): CatalogTicket = transaction {
+    fun begin(id: String, kind: SourceKind = SourceKind.M3U): CatalogTicket = transaction {
         val source = dao.source(id) ?: throw StaleCatalogImport()
-        check(source.kind == "M3U")
+        if (source.kind != kind.name || (kind == SourceKind.XTREAM && !source.loadLive)) throw StaleCatalogImport()
         val connection = dao.connection(id) ?: throw CatalogStorageFailure()
         val generation = UUID.randomUUID().toString()
         val old = dao.run(id)

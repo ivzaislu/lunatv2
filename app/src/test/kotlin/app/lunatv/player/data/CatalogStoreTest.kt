@@ -53,6 +53,42 @@ class CatalogStoreTest {
     @Before fun setup() { db = open(); store = CatalogStore(db); seed() }
     @After fun cleanup() { db.close() }
 
+    @Test fun xtreamImportPublishesOpaqueLocatorsAndKeepsLastSnapshotOnFailure() = runBlocking {
+        MockWebServer().use { server ->
+            val xtream = Source("xc", "Xtream", SourceKind.XTREAM)
+            val endpoint = server.url("/panel/").toString()
+            val connection = Connection(endpoint, "login", "private-password", liveFormat = "HLS")
+            db.sources().insert(SourceRow.from(xtream))
+            db.sources().insertConnection(ConnectionRow(xtream.id, endpoint, liveFormat = "HLS"))
+            val importer = M3uCatalogImporter(store, ConnectionCipher(), this, openConnection = { connection })
+            fun login() = MockResponse().setBody("""{"user_info":{"auth":1,"status":"Active","allowed_output_formats":["m3u8"]}}""")
+            fun categories() = MockResponse().setBody("""[{"category_id":"1","category_name":"News","parent_id":0}]""")
+            server.enqueue(login())
+            server.enqueue(categories())
+            server.enqueue(MockResponse().setBody("""[{"stream_id":42,"name":"News HD","category_id":1,"epg_channel_id":"news.test","tv_archive":1,"tv_archive_duration":7}]"""))
+            assertEquals(CatalogSummary("xc", 1, 0, 0), importer.importXtream("xc"))
+            val stored = db.catalog().publishedPage("xc", 0, 10).single()
+            assertEquals("xtream:42:m3u8", stored.url)
+            assertEquals("News", stored.groupName)
+            assertEquals("news.test", stored.tvgId)
+            assertEquals(7, JSONObject(stored.attributesJson).getInt("tv_archive_duration"))
+            assertFalse(stored.url.contains("private-password"))
+            val reader = CatalogReader(db, openXtreamConnection = { connection })
+            val source = reader.sources.first().single { it.sourceId == "xc" }
+            val row = reader.index(source).page(null, 0).single()
+            assertEquals(endpoint + "live/login/private-password/42.m3u8", reader.resolve(row.ref).url)
+            server.enqueue(login())
+            server.enqueue(categories())
+            server.enqueue(MockResponse().setBody("""[{"stream_id":43,"name":"Valid"},{"stream_id":null,"name":"Broken"}]"""))
+            try {
+                importer.importXtream("xc")
+                fail("Expected import failure")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.INVALID_RESPONSE, e.reason) }
+            assertEquals(stored.generation, db.catalog().publishedPage("xc", 0, 10).single().generation)
+            assertEquals(endpoint + "live/login/private-password/42.m3u8", reader.resolve(row.ref).url)
+        }
+    }
+
     @Test fun stagingIsInvisibleAndPartialMetadataPublishesTogether() {
         val first = publish()
         val second = store.begin(source.id)

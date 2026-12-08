@@ -48,8 +48,9 @@ class SourceChecksTest {
             })
         controller.start(xtream); runCurrent()
         assertEquals(SourceCheck(CheckPhase.VERIFIED), controller.states.value[xtream.id])
-        controller.start(xtream, CheckMode.IMPORT); runCurrent()
+        controller.start(xtream, CheckMode.IMPORT) { PlaylistCounts(4, 0, 0) }; runCurrent()
         assertEquals(1, calls)
+        assertEquals(SourceCheck(CheckPhase.VERIFIED, PlaylistCounts(4, 0, 0), mode = CheckMode.IMPORT), controller.states.value[xtream.id])
         deny = true
         controller.start(xtream); runCurrent()
         assertEquals(CheckFailure.ACCESS, controller.states.value[xtream.id]?.failure)

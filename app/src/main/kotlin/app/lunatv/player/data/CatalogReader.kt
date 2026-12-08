@@ -18,6 +18,7 @@ internal class CatalogChanged : IllegalStateException("Catalog unavailable")
 internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
 internal class CatalogReader(
     private val db: LunaDatabase,
+    private val openXtreamConnection: (ConnectionRow) -> Connection = ConnectionCipher()::open,
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -28,7 +29,7 @@ internal class CatalogReader(
     private fun validate(id: String, generation: String): CatalogRunRow {
         val source = dao.source(id) ?: throw CatalogChanged()
         val run = dao.run(id) ?: throw CatalogChanged()
-        if (!source.enabled || !source.loadLive || source.kind != "M3U" ||
+        if (!source.enabled || !source.loadLive || source.kind !in setOf("M3U", "XTREAM") ||
             run.publishedGeneration != generation || run.entries !in 1..100_000) throw CatalogChanged()
         return run
     }
@@ -261,13 +262,21 @@ internal class CatalogReader(
     suspend fun resolve(ref: PlaylistRef): PlayableStream = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         try {
-            val (row, connection) = transaction {
+            val (row, connection, kind) = transaction {
                 val run = validate(ref.sourceId, ref.generation)
                 if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
-                (dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()) to
-                    (dao.connection(ref.sourceId) ?: throw CatalogUnreadable())
+                Triple(dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged(),
+                    dao.connection(ref.sourceId) ?: throw CatalogUnreadable(),
+                    dao.source(ref.sourceId)?.kind ?: throw CatalogChanged())
             }
             currentCoroutineContext().ensureActive()
+            if (kind == "XTREAM") {
+                val locator = Regex("xtream:([0-9]{1,32}):(ts|m3u8)").matchEntire(row.url) ?: throw CatalogUnreadable()
+                val stream = XtreamApi(openXtreamConnection(connection)).liveStream(locator.groupValues[1], locator.groupValues[2])
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                return@withContext stream
+            }
             require(PlaylistStreamPolicy.validUrl(row.url))
             val headers = headers(row).toMutableMap()
             if (headers.keys.none { it.equals("User-Agent", true) }) {

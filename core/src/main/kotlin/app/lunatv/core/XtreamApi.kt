@@ -7,11 +7,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
-import java.io.StringReader
+import okio.ForwardingSource
+import okio.Buffer
+import okio.buffer
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
-/** No remote account credentials or server-supplied URLs escape this client. */
+/** API responses never supply the destination of credential-bearing playback requests. */
 class XtreamApi(connection: Connection) {
     private val saved = SourceInput.validate(SourceKind.XTREAM, connection)
     private val api: HttpUrl = saved.endpoint.toHttpUrlOrNull()!!.let { url ->
@@ -83,6 +85,81 @@ class XtreamApi(connection: Connection) {
         }
     }
 
+    class LiveChannel(val id: String, val title: String, val categoryId: String?,
+                      val number: String?, val epgId: String?, val logo: String?, val archiveDays: Int?) {
+        override fun toString() = "XtreamLiveChannel(redacted)"
+    }
+
+    /** Respect explicit format and advertised formats. AUTO prefers TS when both are available. */
+    fun liveExtension(access: Access): String {
+        val requested = when (saved.liveFormat) { "TS" -> "ts"; "HLS" -> "m3u8"; else -> null }
+        if (requested != null) {
+            if (access.allowedFormats.isNotEmpty() && requested !in access.allowedFormats)
+                throw ProviderException(ProviderFailure.UNSUPPORTED)
+            return requested
+        }
+        return if ("m3u8" in access.allowedFormats && "ts" !in access.allowedFormats) "m3u8" else "ts"
+    }
+
+    /** The panel may return arbitrary direct_source values. Ignore them. */
+    fun liveStream(id: String, extension: String): PlayableStream {
+        require(validId(id) != null && extension in setOf("ts", "m3u8"))
+        require(saved.username !in setOf(".", "..") && saved.password !in setOf(".", ".."))
+        val url = api.newBuilder().removePathSegment(api.pathSegments.lastIndex)
+            .addPathSegment("live").addPathSegment(saved.username).addPathSegment(saved.password)
+            .addPathSegment("$id.$extension").build()
+        return PlayableStream(url.toString(),
+            if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
+    }
+
+    suspend fun liveChannels(): List<LiveChannel> = request("get_live_streams", MAX_LIVE_BYTES) { reader ->
+        val rows = ArrayList<LiveChannel>()
+        val ids = HashSet<String>()
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (rows.size >= 100_000) invalid()
+            var id: String? = null
+            var name: String? = null
+            var category: String? = null
+            var number: String? = null
+            var epg: String? = null
+            var logo: String? = null
+            var archive: String? = null
+            var days: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) when (reader.nextName()) {
+                "stream_id" -> id = scalar(reader)
+                "name" -> name = scalar(reader)
+                "category_id" -> category = scalar(reader)
+                "num" -> number = scalar(reader)
+                "epg_channel_id" -> epg = scalar(reader)
+                "stream_icon" -> logo = scalar(reader)
+                "tv_archive" -> archive = scalar(reader)
+                "tv_archive_duration" -> days = scalar(reader)
+                else -> reader.skipValue()
+            }
+            reader.endObject()
+            val streamId = validId(id) ?: invalid()
+            if (!ids.add(streamId)) invalid()
+            val title = name?.trim()?.takeIf {
+                it.isNotEmpty() && it.length <= 512 && it.none(Char::isISOControl)
+            } ?: invalid()
+            val epgId = epg?.trim()?.takeIf { it.isNotEmpty() && it != "null" &&
+                it.length <= 512 && it.none(Char::isISOControl) }
+            val safeLogo = ArtworkPolicy.url(logo)?.takeIf { value ->
+                val url = value.toHttpUrlOrNull() ?: return@takeIf false
+                // Avoid persisting logos containing the saved credential pair.
+                val parts = url.pathSegments + (0 until url.querySize).mapNotNull { url.queryParameterValue(it) }
+                !(saved.username in parts || saved.password in parts ||
+                    url.queryParameterNames.any { it.equals("username", true) || it.equals("password", true) })
+            }
+            val archiveDays = if (archive in setOf("1", "true")) days?.toIntOrNull()?.takeIf { it in 1..365 } else null
+            rows.add(LiveChannel(streamId, title, validId(category), validId(number), epgId, safeLogo, archiveDays))
+        }
+        reader.endArray()
+        rows
+    }
+
     private fun readAccess(reader: JsonReader): Access {
         var auth: String? = null
         var status: String? = null
@@ -125,7 +202,7 @@ class XtreamApi(connection: Connection) {
     private fun validId(value: String?) = value?.takeIf { it.matches(ID) }
     private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
 
-    private suspend fun <T> request(action: String?, parse: (JsonReader) -> T): T =
+    private suspend fun <T> request(action: String?, maxBytes: Long = MAX_BYTES, parse: (JsonReader) -> T): T =
         suspendCancellableCoroutine { continuation ->
             val url = api.newBuilder()
                 .addQueryParameter("username", saved.username)
@@ -152,9 +229,19 @@ class XtreamApi(connection: Connection) {
                                 else -> invalid()
                             }
                             val body = it.body ?: invalid()
-                            val source = body.source()
-                            if (source.request(MAX_BYTES + 1L)) invalid()
-                            JsonReader(StringReader(source.readUtf8())).use { reader ->
+                            val source = object : ForwardingSource(body.source()) {
+                                private var received = 0L
+                                override fun read(sink: Buffer, byteCount: Long): Long {
+                                    if (call.isCanceled()) throw IOException("Request canceled")
+                                    val count = super.read(sink, minOf(byteCount, maxBytes - received + 1L))
+                                    if (count > 0) {
+                                        received += count
+                                        if (received > maxBytes) invalid()
+                                    }
+                                    return count
+                                }
+                            }.buffer()
+                            JsonReader(source.inputStream().reader(Charsets.UTF_8)).use { reader ->
                                 reader.strictness = Strictness.STRICT
                                 val value = parse(reader)
                                 if (reader.peek() != JsonToken.END_DOCUMENT) invalid()
@@ -181,6 +268,7 @@ class XtreamApi(connection: Connection) {
 
     companion object {
         private const val MAX_BYTES = 2L * 1024 * 1024
+        private const val MAX_LIVE_BYTES = 32L * 1024 * 1024
         private const val MAX_CATEGORIES = 10_000
         private val ID = Regex("[0-9]{1,32}")
         // Query credentials must never be forwarded to a redirected endpoint.

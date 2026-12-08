@@ -33,7 +33,7 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         SharingStarted.WhileSubscribed(5000), emptyList())
     internal fun importCatalog(source: Source) {
         if (!_busy.value) checks.start(source, CheckMode.IMPORT) {
-            val result = catalog.import(source.id)
+            val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
             PlaylistCounts(result.entries, result.skipped, result.unsupported)
         }
     }

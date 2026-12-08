@@ -406,6 +406,7 @@
     <string name="archive_diag_source_changed">A09: Playlist has changed. Reopen the guide.</string>
     <string name="archive_diag_read_failed">A10: Could not read archive metadata.</string>
     <string name="xtream_check_verified">Xtream access verified</string>
-    <string name="xtream_check_hint">Checks Xtream account access only. Channels, movies, series and archive import are not yet available.</string>
+    <string name="xtream_check_hint">Check account access or import live channels. Movies, series and archive playback are not yet connected.</string>
     <string name="xtream_check_response_error">Invalid or unsupported Xtream API response.</string>
+    <string name="xtream_import_count">Channels: %1$d</string>
 </resources>

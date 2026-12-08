@@ -104,7 +104,7 @@ internal class SourceCheckController(
               operation: suspend (Connection) -> PlaylistCounts = check) {
         cancel()
         if (source.kind != SourceKind.M3U &&
-            !(source.kind == SourceKind.XTREAM && mode == CheckMode.CHECK && xtreamCheck != null)) return
+            !(source.kind == SourceKind.XTREAM && xtreamCheck != null && (mode == CheckMode.CHECK || source.loadLive))) return
         val token = generation
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
@@ -117,7 +117,7 @@ internal class SourceCheckController(
                 currentCoroutineContext().ensureActive()
                 if (saved == null || saved.first.kind != source.kind) {
                     SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE)
-                } else if (source.kind == SourceKind.XTREAM) {
+                } else if (source.kind == SourceKind.XTREAM && mode == CheckMode.CHECK) {
                     checkNotNull(xtreamCheck).invoke(saved.second)
                     SourceCheck(CheckPhase.VERIFIED)
                 } else {
