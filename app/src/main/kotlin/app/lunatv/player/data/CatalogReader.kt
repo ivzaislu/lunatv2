@@ -123,6 +123,48 @@ internal class CatalogReader(
         }
     }
 
+    /** Local capability only: return programme IDs, never stream URLs or templates to UI.
+     * Read at most one page of metadata and validate its published generation.
+     */
+    suspend fun archiveProgrammeIds(refs: List<PlaylistRef>, schedules: List<GuideSchedule>,
+                                    now: Long): Map<GuideChannelKey, Set<String>> = withContext(Dispatchers.IO) {
+        require(refs.size <= 50)
+        val byKey = refs.associateBy { GuideChannelKey(it.sourceId, it.stableId) }
+        val candidates = schedules.filter { schedule ->
+            schedule.channel in byKey && schedule.programmes.any { it.endMs <= now }
+        }
+        if (candidates.isEmpty()) return@withContext emptyMap()
+        val context = currentCoroutineContext()
+        val result = mutableMapOf<GuideChannelKey, Set<String>>()
+        for ((source, batch) in candidates.groupBy {
+            val ref = byKey.getValue(it.channel)
+            ref.sourceId to ref.generation
+        }) {
+            context.ensureActive()
+            val (id, generation) = source
+            val (metadata, shift) = transaction {
+                validate(id, generation)
+                val connection = dao.connection(id) ?: throw CatalogUnreadable()
+                dao.archiveEntries(id, generation, batch.map { byKey.getValue(it.channel).ordinal })
+                    .associateBy { it.ordinal } to connection.epgShiftMinutes
+            }
+            for (schedule in batch) {
+                val row = metadata[byKey.getValue(schedule.channel).ordinal] ?: continue
+                if ((row.catchupDays ?: 0) <= 0) continue
+                val catchup = M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection)
+                val ids = schedule.programmes.filter {
+                    context.ensureActive()
+                    it.endMs <= now && M3uCatchupResolver.resolve(row.url, catchup,
+                        it.startMs, it.endMs, now, shift) is CatchupResult.Ready
+                }.mapTo(mutableSetOf()) { it.id }
+                if (ids.isNotEmpty()) result[schedule.channel] = ids
+            }
+            transaction { validate(id, generation) }
+        }
+        context.ensureActive()
+        result
+    }
+
     /** Read the logo on demand, never keep its URL in the channel index. */
     suspend fun logo(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
         try {
