@@ -231,6 +231,8 @@
     <string name="guide_next">Danach: %1$s</string>
     <string name="guide_archive_pending">Archiv noch nicht verbunden</string>
     <string name="guide_archive_available">Archiv laut Wiedergabeliste</string>
+    <string name="guide_archive_unavailable">Archiv für diese Sendung nicht verfügbar</string>
+    <string name="guide_return_live">Zurück zum Live-TV</string>
     <string name="guide_watch_live">Live ansehen</string>
     <string name="ui_start_preview">Vorschau</string>
     <string name="ui_close_preview">Vorschau beenden</string>
