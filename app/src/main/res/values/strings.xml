@@ -341,4 +341,14 @@
     <string name="lan_import_no_network">No private IPv4 Wi-Fi or Ethernet address found.</string>
     <string name="lan_import_failed">Could not start the server on port 9118. Check the network and whether the port is in use.</string>
     <string name="guide_refreshing_cache">Updating programme data; showing saved schedule.</string>
+    <string name="epg_source_count">Global sources: %1$d</string>
+    <string name="epg_cached_counts">Saved: %1$d programmes, %2$d channels</string>
+    <string name="epg_stage_connect">Connecting to XMLTV</string>
+    <string name="epg_stage_download">Downloading XMLTV</string>
+    <string name="epg_stage_parse">Parsing programmes</string>
+    <string name="epg_stage_publish">Publishing EPG cache</string>
+    <string name="epg_stage_cancel">EPG update canceled</string>
+    <string name="epg_feed_progress">Source %1$d/%2$d · %3$d KiB · %4$d programmes · %5$d channels</string>
+    <string name="epg_empty_result">No programmes in the requested date range.</string>
+    <string name="epg_error_code">EPG error %1$d (HTTP %2$d)</string>
 </resources>

@@ -341,4 +341,14 @@
     <string name="lan_import_no_network">Keine private IPv4-Adresse über WLAN oder Ethernet gefunden.</string>
     <string name="lan_import_failed">Server auf Port 9118 konnte nicht gestartet werden. Netzwerk und Portbelegung prüfen.</string>
     <string name="guide_refreshing_cache">Programmdaten werden aktualisiert. Gespeichertes Programm wird angezeigt.</string>
+    <string name="epg_source_count">Gemeinsame Quellen: %1$d</string>
+    <string name="epg_cached_counts">Gespeichert: %1$d Sendungen, %2$d Sender</string>
+    <string name="epg_stage_connect">XMLTV-Verbindung</string>
+    <string name="epg_stage_download">XMLTV wird geladen</string>
+    <string name="epg_stage_parse">Sendungen werden verarbeitet</string>
+    <string name="epg_stage_publish">EPG-Cache wird veröffentlicht</string>
+    <string name="epg_stage_cancel">EPG-Aktualisierung abgebrochen</string>
+    <string name="epg_feed_progress">Quelle %1$d/%2$d · %3$d KiB · %4$d Sendungen · %5$d Sender</string>
+    <string name="epg_empty_result">Keine Sendungen im angeforderten Zeitraum.</string>
+    <string name="epg_error_code">EPG-Fehler %1$d (HTTP %2$d)</string>
 </resources>

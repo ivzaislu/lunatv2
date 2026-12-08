@@ -100,7 +100,15 @@ class XmltvHttpLoad internal constructor(
                         onProgress(XmltvTransferProgress(response.code, 0, length))
                         val wire = object : FilterInputStream(body.byteStream()) {
                             fun account(n: Int) {
-                                if (n > 0) { bytes += n; if (bytes > limits.maxWireBytes) throw IOException("XMLTV wire limit") }
+                                if (n > 0) {
+                                    received += n
+                                    if (received > limits.maxWireBytes) throw XmltvLoadException(XmltvFailure.WIRE_LIMIT)
+                                    val now = System.nanoTime()
+                                    if (now - lastReport >= 2_000_000_000L) {
+                                        lastReport = now
+                                        onProgress(XmltvTransferProgress(response.code, received, length))
+                                    }
+                                }
                             }
                             override fun read(): Int { checkActive(); return super.read().also { if (it >= 0) account(1) } }
                             override fun read(b: ByteArray, off: Int, len: Int): Int {

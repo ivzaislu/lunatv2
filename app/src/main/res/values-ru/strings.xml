@@ -341,4 +341,14 @@
     <string name="lan_import_no_network">Не найден частный IPv4-адрес Wi-Fi или Ethernet.</string>
     <string name="lan_import_failed">Не удалось запустить сервер на порту 9118. Проверьте сеть и занятость порта.</string>
     <string name="guide_refreshing_cache">Обновление телепрограммы. Показаны сохранённые передачи.</string>
+    <string name="epg_source_count">Общих источников: %1$d</string>
+    <string name="epg_cached_counts">В кеше: %1$d передач, %2$d каналов</string>
+    <string name="epg_stage_connect">Подключение к XMLTV</string>
+    <string name="epg_stage_download">Загрузка XMLTV</string>
+    <string name="epg_stage_parse">Обработка передач</string>
+    <string name="epg_stage_publish">Сохранение кеша EPG</string>
+    <string name="epg_stage_cancel">Обновление EPG отменено</string>
+    <string name="epg_feed_progress">Источник %1$d/%2$d · %3$d КиБ · %4$d передач · %5$d каналов</string>
+    <string name="epg_empty_result">Нет передач в запрашиваемом диапазоне дат.</string>
+    <string name="epg_error_code">Ошибка EPG %1$d (HTTP %2$d)</string>
 </resources>

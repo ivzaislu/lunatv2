@@ -54,4 +54,23 @@ class XmltvHttpLoaderTest {
             assertEquals(0, server.requestCount)
         }
     }
+    @Test fun reportsWireBytesAndSafeHttpFailure() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(xml))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("secret"))
+            val progress = mutableListOf<XmltvTransferProgress>()
+            val url = server.url("/guide?token=secret").toString()
+            XmltvHttpLoader().newLoad(url).execute(null, from, from + 7200000L,
+                onProgress = { progress.add(it) }) {}
+            assertEquals(0L, progress.first().receivedBytes)
+            assertEquals(xml.toByteArray().size.toLong(), progress.last().receivedBytes)
+            assertEquals(200, progress.last().httpCode)
+            val error = assertThrows(XmltvLoadException::class.java) {
+                XmltvHttpLoader().newLoad(url).execute(null, from, from + 7200000L) {}
+            }
+            assertEquals(XmltvFailure.HTTP_STATUS, error.reason)
+            assertEquals(403, error.httpCode)
+            assertFalse(error.toString().contains("secret"))
+        }
+    }
 }

@@ -31,6 +31,12 @@ internal class EpgService(
     private val mappings: Flow<Map<String, String>> = flowOf(emptyMap())
 ) {
     val sources = reader.sources
+    val progress = cache.progress
+    val revision = cache.revision
+    suspend fun globalCounts(): Pair<Long, Int>? = withContext(Dispatchers.IO) {
+        val input = reader.globalGuideInput() ?: return@withContext null
+        cache.counts(GLOBAL_EPG_SCOPE, input.fingerprint(null))
+    }
 
     suspend fun searchChannels(query: String): List<EpgChannelChoice> = withContext(Dispatchers.IO) {
         val input = reader.globalGuideInput() ?: return@withContext emptyList()

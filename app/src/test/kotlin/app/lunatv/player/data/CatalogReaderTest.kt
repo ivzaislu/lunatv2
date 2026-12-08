@@ -442,4 +442,17 @@ class CatalogReaderTest {
             } finally { cache.mutex.unlock() }
         }
     }
+    @Test fun emptyGlobalImportIsFailureNotFreshCache() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("<tv/>"))
+            val from = XmltvTime.parse("20261206120000")!!
+            val reader = CatalogReader(db) { listOf(server.url("/empty").toString()) }
+            val cache = EpgCacheStore(epgDb)
+            val repository = XmltvGuideRepository(reader, emptyList(), cache) { from }
+            assertTrue(runCatching { repository.refreshGlobal() }.isFailure)
+            assertNull(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { cache.snapshot(GLOBAL_EPG_SCOPE) })
+            assertEquals(EpgImportStage.FAILED, cache.progress.value?.stage)
+            assertEquals(10, cache.progress.value?.errorCode)
+        }
+    }
 }

@@ -64,6 +64,10 @@ internal interface EpgCacheDao {
         AND (:query = '' OR instr(normalized, :query) > 0 OR instr(lower(channelId), :raw) > 0)
         GROUP BY channelId ORDER BY COALESCE(name, fallback) COLLATE NOCASE, channelId LIMIT 100""")
     fun searchNames(source: String, generation: String, query: String, raw: String): List<EpgChannelSearchRow>
+    @Query("SELECT COUNT(*) FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
+    fun countProgrammes(source: String, generation: String): Long
+    @Query("SELECT COUNT(DISTINCT channelId) FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
+    fun countChannels(source: String, generation: String): Int
     @Query("SELECT * FROM epg_snapshots WHERE sourceId = :source")
     fun snapshot(source: String): EpgSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -95,6 +99,12 @@ internal abstract class EpgCacheDatabase : RoomDatabase() {
 internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     private val mutableRevision = MutableStateFlow(0L)
     val revision = mutableRevision.asStateFlow()
+    private val mutableProgress = MutableStateFlow<EpgImportProgress?>(null)
+    val progress = mutableProgress.asStateFlow()
+    fun report(progress: EpgImportProgress) { mutableProgress.value = progress }
+    fun finish(operation: Long, stage: EpgImportStage, error: Int = 0) {
+        mutableProgress.update { old -> if (old?.operation == operation) old.copy(stage = stage, errorCode = error) else old }
+    }
     private fun changed() { mutableRevision.update { it + 1 } }
     val mutex = Mutex() // shared across guide instances, protects staging and publication
     private val failures = mutableMapOf<String, Pair<String, Long>>()
@@ -110,6 +120,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
     private val dao = db.epg()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
     fun snapshot(source: String) = dao.snapshot(source)
+    fun counts(source: String, fingerprint: String): Pair<Long, Int>? = transaction {
+        val snapshot = dao.snapshot(source)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
+        dao.countProgrammes(source, snapshot.generation) to dao.countChannels(source, snapshot.generation)
+    }
     fun begin(source: String): String = transaction {
         val old = dao.snapshot(source)
         if (old == null) { dao.deleteProgrammes(source); dao.deleteNames(source) }
@@ -192,6 +206,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase) {
                 dao.deleteSnapshot(it)
             }
         }
+        mutableProgress.value = null
         changed()
     }
 

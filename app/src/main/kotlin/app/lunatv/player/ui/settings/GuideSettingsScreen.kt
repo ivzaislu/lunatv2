@@ -17,6 +17,7 @@ import app.lunatv.core.GuidePreferences
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.GuideCacheStatus
+import app.lunatv.player.data.EpgImportStage
 import app.lunatv.player.ui.theme.LunaColors as C
 import java.text.DateFormat
 import java.util.Date
@@ -29,6 +30,14 @@ internal fun GuideSettingsScreen() {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val progress by graph.epg.progress.collectAsStateWithLifecycle()
+    val publication by graph.epg.revision.collectAsStateWithLifecycle()
+    var counts by remember(feeds) { mutableStateOf<Pair<Long, Int>?>(null) }
+    LaunchedEffect(feeds, publication) {
+        counts = try { graph.epg.globalCounts() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
     var editingFeeds by remember { mutableStateOf(false) }
     if (editingFeeds) { GuideFeedsScreen(onBack = { editingFeeds = false }); return }
     val scope = rememberCoroutineScope()
@@ -40,7 +49,7 @@ internal fun GuideSettingsScreen() {
     val cancelRow = remember { FocusRequester() }
     var restoreClear by remember { mutableStateOf(false) }
     var updated by remember(feeds) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(feeds, busy) {
+    LaunchedEffect(feeds, busy, publication) {
         while (true) {
             updated = try { graph.epg.lastUpdated() }
             catch (e: CancellationException) { throw e }
@@ -91,6 +100,29 @@ internal fun GuideSettingsScreen() {
             value = stringResource(if (p.showProgress) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.showProgress) "●" else "○", enabled = p.showNowNext)
         SettingsHeading(stringResource(R.string.guide_manage_sources))
+        Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, fontSize = 12.sp)
+        if (feeds.isNotEmpty()) Text(stringResource(R.string.epg_cached_counts,
+            counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, fontSize = 12.sp)
+        progress?.let { state ->
+            val stage = when (state.stage) {
+                EpgImportStage.CONNECTING -> R.string.epg_stage_connect
+                EpgImportStage.DOWNLOADING -> R.string.epg_stage_download
+                EpgImportStage.PARSING -> R.string.epg_stage_parse
+                EpgImportStage.PUBLISHING -> R.string.epg_stage_publish
+                EpgImportStage.DONE -> R.string.guide_update_done
+                EpgImportStage.FAILED -> R.string.ui_load_failed
+                EpgImportStage.CANCELED -> R.string.epg_stage_cancel
+            }
+            Text(stringResource(stage), color = C.Text, fontSize = 14.sp)
+            if (state.feed > 0) {
+                Text(stringResource(R.string.epg_feed_progress, state.feed, state.feeds,
+                    state.bytes / 1024, state.entries, state.channels), color = C.Secondary, fontSize = 12.sp)
+            }
+            if (state.stage == EpgImportStage.FAILED) Text(
+                if (state.errorCode == 10) stringResource(R.string.epg_empty_result)
+                else stringResource(R.string.epg_error_code, state.errorCode, state.httpCode),
+                color = C.Secondary, fontSize = 12.sp)
+        }
         run {
             val date = updated?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
             Text(stringResource(R.string.guide_last_update, date ?: "—"), color = C.Secondary, fontSize = 12.sp)
