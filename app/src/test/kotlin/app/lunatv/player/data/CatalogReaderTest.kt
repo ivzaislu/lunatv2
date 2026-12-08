@@ -52,6 +52,34 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db)
 
+    @Test fun archiveMarksRequireSupportedMetadataFinishedProgrammeAndPublishedGeneration() = runBlocking {
+        fun channel(i: Int, metadata: M3uCatchup) = M3uChannel(
+            "Archive channel $i", "https://stream.test/$i", null, "id-$i", null,
+            null, null, emptyMap(), metadata, emptyMap())
+        val valid = M3uCatchup("append", "?utc={utc}&duration={duration}", 3, null)
+        val invalid = M3uCatchup("default", "https://archive.test/static", 3, null)
+        val ticket = publish(listOf(channel(0, valid), channel(1, invalid)))
+        val reader = reader()
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+        val keys = rows.map(GuideChannelKey::live)
+        val now = 1_800_000_000_000L
+        fun schedule(key: GuideChannelKey) = GuideSchedule(key, listOf(
+            GuideProgramme(key, "past", now - 7_200_000L, now - 3_600_000L, "Past"),
+            GuideProgramme(key, "current", now - 1_000L, now + 1_000L, "Current"),
+            GuideProgramme(key, "future", now + 1_000L, now + 2_000L, "Future"),
+            GuideProgramme(key, "expired", now - 4 * 86_400_000L, now - 4 * 86_400_000L + 3_600_000L, "Expired")
+        ))
+        val refs = rows.map { it.ref }
+        val schedules = keys.map(::schedule)
+        assertEquals(mapOf(keys[0] to setOf("past")), reader.archiveProgrammeIds(refs, schedules, now))
+        assertTrue(reader.archiveProgrammeIds(refs, emptyList(), now).isEmpty())
+        publish(listOf(channel(2, valid)))
+        try {
+            reader.archiveProgrammeIds(refs, schedules, now)
+            fail("Superseded archive references must be rejected")
+        } catch (_: CatalogChanged) {}
+    }
+
     @Test fun scansAcrossPagesAndNeverReturnsStagingMetadata() = runBlocking {
         val old = publish((0..100).map { entry(it) })
         val next = store.begin(source.id)
