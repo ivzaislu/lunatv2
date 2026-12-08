@@ -499,7 +499,9 @@ internal class XmltvGuideRepository(
                                 DiagnosticField.SCANNED to stats.scanned.toLong(), DiagnosticField.SKIPPED to stats.skipped.toLong(),
                                 DiagnosticField.CHANNELS to matched.size.toLong(), DiagnosticField.BYTES to receivedBytes,
                                 DiagnosticField.DOWNLOAD_MS to downloadMs, DiagnosticField.PARSE_MS to (feedElapsed() - downloadMs).coerceAtLeast(0),
-                                DiagnosticField.STORAGE_MS to ((storageNs - storageBefore) / 1_000_000L),
+                                DiagnosticField.STORAGE_MS to (writer.storageNs / 1_000_000L),
+                                DiagnosticField.QUEUE_WAIT_MS to (writer.waitNs / 1_000_000L),
+                                DiagnosticField.WRITTEN to writer.written,
                                 DiagnosticField.ELAPSED_MS to feedElapsed())
                         } catch (e: Exception) {
                             // Ensure diagnostics reflect completed writes and no writer survives failure.
@@ -511,7 +513,9 @@ internal class XmltvGuideRepository(
                                 DiagnosticField.ENTRIES to written, DiagnosticField.BYTES to receivedBytes,
                                 DiagnosticField.DOWNLOAD_MS to downloadMs,
                                 DiagnosticField.PARSE_MS to if (downloadMs > 0) (feedElapsed() - downloadMs).coerceAtLeast(0) else 0L,
-                                DiagnosticField.STORAGE_MS to ((storageNs - storageBefore) / 1_000_000L),
+                                DiagnosticField.STORAGE_MS to (writer.storageNs / 1_000_000L),
+                                DiagnosticField.QUEUE_WAIT_MS to (writer.waitNs / 1_000_000L),
+                                DiagnosticField.WRITTEN to writer.written,
                                 DiagnosticField.ELAPSED_MS to feedElapsed())
                             throw e
                         } finally {

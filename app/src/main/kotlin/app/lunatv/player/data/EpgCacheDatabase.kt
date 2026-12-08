@@ -567,7 +567,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             val rawId = input.ids[key]
             val title = input.names[key]?.lastOrNull()?.take(100)
             val example = title?.let { "$it [tvg-id: " + (rawId?.take(100) ?: "—") + "]" }
-            result = result.add(match, match.id in withProgramme, rawId != null, example,
+            result = result.add(match, match.id != null && match.id in withProgramme, rawId != null, example,
                 rawId?.let { GuideChannelNames.textualId(it) != null } == true)
         }
         result = result.copy(cacheHits = bindings.hits - hitsBefore, cacheMisses = bindings.misses - missesBefore)
