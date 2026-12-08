@@ -24,7 +24,7 @@ internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: 
         val row = rows.getOrNull(index) ?: return null
         if (programme.channel != GuideChannelKey.live(row)) return null
         return PlaybackLaunch(PlaybackRequest(PlaybackKind.ARCHIVE) { resolveArchive(row.ref, programme) },
-            preferences, PlaybackInfo(programme.title, row.title), null, LiveTarget(this, index, row.ref))
+            preferences, PlaybackInfo(programme.title, row.title), null, LiveTarget(this, index, row.ref), programme)
     }
 
     fun launch(index: Int, preferences: PlaybackPreferences): PlaybackLaunch? {
