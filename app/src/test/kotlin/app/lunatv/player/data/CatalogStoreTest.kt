@@ -111,6 +111,42 @@ class CatalogStoreTest {
         }
     }
 
+    @Test fun xtreamMovieCatalogFiltersBeforePagingAndRejectsChangedSource() = runBlocking {
+        MockWebServer().use { server ->
+            val cipher = ConnectionCipher(
+                encryptPayload = { _, data -> EncryptedPayload(byteArrayOf(1), data.copyOf()) },
+                decryptPayload = { _, _, data -> data.copyOf() })
+            val sources = SourceRepository(db, cipher)
+            val connection = Connection(server.url("/panel/").toString(), "user", "private-password")
+            val source = sources.add("Films", SourceKind.XTREAM, connection, live = false, movies = true, series = false)
+            val selected = sources.movieSources.first().single()
+            val repo = XtreamMovieRepository(selected, sources)
+            val json = (1..110).joinToString(",", "[", "]") { i ->
+                """{"stream_id":$i,"name":"Film $i","category_id":"${if (i <= 55) "1" else "2"}","year":2024,"container_extension":"mp4"}"""
+            }
+            server.enqueue(MockResponse().setBody(json))
+            val first = repo.queryPage(MediaKind.MOVIE, "1", VodQuery(year = 2024), null)
+            assertEquals(50, first.items.size)
+            assertEquals(55L, first.total)
+            val second = repo.queryPage(MediaKind.MOVIE, "1", VodQuery(year = 2024), first.next)
+            assertEquals(5, second.items.size)
+            assertNull(second.next)
+            assertEquals(1, server.requestCount)
+            val match = repo.queryPage(MediaKind.MOVIE, "2", VodQuery(text = "Film 110"), null)
+            assertEquals("110", match.items.single().key.mediaId)
+            val movie = VodKey(source.id, MediaKind.MOVIE, "110")
+            server.enqueue(MockResponse().setBody("""{"movie_data":{"stream_id":110,"name":"Film 110","container_extension":"mp4"}}"""))
+            assertEquals(server.url("/panel/movie/user/private-password/110.mp4").toString(), repo.resolve(movie).url)
+            sources.setEnabled(source.id, false)
+            assertTrue(sources.movieSources.first().isEmpty())
+            try {
+                repo.page(MediaKind.MOVIE, null, null)
+                fail("Disabled source must not read cached data")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
     @Test fun stagingIsInvisibleAndPartialMetadataPublishesTogether() {
         val first = publish()
         val second = store.begin(source.id)

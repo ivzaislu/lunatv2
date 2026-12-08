@@ -55,6 +55,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
+import app.lunatv.player.data.XtreamMovieRepository
+import app.lunatv.player.playback.PlaybackLaunch
+import app.lunatv.player.playback.PlaybackInfo
+import app.lunatv.player.playback.PlaybackRequest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,13 +71,51 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 
 @Composable
-internal fun VodScreen(section: Section, onManage: () -> Unit) {
+internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (PlaybackLaunch) -> Unit) {
     val context = LocalContext.current
+    val graph = (context.applicationContext as LunaApplication).graph
     val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var demo by rememberSaveable(section) { mutableStateOf(false) }
     val kind = if (section == Section.SERIES) MediaKind.SERIES else MediaKind.MOVIE
     val memory = LocalVodBrowseMemory.current
-    if (debug && demo) {
+    val sources by graph.sources.movieSources.collectAsStateWithLifecycle(initialValue = emptyList())
+    var selectedId by rememberSaveable(section) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sources) { memory?.pruneMovies(sources) }
+    val selectedSource = sources.firstOrNull { it.id == selectedId }?.takeIf { kind == MediaKind.MOVIE }
+    if (selectedSource != null) {
+        val repository = remember(selectedSource, memory) { memory?.movies(selectedSource, graph.sources) ?: XtreamMovieRepository(selectedSource, graph.sources) }
+        val scope = rememberCoroutineScope()
+        var opening by remember(repository) { mutableStateOf(false) }
+        var failed by remember(repository) { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 13.sp)
+            if (opening) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 13.sp)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                VodCatalog(repository, kind, onExit = {
+                    selectedId = null
+                    memory?.clear(repository.sourceId, kind)
+                }, browseRevision = selectedSource.revision, onPlay = { key ->
+                    if (!opening) {
+                        opening = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                val item = repository.details(key)
+                                val history = graph.library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
+                                val prefs = graph.settings.playback.first()
+                                graph.sources.checkMovieSource(selectedSource)
+                                onPlayback(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, history?.progress?.resumeMs ?: 0L) {
+                                    repository.resolve(key)
+                                }, prefs, PlaybackInfo(item.title, selectedSource.name), LibraryItem(LibraryKey.vod(key), item.title)))
+                            } catch (e: CancellationException) { throw e }
+                              catch (_: Exception) { failed = true }
+                            finally { opening = false }
+                        }
+                    }
+                })
+            }
+        }
+    } else if (debug && demo) {
         val repository = remember(context) { DemoVodRepository(context) }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.ui_demo_banner), color = C.Accent, fontSize = 13.sp)
@@ -81,10 +124,15 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
             }
         }
     } else {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.ui_vod_pending), color = C.Secondary, fontSize = 16.sp)
-            TvButton(stringResource(R.string.playlists), onManage)
-            if (debug) TvButton(stringResource(R.string.ui_demo_open), { demo = true })
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (kind == MediaKind.MOVIE && sources.isNotEmpty()) {
+                item { Text(stringResource(R.string.choose_source), color = C.Text, fontSize = 18.sp) }
+                items(sources, key = { it.id }) { source -> TvButton(source.name, { selectedId = source.id }) }
+            } else item {
+                Text(stringResource(R.string.ui_vod_pending), color = C.Secondary, fontSize = 16.sp)
+            }
+            item { TvButton(stringResource(R.string.playlists), onManage) }
+            if (debug) item { TvButton(stringResource(R.string.ui_demo_open), { demo = true }) }
         }
     }
 }
@@ -92,12 +140,12 @@ internal fun VodScreen(section: Section, onManage: () -> Unit) {
 /** Source-independent browser. The repository, not Compose, owns catalog content. */
 @Composable
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
-                        onPlay: ((VodKey) -> Unit)? = null) {
+                        onPlay: ((VodKey) -> Unit)? = null, browseRevision: String = "") {
     val drawer = LocalLeftDrawer.current
     val categoriesOpen = drawer?.level != null
     fun openCategories() { drawer?.groups() }
     val memory = LocalVodBrowseMemory.current
-    val session = remember(memory, repository.sourceId, kind) { memory?.session(repository.sourceId, kind) ?: VodBrowseSession() }
+    val session = remember(memory, repository.sourceId, kind, browseRevision) { memory?.session(repository.sourceId, kind, browseRevision) ?: VodBrowseSession() }
     var category by session::category
     var query by session::query
     var searching by remember(repository, kind) { mutableStateOf(false) }

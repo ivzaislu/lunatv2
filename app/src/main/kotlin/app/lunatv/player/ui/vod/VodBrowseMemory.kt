@@ -3,6 +3,9 @@ package app.lunatv.player.ui.vod
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.*
 import app.lunatv.core.*
+import app.lunatv.player.data.MovieSource
+import app.lunatv.player.data.SourceRepository
+import app.lunatv.player.data.XtreamMovieRepository
 
 /** Session-only UI state. Two catalogs, three recent category/query views each.
  * No streams, credentials or on-disk catalog copies. Large inactive feeds are dropped.
@@ -30,12 +33,28 @@ internal class VodBrowseSession {
 }
 
 internal class VodBrowseMemory {
-    private val sessions = LinkedHashMap<Pair<String, MediaKind>, VodBrowseSession>(3, 0.75f, true)
-    fun session(source: String, kind: MediaKind): VodBrowseSession {
+    // Keep at most one real movie snapshot so returning from the player
+    // cannot append a page from a different provider ordering.
+    private var activeMovie: Pair<MovieSource, XtreamMovieRepository>? = null
+    fun movies(source: MovieSource, repository: SourceRepository): XtreamMovieRepository {
+        activeMovie?.takeIf { it.first == source }?.let { return it.second }
+        activeMovie?.let { clear(it.first.id, MediaKind.MOVIE) }
+        return XtreamMovieRepository(source, repository).also { activeMovie = source to it }
+    }
+    fun pruneMovies(available: List<MovieSource>) {
+        activeMovie?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.MOVIE) }
+    }
+
+    private val sessions = LinkedHashMap<Triple<String, MediaKind, String>, VodBrowseSession>(3, 0.75f, true)
+    fun session(source: String, kind: MediaKind, revision: String = ""): VodBrowseSession {
         sessions.values.forEach { it.trim() }
-        val value = sessions.getOrPut(source to kind) { VodBrowseSession() }
+        sessions.keys.removeAll { it.first == source && it.second == kind && it.third != revision }
+        val value = sessions.getOrPut(Triple(source, kind, revision)) { VodBrowseSession() }
         while (sessions.size > 2) sessions.remove(sessions.keys.first())
         return value
     }
-    fun clear(source: String, kind: MediaKind) { sessions.remove(source to kind) }
+    fun clear(source: String, kind: MediaKind) {
+        sessions.keys.removeAll { it.first == source && it.second == kind }
+        if (kind == MediaKind.MOVIE && activeMovie?.first?.id == source) activeMovie = null
+    }
 }

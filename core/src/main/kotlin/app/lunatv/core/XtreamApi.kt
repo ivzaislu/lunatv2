@@ -181,6 +181,147 @@ class XtreamApi(connection: Connection) {
         rows
     }
 
+    class Movie(val id: String, val name: String, val category: String?, val metadata: VodMetadata,
+                val extension: String?) {
+        fun item(sourceId: String) = VodItem(VodKey(sourceId, MediaKind.MOVIE, id), name, metadata, categoryId = category)
+        override fun toString() = "XtreamMovie(redacted)"
+    }
+
+    private fun clean(value: String?, limit: Int): String? = value?.trim()?.takeIf {
+        it.isNotEmpty() && it != "null" && it.length <= limit && it.none { c -> c.isISOControl() && c !in "\n\r\t" }
+    }
+    private fun movieArtwork(value: String?): String? = ArtworkPolicy.url(value)?.takeIf {
+        val url = it.toHttpUrlOrNull() ?: return@takeIf false
+        val parts = url.pathSegments + (0 until url.querySize).mapNotNull { i -> url.queryParameterValue(i) }
+        saved.username !in parts && saved.password !in parts &&
+            url.queryParameterNames.none { n -> n.equals("username", true) || n.equals("password", true) }
+    }
+    private fun extension(value: String?) = value?.lowercase(java.util.Locale.ROOT)?.takeIf { it in MOVIE_EXTENSIONS }
+    private fun year(value: String?): Int? = value?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 }
+
+    suspend fun movies(): List<Movie> = request("get_vod_streams", MAX_LIVE_BYTES) { reader ->
+        val rows = ArrayList<Movie>()
+        val ids = HashSet<String>()
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (rows.size >= 100_000) invalid()
+            var id: String? = null
+            var name: String? = null
+            var category: String? = null
+            var poster: String? = null
+            var overview: String? = null
+            var rating: Double? = null
+            var releaseYear: Int? = null
+            var explicitYear: Int? = null
+            var ext: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) when (reader.nextName()) {
+                "stream_id" -> id = scalar(reader)
+                "name" -> name = scalar(reader)
+                "category_id" -> category = scalar(reader)
+                "stream_icon" -> poster = scalar(reader)
+                "plot" -> overview = scalar(reader)
+                "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
+                "year" -> explicitYear = year(scalar(reader))
+                "release_date", "releasedate" -> releaseYear = year(scalar(reader))
+                "container_extension" -> ext = extension(scalar(reader))
+                else -> reader.skipValue()
+            }
+            reader.endObject()
+            val streamId = validId(id) ?: invalid()
+            if (!ids.add(streamId)) invalid()
+            val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
+            rows.add(Movie(streamId, title, validId(category),
+                VodMetadata(overview = clean(overview, 4096), year = explicitYear ?: releaseYear,
+                    rating = rating, poster = movieArtwork(poster)), ext))
+        }
+        reader.endArray()
+        rows
+    }
+
+    /** Fetch the actual movie record; ignore direct_source and never guess a container. */
+    suspend fun movieInfo(id: String): Movie {
+        require(validId(id) != null)
+        return request("get_vod_info", MAX_BYTES, mapOf("vod_id" to id)) { reader ->
+            var found: String? = null
+            var title: String? = null
+            var category: String? = null
+            var ext: String? = null
+            var poster: String? = null
+            var backdrop: String? = null
+            var plot: String? = null
+            var infoTitle: String? = null
+            var releaseYear: Int? = null
+            var rating: Double? = null
+            var genre: String? = null
+            var cast: String? = null
+            var runtime: Int? = null
+            reader.beginObject()
+            while (reader.hasNext()) when (reader.nextName()) {
+                "movie_data" -> {
+                    reader.beginObject()
+                    while (reader.hasNext()) when (reader.nextName()) {
+                        "stream_id" -> found = scalar(reader)
+                        "name" -> title = scalar(reader)
+                        "category_id" -> category = scalar(reader)
+                        "container_extension" -> ext = extension(scalar(reader))
+                        else -> reader.skipValue()
+                    }
+                    reader.endObject()
+                }
+                "info" -> {
+                    if (reader.peek() == JsonToken.NULL) reader.nextNull()
+                    else {
+                        reader.beginObject()
+                        while (reader.hasNext()) when (reader.nextName()) {
+                            "name", "title" -> infoTitle = scalar(reader)
+                            "movie_image", "cover_big" -> poster = scalar(reader)
+                            "plot", "description" -> plot = scalar(reader)
+                            "releasedate", "release_date", "year" -> releaseYear = year(scalar(reader))
+                            "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
+                            "genre" -> genre = scalar(reader)
+                            "cast", "actors" -> cast = scalar(reader)
+                            "duration_secs" -> runtime = scalar(reader)?.toIntOrNull()?.takeIf { it in 60..86400 }?.div(60)
+                            "backdrop_path" -> {
+                                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                                    reader.beginArray()
+                                    while (reader.hasNext()) {
+                                        val value = scalar(reader)
+                                        if (backdrop == null) backdrop = movieArtwork(value)
+                                    }
+                                    reader.endArray()
+                                } else backdrop = movieArtwork(scalar(reader))
+                            }
+                            else -> reader.skipValue()
+                        }
+                        reader.endObject()
+                    }
+                }
+                else -> reader.skipValue()
+            }
+            reader.endObject()
+            if (found != id) invalid()
+            val name = clean(title, 512)?.takeIf { it.none(Char::isISOControl) }
+                ?: clean(infoTitle, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
+            fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
+            Movie(id, name, validId(category), VodMetadata(
+                overview = clean(plot, 4096), year = releaseYear, runtimeMinutes = runtime,
+                poster = movieArtwork(poster), backdrop = backdrop, genres = names(genre),
+                rating = rating, cast = names(cast)), ext)
+        }
+    }
+
+    fun movieStream(movie: Movie): PlayableStream {
+        require(validId(movie.id) != null)
+        val ext = extension(movie.extension) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+        require(saved.username !in setOf(".", "..") && saved.password !in setOf(".", ".."))
+        val url = api.newBuilder().removePathSegment(api.pathSegments.lastIndex)
+            .addPathSegment("movie").addPathSegment(saved.username).addPathSegment(saved.password)
+            .addPathSegment("${movie.id}.$ext").build()
+        return PlayableStream(url.toString(),
+            if (saved.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to saved.userAgent))
+    }
+
     private fun readAccess(reader: JsonReader): Access {
         var auth: String? = null
         var status: String? = null
@@ -223,12 +364,16 @@ class XtreamApi(connection: Connection) {
     private fun validId(value: String?) = value?.takeIf { it.matches(ID) }
     private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
 
-    private suspend fun <T> request(action: String?, maxBytes: Long = MAX_BYTES, parse: (JsonReader) -> T): T =
+    private suspend fun <T> request(action: String?, maxBytes: Long = MAX_BYTES,
+                                    parameters: Map<String, String> = emptyMap(), parse: (JsonReader) -> T): T =
         suspendCancellableCoroutine { continuation ->
             val url = api.newBuilder()
                 .addQueryParameter("username", saved.username)
                 .addQueryParameter("password", saved.password)
-                .apply { if (action != null) addQueryParameter("action", action) }
+                .apply {
+                    if (action != null) addQueryParameter("action", action)
+                    parameters.forEach { (key, value) -> addQueryParameter(key, value) }
+                }
                 .build()
             val request = Request.Builder().url(url).header("Accept", "application/json")
                 .header("User-Agent", saved.userAgent.ifBlank { "LunaTV" }).build()
@@ -292,6 +437,7 @@ class XtreamApi(connection: Connection) {
         private const val MAX_LIVE_BYTES = 32L * 1024 * 1024
         private const val MAX_CATEGORIES = 10_000
         private val ID = Regex("[0-9]{1,32}")
+        private val MOVIE_EXTENSIONS = setOf("mp4", "mkv", "ts", "m3u8", "avi", "mov", "webm", "m4v", "mpeg", "mpg", "flv", "wmv", "3gp")
         private val LOCATOR = Regex("xtream:([0-9]{1,32}):(ts|m3u8)")
 
         /** Pure eligibility check: synthetic origin, no access to credentials. */

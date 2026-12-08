@@ -251,7 +251,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     else -> savedSections.SaveableStateProvider(nav.section.name) {
                         VodScreen(nav.section, onManage = {
                             openSettings(SettingsPage.PLAYLISTS)
-                        })
+                        }, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     }
                 }
             }

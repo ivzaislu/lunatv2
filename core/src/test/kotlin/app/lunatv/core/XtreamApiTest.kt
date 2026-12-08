@@ -117,6 +117,46 @@ class XtreamApiTest {
         }
     }
 
+    @Test fun moviesUseProviderMetadataAndResolveOnlyVerifiedMovieId() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":42,"name":"A Film","category_id":"9","stream_icon":"https://logos.test/a.jpg","rating":"7.2","year":"2024","container_extension":"mkv","direct_source":"https://other.test/secret"}]"""))
+            val movie = api.movies().single()
+            assertEquals("42", movie.id)
+            assertEquals("9", movie.category)
+            assertEquals(2024, movie.metadata.year)
+            assertEquals(7.2, movie.metadata.rating!!, 0.001)
+            assertEquals("https://logos.test/a.jpg", movie.metadata.poster)
+            assertEquals("get_vod_streams", server.takeRequest().requestUrl!!.queryParameter("action"))
+            server.enqueue(body("""{"info":{"plot":"Description","genre":"Drama, Action","duration_secs":5400,"backdrop_path":["https://logos.test/back.jpg"]},"movie_data":{"stream_id":42,"name":"A Film","container_extension":"mkv","direct_source":"https://other.test/secret"}}"""))
+            val details = api.movieInfo("42")
+            val request = server.takeRequest().requestUrl!!
+            assertEquals("get_vod_info", request.queryParameter("action"))
+            assertEquals("42", request.queryParameter("vod_id"))
+            assertEquals("Description", details.metadata.overview)
+            assertEquals(listOf("Drama", "Action"), details.metadata.genres)
+            assertEquals(90, details.metadata.runtimeMinutes)
+            assertEquals("https://logos.test/back.jpg", details.metadata.backdrop)
+            val url = api.movieStream(details).url.toHttpUrlOrNull()!!
+            assertEquals(listOf("panel", "movie", "user&name", "p+?ss", "42.mkv"), url.pathSegments)
+            assertEquals(server.url("/").host, url.host)
+            server.enqueue(body("""{"movie_data":{"stream_id":43,"name":"Different","container_extension":"mp4"}}"""))
+            assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.movieInfo("42") })
+            server.enqueue(body("""{"movie_data":{"stream_id":42,"name":"A Film","container_extension":"../x"}}"""))
+            assertEquals(ProviderFailure.UNSUPPORTED, failure { api.movieStream(api.movieInfo("42")) })
+        }
+    }
+
+    @Test fun duplicateOrInvalidMoviesAreNotAcceptedAsPartialCatalog() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":1,"name":"First"},{"stream_id":1,"name":"Duplicate"}]"""))
+            assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.movies() })
+            server.enqueue(body("""[{"stream_id":1,"name":"First"},{"stream_id":"invalid","name":"Broken"}]"""))
+            assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.movies() })
+        }
+    }
+
     @Test fun authenticationAndTransportErrorsAreSafe() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)

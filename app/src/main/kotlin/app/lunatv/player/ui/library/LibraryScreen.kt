@@ -136,7 +136,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         } else {
                         val entry = (row as LibraryDisplayRow.Regular).entry
                         val node = remember(entry.item.key) { FocusRequester() }
-                        val canPlay = entry.item.key.kind == MediaKind.LIVE
+                        val canPlay = entry.item.key.kind in setOf(MediaKind.LIVE, MediaKind.MOVIE)
                         val title = entry.item.title.ifBlank { stringResource(R.string.ui_unknown_title) }
                         val type = stringResource(when (entry.item.key.kind) {
                             MediaKind.LIVE -> R.string.nav_tv
@@ -171,7 +171,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 val target = context
                 val entry = target?.item?.let { saved -> all.firstOrNull { it.item.key == saved.item.key } }
                 ItemContextPanel(entry?.item?.title, target?.focus, if (entry == null) emptyList() else buildList {
-                    if (entry.item.key.kind == MediaKind.LIVE)
+                    if (entry.item.key.kind in setOf(MediaKind.LIVE, MediaKind.MOVIE))
                         add(ContextAction(stringResource(R.string.ui_watch), { vm.play(entry, onPlayback) }, false))
                     add(ContextAction(stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) }, false))
                 }, onClosed = { context = null })

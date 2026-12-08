@@ -11,6 +11,20 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     private val dao = db.sources()
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
+    internal val movieSources = dao.movieSources()
+
+    internal suspend fun openMovieSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
+        val row = db.withTransaction {
+            if (dao.movieSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
+            dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)
+        }
+        cipher.open(row)
+    }
+
+    internal suspend fun checkMovieSource(expected: MovieSource) {
+        if (dao.movieSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
+    }
+
     /** Metadata and encrypted payload are inserted in one database transaction. */
     suspend fun add(name: String, kind: SourceKind, connection: Connection,
                     live: Boolean = kind != SourceKind.VPORTAL, movies: Boolean = true, series: Boolean = true): Source = withContext(Dispatchers.IO) {
