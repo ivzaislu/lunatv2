@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import app.lunatv.player.ui.components.SidePanel
 import app.lunatv.player.ui.components.LiveLogo
 import androidx.compose.ui.Alignment
 import app.lunatv.player.ui.guide.GuideScreen
+import app.lunatv.player.ui.guide.GuideNowNextBlock
 import androidx.compose.ui.platform.LocalContext
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.settings.SettingRow
@@ -73,6 +75,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                 val activeIndex = remember(selectedQueue, target.ref) {
                     rows.indexOfFirst { it.ref.stableId == target.ref.stableId }
                 }
+                var focusedIndex by remember(selectedQueue, target.ref) { mutableIntStateOf(activeIndex.coerceAtLeast(0)) }
                 val active = when (level) {
                     LiveLevel.CHANNELS -> activeIndex.coerceAtLeast(0)
                     LiveLevel.GROUPS -> groups.indexOfFirst { it.id == group } + 1
@@ -88,6 +91,9 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                         Text(groups.firstOrNull { it.id == group }?.name?.takeIf { it.isNotBlank() }
                             ?: stringResource(if (group == null) R.string.catalog_all else R.string.catalog_ungrouped),
                             fontSize = 12.sp, color = C.Secondary)
+                        rows.getOrNull(focusedIndex)?.let { focused ->
+                            GuideNowNextBlock(focused.ref, compact = true)
+                        }
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -99,7 +105,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                     SettingRow(listOfNotNull(row.number?.takeIf { showNumbers }, row.title).joinToString("  ").ifBlank {
                                         stringResource(R.string.catalog_channel, row.ref.ordinal + 1)
                                     }, { choose { onSelect(selectedQueue, i) } },
-                                        Modifier.weight(1f).then(if (i == active) Modifier.focusRequester(focus) else Modifier),
+                                        Modifier.weight(1f).then(if (i == active) Modifier.focusRequester(focus) else Modifier)
+                                            .onFocusChanged { if (it.isFocused) focusedIndex = i },
                                         selected = i == activeIndex, symbol = if (i == activeIndex) "▶" else "")
                                 }
                             }

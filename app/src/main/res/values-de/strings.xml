@@ -163,7 +163,7 @@
     <string name="source_import_partial">Katalog mit Auslassungen gespeichert</string>
     <string name="source_import_error">Katalogimport fehlgeschlagen</string>
     <string name="source_import_saved">Gespeicherter Katalog: %1$d Einträge · Übersprungen: %2$d</string>
-    <string name="source_import_hint">Der Import speichert Listeneinträge lokal. Ein vollständiger Download ersetzt den bisherigen Katalog. Aktivierte M3U-Quellen mit ausgewähltem TV erscheinen unter TV. Archiv und EPG werden nicht aktiviert.</string>
+    <string name="source_import_hint">Der Import speichert Playlist-Einträge auf dem Gerät. Ein vollständiger Import ersetzt den bisherigen Katalog. Aktivierte M3U-Quellen mit TV-Auswahl sind im TV-Bereich verfügbar. EPG wird separat aktualisiert; Archivwiedergabe wird noch nicht unterstützt.</string>
     <string name="catalog_empty">Eine M3U-Quelle hinzufügen und ihren Katalog unter Wiedergabelisten importieren, um Kanäle anzuzeigen.</string>
     <string name="catalog_loading">Kanalkatalog wird gelesen…</string>
     <string name="catalog_read_error">Katalog konnte nicht geöffnet werden. Erneut versuchen oder die Liste neu importieren.</string>

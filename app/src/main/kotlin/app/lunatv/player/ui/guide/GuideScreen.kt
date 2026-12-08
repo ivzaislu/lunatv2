@@ -1,7 +1,5 @@
 package app.lunatv.player.ui.guide
 
-import android.content.Context
-import android.content.pm.ApplicationInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -36,7 +34,6 @@ import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.vod.VodLoad
-import app.lunatv.player.ui.vod.loadVod
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,20 +44,6 @@ import java.util.Date
 
 private const val HALF_HOUR = 30 * 60 * 1000L
 private const val WINDOW_MS = 4 * HALF_HOUR
-
-/** Explicit debug fixture, no network, archive URLs or writes. */
-private class DemoGuideRepository(private val context: Context) : GuideRepository {
-    override suspend fun schedules(channels: List<GuideChannelKey>, window: GuideWindow): List<GuideSchedule> =
-        channels.mapIndexed { index, channel ->
-            val start = window.startMs / HALF_HOUR * HALF_HOUR - (index % 3) * 10 * 60 * 1000L
-            GuideSchedule(channel, (0..5).map { n ->
-                val from = start + n * HALF_HOUR
-                GuideProgramme(channel, "demo:$from", from, from + HALF_HOUR,
-                    context.getString(R.string.guide_demo_programme, n + 1),
-                    context.getString(R.string.guide_demo_description))
-            })
-        }
-}
 
 private fun dayWindow(now: Long, day: Int, slot: Int): GuideWindow {
     val calendar = Calendar.getInstance().apply {
@@ -84,10 +67,8 @@ private fun currentSlot(now: Long) = ((now - dayWindow(now, 0, 0).startMs) / WIN
 
 @Composable
 internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, onClose: () -> Unit,
-                         onWatch: (PlaylistListing) -> Unit, repository: GuideRepository? = null) {
+                         onWatch: (PlaylistListing) -> Unit, repository: XmltvGuideRepository) {
     val context = LocalContext.current
-    val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    var demo by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     var day by remember { mutableIntStateOf(0) }
@@ -100,10 +81,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         } else if (slot + 1 < slots(now, day)) slot++
         else if (day < 7) { day++; slot = 0 }
     }
-    val demoRepo = remember(context) { DemoGuideRepository(context) }
-    val activeRepository = if (debug && demo) demoRepo else repository
-    val real = activeRepository as? XmltvGuideRepository
-    val cacheStatus = real?.status?.collectAsState()?.value
+    val real = repository
+    val cacheStatus by real.status.collectAsStateWithLifecycle()
     val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
     val batchStart by remember(list) { derivedStateOf { (list.firstVisibleItemIndex / 25) * 25 } }
@@ -116,14 +95,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val graph = (context.applicationContext as LunaApplication).graph
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val cacheRevision = real?.cacheRevision?.collectAsState()?.value
+    val cacheRevision by real.cacheRevision.collectAsStateWithLifecycle()
     var cached by remember(real, keys, window, feeds, mappings) {
         mutableStateOf<List<GuideSchedule>?>(null)
     }
     var cacheReadComplete by remember(real, keys, window, feeds, mappings, cacheRevision) { mutableStateOf(false) }
     var loadFailed by remember(real, keys, window, feeds, revision) { mutableStateOf(false) }
     var loading by remember(real, keys, window, feeds, revision) { mutableStateOf(true) }
-    if (real != null) {
+    run {
         LaunchedEffect(real, keys, window, feeds, mappings, cacheRevision) {
             try { cached = real.cachedSchedules(keys, window) }
             catch (e: CancellationException) { throw e }
@@ -140,9 +119,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             finally { loading = false }
         }
     }
-    val data: VodLoad<List<GuideSchedule>> = if (real == null) loadVod(activeRepository, keys, window, revision) {
-        GuidePolicy.validate(keys, activeRepository?.schedules(keys, window).orEmpty())
-    } else cached?.let { VodLoad.Ready(it) } ?: when {
+    val data: VodLoad<List<GuideSchedule>> = cached?.let { VodLoad.Ready(it) } ?: when {
         loadFailed -> VodLoad.Failed
         loading || !cacheReadComplete -> VodLoad.Loading
         else -> VodLoad.Ready(emptyList())
@@ -154,7 +131,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         }
     }
     var selected by remember(channels, initialId) { mutableStateOf(initialId ?: channels.firstOrNull()?.ref?.stableId) }
-    var programme by remember(window, activeRepository, keys, feeds, mappings, cacheRevision) { mutableStateOf<GuideProgramme?>(null) }
+    var programme by remember(window, real, keys, feeds, mappings, cacheRevision) { mutableStateOf<GuideProgramme?>(null) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     BackHandler { onClose() }
@@ -171,14 +148,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             TvButton("‹", { moveTime(-1) }, enabled = slot > 0 || day > -7)
             Text(time(window.startMs) + " – " + time(window.endMs), color = C.Text, fontSize = 14.sp)
             TvButton("›", { moveTime(1) }, enabled = slot + 1 < slots(now, day) || day < 7)
-            if (real != null) TvButton(stringResource(R.string.guide_refresh),
+            TvButton(stringResource(R.string.guide_refresh),
                 { real.requestRefresh(); revision++ }, enabled = !loading && data !is VodLoad.Loading)
-            if (debug) TvButton(stringResource(if (demo) R.string.ui_demo_close else R.string.ui_demo_open),
-                { demo = !demo }, selected = demo)
         }
-        if (demo) Text(stringResource(R.string.guide_demo_banner), color = C.Accent, fontSize = 12.sp)
-        if (activeRepository == null) Text(stringResource(R.string.ui_guide_pending), color = C.Secondary, fontSize = 12.sp)
-        if (real != null && loading && cached != null)
+        if (loading && cached != null && cacheStatus == GuideCacheStatus.UPDATING)
             Text(stringResource(R.string.guide_refreshing_cache), color = C.Secondary, fontSize = 12.sp)
         if (cacheStatus == GuideCacheStatus.STALE || loadFailed && cached != null)
             Text(stringResource(R.string.guide_stale), color = C.Secondary, fontSize = 12.sp)
@@ -190,7 +163,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)
                 TvButton(stringResource(R.string.catalog_reload), { revision++ })
             }
-            is VodLoad.Ready -> if (activeRepository != null && schedules.values.all { it.programmes.isEmpty() })
+            is VodLoad.Ready -> if (cacheStatus != GuideCacheStatus.NO_SOURCE && !loading && schedules.values.all { it.programmes.isEmpty() })
                 Text(stringResource(R.string.guide_no_data), color = C.Secondary, fontSize = 12.sp)
         }
         val row = channels.firstOrNull { it.ref.stableId == selected }
@@ -203,8 +176,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             Text(programme?.let { time(it.startMs) + " – " + time(it.endMs) + "  " + it.title }
                 ?: row?.title.orEmpty(), color = C.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (programme == null && inCurrentWindow) {
-                Text(stringResource(R.string.guide_current, current?.title ?: "—") + "  ·  " +
-                    stringResource(R.string.guide_next, next?.title ?: "—"), color = C.Secondary, fontSize = 12.sp,
+                val summary = listOfNotNull(current?.let { stringResource(R.string.guide_current, it.title) },
+                    next?.let { stringResource(R.string.guide_next, it.title) }).joinToString("  ·  ")
+                if (summary.isNotEmpty()) Text(summary, color = C.Secondary, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
                 programme?.description?.let { Text(it, color = C.Secondary, fontSize = 12.sp, maxLines = 1) }

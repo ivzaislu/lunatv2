@@ -36,19 +36,24 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     var value by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
         mutableStateOf<EpgNowNext?>(null)
     }
+    var loaded by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) { mutableStateOf(false) }
+    var failed by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
         while (true) {
             now = System.currentTimeMillis()
-            value = try { service.nowNext(ref, now) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
+            try {
+                value = service.nowNext(ref, now)
+                failed = false
+                loaded = true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true; loaded = true }
             delay(15_000)
         }
     }
     val data = value
     if (data == null) {
-        if (showEmpty) Text(stringResource(R.string.guide_now_next_empty), color = C.Secondary, fontSize = 12.sp)
+        if (showEmpty && loaded) Text(stringResource(if (failed) R.string.ui_load_failed else R.string.guide_now_next_empty), color = C.Secondary, fontSize = 12.sp)
         return
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
