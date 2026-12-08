@@ -74,7 +74,8 @@ internal class EpgService(
             DiagnosticField.MATCHED to total.matched.toLong(), DiagnosticField.UNMATCHED to total.unmatched.toLong(),
             DiagnosticField.WITH_PROGRAMME to total.withProgramme.toLong(), DiagnosticField.EXACT to total.exact.toLong(),
             DiagnosticField.FOLDED_ID to total.foldedId.toLong(), DiagnosticField.NAME to total.name.toLong(),
-            DiagnosticField.MANUAL to total.manual.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
+            DiagnosticField.MANUAL to total.manual.toLong(), DiagnosticField.RELAXED to total.relaxed.toLong(),
+            DiagnosticField.WITH_ID to total.withId.toLong(), DiagnosticField.AMBIGUOUS to total.ambiguous.toLong(),
             DiagnosticField.INVALID_MANUAL to total.invalidManual.toLong(), DiagnosticField.NOW_MS to now,
             DiagnosticField.FIRST_MS to (coverage.firstMs ?: 0L), DiagnosticField.LAST_MS to (coverage.lastMs ?: 0L),
             DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))

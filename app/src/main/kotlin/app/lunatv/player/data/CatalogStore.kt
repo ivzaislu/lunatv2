@@ -36,6 +36,8 @@ class CatalogEntryRow(
     override fun toString() = "CatalogEntryRow(redacted)"
 }
 
+class CatalogGuideRow(val ordinal: Int, val title: String, val tvgId: String?, val tvgName: String?)
+
 class CatalogSeedRow(val ordinal: Int, val title: String, val groupName: String?, val number: String?,
     val tvgId: String?, val streamKey: String)
 
@@ -53,6 +55,8 @@ interface CatalogDao {
         AND r.publishedGeneration = e.generation
         WHERE e.sourceId = :id AND e.generation = :generation AND e.ordinal = :ordinal""")
     fun publishedEntry(id: String, generation: String, ordinal: Int): CatalogEntryRow?
+    @Query("SELECT ordinal,title,tvgId,tvgName FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
+    fun guideEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogGuideRow>
     @Query("SELECT DISTINCT tvgId FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND tvgId IS NOT NULL")
     fun guideIds(id: String, generation: String): List<String>
     @Query("SELECT * FROM sources WHERE id = :id") fun source(id: String): SourceRow?

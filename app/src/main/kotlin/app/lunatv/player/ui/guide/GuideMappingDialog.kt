@@ -35,7 +35,7 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
-    var query by remember(row.ref) { mutableStateOf("") }
+    var query by remember(row.ref) { mutableStateOf(app.lunatv.core.GuideChannelNames.searchHint(row.title)) }
     var choices by remember(row.ref, query, feeds, publication) { mutableStateOf<List<EpgChannelChoice>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }

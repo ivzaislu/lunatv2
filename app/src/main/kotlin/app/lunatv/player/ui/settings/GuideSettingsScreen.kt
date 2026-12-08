@@ -131,10 +131,12 @@ internal fun GuideSettingsScreen() {
                 Text(stringResource(R.string.epg_matching_summary, all.matched, all.total, all.unmatched), color = C.Text, fontSize = 14.sp)
                 Text(stringResource(R.string.epg_matching_details, all.exact + all.foldedId, all.name, all.manual,
                     all.ambiguous, all.invalidManual), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.epg_matching_extended, all.withId, all.relaxed), color = C.Secondary, fontSize = 12.sp)
                 Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, fontSize = 12.sp)
                 val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 Text(stringResource(R.string.epg_actual_range, report.coverage.firstMs?.let { format.format(Date(it)) } ?: "—",
                     report.coverage.lastMs?.let { format.format(Date(it)) } ?: "—"), color = C.Secondary, fontSize = 12.sp)
+                if (all.examples.isNotEmpty()) Text(stringResource(R.string.epg_unmatched_examples, all.examples.joinToString(" · ")), color = C.Secondary, fontSize = 12.sp)
                 report.playlists.forEach { item ->
                     Text(item.source.name + ": " + stringResource(R.string.epg_matching_summary,
                         item.stats.matched, item.stats.total, item.stats.unmatched), color = C.Secondary, fontSize = 12.sp)

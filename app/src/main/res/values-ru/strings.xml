@@ -357,4 +357,6 @@
     <string name="epg_matching_details">По ID: %1$d · по имени: %2$d · вручную: %3$d · неоднозначно: %4$d · неверная ручная привязка: %5$d</string>
     <string name="epg_matching_current">Каналов с передачами в ближайшие 24 ч: %1$d</string>
     <string name="epg_actual_range">Фактические даты передач: %1$s – %2$s</string>
+    <string name="epg_matching_extended">Каналов с tvg-id: %1$d · по упрощённому имени: %2$d</string>
+    <string name="epg_unmatched_examples">Примеры без привязки: %1$s</string>
 </resources>

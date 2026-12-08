@@ -58,6 +58,12 @@ internal interface EpgCacheDao {
     fun hasChannel(source: String, generation: String, id: String): Boolean
     @Query("SELECT DISTINCT channelId FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND normalized = '' AND channelId = :id COLLATE NOCASE LIMIT 2")
     fun foldedIds(source: String, generation: String, id: String): List<String>
+    @Query("SELECT COUNT(*) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    fun aliasCount(source: String, generation: String): Int
+    @Query("SELECT COALESCE(SUM(length(channelId)+length(normalized)+length(label)),0) FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    fun aliasChars(source: String, generation: String): Long
+    @Query("SELECT * FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
+    fun aliases(source: String, generation: String): List<EpgChannelNameRow>
     @Query("SELECT EXISTS(SELECT 1 FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId = :id AND startMs < :to AND endMs > :from)")
     fun hasProgramme(source: String, generation: String, id: String, from: Long, to: Long): Boolean
     @Query("SELECT MIN(startMs) AS firstMs, MAX(endMs) AS lastMs FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
@@ -225,11 +231,31 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? =
         matchChannel(snapshot, exact, names, manual).id
 
+    // Access only inside a database transaction; generation keys prevent stale mappings.
+    private var aliasKey: Pair<String, String>? = null
+    private var aliasIndex: EpgAliasIndex? = null
+    private fun index(snapshot: EpgSnapshot): EpgAliasIndex? {
+        val key = snapshot.sourceId to snapshot.generation
+        if (aliasKey == key) return aliasIndex
+        val count = dao.aliasCount(snapshot.sourceId, snapshot.generation)
+        aliasIndex = if (count in 1..30_000 && dao.aliasChars(snapshot.sourceId, snapshot.generation) <= 4_000_000L)
+            EpgAliasIndex(dao.aliases(snapshot.sourceId, snapshot.generation)) else null
+        aliasKey = key
+        EpgDiagnostics.event(DiagnosticEvent.EPG_ALIAS_INDEX, DiagnosticField.ENTRIES to count.toLong(),
+            DiagnosticField.SKIPPED to if (aliasIndex == null) 1L else 0L)
+        return aliasIndex
+    }
+
     private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
         fun exists(id: String) = dao.hasChannel(snapshot.sourceId, snapshot.generation, id)
         if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
             else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
-        if (exact != null && exists(exact)) return EpgMatch(exact, EpgMatchKind.EXACT)
+        val index = index(snapshot)
+        if (exact != null && (index?.contains(exact) == true || exists(exact))) return EpgMatch(exact, EpgMatchKind.EXACT)
+        if (index != null) {
+            if (exact != null) index.folded(exact)?.let { return EpgMatch(it, EpgMatchKind.FOLDED_ID) }
+            return index.names(names)
+        }
         // Case differences between M3U tvg-id and XMLTV channel id are common.
         // Never pick arbitrarily if more than one ID matches.
         if (exact != null) {
@@ -261,7 +287,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         for (key in keys) {
             val match = matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId])
             val has = match.id?.let { dao.hasProgramme(snapshot.sourceId, snapshot.generation, it, from, to) } ?: false
-            result = result.add(match, has)
+            result = result.add(match, has, input.ids[key] != null, input.names[key]?.lastOrNull()?.take(160))
         }
         result
     }

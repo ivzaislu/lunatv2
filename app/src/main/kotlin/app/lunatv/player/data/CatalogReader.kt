@@ -110,9 +110,10 @@ internal class CatalogReader(
             val urls = global?.urls ?: GuideFeeds.resolve(null, connection.epgUrl, headerFeeds(run))
             if (urls.isEmpty()) return@transaction null
             require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
+            val metadata = dao.guideEntries(first.sourceId, first.generation, refs.map { it.ordinal }).associateBy { it.ordinal }
             val rows = refs.associate { ref ->
                 GuideChannelKey(ref.sourceId, ref.stableId) to
-                    (dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged())
+                    (metadata[ref.ordinal] ?: throw CatalogChanged())
             }
             val ids = rows.mapNotNull { (key, row) ->
                 row.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.let { key to it }
