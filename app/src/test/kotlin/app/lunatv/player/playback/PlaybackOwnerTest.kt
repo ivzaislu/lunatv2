@@ -36,6 +36,38 @@ class PlaybackOwnerTest {
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
 
+    @Test fun archiveUsesSameSessionAndReturningToSameChannelActuallyReconnects() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val saved = mutableListOf<LibraryKey>()
+        val owner = PlaybackOwner(session, nowMs = { testScheduler.currentTime }) { item, _ -> saved.add(item.key) }
+        val channel = row(0)
+        val queue = LiveZap(listOf(channel), "Source", { PlayableStream("https://test.example/live") })
+        val programme = GuideProgramme(GuideChannelKey.live(channel), "past", 1000, 2000, "Past")
+        val prefs = PlaybackPreferences()
+        try {
+            owner.open(queue.launch(0, prefs)!!, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            owner.observe(session.state.value)
+            val historyCount = saved.size
+            assertTrue(owner.selectArchive(queue, 0, programme, prefs) { _, _ ->
+                PlayableStream("https://test.example/archive")
+            })
+            runCurrent()
+            assertEquals(PlaybackKind.ARCHIVE, session.state.value.playback.kind)
+            assertFalse(owner.returnToPreview())
+            assertFalse(owner.zap(1, prefs))
+            owner.observe(session.state.value)
+            assertEquals(historyCount, saved.size)
+            assertTrue(owner.returnToLive(prefs))
+            runCurrent()
+            assertEquals(PlaybackKind.LIVE, session.state.value.playback.kind)
+            assertEquals(listOf("https://test.example/live", "https://test.example/archive",
+                "https://test.example/live"), engine.streams)
+        } finally { owner.release() }
+    }
+
     @Test fun promotionDoesNotReconnectAndPreviewDoesNotRecordHistory() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()
