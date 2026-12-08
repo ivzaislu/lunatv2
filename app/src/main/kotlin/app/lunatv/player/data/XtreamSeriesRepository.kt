@@ -19,6 +19,7 @@ internal class XtreamSeriesRepository(
     private val catalogMutex = Mutex()
     private val detailMutex = Mutex()
     private var snapshot: List<VodItem>? = null
+    private val pageCache = VodQueryCache()
     private var currentInfo: Pair<String, XtreamApi.SeriesInfo>? = null
 
     private suspend fun <T> request(block: suspend (XtreamApi) -> T): T {
@@ -74,7 +75,7 @@ internal class XtreamSeriesRepository(
 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
         series(kind)
-        val rows = CatalogQueryPolicy.vod(rows().filter { categoryId == null || it.categoryId == categoryId }, query)
+        val rows = pageCache.rows(rows(), categoryId, query)
         val scope = PlaylistIdentity.digest("xc.series.page.v1", sourceId, source.revision,
             categoryId.orEmpty(), query.text, query.order.name, query.year?.toString().orEmpty())
         return pageOf(rows, scope, cursor)

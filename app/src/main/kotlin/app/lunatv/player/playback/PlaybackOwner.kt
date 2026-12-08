@@ -33,8 +33,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
             value.request.kind == PlaybackKind.LIVE && current.liveTarget?.sameChannel(value.liveTarget) == true &&
             session.state.value.stage != ConnectionStage.FINISHED
         if (!reusable) {
-            tracker?.close()
-            tracker = null
+            flushHistory()
             flushArchive()
             session.start(value)
         }
@@ -131,9 +130,15 @@ internal class PlaybackOwner(val session: PlaybackSession,
         }
         archiveTracker = null
     }
-    fun stop() {
-        tracker?.close()
+    private fun flushHistory() {
+        tracker?.let {
+            it.observe(session.state.value.playback, nowMs())
+            it.close()
+        }
         tracker = null
+    }
+    fun stop() {
+        flushHistory()
         flushArchive()
         mode = null
         launch = null

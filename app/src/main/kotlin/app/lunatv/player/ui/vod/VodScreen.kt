@@ -81,10 +81,16 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     val kind = if (section == Section.SERIES) MediaKind.SERIES else MediaKind.MOVIE
     val memory = LocalVodBrowseMemory.current
     val sourceFlow = if (kind == MediaKind.SERIES) graph.sources.seriesSources else graph.sources.movieSources
-    val sources by sourceFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val loaded by sourceFlow.collectAsStateWithLifecycle(initialValue = null)
     var selectedId by rememberSaveable(section) { mutableStateOf<String?>(null) }
+    val sources = loaded
+    if (sources == null) {
+        Text(stringResource(R.string.ui_loading), color = C.Secondary)
+        return
+    }
     LaunchedEffect(kind, sources) {
         if (kind == MediaKind.SERIES) memory?.pruneSeries(sources) else memory?.pruneMovies(sources)
+        if (selectedId != null && sources.none { it.id == selectedId }) selectedId = null
     }
     val selectedSource = sources.firstOrNull { it.id == selectedId }
     if (selectedSource != null) {

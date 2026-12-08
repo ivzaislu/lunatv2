@@ -13,12 +13,15 @@ internal class HistoryTracker(private val item: LibraryItem, private val emit: (
         val first = !started && state.phase == PlayPhase.PLAYING
         if (first) started = true
         if (!started || state.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.ENDED)) return
-        val progress = HistoryPolicy.progress(item.key.kind, state.positionMs, state.durationMs, state.seekable,
+        val progress = HistoryPolicy.progress(item.key.kind, state.positionMs, state.durationMs, state.seekable && !state.dynamicWindow,
             state.phase == PlayPhase.ENDED)
-        latest = progress
         val vod = item.key.kind == MediaKind.MOVIE || item.key.kind == MediaKind.EPISODE
-        if (first || (vod && (state.phase == PlayPhase.ENDED || nowMs - lastSave >= 15_000))) {
-            emit(progress)
+        // Unknown or dynamic timelines must not overwrite a verified checkpoint.
+        val known = !vod || progress.durationMs != null
+        if (known) latest = progress
+        else if (progress.completed) latest = latest?.copy(completed = true) ?: progress
+        if (first || (vod && (state.phase == PlayPhase.ENDED || (known && nowMs - lastSave >= 15_000)))) {
+            emit(latest ?: progress)
             lastSave = nowMs
         }
         if (state.phase == PlayPhase.ENDED && vod) finished = true

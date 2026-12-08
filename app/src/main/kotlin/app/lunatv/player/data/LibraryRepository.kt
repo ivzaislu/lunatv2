@@ -133,7 +133,12 @@ internal class LibraryRepository(private val db: LunaDatabase,
             if (!allowed(key)) return@withTransaction
             val old = dao.get(key.sourceId, key.kind.name, key.digest)
             if (old?.watchedAt != null && old.watchedAt > at) return@withTransaction
-            dao.put(encode(item, old?.favoriteAt, at, progress))
+            val previous = old?.takeIf { it.watchedAt != null }?.let(::decode)?.progress
+            val safe = if (key.kind in setOf(MediaKind.MOVIE, MediaKind.EPISODE) &&
+                progress.durationMs == null && previous?.durationMs != null)
+                previous.copy(completed = previous.completed || progress.completed)
+            else progress
+            dao.put(encode(item, old?.favoriteAt, at, safe))
             dao.trimHistory(); dao.pruneEmpty()
         }
     }

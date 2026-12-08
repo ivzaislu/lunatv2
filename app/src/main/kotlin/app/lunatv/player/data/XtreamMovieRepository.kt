@@ -16,6 +16,7 @@ internal class XtreamMovieRepository(
     override val supportsYearFilter = true
     private val mutex = Mutex()
     private var snapshot: List<VodItem>? = null
+    private val pageCache = VodQueryCache()
 
     private suspend fun <T> request(block: suspend (XtreamApi) -> T): T {
         val api = XtreamApi(sources.openMovieSource(source))
@@ -47,7 +48,7 @@ internal class XtreamMovieRepository(
 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
         movie(kind)
-        val rows = CatalogQueryPolicy.vod(rows().filter { categoryId == null || it.categoryId == categoryId }, query)
+        val rows = pageCache.rows(rows(), categoryId, query)
         val scope = PlaylistIdentity.digest("xc.vod.page.v1", sourceId, source.revision,
             categoryId.orEmpty(), query.text, query.order.name, query.year?.toString().orEmpty())
         val offset = if (cursor == null) 0 else {

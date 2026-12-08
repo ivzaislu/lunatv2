@@ -49,6 +49,27 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun unknownVodProgressPreservesVerifiedPositionAcrossSessions() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("source", "Source", SourceKind.XTREAM)
+            db.sources().insert(SourceRow.from(source))
+            val repository = LibraryRepository(db)
+            val item = LibraryItem(LibraryKey(source.id, MediaKind.EPISODE, "12:42"), "Episode")
+            repository.record(item, WatchProgress(45_000L, 120_000L), 100L)
+            repository.record(item, WatchProgress(), 200L)
+            assertEquals(45_000L, repository.entries.first().single().progress.resumeMs)
+            repository.record(item, WatchProgress(0L, 120_000L), 300L)
+            assertEquals(0L, repository.entries.first().single().progress.resumeMs)
+            repository.record(item, WatchProgress(50_000L, 120_000L), 400L)
+            repository.record(item, WatchProgress(completed = true), 500L)
+            val completed = repository.entries.first().single().progress
+            assertEquals(50_000L, completed.positionMs)
+            assertTrue(completed.completed)
+            assertEquals(0L, completed.resumeMs)
+        } finally { db.close() }
+    }
+
     @Test fun flagsAreIndependentAndDeletingSourceCascades() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
