@@ -32,4 +32,22 @@ data class GuideTimeline(val initialStartMs: Long, private val starts: Map<Strin
     }
 
     fun reset(channel: String): GuideTimeline = at(channel, initialStartMs)
+
+    /** The channel browser starts at live time, never at an archive page.
+     * Keep a future viewport, but rebase expired viewports to the live half-hour. */
+    fun liveWindow(channel: String, liveStartMs: Long): GuideWindow {
+        val start = maxOf(window(channel).startMs, liveStartMs)
+        return GuideWindow(start, start + WINDOW_MS)
+    }
+
+    /** The first visible cell is the current programme (or a real gap).
+     * Read the untrimmed window from cache; clip only the presentation. */
+    fun visibleWindow(window: GuideWindow, nowMs: Long): GuideWindow =
+        if (nowMs > window.startMs && nowMs < window.endMs) GuideWindow(nowMs, window.endMs) else window
+
+    fun livePage(channel: String, direction: Int, liveStartMs: Long): GuideTimeline {
+        require(direction == -1 || direction == 1)
+        return at(channel, (liveWindow(channel, liveStartMs).startMs + direction * WINDOW_MS)
+            .coerceAtLeast(liveStartMs))
+    }
 }

@@ -42,4 +42,27 @@ class GuideTimelineTest {
         assertEquals(0, GuideTimeline.focusIndex(cells, 100))
         assertEquals(1, GuideTimeline.focusIndex(cells, 200))
     }
+    @Test fun liveBrowserClipsPastAndNeverPagesBeforeCurrentTime() {
+        val live = start + GuideTimeline.HALF_HOUR
+        val now = live + 900_000L
+        val old = GuideTimeline(start).page("a", -1)
+        val window = old.liveWindow("a", live)
+        assertEquals(live, window.startMs)
+        val shown = old.visibleWindow(window, now)
+        assertEquals(now, shown.startMs)
+        assertEquals(window.endMs, shown.endMs)
+        val key = GuideChannelKey("source", "a")
+        val past = GuideProgramme(key, "past", live, now, "Past")
+        val current = GuideProgramme(key, "current", now, now + 600_000L, "Live")
+        val cells = GuidePolicy.cells(shown, GuideSchedule(key, listOf(past, current)))
+        assertEquals("current", cells.first().programme?.id)
+        assertTrue(cells.none { it.programme?.id == "past" })
+        val next = old.livePage("a", 1, live)
+        assertEquals(live + GuideTimeline.WINDOW_MS, next.liveWindow("a", live).startMs)
+        assertEquals(live, next.livePage("a", -1, live).liveWindow("a", live).startMs)
+        assertEquals(live, old.livePage("a", -1, live).liveWindow("a", live).startMs)
+        assertEquals(old.window("b"), next.window("b"))
+        // The separate archive guide still exposes the past viewport.
+        assertEquals(start - GuideTimeline.WINDOW_MS, old.window("a").startMs)
+    }
 }

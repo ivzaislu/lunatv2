@@ -37,6 +37,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.lunatv.core.PlaylistRef
 import app.lunatv.core.PreviewMode
 import kotlinx.coroutines.flow.map
 import app.lunatv.player.R
@@ -65,6 +68,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     var sourceMenuFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
     var returnToNow by remember { mutableIntStateOf(0) }
     var refreshRequest by remember { mutableIntStateOf(0) }
+    var guideTarget by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<ContextTarget<PlaylistListing>?>(null) }
+    var guideRestore by remember { mutableStateOf<FocusRequester?>(null) }
+    var confirmedPreview by remember(state.sourceId, state.revision, state.groupId, state.query, searching) { mutableStateOf<PlaylistRef?>(null) }
     DisposableEffect(state.sourceId, state.revision, state.groupId, state.query, searching) {
         onDispose { vm.cancelLaunch(); owner.closePreview() }
     }
@@ -75,6 +81,15 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     var mappingRow by remember(state.sourceId, state.revision) { mutableStateOf<PlaylistListing?>(null) }
     var mappingFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
     val mappingWindow = LocalWindowInfo.current
+    LaunchedEffect(guideTarget, guideRestore) {
+        if (guideTarget == null) {
+            val focus = guideRestore ?: return@LaunchedEffect
+            snapshotFlow { mappingWindow.isWindowFocused }.first { it }
+            withFrameNanos {}
+            runCatching { focus.requestFocus() }
+            guideRestore = null
+        }
+    }
     LaunchedEffect(mappingRow, mappingFocus) {
         if (mappingRow == null) {
             val focus = mappingFocus ?: return@LaunchedEffect
@@ -89,9 +104,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val autoRow = focusedChannel
     LaunchedEffect(autoRow?.ref, appearance.previewMode, appearance.previewDelayMs, windowFocused,
-        searching, drawer?.level, contextTarget != null, sourceMenuFocus != null, mappingRow != null, suppressAuto, state.loading, state.filtering) {
+        searching, drawer?.level, contextTarget != null, sourceMenuFocus != null, mappingRow != null, guideTarget != null, suppressAuto, state.loading, state.filtering) {
         if (appearance.previewMode != PreviewMode.AUTOMATIC || !windowFocused || searching ||
-            drawer?.level != null || contextTarget != null || sourceMenuFocus != null || mappingRow != null || state.loading || state.filtering ||
+            drawer?.level != null || contextTarget != null || sourceMenuFocus != null || mappingRow != null || guideTarget != null || state.loading || state.filtering ||
             autoRow == null || suppressAuto == autoRow.ref.stableId) return@LaunchedEffect
         if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === autoRow.ref) return@LaunchedEffect
         delay(appearance.previewDelayMs.toLong())
@@ -103,18 +118,38 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
           catch (_: Exception) { /* optional preview must not break browsing */ }
     }
     fun stopPreview() {
+        confirmedPreview = null
         suppressAuto = focusedChannel?.ref?.stableId ?: state.focusedId
         vm.cancelLaunch()
         owner.closePreview()
     }
     LaunchedEffect(appearance.previewEnabled) {
         if (!appearance.previewEnabled) {
+            confirmedPreview = null
             vm.cancelLaunch()
             owner.closePreview()
         }
     }
     fun startPreview(row: PlaylistListing) {
-        if (appearance.previewEnabled) { suppressAuto = row.ref.stableId; vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) } }
+        if (appearance.previewEnabled) {
+            confirmedPreview = row.ref
+            suppressAuto = row.ref.stableId
+            vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) }
+        }
+    }
+    fun confirmLive(row: PlaylistListing) {
+        vm.focus(row.ref.stableId)
+        val samePreview = owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === row.ref
+        if (!appearance.previewEnabled || confirmedPreview === row.ref) {
+            confirmedPreview = null
+            if (samePreview) { vm.cancelLaunch(); owner.promote() }
+            else vm.play(row, onPlayback)
+        } else {
+            // Explicit first OK even if automatic preview is already playing.
+            confirmedPreview = row.ref
+            suppressAuto = row.ref.stableId
+            if (!samePreview) vm.play(row) { owner.open(it, PlaybackMode.PREVIEW) }
+        }
     }
     val groupRows = state.groups.map { group -> DrawerCategory(group.id,
         group.name.ifBlank { stringResource(R.string.catalog_ungrouped) } + " (" + group.count + ")") }
@@ -170,16 +205,15 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 key(state.sourceId, state.revision, state.groupId, state.query) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         GuideScreen(state.allRows, initial, onClose = {}, embedded = true,
-                            onWatch = { row ->
-                                vm.focus(row.ref.stableId)
-                                if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref === row.ref)
-                                    owner.promote()
-                                else vm.play(row, onPlayback)
-                            }, repository = repository,
+                            onWatch = ::confirmLive, repository = repository, onGroups = ::openGroups,
                             showNumbers = appearance.showChannelNumbers, showLogos = appearance.showChannelLogos,
                             isFavorite = { LibraryKey.live(it) in favorites },
                             onChannelFocus = { row ->
                                 if (row != null) {
+                                    if (confirmedPreview != null && confirmedPreview !== row.ref) {
+                                        confirmedPreview = null
+                                        vm.cancelLaunch()
+                                    }
                                     if (focusedChannel?.ref !== row.ref && suppressAuto != row.ref.stableId) suppressAuto = null
                                     vm.focus(row.ref.stableId)
                                 }
@@ -211,6 +245,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             val key = LibraryKey.live(row)
             add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
+            add(ContextAction(stringResource(R.string.guide_title), {
+                target?.let { guideRestore = it.focus; guideTarget = it }
+            }, false))
             add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingFocus = target?.focus; mappingRow = row }, false))
             add(ContextAction(stringResource(R.string.guide_now), { returnToNow++ }, false))
             add(ContextAction(stringResource(R.string.ui_groups), ::openGroups))
@@ -237,5 +274,23 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             add(ContextAction(stringResource(R.string.playlists), onManage))
         }, onClosed = { sourceMenuFocus = null })
     mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
+    guideTarget?.let { target ->
+        val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
+        val rows = state.allRows
+        val repository = remember(graph, rows) { graph.guideRepository(rows) }
+        Dialog(onDismissRequest = { guideTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().padding(12.dp).background(C.Background).padding(12.dp)) {
+                GuideScreen(rows, target.item.ref.stableId, onClose = { guideTarget = null },
+                    onWatch = { row ->
+                        guideTarget = null
+                        guideRestore = null
+                        vm.focus(row.ref.stableId)
+                        vm.play(row, onPlayback)
+                    }, repository = repository, showNumbers = appearance.showChannelNumbers,
+                    showLogos = appearance.showChannelLogos, isFavorite = { LibraryKey.live(it) in favorites },
+                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name.orEmpty())
+            }
+        }
+    }
 }
 

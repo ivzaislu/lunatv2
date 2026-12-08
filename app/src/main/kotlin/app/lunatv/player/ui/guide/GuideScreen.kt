@@ -65,15 +65,20 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          onChannelFocus: (PlaylistListing?) -> Unit = {},
                          onContext: ((PlaylistListing, FocusRequester) -> Unit)? = null,
                          preview: (@Composable () -> Unit)? = null,
-                         sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0) {
+                         sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
+                         onGroups: (() -> Unit)? = null) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     var timeline by remember(repository) { mutableStateOf(GuideTimeline(halfHourStart(now))) }
-    val baseWindow = remember(timeline.initialStartMs) {
-        GuideWindow(timeline.initialStartMs, timeline.initialStartMs + GuideTimeline.WINDOW_MS)
-    }
+    val liveStart = halfHourStart(now)
+    val defaultStart = if (embedded) liveStart else timeline.initialStartMs
+    val baseWindow = remember(defaultStart) { GuideWindow(defaultStart, defaultStart + GuideTimeline.WINDOW_MS) }
+    fun windowFor(rowId: String): GuideWindow =
+        if (embedded) timeline.liveWindow(rowId, liveStart) else timeline.window(rowId)
+    fun visibleWindow(window: GuideWindow): GuideWindow =
+        if (embedded) timeline.visibleWindow(window, now) else window
     val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
     val positions = remember(channels) { channels.mapIndexed { i, row -> row.ref.stableId to i }.toMap() }
     val initial = remember(channels, startIndex) { GuideCursor(channels[startIndex].ref.stableId, now) }
@@ -81,7 +86,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
     var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }
     var header by remember(repository) { mutableStateOf<GuideHeader?>(null) }
-    val selectedWindow = timeline.window(cursor.rowId)
+    val selectedWindow = windowFor(cursor.rowId)
+    val selectedVisibleWindow = visibleWindow(selectedWindow)
     val selectedRow = positions[cursor.rowId]?.let(channels::get)
     val list = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
     val batchStart by remember(list) { derivedStateOf { (list.firstVisibleItemIndex / 25) * 25 } }
@@ -123,7 +129,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val schedules = remember(cached) { cached.orEmpty().associateBy { it.channel } }
 
     fun target(rowId: String, anchorMs: Long) {
-        val w = timeline.window(rowId)
+        val w = visibleWindow(windowFor(rowId))
         val next = GuideCursor(rowId, anchorMs.coerceIn(w.startMs, w.endMs - 1))
         cursor = next
         pending = next
@@ -152,7 +158,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         GuideRowRead(baseWindow, schedule, cacheReadComplete)
     } else header?.takeIf { it.rowId == cursor.rowId && it.read.window == selectedWindow }?.read
     val display = selectedRead?.schedule?.let {
-        GuidePolicy.cells(selectedWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
+        GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
@@ -198,12 +204,17 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
 
         // This is the ruler of the focused row, not a shared scroll position.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(date(selectedWindow.startMs) + " · " + time(if (now in selectedWindow.startMs until selectedWindow.endMs) now else selectedWindow.startMs),
+            Text(date(selectedVisibleWindow.startMs) + " · " + time(selectedVisibleWindow.startMs),
                 color = C.Secondary, modifier = Modifier.width(channelWidth), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.weight(1f)) {
-                repeat(4) { tick ->
-                    Text(time(selectedWindow.startMs + tick * GuideTimeline.HALF_HOUR), color = C.Secondary,
-                        modifier = Modifier.weight(1f), fontSize = 11.sp, maxLines = 1)
+                var tick = selectedVisibleWindow.startMs
+                while (tick < selectedVisibleWindow.endMs) {
+                    val next = minOf(selectedVisibleWindow.endMs,
+                        selectedWindow.startMs + ((tick - selectedWindow.startMs) / GuideTimeline.HALF_HOUR + 1) * GuideTimeline.HALF_HOUR)
+                    Text(time(tick), color = C.Secondary,
+                        modifier = Modifier.weight((next - tick).toFloat() / selectedVisibleWindow.durationMs),
+                        fontSize = 11.sp, maxLines = 1)
+                    tick = next
                 }
             }
         }
@@ -213,7 +224,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             itemsIndexed(channels, key = { _, row -> row.ref.stableId }) { rowIndex, row ->
                 val rowId = row.ref.stableId
                 val channel = GuideChannelKey.live(row)
-                val rowWindow = timeline.window(rowId)
+                val rowWindow = windowFor(rowId)
+                val shownWindow = visibleWindow(rowWindow)
                 val shifted = rowWindow != baseWindow
                 val manual = mappings[rowId]
                 var shiftedRead by remember(repository, rowId, rowWindow, feeds, manual) {
@@ -225,7 +237,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     catch (_: Exception) { GuideRowRead(rowWindow, null, true) }
                 }
                 val read = if (shifted) shiftedRead else GuideRowRead(rowWindow, schedules[channel], cacheReadComplete)
-                val cells = remember(rowWindow, read.schedule) { GuidePolicy.cells(rowWindow, read.schedule) }
+                val cells = remember(shownWindow, read.schedule) { GuidePolicy.cells(shownWindow, read.schedule) }
                 val nodes = remember(row.ref) { mutableListOf<FocusRequester>() }
                 while (nodes.size < cells.size) nodes.add(FocusRequester())
                 var hasCellFocus by remember(row.ref) { mutableStateOf(false) }
@@ -277,8 +289,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     }
                     Row(Modifier.weight(1f).onFocusChanged { hasCellFocus = it.hasFocus }.focusGroup().drawWithContent {
                         drawContent()
-                        if (now in rowWindow.startMs until rowWindow.endMs) {
-                            val x = size.width * ((now - rowWindow.startMs).toDouble() / rowWindow.durationMs).toFloat()
+                        if (now in shownWindow.startMs until shownWindow.endMs) {
+                            val x = size.width * ((now - shownWindow.startMs).toDouble() / shownWindow.durationMs).toFloat()
                             drawLine(C.Accent, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
                         }
                     }) {
@@ -299,13 +311,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                 focusCell()
                                 when {
                                     live -> onWatch(row)
-                                    entry != null && entry.endMs <= now -> archiveNotice = true
+                                    !embedded && entry != null && entry.endMs <= now -> archiveNotice = true
                                     else -> Unit
                                 }
                             }
                             val context = if (onContext != null) Modifier.contextPress(choose) { onContext(row, node) } else Modifier
                             Button(onClick = choose,
-                                modifier = Modifier.weight(cell.durationMs.toFloat() / rowWindow.durationMs)
+                                modifier = Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs)
                                     .height(rowHeight).padding(horizontal = 1.dp).focusRequester(node).then(context).returnFocus()
                                     .testTag("programme_" + rowId + "_" + index)
                                     .onPreviewKeyEvent { event ->
@@ -328,17 +340,22 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                                 if (adjacent != null) {
                                                     pending = null
                                                     adjacent.requestFocus()
+                                                } else if (embedded && direction < 0 && rowWindow.startMs == baseWindow.startMs) {
+                                                    // Left from the live boundary opens categories, never archive.
+                                                    pending = null
+                                                    onGroups?.invoke()
                                                 } else {
-                                                    val next = timeline.page(rowId, direction)
+                                                    val next = if (embedded) timeline.livePage(rowId, direction, liveStart)
+                                                        else timeline.page(rowId, direction)
                                                     if (next != timeline) {
                                                         timeline = next
-                                                        val w = next.window(rowId)
+                                                        val w = visibleWindow(windowFor(rowId))
                                                         target(rowId, if (direction > 0) w.startMs else w.endMs - 1)
                                                     }
                                                 }
                                             } else if (nextRow != null) {
-                                                val nextWindow = timeline.window(nextRow.ref.stableId)
-                                                val offset = (cursor.anchorMs - rowWindow.startMs).coerceIn(0, rowWindow.durationMs - 1)
+                                                val nextWindow = visibleWindow(windowFor(nextRow.ref.stableId))
+                                                val offset = (cursor.anchorMs - shownWindow.startMs).coerceIn(0, shownWindow.durationMs - 1)
                                                 target(nextRow.ref.stableId, nextWindow.startMs + offset)
                                             }
                                         }
