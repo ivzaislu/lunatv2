@@ -462,3 +462,12 @@
 - [x] Always-on safe EPG lifecycle Logcat tag LunaEPG with 2-second bounded progress and numeric failure categories; actual published counts and live import status in EPG settings; reject initial empty global refresh. Independent multi-source imports not implemented yet; prioritize diagnosing real provider import first.
 
 - [x] Large XMLTV performance pass: strict fast date conversion, buffered temporary-file download separate from parsing, larger bounded batches, reusable SHA-256, separate timings and timeouts, higher bounded global limits. Validate real-device throughput before independent feed publication.
+
+## M3U Catch-up — этап 1: ядро
+- [x] Чистый Kotlin resolver M3uCatchupResolver для уже сохраняемых M3uCatchup metadata. Режимы default (полный HTTP(S) URL), append (query suffix), shift (явный шаблон или SIP-параметры utc/lutc). При отсутствии mode, но явном шаблоне, выбирается default/append по форме шаблона.
+- [x] Доступность: только завершённая передача целиком внутри явно заданного catchup-days (1..365); 0 отключает архив, неизвестный срок не угадывается. Ready означает локально сформированный URL, а не проверенную запись на сервере.
+- [x] Подстановки utc/start, utcend/end, lutc/now/timestamp, duration, duration:X, offset:X, UTC Y/m/d/H/M/S; синтаксис с фигурными скобками, включая долларовые варианты. Коррекция: из отображаемого времени вычитаются EPG shift и catchup-correction (часы); длительность передачи неизменна. Без сетевых вызовов, Room schema и UI изменений.
+- [x] Неверные шаблоны, неизвестные токены, URL не HTTP(S), downgrade HTTPS→HTTP, userinfo, fragment и pipe headers отклоняются. Ready.sameOrigin необходим следующему этапу для политики заголовков; URL не выводится в toString. Cross-origin credentials не должны переноситься автоматически.
+- [x] Unit tests для URL, границ глубины, будущих/текущих передач, коррекции, небезопасных шаблонов, наследования M3U.
+- [ ] Следом: CatalogReader archive resolution с проверкой поколения/канала, EPG capability, безопасными headers и свежим resolve; интеграция PlaybackKind.ARCHIVE, затем UI и programme-relative seek. Режимы xc/fs/vod, относительные полные шаблоны, форматные расширения и legacy timeshift без явного mode/template пока не поддерживаются. CI и фактические провайдеры не подтверждены.
+- Справка по формату: https://github.com/kodi-pvr/pvr.iptvsimple (документированные placeholders и correction; реализация собственная, без переноса GPL-кода).
