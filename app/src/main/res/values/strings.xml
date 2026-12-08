@@ -163,7 +163,7 @@
     <string name="source_import_partial">Catalog saved with skipped entries</string>
     <string name="source_import_error">Catalog import failed</string>
     <string name="source_import_saved">Saved catalog: %1$d entries · Skipped: %2$d</string>
-    <string name="source_import_hint">Import saves playlist entries on the device. A full import replaces the previous catalog. Enabled M3U sources with TV selected are available in the TV section. EPG is updated separately; archive playback is not supported yet.</string>
+    <string name="source_import_hint">Import saves playlist entries on the device. A full import replaces the previous catalog. Enabled M3U sources with TV selected are available in the TV section. EPG is updated separately; archive playback depends on supported playlist metadata.</string>
     <string name="catalog_empty">Add an M3U source and import its catalog in Playlists to see channels here.</string>
     <string name="catalog_loading">Reading channel catalog…</string>
     <string name="catalog_read_error">Could not open the catalog. Retry or import the playlist again.</string>
