@@ -121,6 +121,18 @@ class PlaybackSession(
                                 else if (playback.dynamicWindow || playback.phase != PlayPhase.BUFFERING) lastPosition = null
                             } else if (request.kind != PlaybackKind.LIVE) lastPosition = playback.positionMs
                         }
+                        val programme = launch.archiveProgramme
+                        // A provider can return more than the requested programme.
+                        // Only a fixed, known timeline is safe to use as an EPG clock.
+                        if (programme != null && !playback.dynamicWindow &&
+                            (playback.durationMs ?: 0L) > 0L &&
+                            playback.phase in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING, PlayPhase.ENDED) &&
+                            playback.positionMs >= ArchiveSeekPolicy.duration(programme) - offset) {
+                            observed = playback.copy(phase = PlayPhase.ENDED,
+                                positionMs = ArchiveSeekPolicy.duration(programme) - offset,
+                                playbackExpected = false)
+                            break
+                        }
                         observed = playback
                         if (monitor.expired(nowMs(), playback.playbackExpected,
                                 playback.phase == PlayPhase.BUFFERING, playback.phase == PlayPhase.PLAYING, playback.positionMs)) {

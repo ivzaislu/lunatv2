@@ -172,6 +172,31 @@ class PlaybackSessionTest {
         } finally { session.release() }
     }
 
+    @Test fun fixedArchiveEndsAtOriginalProgrammeBoundaryButMovingWindowDoesNot() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val row = PlaylistListing(PlaylistRef("source", "generation", 0, "channel"), "Channel", null, "group")
+        val programme = GuideProgramme(GuideChannelKey.live(row), "past", 1_000L, 61_000L, "Past")
+        val queue = LiveZap(listOf(row), "Source", { PlayableStream("https://example.test/live") })
+        val archive = queue.archiveLaunch(0, programme, PlaybackPreferences()) { _, _ ->
+            PlayableStream("https://example.test/archive")
+        }!!
+        try {
+            session.start(archive)
+            runCurrent()
+            engine.state.value = engine.state.value.copy(positionMs = 61_000L, dynamicWindow = true)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.ACTIVE, session.state.value.stage)
+            engine.state.value = engine.state.value.copy(dynamicWindow = false)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            assertEquals(PlayPhase.ENDED, session.state.value.playback.phase)
+            assertEquals(60_000L, session.state.value.playback.positionMs)
+            assertFalse(session.state.value.playback.playbackExpected)
+        } finally { session.release() }
+    }
+
     @Test fun archiveNativeSeekClampsToProgrammeAndRejectsMovingWindows() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

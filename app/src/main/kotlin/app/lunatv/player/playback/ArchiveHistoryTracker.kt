@@ -20,7 +20,8 @@ internal class ArchiveHistoryTracker(private val item: ArchiveHistoryItem,
         val progress = ArchiveHistoryPolicy.progress(item.key, state.archiveOffsetMs, playback.positionMs,
             playback.durationMs, playback.dynamicWindow)
         if (progress != null) latest = progress
-        if (first || (progress != null && (playback.phase == PlayPhase.ENDED || nowMs - lastSave >= 15_000L))) {
+        if (first || (latest != null && playback.phase == PlayPhase.ENDED) ||
+            (progress != null && nowMs - lastSave >= 15_000L)) {
             emit(latest ?: WatchProgress())
             lastSave = nowMs
         }

@@ -17,6 +17,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -89,21 +90,31 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             // A counter belongs to this exact player instance; old callbacks cannot contaminate a new stream.
             val bytes = AtomicLong()
             receivedBytes = bytes
-            val http = DefaultHttpDataSource.Factory()
-                .setTransferListener(object : TransferListener {
-                    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
-                    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
-                    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
-                    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
-                        if (isNetwork && bytesTransferred > 0) bytes.addAndGet(bytesTransferred.toLong())
-                    }
-                })
-                .setUserAgent(userAgent)
-                .setDefaultRequestProperties(headers)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
-                .setAllowCrossProtocolRedirects(false)
-            val dataSource = DefaultDataSource.Factory(app, http)
+            val listener = object : TransferListener {
+                override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                    if (isNetwork && bytesTransferred > 0) bytes.addAndGet(bytesTransferred.toLong())
+                }
+            }
+            val dataSource: DataSource.Factory = if (kind == PlaybackKind.ARCHIVE) {
+                // Check every HTTP request including playlist children and redirect hops.
+                // Do not allow archive manifests to open local file/content data sources.
+                OkHttpDataSource.Factory(ArchiveHttp.client(stream.url, headers.keys))
+                    .setUserAgent(userAgent)
+                    .setDefaultRequestProperties(headers)
+                    .setTransferListener(listener)
+            } else {
+                val http = DefaultHttpDataSource.Factory()
+                    .setTransferListener(listener)
+                    .setUserAgent(userAgent)
+                    .setDefaultRequestProperties(headers)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(20000)
+                    .setAllowCrossProtocolRedirects(false)
+                DefaultDataSource.Factory(app, http)
+            }
             val buffer = preferences.buffer
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(buffer.minMs, buffer.maxMs, buffer.startMs, buffer.rebufferMs)
