@@ -24,6 +24,29 @@ class SettingsRepository(context: Context) {
         store.edit { it[playlistSortKey] = value.name }
     }
 
+    private val playlistLogoPrefix = "playlist_logo_v1_"
+    private val archiveDisabledKey = stringSetPreferencesKey("playlist_archive_disabled_v1")
+    internal val archiveDisabled = store.data.map { it[archiveDisabledKey].orEmpty() }.distinctUntilChanged()
+    internal suspend fun setArchiveEnabled(id: String, enabled: Boolean) {
+        require(id.isNotBlank() && id.length <= 128)
+        store.edit { p ->
+            val old = p[archiveDisabledKey].orEmpty()
+            p[archiveDisabledKey] = if (enabled) old - id else old + id
+        }
+    }
+    internal val playlistLogos = store.data.map { p ->
+        p.asMap().entries.mapNotNull { (key, value) ->
+            if (key.name.startsWith(playlistLogoPrefix) && value is String)
+                ChannelLogoSource.entries.firstOrNull { it.name == value }
+                    ?.let { key.name.removePrefix(playlistLogoPrefix) to it } else null
+        }.toMap()
+    }.distinctUntilChanged()
+    internal suspend fun setPlaylistLogo(id: String, value: ChannelLogoSource?) {
+        require(id.isNotBlank() && id.length <= 128)
+        val key = stringPreferencesKey(playlistLogoPrefix + id)
+        store.edit { p -> if (value == null) p.remove(key) else p[key] = value.name }
+    }
+
     private val groupKeyPrefix = "playlist_groups_v1_"
     private fun groupKey(id: String) = stringPreferencesKey(groupKeyPrefix + id)
     private fun decodeGroupPolicy(raw: String?): PlaylistGroupPolicy = runCatching {
@@ -54,7 +77,13 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    internal suspend fun removePlaylistGroups(id: String) { store.edit { it.remove(groupKey(id)) } }
+    internal suspend fun removePlaylistGroups(id: String) {
+        store.edit { p ->
+            p.remove(groupKey(id))
+            p.remove(stringPreferencesKey(playlistLogoPrefix + id))
+            p[archiveDisabledKey] = p[archiveDisabledKey].orEmpty() - id
+        }
+    }
     private val guideFeedsKey = stringPreferencesKey("guide_global_feeds_v2")
     private val oldGuideFeedsKey = stringPreferencesKey("guide_manual_feeds_v1")
     private fun decodeFeeds(p: Preferences): List<String> {

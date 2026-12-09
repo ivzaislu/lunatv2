@@ -20,6 +20,7 @@ internal class CatalogReader(
     private val db: LunaDatabase,
     private val openXtreamConnection: (ConnectionRow) -> Connection = ConnectionCipher()::open,
     private val stalkerSession: (suspend (String) -> StalkerApi)? = null,
+    private val archiveAllowed: suspend (String) -> Boolean = { true },
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -191,6 +192,7 @@ internal class CatalogReader(
     suspend fun archiveDiagnostic(ref: PlaylistRef, programme: GuideProgramme, now: Long): ArchiveDiagnostic =
         withContext(Dispatchers.IO) {
             try {
+                if (!archiveAllowed(ref.sourceId)) return@withContext ArchiveDiagnostic.NO_METADATA
                 if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) throw CatalogChanged()
                 val (row, shift) = transaction {
                     val run = validate(ref.sourceId, ref.generation)
@@ -237,6 +239,7 @@ internal class CatalogReader(
         }) {
             context.ensureActive()
             val (id, generation) = source
+            if (!archiveAllowed(id)) continue
             val (metadata, shift) = transaction {
                 validate(id, generation)
                 val connection = dao.connection(id) ?: throw CatalogUnreadable()
@@ -311,6 +314,7 @@ internal class CatalogReader(
     suspend fun resolveArchiveSegment(ref: PlaylistRef, programme: GuideProgramme, offsetMs: Long,
                                       now: Long = System.currentTimeMillis()): ResolvedArchiveSegment = withContext(Dispatchers.IO) {
         try {
+            if (!archiveAllowed(ref.sourceId)) throw ProviderException(ProviderFailure.UNSUPPORTED)
             if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) throw CatalogChanged()
             val (row, connection) = transaction {
                 val run = validate(ref.sourceId, ref.generation)

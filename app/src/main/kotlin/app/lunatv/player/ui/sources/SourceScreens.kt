@@ -26,6 +26,7 @@ import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
 import app.lunatv.player.data.PlaylistSort
 import app.lunatv.core.PlaylistGroupPolicy
+import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.VodCategorySummary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.ui.settings.SettingsLocalBack
@@ -176,6 +177,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         return
     }
     val saved = catalogs.firstOrNull { it.sourceId == source.id }
+    val logoOverrides by settings.playlistLogos.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val archiveDisabled by settings.archiveDisabled.collectAsStateWithLifecycle(initialValue = emptySet())
     val check = checks[source.id]
     val active = check?.phase == CheckPhase.CHECKING
     val importing = active && check?.mode == CheckMode.IMPORT
@@ -207,8 +210,23 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 SettingRow(stringResource(R.string.playlist_epg_sources), { onEdit(source, SourceEditSection.GUIDE) },
                     value = stringResource(if (connection?.epgUrl.isNullOrBlank()) R.string.playlist_epg_auto else R.string.playlist_epg_configured),
                     enabled = !operationBusy)
+                SettingChoice<ChannelLogoSource?>(stringResource(R.string.settings_logo_source),
+                    listOf(null) + ChannelLogoSource.entries, logoOverrides[source.id], title = { value ->
+                        stringResource(when (value) {
+                            null -> R.string.playlist_logo_global
+                            ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
+                            ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
+                            ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
+                            ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
+                        })
+                    }) { value -> change { settings.setPlaylistLogo(source.id, value) } }
+                val archiveEnabled = source.id !in archiveDisabled
+                SettingRow(stringResource(R.string.library_archive),
+                    { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
+                    value = stringResource(if (archiveEnabled) R.string.playlist_archive_provider else R.string.source_disabled),
+                    symbol = if (archiveEnabled) "●" else "○", selected = archiveEnabled)
                 SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
-                    value = if (connection?.userAgent.isNullOrBlank()) stringResource(R.string.playlist_not_set) else connection?.userAgent,
+                    value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_epg_configured),
                     enabled = !operationBusy)
                 SettingRow(stringResource(R.string.playlist_manage_groups), { child = "groups" },
                     enabled = source.loadLive)

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Modifier
@@ -18,7 +19,11 @@ import app.lunatv.player.LunaApplication
 @Composable
 internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val policyFlow = remember(graph) { graph.settings.appearance.map { it.channelLogoSource }.distinctUntilChanged() }
+    val policyFlow = remember(graph, ref.sourceId) {
+        combine(graph.settings.appearance, graph.settings.playlistLogos) { appearance, overrides ->
+            overrides[ref.sourceId] ?: appearance.channelLogoSource
+        }.distinctUntilChanged()
+    }
     val policy by policyFlow.collectAsStateWithLifecycle(initialValue = null)
     val selected = policy ?: run {
         ArtworkImage("logo-settings-loading", modifier, load = { null }, placeholder = placeholder)

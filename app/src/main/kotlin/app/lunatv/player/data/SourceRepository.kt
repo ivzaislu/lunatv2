@@ -164,9 +164,19 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                 val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
                 require(current.kind == kind)
                 val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
+                val previous = cipher.open(dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE))
+                // Changing guide, agent, name or content visibility does not
+                // delete the saved channel catalogue. Identity/format changes
+                // must invalidate locators belonging to a different account.
+                val sameProvider = previous.endpoint == validated.endpoint &&
+                    previous.username == validated.username && previous.password == validated.password &&
+                    previous.mac == validated.mac && previous.portalKey == validated.portalKey &&
+                    previous.serial == validated.serial && previous.deviceId == validated.deviceId &&
+                    previous.deviceId2 == validated.deviceId2 && previous.signature == validated.signature &&
+                    previous.liveFormat == validated.liveFormat
                 check(dao.update(SourceRow.from(updated)) == 1)
                 check(dao.updateConnection(encrypted) == 1)
-                CatalogStore(db).invalidate(id)
+                if (!sameProvider) CatalogStore(db).invalidate(id)
             }
         }
     }

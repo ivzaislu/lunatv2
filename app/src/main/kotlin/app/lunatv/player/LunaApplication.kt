@@ -23,7 +23,10 @@ class AppGraph(app: Application) {
     val sources by lazy { SourceRepository(database, cipher) }
     internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
         M3uCatalogImporter(CatalogStore(database), cipher, scope, stalkerSession = sources::stalkerSession)
-    internal val catalogReader by lazy { CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession) { settings.guideFeeds.first() } }
+    internal val catalogReader by lazy {
+        CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,
+            archiveAllowed = { id -> id !in settings.archiveDisabled.first() }) { settings.guideFeeds.first() }
+    }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .addMigrations(EpgCacheDatabase.MIGRATION_2_3, EpgCacheDatabase.MIGRATION_3_4, EpgCacheDatabase.MIGRATION_4_5, EpgCacheDatabase.MIGRATION_5_6, EpgCacheDatabase.MIGRATION_6_7).fallbackToDestructiveMigration().build()
