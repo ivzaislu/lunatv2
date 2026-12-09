@@ -26,6 +26,7 @@ internal class SettingsPages {
         page.restore()
         return true
     }
+    fun popIfCurrent(page: Page): Boolean = if (stack.lastOrNull() === page) pop() else false
     fun clear() { stack = emptyList() }
 }
 

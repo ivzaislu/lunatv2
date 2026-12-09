@@ -32,6 +32,8 @@ import app.lunatv.core.VodCategorySummary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.ui.settings.SettingsLocalBack
 import app.lunatv.player.ui.settings.SettingChoice
+import app.lunatv.player.ui.settings.SettingsPageLink
+import app.lunatv.player.ui.settings.LocalSettingsPages
 import app.lunatv.player.ui.settings.SettingsHeading
 import app.lunatv.player.data.ImportProgress
 import app.lunatv.player.data.ImportStage
@@ -360,13 +362,9 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
     val urls = feeds.orEmpty()
     val ready = feeds != null && selections != null
     val scope = rememberCoroutineScope()
-    var adding by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
-    val add = remember { FocusRequester() }
-    val input = remember { FocusRequester() }
     fun change(action: suspend () -> Unit) {
         if (saving || !ready) return
         saving = true
@@ -377,9 +375,7 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
             finally { saving = false }
         }
     }
-    SettingsLocalBack(true) { if (!saving) {
-        if (adding) { adding = false; draft = "" } else back()
-    } }
+    SettingsLocalBack(true) { if (!saving) back() }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
             SettingRow(stringResource(R.string.playlist_auto), { change { settings.setPlaylistGuide(source.id, null) } },
@@ -401,22 +397,32 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
             }, playlistEnabled = active, enabled = ready && !saving)
         }
         item {
-            if (adding) {
-                Field(stringResource(R.string.epg_address), draft, { draft = it },
-                    Modifier.focusRequester(input), secret = true, enabled = !saving)
-                SettingRow(stringResource(R.string.guide_feed_save), {
-                    change { settings.addPlaylistGuide(source.id, draft); draft = ""; adding = false }
-                }, enabled = !saving && draft.isNotBlank())
-            } else SettingRow(stringResource(R.string.guide_feed_add), { adding = true },
-                Modifier.focusRequester(add), symbol = "+", enabled = ready && !saving && urls.size < 32)
+            SettingsPageLink(stringResource(R.string.guide_feed_add), enabled = ready && !saving && urls.size < 32) { input ->
+                val navigator = LocalSettingsPages.current
+                val page = remember { navigator.stack.last() }
+                var draft by remember { mutableStateOf("") }
+                var error by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                    Field(stringResource(R.string.epg_address), draft, { draft = it },
+                        Modifier.focusRequester(input), secret = true, enabled = !saving)
+                    SettingRow(stringResource(R.string.guide_feed_save), {
+                        change {
+                            try {
+                                settings.addPlaylistGuide(source.id, draft)
+                                navigator.popIfCurrent(page)
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { error = true }
+                        }
+                    }, enabled = !saving && draft.isNotBlank())
+                    if (error) ErrorLine(SourceError.INVALID)
+                }
+                LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
+            }
             SettingRow(stringResource(R.string.epg_shift), onShift, enabled = ready && !saving)
             if (failed) ErrorLine(SourceError.INVALID)
         }
     }
     LaunchedEffect(ready) { if (ready) { withFrameNanos {}; runCatching { first.requestFocus() } } }
-    LaunchedEffect(adding) {
-        if (adding) { withFrameNanos {}; runCatching { input.requestFocus() } }
-    }
 }
 
 @Composable
@@ -486,15 +492,21 @@ private fun agentLabel(value: String): String = when {
 
 @Composable
 private fun AgentOptions(value: String, onChange: (String) -> Unit, first: FocusRequester, enabled: Boolean) {
-    var custom by remember { mutableStateOf(value !in agentProfiles) }
     agentProfiles.forEachIndexed { index, agent ->
-        SettingRow(agentLabel(agent), { custom = false; onChange(agent) },
+        SettingRow(agentLabel(agent), { onChange(agent) },
             if (index == 0) Modifier.focusRequester(first) else Modifier,
-            playlistEnabled = !custom && value == agent, enabled = enabled)
+            playlistEnabled = value == agent, enabled = enabled)
     }
-    SettingRow(stringResource(R.string.playlist_custom), { custom = true },
-        playlistEnabled = custom, enabled = enabled)
-    if (custom) Field("User-Agent", value.takeIf { it !in agentProfiles }.orEmpty(), onChange, enabled = enabled)
+    SettingsPageLink(stringResource(R.string.playlist_custom), value = value.takeIf { it !in agentProfiles },
+        enabled = enabled) { input ->
+        val navigator = LocalSettingsPages.current
+        var draft by remember { mutableStateOf(value.takeIf { it !in agentProfiles }.orEmpty()) }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            Field("User-Agent", draft, { draft = it }, Modifier.focusRequester(input))
+            SettingRow(stringResource(R.string.ui_apply), { onChange(draft); navigator.pop() }, enabled = draft.isNotBlank())
+        }
+        LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
+    }
 }
 
 @Composable
@@ -521,7 +533,6 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
     var live by remember(source?.id, kind) { mutableStateOf(source?.loadLive ?: (kind != SourceKind.VPORTAL)) }
     var movies by remember(source?.id, kind) { mutableStateOf(kind != SourceKind.M3U && (source?.loadMovies ?: true)) }
     var series by remember(source?.id, kind) { mutableStateOf(kind != SourceKind.M3U && (source?.loadSeries ?: true)) }
-    var advanced by remember(source?.id, kind) { mutableStateOf(false) }
     var link by remember(source?.id, kind) { mutableStateOf("") }
     var invalid by remember(source?.id, kind) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -551,10 +562,32 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         if (kind == SourceKind.STALKER) Field("MAC", mac, { mac = it.uppercase() }, enabled = !busy)
         if (kind == SourceKind.VPORTAL) Field(stringResource(R.string.portal_key), portalKey, { portalKey = it }, secret = true, enabled = !busy)
         if (kind == SourceKind.STALKER && section == SourceEditSection.ALL)
-            SettingRow(stringResource(R.string.playlist_device_auth), { advanced = !advanced },
-                symbol = if (advanced) "⌃" else "›", enabled = !busy)
+            SettingsPageLink(stringResource(R.string.playlist_device_auth), enabled = !busy) { input ->
+                val navigator = LocalSettingsPages.current
+                // Keep a draft of this subpage; Back without Apply leaves the add form unchanged.
+                var s by remember { mutableStateOf(serial) }
+                var d1 by remember { mutableStateOf(device1) }
+                var d2 by remember { mutableStateOf(device2) }
+                var sig by remember { mutableStateOf(signature) }
+                var user by remember { mutableStateOf(username) }
+                var pass by remember { mutableStateOf(password) }
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                    Field("Serial Number", s, { s = it }, Modifier.focusRequester(input))
+                    Field("Device ID 1", d1, { d1 = it })
+                    Field("Device ID 2", d2, { d2 = it })
+                    Field("Signature", sig, { sig = it }, secret = true)
+                    Field(stringResource(R.string.source_username), user, { user = it })
+                    Field(stringResource(R.string.source_password), pass, { pass = it }, secret = true)
+                    SettingRow(stringResource(R.string.ui_apply), {
+                        serial = s; device1 = d1; device2 = d2; signature = sig; username = user; password = pass
+                        navigator.pop()
+                    })
+                }
+                LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
+            }
         }
-        if (kind == SourceKind.STALKER && (section == SourceEditSection.AUTH || (section == SourceEditSection.ALL && advanced))) {
+        if (kind == SourceKind.STALKER && section == SourceEditSection.AUTH) {
             Field("Serial Number", serial, { serial = it },
                 if (section == SourceEditSection.AUTH) Modifier.focusRequester(first) else Modifier, enabled = !busy)
             Field("Device ID 1", device1, { device1 = it }, enabled = !busy)

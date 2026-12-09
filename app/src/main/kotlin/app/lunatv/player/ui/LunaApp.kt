@@ -297,7 +297,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         (settingsPage == SettingsPage.PLAYLISTS && selectedPlaylist == null)))
         D.NavigationPanelWidth else D.DetailPanelWidth
     if (settingsOpen) SidePanel(right = true, width = settingsWidth, onClosed = ::closeSettings,
-        onBack = ::settingsBack, dismissEnabled = !busy) { close ->
+        onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
+            ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
         SettingsPageHost(settingsPages) {
         Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
