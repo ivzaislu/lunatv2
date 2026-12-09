@@ -445,4 +445,19 @@
         <item quantity="one">%d season</item>
         <item quantity="other">%d seasons</item>
     </plurals>
+    <string name="tmdb_source_policy">TMDB enrichment</string>
+    <string name="tmdb_source_hint">Only this playlist. Select the rule for each metadata field.</string>
+    <string name="tmdb_source_key_hint">Connect an API key in the global TMDB settings to activate enrichment.</string>
+    <string name="tmdb_mode_provider">Provider only</string>
+    <string name="tmdb_mode_missing">If missing</string>
+    <string name="tmdb_mode_prefer">Prefer TMDB</string>
+    <string name="tmdb_field_title">Title</string>
+    <string name="tmdb_field_poster">Poster</string>
+    <string name="tmdb_field_backdrop">Backdrop</string>
+    <string name="tmdb_field_overview">Description</string>
+    <string name="tmdb_field_rating">Rating</string>
+    <string name="tmdb_field_genres">Genres</string>
+    <string name="tmdb_field_runtime">Runtime</string>
+    <string name="tmdb_field_directors">Directors</string>
+    <string name="tmdb_reset_policy">Reset field rules</string>
 </resources>

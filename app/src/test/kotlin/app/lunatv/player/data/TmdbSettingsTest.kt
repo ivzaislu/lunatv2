@@ -14,6 +14,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class TmdbSettingsTest {
+    @Test fun sourcePoliciesAreIndependentAndPersistedWithoutToken() = runBlocking {
+        val settings = TmdbSettings(RuntimeEnvironment.getApplication(), ConnectionCipher(
+            encryptPayload = { _, _ -> error("no token needed") },
+            decryptPayload = { _, _, _ -> error("no token needed") }))
+        try {
+            settings.updateSourcePolicy("source-a") {
+                it.copy(modes = mapOf(TmdbField.POSTER to TmdbFieldMode.PROVIDER))
+            }
+            settings.updateSourcePolicy("source-b") {
+                it.copy(enabled = false, modes = mapOf(TmdbField.RATING to TmdbFieldMode.PREFER))
+            }
+            val saved = settings.sourcePolicies.first()
+            assertEquals(TmdbFieldMode.PROVIDER, saved["source-a"]?.mode(TmdbField.POSTER))
+            assertEquals(TmdbFieldMode.MISSING, saved["source-a"]?.mode(TmdbField.RATING))
+            assertFalse(saved["source-b"]!!.enabled)
+            assertEquals(TmdbFieldMode.PREFER, saved["source-b"]?.configuredMode(TmdbField.RATING))
+            settings.removeSourcePolicy("source-a")
+            assertFalse(settings.sourcePolicies.first().containsKey("source-a"))
+            assertTrue(settings.sourcePolicies.first().containsKey("source-b"))
+        } finally {
+            settings.removeSourcePolicy("source-a")
+            settings.removeSourcePolicy("source-b")
+        }
+    }
+
     @Test fun tokenIsWriteOnlyAndActivationRequiresExplicitOptIn() = runBlocking {
         var encryptedCalls = 0
         val cipher = ConnectionCipher(

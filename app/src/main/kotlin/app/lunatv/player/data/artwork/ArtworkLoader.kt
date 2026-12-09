@@ -42,6 +42,12 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         return null
     }
 
+    /** Synchronous RAM hit: re-entering an already decoded card needs no blank frame. */
+    fun cachedCandidate(scope: String, candidates: List<String?>, maxSide: Int): Bitmap? =
+        candidates.asSequence().mapNotNull(ArtworkPolicy::url).distinct().mapNotNull { url ->
+            cached(ArtworkPolicy.cacheKey(scope, url, maxSide), ArtworkPolicy.cacheTtlMs(url))
+        }.firstOrNull()
+
     suspend fun load(scope: String, candidates: List<String?>, maxSide: Int): Bitmap? {
         require(maxSide in 32..1024)
         for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {

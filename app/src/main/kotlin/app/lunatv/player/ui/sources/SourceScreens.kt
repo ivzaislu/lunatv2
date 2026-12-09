@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,6 +33,11 @@ import app.lunatv.core.SourceKind
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.settings.SettingRow
+import app.lunatv.player.ui.settings.SourceTmdbPolicyScreen
+import androidx.compose.ui.platform.LocalContext
+import app.lunatv.player.LunaApplication
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import app.lunatv.player.ui.label
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -52,8 +58,33 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     var selected by remember { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val tmdbEntry = remember { FocusRequester() }
+    val sourceList = rememberLazyListState()
+    var tmdbSource by remember { mutableStateOf<String?>(null) }
+    var restoreTmdb by remember { mutableStateOf(false) }
+    val tmdb = (LocalContext.current.applicationContext as LunaApplication).graph.tmdb
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val configuredSource = sources.firstOrNull { it.id == tmdbSource }
+    if (configuredSource != null) {
+        SourceTmdbPolicyScreen(configuredSource) { tmdbSource = null; restoreTmdb = true }
+        return
+    }
+    LaunchedEffect(restoreTmdb, selected) {
+        if (restoreTmdb) {
+            val index = sources.indexOfFirst { it.id == selected }
+            if (index >= 0) sourceList.scrollToItem(index + 1)
+            repeat(10) {
+                withFrameNanos {}
+                if (runCatching { val result: Any? = tmdbEntry.requestFocus(); result != false }.getOrDefault(false)) {
+                    restoreTmdb = false
+                    return@LaunchedEffect
+                }
+            }
+            restoreTmdb = false
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = sourceList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(stringResource(R.string.source_check_hint), color = C.Secondary, fontSize = 14.sp)
             Spacer(Modifier.height(12.dp))
@@ -149,13 +180,24 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                             }), color = C.Text, fontSize = 13.sp)
                         }
                     }
+                    if (source.loadMovies || source.loadSeries) {
+                        SettingRow(stringResource(R.string.tmdb_source_policy),
+                            { tmdbSource = source.id }, Modifier.focusRequester(tmdbEntry), enabled = !busy)
+                    }
                     TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)
                     TvButton(stringResource(if (source.enabled) R.string.disable_source else R.string.enable_source), { onToggle(source) }, enabled = !busy)
                     TvButton(stringResource(R.string.delete_source), { confirming = source.id }, enabled = !busy)
                     if (confirming == source.id) {
                         Text(stringResource(R.string.confirm_delete, source.name), color = C.Text)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvButton(stringResource(R.string.delete_source), { onDelete(source) { confirming = null; selected = null } }, enabled = !busy)
+                            TvButton(stringResource(R.string.delete_source), { onDelete(source) {
+                                confirming = null; selected = null
+                                scope.launch {
+                                    try { tmdb.removeSourcePolicy(source.id) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { /* orphaned non-secret settings are harmless */ }
+                                }
+                            } }, enabled = !busy)
                             TvButton(stringResource(R.string.cancel), { confirming = null }, enabled = !busy)
                         }
                     }

@@ -444,4 +444,19 @@
         <item quantity="one">%d Staffel</item>
         <item quantity="other">%d Staffeln</item>
     </plurals>
+    <string name="tmdb_source_policy">TMDB-Anreicherung</string>
+    <string name="tmdb_source_hint">Nur diese Wiedergabeliste. Regel je Metadatenfeld wählen.</string>
+    <string name="tmdb_source_key_hint">API-Schlüssel in den allgemeinen TMDB-Einstellungen verbinden.</string>
+    <string name="tmdb_mode_provider">Nur Anbieter</string>
+    <string name="tmdb_mode_missing">Wenn fehlend</string>
+    <string name="tmdb_mode_prefer">TMDB bevorzugen</string>
+    <string name="tmdb_field_title">Titel</string>
+    <string name="tmdb_field_poster">Poster</string>
+    <string name="tmdb_field_backdrop">Hintergrundbild</string>
+    <string name="tmdb_field_overview">Beschreibung</string>
+    <string name="tmdb_field_rating">Bewertung</string>
+    <string name="tmdb_field_genres">Genres</string>
+    <string name="tmdb_field_runtime">Laufzeit</string>
+    <string name="tmdb_field_directors">Regie</string>
+    <string name="tmdb_reset_policy">Feldregeln zurücksetzen</string>
 </resources>

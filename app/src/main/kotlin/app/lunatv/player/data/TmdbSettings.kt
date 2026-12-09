@@ -83,6 +83,27 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
         language = TmdbLanguage.entries.firstOrNull { it.name == p[language] } ?: TmdbLanguage.SYSTEM,
         revision = p[revision].orEmpty())
     val preferences = store.data.map(::decode).distinctUntilChanged()
+    private val policyPrefix = "source_policy_"
+    private fun decodePolicies(p: Preferences): Map<String, TmdbEnrichmentPolicy> =
+        p.asMap().mapNotNull { (key, value) ->
+            if (key.name.startsWith(policyPrefix) && value is String)
+                key.name.removePrefix(policyPrefix) to TmdbEnrichmentPolicy.decode(value)
+            else null
+        }.toMap()
+    val sourcePolicies = store.data.map(::decodePolicies).distinctUntilChanged()
+
+    suspend fun updateSourcePolicy(sourceId: String, update: (TmdbEnrichmentPolicy) -> TmdbEnrichmentPolicy) {
+        require(sourceId.isNotBlank() && sourceId.length <= 128)
+        val key = stringPreferencesKey(policyPrefix + sourceId)
+        store.edit { p ->
+            val old = p[key]?.let { TmdbEnrichmentPolicy.decode(it) } ?: TmdbEnrichmentPolicy()
+            p[key] = update(old).encode()
+        }
+    }
+
+    suspend fun removeSourcePolicy(sourceId: String) {
+        store.edit { it.remove(stringPreferencesKey(policyPrefix + sourceId)) }
+    }
 
     suspend fun saveToken(value: String, activate: Boolean = false) = withContext(Dispatchers.IO) {
         val token = value.trim()
@@ -150,7 +171,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
             if (!expected.active) return@withContext TmdbLookup(TmdbStatus.DISABLED)
             try {
                 val api = clientFor(expected) ?: return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
-                val result = api.lookup(item, systemLocale)
+                val result = api.lookup(item, expected.language.tag ?: systemLocale)
                 if (preferences.first() == expected) result else TmdbLookup(TmdbStatus.NOT_CHECKED)
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { TmdbLookup(TmdbStatus.STORAGE_ERROR) }

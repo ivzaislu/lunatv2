@@ -21,10 +21,15 @@ import kotlinx.coroutines.CancellationException
 /** No stale bitmap when the request key changes; leaving composition cancels the HTTP call. */
 @Composable
 internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
-                          load: suspend () -> Bitmap?, placeholder: @Composable () -> Unit = {}) {
-    var bitmap by remember(requestKey) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(requestKey) {
-        bitmap = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                          load: suspend () -> Bitmap?, retainKey: Any? = null,
+                          initial: () -> Bitmap? = { null }, retainOnFailure: Boolean = true,
+                          placeholder: @Composable () -> Unit = {}) {
+    // Retention is opt-in and scoped to the same media identity and configuration.
+    // Never leave an old item's bitmap on a different card.
+    var bitmap by remember(retainKey ?: requestKey) { mutableStateOf(initial()) }
+    LaunchedEffect(requestKey, retainKey) {
+        val loaded = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        if (loaded != null || retainKey == null || !retainOnFailure) bitmap = loaded
     }
     Box(modifier.clip(RoundedCornerShape(4.dp)).background(C.Raised), contentAlignment = Alignment.Center) {
         val current = bitmap
@@ -37,8 +42,11 @@ internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: Con
 @Composable
 internal fun RemoteArtwork(scope: String, candidates: List<String?>, maxSide: Int, modifier: Modifier,
                            contentScale: ContentScale = ContentScale.Fit,
+                           retainKey: Any? = null, retainOnFailure: Boolean = true,
                            placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     ArtworkImage(Triple(scope, candidates, maxSide), modifier, contentScale,
-        load = { graph.artwork.load(scope, candidates, maxSide) }, placeholder = placeholder)
+        load = { graph.artwork.load(scope, candidates, maxSide) }, retainKey = retainKey,
+        initial = { graph.artwork.cachedCandidate(scope, candidates, maxSide) },
+        retainOnFailure = retainOnFailure, placeholder = placeholder)
 }
