@@ -136,7 +136,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 SettingRow(row.name, { lastSelected = row.id; onSelect(row.id) },
                     Modifier.then(if (row.id == (lastSelected ?: ordered.firstOrNull()?.id)) Modifier.focusRequester(first) else Modifier),
                     value = subtitle.ifBlank { stringResource(row.kind.label()) }, hint = state,
-                    symbol = if (row.enabled) "●" else "○", enabled = !busy)
+                    playlistEnabled = row.enabled, enabled = !busy)
             }
             item {
                 SettingsHeading(stringResource(R.string.playlists))
@@ -201,7 +201,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             Text(source.name, color = C.Text, fontSize = 21.sp)
             Text(stringResource(source.kind.label()) + " · " + summary(source, saved), color = C.Secondary, fontSize = 12.sp)
             SettingRow(stringResource(R.string.playlist_enable), { onToggle(source) }, Modifier.focusRequester(entry),
-                symbol = if (source.enabled) "●" else "○", selected = source.enabled, enabled = !operationBusy)
+                checked = source.enabled, enabled = !operationBusy)
             SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
                 value = source.name, enabled = !operationBusy)
             SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
@@ -224,7 +224,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 SettingRow(stringResource(R.string.library_archive),
                     { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
                     value = stringResource(if (archiveEnabled) R.string.playlist_archive_provider else R.string.source_disabled),
-                    symbol = if (archiveEnabled) "●" else "○", selected = archiveEnabled)
+                    checked = archiveEnabled)
                 SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
                     value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_configured),
                     enabled = !operationBusy)
@@ -277,7 +277,6 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 } }, enabled = !operationBusy)
                 SettingRow(stringResource(R.string.cancel), { confirming = false })
             }
-            SettingRow(stringResource(R.string.back), { onSelect(null) })
         }
     }
     LaunchedEffect(source.id, child) {
@@ -315,7 +314,7 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
             SettingRow(stringResource(R.string.playlist_hide_all_groups), { update { it.setAll(groups.map { g -> g.id }, false) } })
             SettingRow(stringResource(R.string.playlist_show_new_groups), {
                 update { it.setShowNew(groups.map { g -> g.id }, !it.showNew) }
-            }, symbol = if (policy.showNew) "●" else "○", selected = policy.showNew)
+            }, checked = policy.showNew)
             SettingsHeading(stringResource(R.string.ui_groups))
             if (failed) ErrorLine(SourceError.STORAGE)
         }
@@ -324,9 +323,8 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
             SettingRow(group.name.ifBlank { stringResource(R.string.catalog_ungrouped) },
                 { update { it.setVisible(group.id, !it.visible(group.id)) } },
                 value = stringResource(R.string.playlist_channels, group.count.toString()),
-                symbol = if (visible) "●" else "○", selected = visible)
+                checked = visible)
         }
-        item { SettingRow(stringResource(R.string.back), back) }
     }
     LaunchedEffect(source.id) { withFrameNanos {}; runCatching { first.requestFocus() } }
 }

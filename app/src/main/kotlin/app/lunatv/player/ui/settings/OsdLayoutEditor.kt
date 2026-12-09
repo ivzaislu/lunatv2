@@ -57,7 +57,7 @@ internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayou
                     SettingRow(actionLabel(id), { if (!required) update { it.toggle(id) } },
                         Modifier.weight(1f).then(if (index == 0) Modifier.focusRequester(first) else Modifier),
                         value = stringResource(if (required) R.string.settings_osd_required else if (visible) R.string.source_enabled else R.string.source_disabled),
-                        symbol = if (visible) "✓" else "○")
+                        checked = visible, enabled = !required)
                     CompactAction("↑", stringResource(R.string.settings_move_up), { if (index > 0) update { it.move(id, -1) } })
                     CompactAction("↓", stringResource(R.string.settings_move_down), { if (index < safe.order.lastIndex) update { it.move(id, 1) } })
                 }

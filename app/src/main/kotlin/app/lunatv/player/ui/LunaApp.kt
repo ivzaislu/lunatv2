@@ -301,7 +301,6 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         else stringResource(sourcePicker?.source?.label() ?: if (sourcePicker != null) R.string.choose_source else settingsPage.label),
                         color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 }
-                CompactAction("×", stringResource(R.string.cancel), close, enabled = !busy)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val picker = sourcePicker
@@ -348,24 +347,15 @@ private fun SourcePicker(nav: Navigation, first: FocusRequester, choose: (Source
         if (source == null) {
             Text(stringResource(R.string.choose_source_body), color = C.Secondary, fontSize = 15.sp)
             Spacer(Modifier.height(4.dp))
-            SourceKind.entries.chunked(2).forEachIndexed { row, kinds ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    kinds.forEachIndexed { col, kind ->
-                        TvButton(
-                            stringResource(kind.label()), { choose(kind) },
-                            Modifier.weight(1f).heightIn(min = 58.dp)
-                                .then(if (row == 0 && col == 0) Modifier.focusRequester(first) else Modifier)
-                                .testTag("source_" + kind.name.lowercase()),
-                        )
-                    }
-                }
+            SourceKind.entries.forEachIndexed { index, kind ->
+                app.lunatv.player.ui.settings.SettingRow(stringResource(kind.label()), { choose(kind) },
+                    Modifier.then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                        .testTag("source_" + kind.name.lowercase()))
             }
-            TvButton(stringResource(R.string.back), back)
         } else {
             Text(stringResource(source.label()), color = C.Accent, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
             Text(stringResource(R.string.source_pending), color = C.Secondary, fontSize = 16.sp)
             Spacer(Modifier.weight(1f))
-            TvButton(stringResource(R.string.back), back, Modifier.focusRequester(first))
         }
     }
 }

@@ -71,7 +71,7 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
             SettingRow(stringResource(R.string.tmdb_enable), { update { it.copy(enabled = !it.enabled) } },
                 Modifier.focusRequester(first),
                 value = stringResource(if (current.enabled) R.string.source_enabled else R.string.source_disabled),
-                selected = current.enabled, enabled = loaded)
+                checked = current.enabled, enabled = loaded)
             if (failed) Text(stringResource(R.string.source_storage_error), color = C.Text, fontSize = 13.sp)
         }
         if (current.enabled && loaded) {
@@ -108,7 +108,6 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
             }
             SettingRow(stringResource(R.string.tmdb_stats_reset), { settings.diagnostics.reset(source.id) })
         }
-        item { SettingRow(stringResource(R.string.back), onBack) }
     }
     LaunchedEffect(loaded, source.id) {
         if (loaded) repeat(10) {
