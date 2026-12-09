@@ -280,9 +280,11 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                             else -> stringResource(R.string.epg_source_count, guideChoice.size)
                         },
                         symbol = "›", enabled = !operationBusy)
-                    SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
-                        focusFor("groups"), symbol = "›", enabled = source.loadLive)
                 }
+                if ((source.loadLive && source.kind != SourceKind.VPORTAL) ||
+                    (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries)))
+                    SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
+                        focusFor("groups"), symbol = "›")
                 if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
                 SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
                     focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
@@ -393,52 +395,6 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
         }
     }
     LaunchedEffect(ready) { if (ready) { withFrameNanos {}; runCatching { first.requestFocus() } } }
-}
-
-@Composable
-private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
-    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val policies by graph.settings.playlistGroups.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val policy = policies[source.id] ?: PlaylistGroupPolicy()
-    val flow = remember(source.id) { graph.sources.liveGroups(source.id) }
-    val groups by flow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val rows = remember(groups, policy.alphabetical) {
-        if (policy.alphabetical) groups.sortedBy { it.name.lowercase(java.util.Locale.ROOT) } else groups
-    }
-    val scope = rememberCoroutineScope()
-    var failed by remember { mutableStateOf(false) }
-    fun update(action: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
-        scope.launch {
-            try { graph.settings.updatePlaylistGroups(source.id, action); failed = false }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { failed = true }
-        }
-    }
-    val first = remember { FocusRequester() }
-    SettingsLocalBack(true, back)
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        item {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                SettingChoice(stringResource(R.string.playlist_group_sort), listOf(false, true), policy.alphabetical,
-                    title = { stringResource(if (it) R.string.playlist_sort_name else R.string.playlist_group_original) },
-                    modifier = Modifier.focusRequester(first)) { value -> update { it.copy(alphabetical = value) } }
-                SettingRow(stringResource(R.string.playlist_show_all_groups), { update { it.setAll(groups.map { g -> g.id }, true) } })
-                SettingRow(stringResource(R.string.playlist_hide_all_groups), { update { it.setAll(groups.map { g -> g.id }, false) } })
-                SettingRow(stringResource(R.string.playlist_show_new_groups), {
-                    update { it.setShowNew(groups.map { g -> g.id }, !it.showNew) }
-                }, checked = policy.showNew)
-                SettingsHeading(stringResource(R.string.ui_groups))
-                if (failed) ErrorLine(SourceError.STORAGE)
-            }
-        }
-        items(rows, key = { it.id }) { group ->
-            val visible = policy.visible(group.id)
-            SettingRow(group.name.ifBlank { stringResource(R.string.catalog_ungrouped) },
-                { update { it.setVisible(group.id, !it.visible(group.id)) } },
-                value = stringResource(R.string.playlist_channels, group.count.toString()),
-                checked = visible)
-        }
-    }
-    LaunchedEffect(source.id) { withFrameNanos {}; runCatching { first.requestFocus() } }
 }
 
 @Composable

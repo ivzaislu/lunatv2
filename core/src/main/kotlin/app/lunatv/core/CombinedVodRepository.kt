@@ -12,6 +12,7 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
 
     override val sourceId = "vod:all"
     override val sourceIds = parts.mapTo(linkedSetOf()) { it.sourceId }
+    val restrictedGroups = parts.any { it is VisibleVodRepository && it.restricted }
     override val supportsSearch = parts.all { it.supportsSearch }
     override val supportsYearFilter = parts.all { it.supportsYearFilter }
     override val supportsTmdb = parts.any { it.supportsTmdb }
@@ -41,7 +42,11 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
      * Existing page cursors retain their original route, even after refresh. */
     suspend fun replaceCategories(kind: MediaKind, rowsBySource: Map<String, List<VodCategory>>): List<VodCategory> =
         categoryLock.withLock {
-            buildGroups(kind, rowsBySource).also { groups[kind] = it }.rows
+            val visible = parts.associate { part ->
+                val rows = rowsBySource[part.sourceId].orEmpty()
+                part.sourceId to if (part is VisibleVodRepository) part.replaceCategories(rows) else rows
+            }
+            buildGroups(kind, visible).also { groups[kind] = it }.rows
         }
 
     private suspend fun groups(kind: MediaKind): Groups = categoryLock.withLock {

@@ -87,20 +87,23 @@ internal class VodBrowseMemory {
         activeSeries?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.SERIES) }
     }
 
-    private data class Combined(val sources: List<MovieSource>, val repository: CombinedVodRepository)
+    private data class Combined(val sources: List<MovieSource>, val policies: Map<String, PlaylistGroupPolicy>,
+                                val repository: CombinedVodRepository)
     private val combined = mutableMapOf<MediaKind, Combined>()
 
-    fun all(sources: List<MovieSource>, kind: MediaKind, repository: SourceRepository): CombinedVodRepository {
-        combined[kind]?.takeIf { it.sources == sources }?.let { return it.repository }
+    fun all(sources: List<MovieSource>, kind: MediaKind, repository: SourceRepository,
+            policies: Map<String, PlaylistGroupPolicy> = emptyMap()): CombinedVodRepository {
+        combined[kind]?.takeIf { it.sources == sources && it.policies == policies }?.let { return it.repository }
         clearAll(kind)
         if (kind == MediaKind.SERIES) activeSeries?.let { clear(it.first.id, kind) }
         else activeMovie?.let { clear(it.first.id, kind) }
         val parts = sources.map { source ->
-            if (kind == MediaKind.SERIES) seriesRepository(source, repository)
-            else movieRepository(source, repository)
+            val base = if (kind == MediaKind.SERIES) seriesRepository(source, repository)
+                else movieRepository(source, repository)
+            withVodGroups(base, kind, policies[source.id])
         }
-        val value = CombinedVodRepository(parts, allRevision(sources))
-        combined[kind] = Combined(sources.toList(), value)
+        val value = CombinedVodRepository(parts, vodBrowseRevision(allRevision(sources), policies))
+        combined[kind] = Combined(sources.toList(), policies.toMap(), value)
         return value
     }
 
@@ -126,3 +129,11 @@ internal class VodBrowseMemory {
 
 internal fun allRevision(sources: List<MovieSource>): String =
     PlaylistIdentity.digest("vod.all.revision", *sources.flatMap { listOf(it.id, it.revision) }.toTypedArray())
+
+
+internal fun withVodGroups(base: PlayableVodRepository, kind: MediaKind, policy: PlaylistGroupPolicy?): PlayableVodRepository =
+    if (policy == null || policy == PlaylistGroupPolicy()) base else VisibleVodRepository(base, kind, policy)
+
+internal fun vodBrowseRevision(base: String, policies: Map<String, PlaylistGroupPolicy>): String =
+    if (policies.isEmpty()) base else PlaylistIdentity.digest("vod.browse.groups", base,
+        *policies.toSortedMap().flatMap { (id, policy) -> listOf(id, vodPolicyRevision(policy)) }.toTypedArray())

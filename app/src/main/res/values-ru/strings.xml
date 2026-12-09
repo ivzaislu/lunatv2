@@ -616,4 +616,9 @@
     <string name="about_thanks">Благодарности</string>
     <string name="about_license_note">Справка о лицензиях основных библиотек. Полный комплект уведомлений и соответствующие исходники необходимы до публичного распространения.</string>
     <string name="about_ffmpeg_license">FFmpeg: сборка LGPL; необходимы соответствующие исходники и материалы для перелинковки.</string>
+    <string name="groups_visible_count">Группы: %1$d / %2$d</string>
+    <string name="groups_other">Остальные группы</string>
+    <string name="groups_enable_block">Включить весь блок</string>
+    <string name="groups_block_disabled_hint">Блок скрыт. Настройки отдельных групп сохранены.</string>
+    <string name="groups_enable_source">Включите плейлист, чтобы загрузить категории.</string>
 </resources>

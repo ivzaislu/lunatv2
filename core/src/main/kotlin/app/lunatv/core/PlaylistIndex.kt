@@ -81,7 +81,7 @@ class PlaylistIndex private constructor(
     }
     /** Preserve original refs/ordinals; only navigation visibility/order changes. */
     fun withGroups(policy: PlaylistGroupPolicy): PlaylistIndex {
-        val visible = groups.filter { policy.visible(it.id) }
+        val visible = groups.filter { policy.visible(it.id, it.name) }
             .let { if (policy.alphabetical) it.sortedBy { row -> row.name.lowercase(Locale.ROOT) } else it }
         if (visible == groups) return this
         val ids = visible.mapTo(HashSet()) { it.id }
@@ -149,13 +149,29 @@ class PlaylistIndex private constructor(
 
 /** Group preferences use stable source-scoped group IDs, not row positions.
  * Explicit overrides survive refresh; previously unknown groups follow showNew. */
+/** Only explicit short pipe-delimited provider prefixes are grouped; no language guessing. */
+object GroupPrefix {
+    private val pattern = Regex("^\\s*([A-Za-z]{2,3})\\s*\\|")
+    fun code(name: String): String? = pattern.find(name)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+    fun valid(value: String): Boolean = value.length in 2..3 && value.all { it in 'A'..'Z' }
+}
+
 data class PlaylistGroupPolicy(val alphabetical: Boolean = false, val showNew: Boolean = true,
-                               val overrides: Map<String, Boolean> = emptyMap()) {
+                               val overrides: Map<String, Boolean> = emptyMap(),
+                               val disabledPrefixes: Set<String> = emptySet()) {
     fun visible(id: String) = overrides[id] ?: showNew
+    fun visible(id: String, name: String) = visible(id) && GroupPrefix.code(name) !in disabledPrefixes
+    fun prefixEnabled(prefix: String) = prefix !in disabledPrefixes
+    fun setPrefix(prefix: String, enabled: Boolean): PlaylistGroupPolicy {
+        require(GroupPrefix.valid(prefix))
+        return copy(disabledPrefixes = if (enabled) disabledPrefixes - prefix else disabledPrefixes + prefix)
+    }
     fun setVisible(id: String, visible: Boolean) = copy(overrides = overrides + (id to visible))
-    fun setAll(ids: List<String>, visible: Boolean) = copy(overrides = overrides + ids.associateWith { visible })
+    fun setAll(ids: List<String>, visible: Boolean) = copy(overrides = overrides + ids.associateWith { visible },
+        disabledPrefixes = if (visible) emptySet() else disabledPrefixes)
     fun setShowNew(ids: List<String>, enabled: Boolean) =
-        copy(showNew = enabled, overrides = overrides + ids.associateWith(::visible))
+        copy(showNew = enabled, overrides = overrides + ids.associateWith { visible(it) })
+    val restrictsGroups get() = !showNew || disabledPrefixes.isNotEmpty() || overrides.values.any { !it }
 }
 
 object PlaylistStreamPolicy {

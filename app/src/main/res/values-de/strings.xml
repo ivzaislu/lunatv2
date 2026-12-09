@@ -614,4 +614,9 @@
     <string name="about_thanks">Danksagung</string>
     <string name="about_license_note">Lizenzhinweise zu den wichtigsten Bibliotheken. Vollständige Hinweise und entsprechender Quellcode sind vor öffentlicher Verbreitung erforderlich.</string>
     <string name="about_ffmpeg_license">FFmpeg: LGPL-Build; entsprechender Quellcode und Relink-Material sind erforderlich.</string>
+    <string name="groups_visible_count">Sichtbare Gruppen: %1$d / %2$d</string>
+    <string name="groups_other">Andere Gruppen</string>
+    <string name="groups_enable_block">Block aktivieren</string>
+    <string name="groups_block_disabled_hint">Block ausgeblendet. Einzelne Gruppeneinstellungen bleiben erhalten.</string>
+    <string name="groups_enable_source">Playlist aktivieren, um Kategorien zu laden.</string>
 </resources>

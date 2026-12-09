@@ -100,10 +100,11 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     val memory = LocalVodBrowseMemory.current
     val sourceFlow = if (kind == MediaKind.SERIES) graph.sources.seriesSources else graph.sources.movieSources
     val loaded by sourceFlow.collectAsStateWithLifecycle(initialValue = null)
+    val allPolicies by graph.settings.vodGroupPolicies.collectAsStateWithLifecycle(initialValue = null)
     var selectedId by rememberSaveable(section) { mutableStateOf<String?>("") }
     val drawer = LocalLeftDrawer.current
     val sources = loaded
-    if (sources == null) {
+    if (sources == null || allPolicies == null) {
         Text(stringResource(R.string.ui_loading), color = C.Secondary)
         return
     }
@@ -116,22 +117,33 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     }
     val selectedSource = sources.firstOrNull { it.id == activeId }
     if (sources.isNotEmpty()) {
-        val repository: PlayableVodRepository = remember(sources, activeId, memory, kind) {
+        val policies = remember(allPolicies, sources, selectedSource, kind) {
+            (selectedSource?.let { listOf(it) } ?: sources).mapNotNull { source ->
+                allPolicies?.get(kind to source.id)?.takeUnless { it == PlaylistGroupPolicy() }?.let { source.id to it }
+            }.toMap()
+        }
+        val repository: PlayableVodRepository = remember(sources, activeId, memory, kind, policies) {
             if (selectedSource == null) {
-                memory?.all(sources, kind, graph.sources) ?: CombinedVodRepository(sources.map { source ->
-                    if (kind == MediaKind.SERIES) seriesRepository(source, graph.sources)
-                    else movieRepository(source, graph.sources)
-                }, allRevision(sources))
-            } else if (kind == MediaKind.SERIES)
-                memory?.series(selectedSource, graph.sources) ?: seriesRepository(selectedSource, graph.sources)
-            else memory?.movies(selectedSource, graph.sources) ?: movieRepository(selectedSource, graph.sources)
+                memory?.all(sources, kind, graph.sources, policies) ?: CombinedVodRepository(sources.map { source ->
+                    val base = if (kind == MediaKind.SERIES) seriesRepository(source, graph.sources)
+                        else movieRepository(source, graph.sources)
+                    withVodGroups(base, kind, policies[source.id])
+                }, vodBrowseRevision(allRevision(sources), policies))
+            } else {
+                val base = if (kind == MediaKind.SERIES)
+                    memory?.series(selectedSource, graph.sources) ?: seriesRepository(selectedSource, graph.sources)
+                else memory?.movies(selectedSource, graph.sources) ?: movieRepository(selectedSource, graph.sources)
+                withVodGroups(base, kind, policies[selectedSource.id])
+            }
         }
         val scope = rememberCoroutineScope()
         var opening by remember(repository) { mutableStateOf(false) }
         var failed by remember(repository) { mutableStateOf(false) }
         var playbackJob by remember(repository) { mutableStateOf<Job?>(null) }
         DisposableEffect(repository) { onDispose { playbackJob?.cancel() } }
-        val browseRevision = selectedSource?.revision ?: allRevision(sources)
+        val browseRevision = remember(selectedSource, sources, policies) {
+            vodBrowseRevision(selectedSource?.revision ?: allRevision(sources), policies)
+        }
         val allLabel = stringResource(R.string.catalog_all_playlists)
         val playlistLabel = selectedSource?.name ?: allLabel
         val sourceRows = listOf(DrawerCategory(null, allLabel)) + sources.map { DrawerCategory(it.id, it.name) }
@@ -272,9 +284,11 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 updates(revision > 0).collect { result ->
                     if (result.summaries.isNotEmpty()) {
                         val rows = withContext(Dispatchers.IO) {
-                            if (repository is CombinedVodRepository)
-                                repository.replaceCategories(kind, result.summaries.mapValues { it.value.categories })
-                            else result.summaries[repository.sourceId]?.categories.orEmpty()
+                            when (repository) {
+                                is CombinedVodRepository -> repository.replaceCategories(kind, result.summaries.mapValues { it.value.categories })
+                                is VisibleVodRepository -> repository.replaceCategories(result.summaries[repository.sourceId]?.categories.orEmpty())
+                                else -> result.summaries[repository.sourceId]?.categories.orEmpty()
+                            }
                         }
                         cachedSummaries = result.summaries
                         cachedCategoryState = VodLoad.Ready(rows)
@@ -292,6 +306,19 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
     val categoryLoad = if (categoryUpdates == null)
         loadVod(repository, kind, revision) { repository.categories(kind) } else cachedCategoryState
+    val restrictedGroups = when (repository) {
+        is VisibleVodRepository -> repository.restricted
+        is CombinedVodRepository -> repository.restrictedGroups
+        else -> false
+    }
+    LaunchedEffect(session, categoryLoad, restrictedGroups) {
+        if (restrictedGroups && categoryLoad is VodLoad.Ready && category != null &&
+            categoryLoad.data.none { it.id == category }) {
+            category = null
+            restore = null
+            selected = null
+        }
+    }
     LaunchedEffect(session, preferInitialCategory, categoryLoad) {
         if (!session.categoryInitialized) {
             if (!preferInitialCategory) session.categoryInitialized = true
@@ -309,8 +336,11 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         delay(350)
         applySearch()
     }
-    LaunchedEffect(repository, kind, category, query, request, session.categoryInitialized) {
-        if (preferInitialCategory && !session.categoryInitialized) return@LaunchedEffect
+    // A restricted repository must have the visible category routes installed
+    // before issuing All or a selected-category query.
+    val groupRoutesReady = !restrictedGroups || categoryLoad is VodLoad.Ready
+    LaunchedEffect(repository, kind, category, query, request, session.categoryInitialized, groupRoutesReady) {
+        if (!groupRoutesReady || (preferInitialCategory && !session.categoryInitialized)) return@LaunchedEffect
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
         failed = false
@@ -320,7 +350,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             val page = withContext(Dispatchers.IO) {
                 VodPagePolicy.catalog(repository.sourceIds, kind, repository.queryPage(kind, category, query, cursor))
             }
-            feed = feed.append(cursor, page)
+            feed = feed.append(cursor, page, allowDuplicateContinuation = restrictedGroups && category == null)
         } catch (e: CancellationException) { throw e }
           catch (e: ProviderException) {
               failed = true
@@ -405,7 +435,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             if (feed.items.isEmpty()) {
                 when {
                     failed -> RetryVod(retry = ::retryPage)
-                    preferInitialCategory && !session.categoryInitialized && categoryLoad == VodLoad.Failed ->
+                    (!groupRoutesReady || (preferInitialCategory && !session.categoryInitialized)) && categoryLoad == VodLoad.Failed ->
                         RetryVod { revision++ }
                     preferInitialCategory && !session.categoryInitialized && categoryLoad is VodLoad.Ready &&
                         categoryLoad.data.isEmpty() -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)

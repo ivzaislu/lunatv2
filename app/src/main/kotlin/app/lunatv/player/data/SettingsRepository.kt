@@ -59,8 +59,13 @@ class SettingsRepository(context: Context) {
         val json = JSONObject(raw)
         val overrides = json.getJSONObject("overrides")
         require(overrides.length() <= 20_000)
+        val prefixes = json.optJSONArray("disabledPrefixes")
+        val disabled = if (prefixes == null) emptySet() else {
+            require(prefixes.length() <= 20_000)
+            (0 until prefixes.length()).map { prefixes.getString(it) }.filter(GroupPrefix::valid).toSet()
+        }
         PlaylistGroupPolicy(json.optBoolean("alphabetical"), json.optBoolean("showNew", true),
-            overrides.keys().asSequence().associateWith { overrides.getBoolean(it) })
+            overrides.keys().asSequence().associateWith { overrides.getBoolean(it) }, disabled)
     }.getOrDefault(PlaylistGroupPolicy())
 
     internal val playlistGroups = store.data.map { p ->
@@ -71,20 +76,45 @@ class SettingsRepository(context: Context) {
         }.toMap()
     }.distinctUntilChanged()
 
-    internal suspend fun updatePlaylistGroups(id: String, change: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
-        require(id.isNotBlank() && id.length <= 128)
+    private suspend fun updateGroups(key: Preferences.Key<String>, change: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
         store.edit { p ->
-            val key = groupKey(id)
             val next = change(decodeGroupPolicy(p[key]))
             require(next.overrides.size <= 20_000 && next.overrides.keys.all { it.length == 64 })
+            require(next.disabledPrefixes.size <= 20_000 && next.disabledPrefixes.all(GroupPrefix::valid))
             p[key] = JSONObject().put("alphabetical", next.alphabetical).put("showNew", next.showNew)
-                .put("overrides", JSONObject(next.overrides)).toString()
+                .put("overrides", JSONObject(next.overrides))
+                .put("disabledPrefixes", JSONArray(next.disabledPrefixes.sorted())).toString()
         }
+    }
+
+    internal suspend fun updatePlaylistGroups(id: String, change: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
+        require(id.isNotBlank() && id.length <= 128)
+        updateGroups(groupKey(id), change)
+    }
+
+    private val vodGroupPrefix = "vod_groups_v1_"
+    private fun vodGroupKey(id: String, kind: MediaKind) = stringPreferencesKey(vodGroupPrefix + kind.name + ":" + id)
+    internal val vodGroupPolicies = store.data.map { p ->
+        p.asMap().entries.mapNotNull { (key, value) ->
+            if (!key.name.startsWith(vodGroupPrefix) || value !is String) return@mapNotNull null
+            val parts = key.name.removePrefix(vodGroupPrefix).split(':', limit = 2)
+            val kind = MediaKind.entries.firstOrNull { it.name == parts.firstOrNull() }
+            if (parts.size == 2 && (kind == MediaKind.MOVIE || kind == MediaKind.SERIES))
+                (kind to parts[1]) to decodeGroupPolicy(value)
+            else null
+        }.toMap()
+    }.distinctUntilChanged()
+
+    internal suspend fun updateVodGroups(id: String, kind: MediaKind, change: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
+        require(id.isNotBlank() && id.length <= 128 && (kind == MediaKind.MOVIE || kind == MediaKind.SERIES))
+        updateGroups(vodGroupKey(id, kind), change)
     }
 
     internal suspend fun removePlaylistGroups(id: String) {
         store.edit { p ->
             p.remove(groupKey(id))
+            p.remove(vodGroupKey(id, MediaKind.MOVIE))
+            p.remove(vodGroupKey(id, MediaKind.SERIES))
             p.remove(playlistGuideKey(id))
             p.remove(stringPreferencesKey(playlistLogoPrefix + id))
             p[archiveDisabledKey] = p[archiveDisabledKey].orEmpty() - id
