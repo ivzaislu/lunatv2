@@ -177,7 +177,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                             if (parent != null && season != null) {
                                                 val series = VodKey(episode.key.sourceId, MediaKind.SERIES, parent)
                                                 if (playingViewport != null && ((playingViewport.actionsKey == series &&
-                                                    playingViewport.episodesOpen) || browseSession.selected == series)) {
+                                                    playingViewport.episodesOpen) || browseSession?.selected == series)) {
                                                     playingViewport.episodePosition = VodEpisodePosition(series, season, episode.key)
                                                 }
                                             }
@@ -1015,7 +1015,7 @@ internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: (
                             Text(stringResource(label), color = C.Secondary, fontSize = 12.sp)
                         }
                         LaunchedEffect(key) {
-                            if (position?.series == key && position.episode != null) return@LaunchedEffect
+                            if (position?.series == key && position?.episode != null) return@LaunchedEffect
                             repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                         }
                     }
