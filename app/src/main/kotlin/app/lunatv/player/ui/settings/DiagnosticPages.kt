@@ -28,6 +28,8 @@ import app.lunatv.core.PlaybackPreferences
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.CatalogSummary
+import app.lunatv.player.data.CatalogIndexCache
+import app.lunatv.player.data.EpgWindowCache
 import app.lunatv.player.data.ImportProgress
 import app.lunatv.player.data.ImportStage
 import app.lunatv.player.data.artwork.LogoEvent
