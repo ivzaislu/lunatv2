@@ -6,6 +6,20 @@ import app.lunatv.core.MediaKind
 
 internal const val VOD_POSTER_COLUMNS = 7
 
+/** Width drives the 2:3 poster, not the height of the screen. The unused
+ * height belongs to the preview. On short screens reserve room for metadata
+ * and let the image fit without cropping. All measurements are in dp.
+ */
+internal fun vodPosterRowHeight(width: Float, height: Float, gap: Float): Float {
+    val available = height.coerceAtLeast(0f)
+    val cardWidth = ((width - 8f - gap * (VOD_POSTER_COLUMNS - 1)) / VOD_POSTER_COLUMNS)
+        .coerceAtLeast(0f)
+    // 5 dp card padding on each side, 4 dp gap and 20 dp caption.
+    val ideal = (cardWidth - 10f).coerceAtLeast(0f) * 1.5f + 34f
+    val metadataReserve = minOf(210f, available * 0.48f)
+    return ideal.coerceAtMost(available - metadataReserve)
+}
+
 internal fun vodRightWrap(index: Int, count: Int, hasMore: Boolean): Int? =
     (index + 1).takeIf { index >= 0 && index < count &&
         index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1 && (it < count || hasMore) }

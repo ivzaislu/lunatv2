@@ -40,16 +40,16 @@ internal fun VodSelectionInfo(item: VodItem, modifier: Modifier = Modifier) {
         },
         genres.takeIf { it.isNotEmpty() }?.joinToString(", ")
     )
-    Column(modifier.clipToBounds().padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(item.title, color = C.Text, fontSize = 27.sp, lineHeight = 31.sp,
+    Column(modifier.clipToBounds().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(item.title, color = C.Text, fontSize = 27.sp, lineHeight = 33.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = C.Accent,
-            fontSize = 15.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            fontSize = 15.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (cast.isNotEmpty()) VodCreditLine(R.string.vod_preview_cast, cast.take(6).joinToString(", "))
         if (directors.isNotEmpty()) VodCreditLine(R.string.vod_preview_director, directors.joinToString(", "))
         item.overview?.takeIf { it.isNotBlank() }?.let {
-            Text(it, color = C.Text, fontSize = 14.sp, lineHeight = 18.sp,
+            Text(it, modifier = Modifier.padding(top = 4.dp), color = C.Text, fontSize = 14.sp, lineHeight = 20.sp,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -63,6 +63,6 @@ private fun VodCreditLine(labelRes: Int, names: String) {
         withStyle(SpanStyle(color = C.Accent)) { append(label) }
         withStyle(SpanStyle(color = C.Text)) { append(names) }
     }
-    Text(line, color = C.Text, fontSize = 14.sp, lineHeight = 17.sp,
+    Text(line, color = C.Text, fontSize = 14.sp, lineHeight = 20.sp,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

@@ -430,7 +430,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         backdropKey = target
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val infoHeight = (maxHeight * 0.43f).coerceAtMost(212.dp)
+        val posterRowHeight = vodPosterRowHeight(maxWidth.value, maxHeight.value, D.CardGap.value).dp
+        val infoHeight = maxHeight - posterRowHeight
         if (backdropKey == target) {
             val urls = listOf(selected.enrichment?.backdrop, selected.providerMetadata.backdrop)
             if (urls.any { it != null }) {
@@ -449,7 +450,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 if (expanded || slide > 0f) {
                     VodActionButtons(selected, actionFocus, expanded && restoreFocusAllowed,
                         onWatch = onWatch, favoritesEnabled = repository is PlayableVodRepository,
-                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 28.dp, top = 24.dp, end = 16.dp)
                             .graphicsLayer { alpha = slide })
                 }
                 LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
@@ -541,7 +542,7 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                VodPoster(item, Modifier.matchParentSize(), posterOverride)
+                VodPoster(item, Modifier.matchParentSize(), posterOverride, ContentScale.Fit)
                 val rating = (ratingOverride ?: item.rating)?.takeIf { it.isFinite() && it in 0.0..10.0 }
                 if (appearance.showRating && rating != null) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -558,9 +559,10 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
 }
 
 @Composable
-private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String? = null) {
+private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String? = null,
+                      contentScale: ContentScale = ContentScale.Crop) {
     RemoteArtwork("vod:${item.key.sourceId}", listOf(posterOverride, item.enrichment?.poster, item.providerMetadata.poster),
-        512, modifier, ContentScale.Crop) {
+        512, modifier, contentScale) {
         Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 12.sp)
     }
 }

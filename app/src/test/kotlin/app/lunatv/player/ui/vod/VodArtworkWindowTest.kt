@@ -15,6 +15,15 @@ class VodArtworkWindowTest {
         assertEquals(32, window.distinctBy { it.key }.size)
     }
 
+    @Test fun posterRowUsesWidthRatherThanStretchingWithExtraScreenHeight() {
+        val width = 914f
+        val expected = ((width - 8f - 6f * 8f) / 7f - 10f) * 1.5f + 34f
+        assertEquals(expected, vodPosterRowHeight(width, 448f, 8f), 0.01f)
+        assertEquals(expected, vodPosterRowHeight(width, 530f, 8f), 0.01f)
+        assertEquals(156f, vodPosterRowHeight(width, 300f, 8f), 0.01f)
+        assertEquals(0f, vodPosterRowHeight(width, 0f, 8f), 0.01f)
+    }
+
     @Test fun rightFromSeventhCardMovesToNextRowOrWaitsForNextPage() {
         assertNull(vodRightWrap(5, 14, false))
         assertEquals(7, vodRightWrap(6, 14, false))
