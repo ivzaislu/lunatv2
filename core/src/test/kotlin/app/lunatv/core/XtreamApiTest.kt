@@ -247,4 +247,25 @@ class XtreamApiTest {
             }
         }
     }
+    @Test fun vodCategoryRequestsAreScopedAndRejectIgnoredCategoryFilters() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":1,"name":"A","category_id":"9"}]"""))
+            assertEquals("1", api.movies("9").single().id)
+            val movieRequest = server.takeRequest().requestUrl!!
+            assertEquals("get_vod_streams", movieRequest.queryParameter("action"))
+            assertEquals("9", movieRequest.queryParameter("category_id"))
+            server.enqueue(body("""[{"series_id":"2","name":"Show","category_id":"8"}]"""))
+            assertEquals("2", api.series("8").single().id)
+            val seriesRequest = server.takeRequest().requestUrl!!
+            assertEquals("get_series", seriesRequest.queryParameter("action"))
+            assertEquals("8", seriesRequest.queryParameter("category_id"))
+            server.enqueue(body("""[{"stream_id":3,"name":"Wrong","category_id":"7"}]"""))
+            assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.movies("9") })
+            server.enqueue(body("""[{"series_id":"4","name":"Wrong","category_id":"7"}]"""))
+            assertEquals(ProviderFailure.INVALID_RESPONSE, failure { api.series("8") })
+            assertEquals(4, server.requestCount)
+        }
+    }
+
 }

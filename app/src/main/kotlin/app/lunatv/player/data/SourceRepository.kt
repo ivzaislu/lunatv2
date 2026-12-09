@@ -13,6 +13,30 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     private val dao = db.sources()
     private val stalkerLock = Mutex()
     private val stalkerSessions = LinkedHashMap<String, StalkerApi>(4, .75f, true)
+    private data class XtreamSession(val revision: String, val api: XtreamApi)
+    private val xtreamSessions = LinkedHashMap<String, XtreamSession>(4, .75f, true)
+    internal val xtreamVodSnapshots = XtreamVodSnapshotCache()
+
+    /** Shared, revision-scoped client for movie/series browse, details and resolve.
+     * Hold the mutation lock only during validation/acquisition, never during HTTP. */
+    internal suspend fun xtreamVodSession(expected: MovieSource, kind: MediaKind): XtreamApi =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
+                val actual = if (kind == MediaKind.MOVIE) dao.movieSource(expected.id) else dao.seriesSource(expected.id)
+                if (expected.kind != SourceKind.XTREAM.name || actual != expected)
+                    throw ProviderException(ProviderFailure.UNSUPPORTED)
+                xtreamSessions[expected.id]?.takeIf { it.revision == expected.revision }?.let {
+                    return@withLock it.api
+                }
+                val row = dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)
+                if (row.revision != expected.revision) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val api = XtreamApi(cipher.open(row))
+                xtreamSessions[expected.id] = XtreamSession(expected.revision, api)
+                while (xtreamSessions.size > 4) xtreamSessions.remove(xtreamSessions.keys.first())
+                api
+            }
+        }
 
     /** Source mutations use the same lock as session acquisition. A client is
      * opened once, not once per portal page; eviction/edit closes its calls. */
@@ -112,6 +136,8 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         val encrypted = cipher.seal(id, validated)
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()
+            xtreamSessions.remove(id)
+            xtreamVodSnapshots.invalidate(id)
             db.withTransaction {
                 val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
                 require(current.kind == kind)
@@ -125,12 +151,16 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     suspend fun setEnabled(id: String, enabled: Boolean) {
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()
+            xtreamSessions.remove(id)
+            xtreamVodSnapshots.invalidate(id)
             dao.setEnabled(id, enabled)
         }
     }
     suspend fun delete(id: String) {
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()
+            xtreamSessions.remove(id)
+            xtreamVodSnapshots.invalidate(id)
             dao.delete(id)
         }
     }

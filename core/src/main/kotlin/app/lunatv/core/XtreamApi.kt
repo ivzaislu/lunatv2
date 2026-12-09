@@ -199,7 +199,10 @@ class XtreamApi(connection: Connection) {
     private fun extension(value: String?) = value?.lowercase(java.util.Locale.ROOT)?.takeIf { it in MOVIE_EXTENSIONS }
     private fun year(value: String?): Int? = value?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 }
 
-    suspend fun movies(): List<Movie> = request("get_vod_streams", MAX_LIVE_BYTES) { reader ->
+    suspend fun movies(categoryId: String? = null): List<Movie> {
+        require(categoryId == null || validId(categoryId) == categoryId)
+        return request("get_vod_streams", MAX_LIVE_BYTES,
+            categoryId?.let { mapOf("category_id" to it) }.orEmpty()) { reader ->
         val rows = ArrayList<Movie>()
         val ids = HashSet<String>()
         reader.beginArray()
@@ -235,6 +238,9 @@ class XtreamApi(connection: Connection) {
             val streamId = validId(id) ?: invalid()
             if (!ids.add(streamId)) invalid()
             val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
+            // Some panels ignore category_id. Do not silently filter a full
+            // response and present it as a correctly scoped server catalogue.
+            if (categoryId != null && validId(category) != categoryId) invalid()
             rows.add(Movie(streamId, title, validId(category),
                 VodMetadata(overview = clean(overview, 4096), year = explicitYear ?: releaseYear,
                     rating = rating, poster = movieArtwork(poster),
@@ -242,6 +248,7 @@ class XtreamApi(connection: Connection) {
         }
         reader.endArray()
         rows
+        }
     }
 
     /** Fetch the actual movie record; ignore direct_source and never guess a container. */
@@ -408,18 +415,23 @@ class XtreamApi(connection: Connection) {
             externalIds = externalIds(MetadataKind.TV, tmdb, imdb)))
     }
 
-    suspend fun series(): List<Series> = request("get_series", MAX_LIVE_BYTES) { reader ->
+    suspend fun series(categoryId: String? = null): List<Series> {
+        require(categoryId == null || validId(categoryId) == categoryId)
+        return request("get_series", MAX_LIVE_BYTES,
+            categoryId?.let { mapOf("category_id" to it) }.orEmpty()) { reader ->
         val rows = ArrayList<Series>()
         val ids = HashSet<String>()
         reader.beginArray()
         while (reader.hasNext()) {
             if (rows.size >= 100_000) invalid()
             val item = readSeries(reader)
+            if (categoryId != null && item.category != categoryId) invalid()
             if (!ids.add(item.id)) invalid()
             rows.add(item)
         }
         reader.endArray()
         rows
+        }
     }
 
     private fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
