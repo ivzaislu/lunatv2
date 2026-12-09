@@ -30,6 +30,8 @@ internal class SettingsPages {
     fun clear() { stack = emptyList() }
 }
 
+internal val LocalSettingsPageVisible = staticCompositionLocalOf { true }
+
 internal val LocalSettingsPages = staticCompositionLocalOf<SettingsPages> {
     error("Settings page host missing")
 }
@@ -39,12 +41,18 @@ internal fun SettingsPageHost(navigator: SettingsPages, content: @Composable () 
     val pages = navigator.stack
     CompositionLocalProvider(LocalSettingsPages provides navigator) {
         Layout(modifier = Modifier.fillMaxSize(), content = {
-            Box(Modifier.fillMaxSize()) { content() }
+            Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalSettingsPageVisible provides pages.isEmpty()) { content() }
+            }
             pages.forEach { page ->
                 key(page) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                         Text(page.title, modifier = Modifier.fillMaxWidth(), color = C.Text, style = T.PanelTitle)
-                        Box(Modifier.weight(1f).fillMaxWidth()) { page.content() }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            CompositionLocalProvider(LocalSettingsPageVisible provides (page === pages.lastOrNull())) {
+                                page.content()
+                            }
+                        }
                     }
                 }
             }

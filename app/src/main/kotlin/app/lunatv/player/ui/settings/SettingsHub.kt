@@ -53,22 +53,16 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
     when (page) {
         SettingsPage.ROOT -> {
             val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.LAN_IMPORT, SettingsPage.PLAYBACK, SettingsPage.GUIDE, SettingsPage.APPEARANCE, SettingsPage.TMDB, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
-            val planned = SettingsPage.entries.filter { !it.implemented }
             LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                item { SettingsHeading(stringResource(R.string.settings_group_general)) }
                 items(pages, key = { it.name }) { item ->
-                    SettingRow(stringResource(item.label), { last = item; onPage(item) },
-                        Modifier.then(if (item == last) Modifier.focusRequester(first) else Modifier),
+                    TvButton(stringResource(item.label), { last = item; onPage(item) },
+                        Modifier.fillMaxWidth().then(if (item == last) Modifier.focusRequester(first) else Modifier),
                         enabled = !busy)
-                }
-                item { SettingsHeading(stringResource(R.string.settings_planned)) }
-                items(planned, key = { it.name }) { item ->
-                    SettingRow(stringResource(item.label), {}, symbol = "", enabled = false)
                 }
             }
             LaunchedEffect(busy) {
                 if (!busy) {
-                    list.scrollToItem(pages.indexOf(last).coerceAtLeast(0) + 1)
+                    list.scrollToItem(pages.indexOf(last).coerceAtLeast(0))
                     repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                 }
             }

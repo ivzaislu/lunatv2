@@ -35,20 +35,16 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
         role = Role.Switch
         toggleableState = if (toggle) ToggleableState.On else ToggleableState.Off
     } else Modifier
-    val primary = when {
-        !enabled -> C.Secondary
-        channelTitle -> C.Accent
-        else -> C.Text
-    }
-    TvActionSurface(onClick = onClick, enabled = enabled,
+    val visible = LocalSettingsPageVisible.current
+    TvActionSurface(onClick = onClick, enabled = enabled && visible,
         modifier = modifier.fillMaxWidth().then(semantic),
-        base = Color.Transparent, normalText = C.Text,
         contentPadding = PaddingValues(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(D.PanelPadding)) {
             if (playlistEnabled != null) TvCheckIndicator(playlistEnabled, enabled)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(D.ListLabelGap)) {
-                Text(label, color = primary, style = if (channelTitle) T.MenuSelected else T.MenuLabel,
+                Text(label, color = if (channelTitle) C.Accent else Color.Unspecified,
+                    style = if (channelTitle) T.MenuSelected else T.MenuLabel,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (value != null) Text(value, color = C.Secondary, style = T.MenuValue,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -58,7 +54,7 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
                 toggle != null && playlistEnabled == null -> TvSwitchIndicator(toggle, enabled)
                 playlistEnabled != null -> Unit
                 symbol == "✓" || selected -> TvCheckIndicator(true, enabled)
-                symbol.isNotEmpty() -> Text(symbol, color = primary, style = T.MenuLabel)
+                symbol.isNotEmpty() -> Text(symbol, style = T.MenuLabel)
             }
         }
     }

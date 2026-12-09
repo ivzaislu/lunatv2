@@ -9,6 +9,14 @@ import androidx.compose.runtime.*
  */
 internal class SettingsBack {
     private val callbacks = LinkedHashMap<Any, () -> Unit>()
+    private val inputs = LinkedHashMap<Any, () -> Unit>()
+    fun addInput(key: Any, callback: () -> Unit) { inputs[key] = callback }
+    fun removeInput(key: Any) { inputs.remove(key) }
+    fun dispatchInput(): Boolean {
+        val callback = inputs.values.lastOrNull() ?: return false
+        callback()
+        return true
+    }
     fun add(key: Any, callback: () -> Unit) { callbacks[key] = callback }
     fun remove(key: Any) { callbacks.remove(key) }
     fun dispatch(): Boolean {
@@ -16,7 +24,7 @@ internal class SettingsBack {
         callback()
         return true
     }
-    fun clear() { callbacks.clear() }
+    fun clear() { callbacks.clear(); inputs.clear() }
 }
 
 internal val LocalSettingsBack = staticCompositionLocalOf<SettingsBack?> { null }
@@ -24,11 +32,26 @@ internal val LocalSettingsBack = staticCompositionLocalOf<SettingsBack?> { null 
 @Composable
 internal fun SettingsLocalBack(enabled: Boolean, action: () -> Unit) {
     val registry = LocalSettingsBack.current
+    val active = enabled && LocalSettingsPageVisible.current
     val current by rememberUpdatedState(action)
     val token = remember { Any() }
-    DisposableEffect(registry, enabled, token) {
-        if (enabled) registry?.add(token) { current() }
+    DisposableEffect(registry, active, token) {
+        if (active) registry?.add(token) { current() }
         onDispose { registry?.remove(token) }
     }
-    BackHandler(enabled = registry == null && enabled) { current() }
+    BackHandler(enabled = registry == null && active) { current() }
+}
+
+/** An active inline editor must consume Back before any page is popped. */
+@Composable
+internal fun SettingsInputBack(enabled: Boolean, action: () -> Unit) {
+    val registry = LocalSettingsBack.current
+    val active = enabled && LocalSettingsPageVisible.current
+    val current by rememberUpdatedState(action)
+    val token = remember { Any() }
+    DisposableEffect(registry, active, token) {
+        if (active) registry?.addInput(token) { current() }
+        onDispose { registry?.removeInput(token) }
+    }
+    BackHandler(enabled = registry == null && active) { current() }
 }

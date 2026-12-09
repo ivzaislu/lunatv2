@@ -193,6 +193,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     fun settingsBack() {
         if (busy) return
+        if (innerSettingsBack.dispatchInput()) return
         if (settingsPages.pop()) return
         if (innerSettingsBack.dispatch()) return
         val picker = sourcePicker
@@ -291,12 +292,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 vm.select(section)
             }
         })
-    // Navigation uses the same width as the left drawer. More detailed
-    // editors use the shared detail width, never the old 380dp panel.
-    val settingsWidth = if (sourcePicker == null && (settingsPage == SettingsPage.ROOT ||
-        (settingsPage == SettingsPage.PLAYLISTS && selectedPlaylist == null)))
-        D.NavigationPanelWidth else D.DetailPanelWidth
-    if (settingsOpen) SidePanel(right = true, width = settingsWidth, onClosed = ::closeSettings,
+    if (settingsOpen) SidePanel(right = true, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
