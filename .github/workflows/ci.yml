@@ -6,7 +6,47 @@ on:
 permissions:
   contents: read
 jobs:
+  ffmpeg-audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/cache@v4
+        id: ffmpeg-cache
+        with:
+          path: .ffmpeg-dist
+          key: ffmpeg-aar-linux-r1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/package-ffmpeg-aar.sh', 'scripts/verify-ffmpeg-aar.py', 'ffmpeg-audio/**', 'build.gradle.kts', 'settings.gradle.kts', 'docs/FFMPEG.md') }}
+      - uses: android-actions/setup-android@v3
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+      - name: Build our pinned audio AAR (no APK)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash scripts/package-ffmpeg-aar.sh
+      - name: Verify AAR and source bundle
+        run: |
+          cd .ffmpeg-dist
+          sha256sum -c *.sha256
+          python3 ../scripts/verify-ffmpeg-aar.py lunatv-ffmpeg-media3-1.5.1-ffmpeg-6.1.4-r1.aar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-audio-media3-1.5.1-ffmpeg-6.1.4-r1
+          path: .ffmpeg-dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
   unit-tests:
+    needs: ffmpeg-audio
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -22,13 +62,11 @@ jobs:
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
-      - uses: actions/cache@v4
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: actions/download-artifact@v4
         with:
-          path: .ffmpeg-build/generated
-          key: ffmpeg-audio-linux-${{ hashFiles('scripts/build-ffmpeg.sh') }}
-      - name: Build pinned FFmpeg audio extension
-        run: bash scripts/build-ffmpeg.sh
+          name: ffmpeg-audio-media3-1.5.1-ffmpeg-6.1.4-r1
+          path: libs
       - name: Compile and run tests (no APK)
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Compile and optimize performance variant (no APK)

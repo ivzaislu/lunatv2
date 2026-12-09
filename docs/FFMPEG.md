@@ -6,13 +6,44 @@ LunaTV uses the official Media3 1.5.1 audio JNI extension at commit
 not a downloaded third-party binary. The upstream Media3 instructions recommend
 FFmpeg 6.0; the selected 6.1 patch series must be validated by CI and devices.
 
-Install Android NDK 26.1.10909125 and CMake 3.22.1, set ANDROID_HOME or
-ANDROID_SDK_ROOT, and run `bash scripts/build-ffmpeg.sh` (Linux x86_64; macOS
-path supported but untested). Gradle preBuild requires the same build. Native
-outputs and upstream source checkouts are ignored by git. CI caches generated
-outputs keyed to the script. No separate ffmpeg process runs on the TV.
-The four ABIs are armeabi-v7a, arm64-v8a, x86, x86_64. Video is not decoded
-through FFmpeg. Use Android MediaCodec video modes.
+## Normal Android Studio builds (Windows, Linux, macOS)
+
+Download the development artifact `ffmpeg-audio-media3-1.5.1-ffmpeg-6.1.4-r1`
+from a successful Kotlin unit tests GitHub Actions run. Extract the two
+files `lunatv-ffmpeg-media3-1.5.1-ffmpeg-6.1.4-r1.aar` and
+`lunatv-ffmpeg-media3-1.5.1-ffmpeg-6.1.4-r1.aar.sha256` into the repository's
+`libs/` directory, then sync Gradle. Keep the matching source/relink archive
+with the AAR. No Bash, NDK, CMake, or native compilation is required for
+ordinary app builds. The AAR is mandatory and its SHA-256 is checked at build
+time; a missing or invalid file fails with installation instructions.
+The artifact is a development build, not a public release or a permanent
+Maven dependency. GitHub Actions artifacts expire; retain a local copy.
+The checksum checks file integrity, not an independent signature.
+
+## Rebuild the library only
+
+On Linux x86_64 install Android NDK 26.1.10909125, CMake 3.22.1,
+Android SDK 35, JDK 17 and Gradle 8.9; set ANDROID_HOME or ANDROID_SDK_ROOT.
+Run `bash scripts/package-ffmpeg-aar.sh`. This compiles the pinned upstream
+sources and invokes only `:ffmpeg-audio:assembleRelease`, not APK assembly.
+The AAR contains the official audio wrapper classes, JNI libraries for
+armeabi-v7a, arm64-v8a, x86 and x86_64, license notices and consumer R8 rules.
+The app declares its existing Media3 1.5.1 dependencies explicitly because
+a local AAR has no Maven POM. CI caches the versioned artifact keyed by
+build inputs, verifies its contents and SHA-256, and uses that same AAR for
+unit tests and R8. When changing library sources or configuration, bump the
+artifact revision and update the app, CI and documentation together.
+
+The source/relink archive includes exact upstream source snapshots, the
+patched build script, license notices and the per-ABI CMake build trees
+with JNI object files and recorded link commands. To relink, rebuild
+FFmpeg with the same NDK, ABI, API and configuration using a modified
+source checkout, then use the recorded JNI link commands with the original
+JNI objects and replacement FFmpeg static archives; adjust absolute paths
+to the local toolchain and source locations. Replace the corresponding
+`jni/<abi>/libffmpegJNI.so` entries in the AAR and regenerate the checksum.
+This procedure must be validated before public binary distribution.
+No separate ffmpeg process runs on the TV; video remains Android MediaCodec.
 
 ## Distribution gate
 

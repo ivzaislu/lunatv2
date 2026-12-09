@@ -24,17 +24,32 @@ if (providers.environmentVariable("CI").orNull == "true") {
     }
 }
 
-// Native audio extension is generated from pinned upstream sources.
-val ffmpegRoot = rootProject.layout.projectDirectory.dir(".ffmpeg-build/generated")
-val buildFfmpegAudio = tasks.register<Exec>("buildFfmpegAudio") {
-    workingDir(rootProject.projectDir)
-    commandLine("bash", rootProject.file("scripts/build-ffmpeg.sh").absolutePath)
-    inputs.file(rootProject.file("scripts/build-ffmpeg.sh"))
-    outputs.dir(ffmpegRoot)
-    // The script checks the exact build fingerprint and all ABI outputs.
-    outputs.upToDateWhen { false }
+// The app consumes our versioned AAR. Native compilation is an explicit CI
+// operation, never an Android Studio / app preBuild operation.
+val ffmpegAar = rootProject.file("libs/lunatv-ffmpeg-media3-1.5.1-ffmpeg-6.1.4-r1.aar")
+val ffmpegChecksum = rootProject.file("libs/${ffmpegAar.name}.sha256")
+val verifyFfmpegAudio = tasks.register("verifyFfmpegAudio") {
+    inputs.files(ffmpegAar, ffmpegChecksum)
+    doLast {
+        check(ffmpegAar.isFile && ffmpegChecksum.isFile) {
+            "Missing LunaTV FFmpeg AAR or SHA-256. Download the matching ffmpeg-audio CI artifact " +
+                "and extract the .aar and .aar.sha256 files to the project libs/ directory. See docs/FFMPEG.md."
+        }
+        val expected = ffmpegChecksum.readText().trim().substringBefore(' ').lowercase()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        ffmpegAar.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(actual == expected) { "LunaTV FFmpeg AAR checksum mismatch. Download the matching artifact again." }
+    }
 }
-tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildFfmpegAudio) }
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(verifyFfmpegAudio) }
 
 android {
     namespace = "app.lunatv.player"
@@ -72,9 +87,6 @@ android {
         }
     }
     sourceSets.getByName("test").resources.srcDir("schemas")
-    sourceSets.getByName("main").java.srcDir(ffmpegRoot.dir("java"))
-    sourceSets.getByName("main").jniLibs.srcDir(ffmpegRoot.dir("jniLibs"))
-    sourceSets.getByName("main").assets.srcDir(ffmpegRoot.dir("licenses"))
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -84,6 +96,7 @@ android {
 kotlin { jvmToolchain(17) }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    implementation(files(ffmpegAar))
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-decoder:1.5.1")
     compileOnly("org.checkerframework:checker-qual:3.43.0")

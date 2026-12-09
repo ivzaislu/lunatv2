@@ -22,3 +22,8 @@ rootProject.name = "LunaTV"
 include(":app")
 
 include(":core")
+
+// Only the dedicated native-library build needs this module.
+if (providers.gradleProperty("buildFfmpegLibrary").orNull == "true") {
+    include(":ffmpeg-audio")
+}
