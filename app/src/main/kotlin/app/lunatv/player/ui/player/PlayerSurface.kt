@@ -22,6 +22,8 @@ import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.playback.*
 import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.components.RemoteGestureDriver
+import app.lunatv.player.ui.components.remoteButton
 import app.lunatv.player.navigation.Section
 import androidx.compose.ui.platform.LocalContext
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -83,11 +85,15 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     val canSeek = seekLimit != null && !waiting && !terminal
     val options = overlay == Overlay.OPTIONS
     val showControls = !ended && (options || error)
-    val gestures = remember { RemoteGestures() }
+    val gestureScope = rememberCoroutineScope()
     val gestureKeys = remember { mutableSetOf<Key>() }
+    val gestureDispatch = remember { mutableStateOf<(RemoteBindingAction) -> Unit>({}) }
+    val gestures = remember(gestureScope) { RemoteGestureDriver(gestureScope) { gestureDispatch.value(it) } }
+    fun cancelRemote() { gestures.cancel() }
     fun show(mode: Overlay) { overlay = mode; interaction++ }
     fun back() {
-        gestures.cancel()
+        // Cancel any hold/double before closing panels or exiting.
+        cancelRemote()
         if (channels) { channels = false; show(Overlay.INFO); return }
         if (guide) { guide = false; show(Overlay.INFO); return }
         if (pendingSeek != null) { pendingSeek = null; interaction++; return }
@@ -120,7 +126,9 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             pendingSeek = null; focusTimeline = false; timelineFocused = false
         }
     }
-    val allowGestures = windowFocused && !channels && !guide && overlay == Overlay.NONE && picker == null && pendingSeek == null && !waiting && !terminal
+    val liveControl = state.kind == PlaybackKind.LIVE && liveTarget != null
+    val allowGestures = RemoteBindings.acceptsPlayerBindings(windowFocused, channels || guide || picker != null,
+        options || showControls, pendingSeek != null, waiting, terminal, liveControl, overlay == Overlay.INFO)
     fun executeRemote(action: RemoteBindingAction) {
         when (action) {
             RemoteBindingAction.OPTIONS -> show(Overlay.OPTIONS)
@@ -128,6 +136,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             RemoteBindingAction.CHANNEL_LIST -> openChannels()
             RemoteBindingAction.GUIDE -> openGuide()
             RemoteBindingAction.LAST_CHANNEL -> { if (onLastLive?.invoke() == true) show(Overlay.INFO) }
+            RemoteBindingAction.NEXT_CHANNEL -> { if (liveControl && onZap?.invoke(1) == true) show(Overlay.INFO) }
+            RemoteBindingAction.PREVIOUS_CHANNEL -> { if (liveControl && onZap?.invoke(-1) == true) show(Overlay.INFO) }
             RemoteBindingAction.INFO -> show(Overlay.INFO)
             RemoteBindingAction.PLAY_PAUSE -> { toggle(); show(Overlay.INFO) }
             RemoteBindingAction.STATISTICS -> { stats = !stats; interaction++ }
@@ -136,30 +146,18 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             RemoteBindingAction.NONE -> Unit
         }
     }
-    val dispatchRemote by rememberUpdatedState<(RemoteBindingAction) -> Unit> { executeRemote(it) }
-    LaunchedEffect(allowGestures, prefs.menuAction, prefs.infoAction, prefs.menuDoubleAction, prefs.infoDoubleAction, prefs.menuHoldAction, prefs.infoHoldAction, prefs.extraRemoteActions) {
+    val dispatchRemote by rememberUpdatedState<(RemoteBindingAction) -> Unit> {
+        if (allowGestures) executeRemote(it)
+    }
+    SideEffect { gestureDispatch.value = { dispatchRemote(it) } }
+    LaunchedEffect(allowGestures, state.kind, prefs.menuAction, prefs.infoAction,
+        prefs.menuDoubleAction, prefs.infoDoubleAction, prefs.menuHoldAction, prefs.infoHoldAction, prefs.extraRemoteActions) {
         gestures.cancel()
-        if (allowGestures) {
-            while (true) {
-                gestures.tick(android.os.SystemClock.uptimeMillis()).forEach { dispatchRemote(it) }
-                delay(25L)
-            }
-        }
     }
     DisposableEffect(gestures) { onDispose { gestures.cancel() } }
     val captured = remember { mutableSetOf<Key>() }
     Box(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
-        val gestureButton = when (event.nativeKeyEvent.keyCode) {
-            NativeKey.KEYCODE_MENU -> RemoteButton.MENU
-            NativeKey.KEYCODE_INFO -> RemoteButton.INFO
-            NativeKey.KEYCODE_PROG_RED -> RemoteButton.RED
-            NativeKey.KEYCODE_PROG_GREEN -> RemoteButton.GREEN
-            NativeKey.KEYCODE_PROG_YELLOW -> RemoteButton.YELLOW
-            NativeKey.KEYCODE_PROG_BLUE -> RemoteButton.BLUE
-            NativeKey.KEYCODE_MEDIA_AUDIO_TRACK -> RemoteButton.AUDIO
-            NativeKey.KEYCODE_CAPTIONS -> RemoteButton.SUBTITLES
-            else -> null
-        }
+        val gestureButton = remoteButton(event.nativeKeyEvent.keyCode, liveControl)
         // A fresh down after a lost up starts a new physical press instead of swallowing it.
         if (event.key in gestureKeys && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
             gestureKeys.remove(event.key)
@@ -169,7 +167,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             if (event.type == KeyEventType.KeyUp) {
                 gestureKeys.remove(event.key)
                 if (gestureButton != null && !event.nativeKeyEvent.isCanceled && allowGestures)
-                    gestures.up(gestureButton, android.os.SystemClock.uptimeMillis()).forEach { executeRemote(it) }
+                    gestures.up(gestureButton)
                 else gestures.cancel()
             }
             return@onPreviewKeyEvent true
@@ -177,7 +175,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
         if (gestureButton != null && allowGestures && event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
         if (gestureButton != null && allowGestures && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
             gestureKeys.add(event.key)
-            gestures.down(gestureButton, android.os.SystemClock.uptimeMillis(), prefs.remoteActions(gestureButton)).forEach { executeRemote(it) }
+            gestures.down(gestureButton, prefs.remoteActions(gestureButton))
             return@onPreviewKeyEvent true
         }
         // A modal guide owns its keys even during a transient window focus handoff.
@@ -238,31 +236,20 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             return@onPreviewKeyEvent true
         }
         val code = event.nativeKeyEvent.keyCode
-        val channelDirection = when {
-            code == NativeKey.KEYCODE_CHANNEL_UP -> 1
-            code == NativeKey.KEYCODE_CHANNEL_DOWN -> -1
-            !options && event.key == Key.DirectionRight -> 1
-            !options && event.key == Key.DirectionLeft -> -1
-            else -> 0
-        }
-        if (onZap != null && state.kind == PlaybackKind.LIVE && picker == null && !options && channelDirection != 0) {
-            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                captured.add(event.key)
-                if (onZap(channelDirection)) show(Overlay.INFO)
-            }
-            return@onPreviewKeyEvent true
-        }
         val action: (() -> Unit)? = when {
-            code == NativeKey.KEYCODE_GUIDE && liveTarget != null -> ({ openGuide() })
-            code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
-            code == NativeKey.KEYCODE_SETTINGS && onOpenSettings != null -> onOpenSettings
-            (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
+            // Preserve legacy informational OSD behavior for finite media;
+            // LIVE INFO is handled by the configured binding above.
+            !liveControl && code == NativeKey.KEYCODE_GUIDE && liveTarget != null -> ({ openGuide() })
+            !liveControl && code == NativeKey.KEYCODE_INFO && !terminal -> ({ show(Overlay.INFO) })
+            !liveControl && code == NativeKey.KEYCODE_SETTINGS && onOpenSettings != null -> onOpenSettings
+            !liveControl && (code == NativeKey.KEYCODE_MENU || code == NativeKey.KEYCODE_SETTINGS) && !terminal && !waiting -> ({ show(Overlay.OPTIONS) })
             code == NativeKey.KEYCODE_MEDIA_STOP -> onExit
             terminal || waiting -> null
             event.key == Key.MediaPlayPause -> ({ toggle(); if (!options) show(Overlay.INFO) })
             event.key == Key.MediaPlay -> ({ session.resume(); if (!options) show(Overlay.INFO) })
             event.key == Key.MediaPause -> ({ session.pause(); if (!options) show(Overlay.INFO) })
             options -> null
+            liveControl && gestureButton?.liveOnly == true -> null
             event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.DirectionDown -> ({ show(Overlay.OPTIONS) })
             event.key == Key.DirectionUp -> ({ if (liveTarget != null) openChannels() else show(Overlay.INFO) })
             event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> ({

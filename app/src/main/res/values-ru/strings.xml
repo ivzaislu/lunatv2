@@ -541,4 +541,15 @@
     <string name="tmdb_remove_confirm">Удалить сохранённый API-ключ? Правила плейлистов сохранятся.</string>
     <string name="tmdb_reset_policy_confirm">Восстановить стандартные правила TMDB для этого плейлиста?</string>
     <string name="tmdb_no_sources">Нет плейлистов с фильмами или сериалами.</string>
+    <string name="remote_live_controls">Управление телевидением</string>
+    <string name="remote_button_mapping">Назначение кнопок</string>
+    <string name="remote_ok">OK</string>
+    <string name="remote_up">Вверх</string>
+    <string name="remote_down">Вниз</string>
+    <string name="remote_left">Влево</string>
+    <string name="remote_right">Вправо</string>
+    <string name="remote_ch_up">CH +</string>
+    <string name="remote_ch_down">CH −</string>
+    <string name="remote_next_channel">Следующий канал</string>
+    <string name="remote_previous_channel">Предыдущий канал</string>
 </resources>

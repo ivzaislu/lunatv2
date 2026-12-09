@@ -539,4 +539,15 @@
     <string name="tmdb_remove_confirm">Gespeicherten API-Schlüssel entfernen? Playlist-Regeln bleiben erhalten.</string>
     <string name="tmdb_reset_policy_confirm">Standardregeln für diese Playlist wiederherstellen?</string>
     <string name="tmdb_no_sources">Keine Playlists mit Filmen oder Serien.</string>
+    <string name="remote_live_controls">Live-TV-Steuerung</string>
+    <string name="remote_button_mapping">Tastenbelegung</string>
+    <string name="remote_ok">OK</string>
+    <string name="remote_up">Nach oben</string>
+    <string name="remote_down">Nach unten</string>
+    <string name="remote_left">Nach links</string>
+    <string name="remote_right">Nach rechts</string>
+    <string name="remote_ch_up">CH +</string>
+    <string name="remote_ch_down">CH −</string>
+    <string name="remote_next_channel">Nächster Sender</string>
+    <string name="remote_previous_channel">Vorheriger Sender</string>
 </resources>

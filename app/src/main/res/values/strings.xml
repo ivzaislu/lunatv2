@@ -540,4 +540,15 @@
     <string name="tmdb_remove_confirm">Remove the saved API key? Playlist rules will be retained.</string>
     <string name="tmdb_reset_policy_confirm">Restore default TMDB rules for this playlist?</string>
     <string name="tmdb_no_sources">No playlists with movies or series.</string>
+    <string name="remote_live_controls">Live TV controls</string>
+    <string name="remote_button_mapping">Button assignments</string>
+    <string name="remote_ok">OK</string>
+    <string name="remote_up">Up</string>
+    <string name="remote_down">Down</string>
+    <string name="remote_left">Left</string>
+    <string name="remote_right">Right</string>
+    <string name="remote_ch_up">CH +</string>
+    <string name="remote_ch_down">CH −</string>
+    <string name="remote_next_channel">Next channel</string>
+    <string name="remote_previous_channel">Previous channel</string>
 </resources>

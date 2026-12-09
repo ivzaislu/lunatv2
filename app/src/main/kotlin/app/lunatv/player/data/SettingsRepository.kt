@@ -343,9 +343,8 @@ class SettingsRepository(context: Context) {
     private val extraButtons = RemoteButton.entries.filter { it != RemoteButton.MENU && it != RemoteButton.INFO }
     private fun remoteKey(button: RemoteButton, gesture: RemoteGesture) = stringPreferencesKey("remote_extra_" + button.name + "_" + gesture.name)
     private fun extraActions(p: Preferences) = extraButtons.associateWith { button ->
-        fun optional(gesture: RemoteGesture) = RemoteBindingAction.entries.firstOrNull {
-            it.name == p[remoteKey(button, gesture)] && it != RemoteBindingAction.NONE
-        }
+        fun optional(gesture: RemoteGesture) =
+            RemoteBindings.decodeOptional(button, gesture, p[remoteKey(button, gesture)])
         RemotePressActions(RemoteBindings.decode(button, p[remoteKey(button, RemoteGesture.SINGLE)]),
             optional(RemoteGesture.DOUBLE), optional(RemoteGesture.HOLD))
     }
@@ -381,7 +380,10 @@ class SettingsRepository(context: Context) {
             val actions = next.remoteActions(button)
             p[remoteKey(button, RemoteGesture.SINGLE)] = actions.single.name
             actions.double?.let { p[remoteKey(button, RemoteGesture.DOUBLE)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.DOUBLE))
-            actions.hold?.let { p[remoteKey(button, RemoteGesture.HOLD)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.HOLD))
+            // Persist an explicit disabled hold even when the button has a default hold.
+            if (actions.hold != null || button.defaultHold != null)
+                p[remoteKey(button, RemoteGesture.HOLD)] = (actions.hold ?: RemoteBindingAction.NONE).name
+            else p.remove(remoteKey(button, RemoteGesture.HOLD))
         }
         p[P.vodSpeed] = next.vodSpeed
         p[P.subtitleSize] = next.subtitleTextSize.name

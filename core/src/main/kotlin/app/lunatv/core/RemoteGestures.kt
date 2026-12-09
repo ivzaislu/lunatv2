@@ -10,6 +10,17 @@ class RemoteGestures {
     private var press: Press? = null
     private var pending: Pending? = null
     fun cancel() { press = null; pending = null }
+
+    /** No wake-ups while idle; only a configured hold or pending double needs a timer. */
+    fun nextDeadline(): Long? {
+        val hold = press?.takeIf { !it.held && it.actions.hold != null }?.let { it.at + 600L }
+        val single = pending?.until
+        return when {
+            hold == null -> single
+            single == null -> hold
+            else -> minOf(hold, single)
+        }
+    }
     fun down(button: RemoteButton, now: Long, actions: RemotePressActions): List<RemoteBindingAction> {
         if (press != null) return emptyList() // native repeat
         val out = tick(now).toMutableList()
@@ -50,7 +61,7 @@ class RemoteGestures {
 fun PlaybackPreferences.remoteActions(button: RemoteButton): RemotePressActions = when (button) {
     RemoteButton.MENU -> RemotePressActions(menuAction, menuDoubleAction, menuHoldAction)
     RemoteButton.INFO -> RemotePressActions(infoAction, infoDoubleAction, infoHoldAction)
-    else -> extraRemoteActions[button] ?: RemotePressActions(button.defaultAction, null, null)
+    else -> extraRemoteActions[button] ?: button.defaults
 }
 
 fun PlaybackPreferences.withRemoteAction(button: RemoteButton, gesture: RemoteGesture, action: RemoteBindingAction?): PlaybackPreferences {
