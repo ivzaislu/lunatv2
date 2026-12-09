@@ -145,7 +145,7 @@ class TmdbMetadataRepositoryTest {
             assertNull(TmdbTitleQuery.from(series.copy(providerMetadata = VodMetadata(year = 2025))))
             server.enqueue(response("""{"total_pages":1,"total_results":1,"results":[{"id":42,"name":"Blade Runner 2099","first_air_date":"2026-01-01"}]}"""))
             server.enqueue(response("""{"id":42,"name":"Blade Runner 2099","first_air_date":"2026-01-01","backdrop_path":"/bg.jpg"}"""))
-            server.enqueue(response("""{"season_number":1,"name":"Season 1","episodes":[{"episode_number":1,"name":"Example episode","still_path":"/still.jpg","overview":"Example description"}]}"""))
+            server.enqueue(response("""{"season_number":1,"name":"Season 1","episodes":[{"season_number":1,"show_id":42,"episode_number":1,"name":"Example episode","still_path":"/still.jpg","overview":"Example description"}]}"""))
             val result = api.lookupSeason(series, 1, "de-DE")!!
             val search = server.takeRequest().requestUrl!!
             assertEquals("/3/search/tv", search.encodedPath)
