@@ -68,4 +68,25 @@ class CombinedVodRepositoryTest {
         assertEquals(1, a.pages)
         assertEquals(1, b.pages)
     }
+    @Test fun cachedGroupsRefreshWithoutNetworkOrChangingExistingCursorRoute() = runBlocking {
+        val a = Part("a", "1", 2)
+        val b = Part("b", "7", 1)
+        val combined = CombinedVodRepository(listOf(a, b), "revision")
+        val group = combined.replaceCategories(MediaKind.MOVIE,
+            mapOf("a" to listOf(VodCategory("1", "Drama")),
+                "b" to listOf(VodCategory("7", "Drama")))).single()
+        val first = combined.page(MediaKind.MOVIE, group.id, null)
+        combined.replaceCategories(MediaKind.MOVIE,
+            mapOf("a" to listOf(VodCategory("1", "Drama")),
+                "b" to listOf(VodCategory("7", "Comedy"))))
+        assertEquals(listOf("Drama", "Comedy"), combined.categories(MediaKind.MOVIE).map { it.title })
+        val second = combined.page(MediaKind.MOVIE, group.id, first.next)
+        val third = combined.page(MediaKind.MOVIE, group.id, second.next)
+        assertEquals("b", third.items.single().key.sourceId)
+        assertNull(third.next)
+        val newFirst = combined.page(MediaKind.MOVIE, group.id, null)
+        assertEquals("a", newFirst.items.single().key.sourceId)
+        assertNull(combined.page(MediaKind.MOVIE, group.id, newFirst.next).next)
+    }
+
 }

@@ -149,7 +149,9 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
                         if (!showSources && model.failed) item { TvButton(stringResource(R.string.catalog_reload), model.retry) }
                     }
                 }
-                LaunchedEffect(active, showSources, model.selectedSource) {
+                // The selected stable ID, not its index, controls explicit focus.
+                // A background category reorder must not steal focus from the user.
+                LaunchedEffect(selected, showSources, model.selectedSource) {
                     if (displayed.isNotEmpty()) {
                         list.scrollToItem(active)
                         repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }

@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
+import app.lunatv.player.data.VodCategoryCache
 import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.messageRes
@@ -81,6 +82,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.lunaFocusFrame
@@ -139,6 +141,10 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 VodCatalog(repository, kind, onExit = { drawer?.main() },
                     browseRevision = browseRevision,
+                    categoryUpdates = { force ->
+                        graph.vodCategories.observe(
+                            selectedSource?.let { listOf(it) } ?: sources, kind, force)
+                    },
                     playlistLabel = playlistLabel, sourceRows = sourceRows, selectedSourceId = activeId,
                     onSourceSelect = { id ->
                         if (id != activeId) {
@@ -213,7 +219,8 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
 internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExit: () -> Unit,
                         onPlay: ((VodKey) -> Unit)? = null, browseRevision: String = "",
                         playlistLabel: String = "", sourceRows: List<DrawerCategory> = emptyList(),
-                        selectedSourceId: String? = null, onSourceSelect: ((String?) -> Unit)? = null) {
+                        selectedSourceId: String? = null, onSourceSelect: ((String?) -> Unit)? = null,
+                        categoryUpdates: ((Boolean) -> Flow<VodCategoryCache.State>)? = null) {
     val drawer = LocalLeftDrawer.current
     val categoriesOpen = drawer?.level != null
     fun openCategories() { drawer?.groups() }
@@ -242,7 +249,39 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var selected by session::selected
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var contextTarget by remember(repository, kind, category, query) { mutableStateOf<ContextTarget<VodItem>?>(null) }
-    val categoryLoad = loadVod(repository, kind, revision) { repository.categories(kind) }
+    // Real providers first emit the stored snapshot, then refreshed rows. Neither
+    // refresh nor retry replaces the repository, viewport, query or grid state.
+    var cachedCategoryState by remember(repository, kind) {
+        mutableStateOf<VodLoad<List<VodCategory>>>(VodLoad.Loading)
+    }
+    var cachedCategoryFailed by remember(repository, kind) { mutableStateOf(false) }
+    if (categoryUpdates != null) {
+        val updates by rememberUpdatedState(categoryUpdates)
+        LaunchedEffect(repository, kind, revision) {
+            cachedCategoryFailed = false
+            try {
+                updates(revision > 0).collect { result ->
+                    if (result.summaries.isNotEmpty()) {
+                        val rows = withContext(Dispatchers.IO) {
+                            if (repository is CombinedVodRepository)
+                                repository.replaceCategories(kind, result.summaries.mapValues { it.value.categories })
+                            else result.summaries[repository.sourceId]?.categories.orEmpty()
+                        }
+                        cachedCategoryState = VodLoad.Ready(rows)
+                    } else if (cachedCategoryState !is VodLoad.Ready) {
+                        cachedCategoryState = if (result.loading) VodLoad.Loading else VodLoad.Failed
+                    }
+                    cachedCategoryFailed = result.failed
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (cachedCategoryState !is VodLoad.Ready) cachedCategoryState = VodLoad.Failed
+                cachedCategoryFailed = true
+            }
+        }
+    }
+    val categoryLoad = if (categoryUpdates == null)
+        loadVod(repository, kind, revision) { repository.categories(kind) } else cachedCategoryState
     fun applySearch() {
         val text = searchDraft.trim()
         if (query.text != text) { query = query.copy(text = text); restore = null }
@@ -284,7 +323,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         stringResource(R.string.ui_categories),
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
         category, { id -> if (category != id) { category = id; restore = null } },
-        loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed, retry = { revision++ },
+        loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed || cachedCategoryFailed,
+        retry = { revision++ },
         sources = sourceRows, selectedSource = selectedSourceId, onSourceSelect = onSourceSelect)
         else null)
     if (key != null) {
