@@ -67,7 +67,7 @@ internal fun SettingsPageHost(navigator: SettingsPages, content: @Composable () 
 /** Open a real next page while retaining the caller's state and focus target. */
 @Composable
 internal fun SettingsPageLink(label: String, modifier: Modifier = Modifier, value: String? = null,
-                              enabled: Boolean = true,
+                              enabled: Boolean = true, hint: String? = null, channelTitle: Boolean = false,
                               content: @Composable (FocusRequester) -> Unit) {
     val navigator = LocalSettingsPages.current
     val current by rememberUpdatedState(content)
@@ -76,7 +76,8 @@ internal fun SettingsPageLink(label: String, modifier: Modifier = Modifier, valu
     SettingRow(label, {
         val first = FocusRequester()
         navigator.push(SettingsPages.Page(label, restore = { restore = true }) { current(first) })
-    }, modifier.focusRequester(row), value = value, symbol = "›", enabled = enabled)
+    }, modifier.focusRequester(row), value = value, hint = hint, symbol = "›", enabled = enabled,
+        channelTitle = channelTitle)
     LaunchedEffect(restore) {
         if (restore) {
             repeat(6) {

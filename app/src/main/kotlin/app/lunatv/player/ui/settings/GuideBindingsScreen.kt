@@ -21,7 +21,8 @@ import app.lunatv.player.R
 import app.lunatv.player.data.*
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.CatalogSearch
-import app.lunatv.player.ui.guide.GuideMappingDialog
+import app.lunatv.player.ui.guide.GuideMappingContent
+import app.lunatv.player.ui.components.TvEditableField
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaTypography as T
 import app.lunatv.player.ui.theme.LunaDimensions as D
@@ -55,10 +56,8 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: sources.firstOrNull()
     var filter by remember { mutableStateOf(EpgIssueFilter.ALL) }
     var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
     var pages by remember(source, filter, query, feeds, publication) { mutableStateOf(listOf(0)) }
     var retry by remember { mutableIntStateOf(0) }
-    var mapping by remember(source, feeds) { mutableStateOf<PlaylistListing?>(null) }
     var returnIndex by remember { mutableStateOf<Int?>(null) }
     val controls = remember { FocusRequester() }
     val itemFocus = remember { FocusRequester() }
@@ -74,13 +73,11 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
-    SettingsLocalBack(true) { if (mapping == null) { if (searching) searching = false else onBack() } }
-    LaunchedEffect(source, searching) {
-        if (!searching) { withFrameNanos {}; runCatching { controls.requestFocus() } }
-    }
-    LaunchedEffect(mapping, result, loading, returnIndex) {
+    SettingsLocalBack(true) { onBack() }
+    LaunchedEffect(source) { withFrameNanos {}; runCatching { controls.requestFocus() } }
+    LaunchedEffect(result, loading, returnIndex) {
         val restore = returnIndex ?: return@LaunchedEffect
-        if (mapping != null || loading) return@LaunchedEffect
+        if (loading) return@LaunchedEffect
         snapshotFlow { window.isWindowFocused }.first { it }
         val count = result?.rows?.size ?: 0
         if (count > 0) {
@@ -93,20 +90,14 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         SettingsHeading(stringResource(R.string.epg_binding_manager))
         if (source == null) {
             Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, style = T.MenuValue)
-        } else if (searching) {
-            CatalogSearch(query, onApply = { query = it; searching = false }, onCancel = { searching = false })
         } else {
             SettingChoice(stringResource(R.string.guide_select_source), sources, source,
                 { it.name }, Modifier.focusRequester(controls)) { sourceId = it.sourceId }
             SettingChoice(stringResource(R.string.epg_binding_filter), EpgIssueFilter.entries, filter,
                 { stringResource(it.label()) }) { filter = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                TvButton(stringResource(R.string.ui_search), { searching = true }, Modifier.weight(1f))
-                if (query.isNotBlank()) app.lunatv.player.ui.components.CompactAction("−",
-                    stringResource(R.string.ui_clear), { query = "" })
-                TvButton(stringResource(R.string.catalog_reload), { retry++ }, Modifier.weight(1f), enabled = !loading)
-            }
-            if (query.isNotBlank()) Text(query, color = C.Secondary, style = T.MenuValue)
+            TvEditableField(stringResource(R.string.ui_search), query, { query = it.take(512) })
+            if (query.isNotBlank()) SettingRow(stringResource(R.string.ui_clear), { query = "" })
+            SettingRow(stringResource(R.string.catalog_reload), { retry++ }, enabled = !loading)
             val page = result
             when {
                 loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
@@ -120,11 +111,17 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                         itemsIndexed(page.rows, key = { _, issue -> issue.row.ref.stableId }) { index, issue ->
                             val restore = returnIndex?.coerceIn(0, page.rows.lastIndex)
-                            SettingRow(issue.row.title.ifBlank { stringResource(R.string.catalog_channel, issue.row.ref.ordinal + 1) },
-                                { returnIndex = index; mapping = issue.row },
+                            SettingsPageLink(issue.row.title.ifBlank { stringResource(R.string.catalog_channel, issue.row.ref.ordinal + 1) },
                                 if (index == restore) Modifier.focusRequester(itemFocus) else Modifier,
-                                value = stringResource(issue.label()),
-                                hint = issue.match.id?.take(160), channelTitle = true)
+                                value = stringResource(issue.label()), hint = issue.match.id?.take(160),
+                                channelTitle = true) { _ ->
+                                val navigator = LocalSettingsPages.current
+                                val currentPage = remember { navigator.stack.last() }
+                                GuideMappingContent(issue.row) {
+                                    returnIndex = index
+                                    navigator.popIfCurrent(currentPage)
+                                }
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -137,5 +134,4 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
             }
         }
     }
-    mapping?.let { row -> GuideMappingDialog(row) { mapping = null } }
 }

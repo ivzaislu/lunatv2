@@ -83,7 +83,7 @@ internal fun TvEditableField(label: String, value: String, onChange: (String) ->
             withFrameNanos {}
             input.requestFocus()
             withFrameNanos {}
-            keyboard?.show()
+            if (editing && hadFocus) keyboard?.show()
         }
     }
     LaunchedEffect(restore) {

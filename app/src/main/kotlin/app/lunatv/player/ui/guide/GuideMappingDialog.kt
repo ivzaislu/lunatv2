@@ -24,12 +24,29 @@ import app.lunatv.player.data.EpgChannelChoice
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.sources.Field
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.LunaTypography as T
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxWidth(.8f).fillMaxHeight(.85f).background(C.Background).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.guide_mapping_title), color = C.Text, fontSize = 21.sp)
+            GuideMappingContent(row, compact = false, onBusy = { busy = it }, onClose = onClose)
+        }
+    }
+}
+
+/** Same binding logic in the Live TV dialog and in the settings page.
+ * The settings route never opens an additional window. */
+@Composable
+internal fun GuideMappingContent(row: PlaylistListing, compact: Boolean = true,
+                                 onBusy: (Boolean) -> Unit = {}, onClose: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -56,20 +73,19 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
     fun assign(id: String?) {
         if (busy) return
         busy = true
+        onBusy(true)
         scope.launch {
             try {
                 graph.settings.setGuideMapping(row.ref.stableId, id)
                 onClose()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
-            finally { busy = false }
+            finally { busy = false; onBusy(false) }
         }
     }
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxWidth(.8f).fillMaxHeight(.85f).background(C.Background).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.guide_mapping_title), color = C.Text, fontSize = 21.sp)
-            Text(row.title, color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (compact) D.MenuRowGap else 6.dp)) {
+            if (compact) Text(row.title, color = C.Accent, style = T.MenuSelected)
+            else Text(row.title, color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             metadata?.let { info ->
                 Text("tvg-id: " + (info.first?.take(160) ?: "—"), color = C.Secondary, fontSize = 12.sp)
                 Text("tvg-name / title: " + info.second.distinct().joinToString(" · ").take(240), color = C.Secondary, fontSize = 12.sp)
@@ -89,8 +105,7 @@ internal fun GuideMappingDialog(row: PlaylistListing, onClose: () -> Unit) {
                         value = choice.channelId.take(160), selected = current == choice.channelId, enabled = !busy)
                 }
             }
-            SettingRow(stringResource(R.string.guide_clear_no), onClose, enabled = !busy)
+            if (!compact) SettingRow(stringResource(R.string.guide_clear_no), onClose, enabled = !busy)
             LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
-        }
     }
 }
