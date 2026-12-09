@@ -240,6 +240,127 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         return streamFrom(js)
     }
 
+
+    /** Remote VOD rows are descriptive plus an opaque provider command.
+     * Commands never enter VodItem, TMDB or persisted library keys. */
+    class Movie(val id: String, val title: String, val categoryId: String?,
+                val metadata: VodMetadata, val command: String) {
+        fun item(sourceId: String) = VodItem(VodKey(sourceId, MediaKind.MOVIE, id),
+            title, metadata, categoryId = categoryId)
+        override fun toString() = "StalkerMovie(redacted)"
+    }
+
+    /** Counts refer to the unfiltered portal page, which may contain legacy series. */
+    class MoviePage(val movies: List<Movie>, val rawCount: Int, val total: Long?,
+                    val pageSize: Int?) {
+        override fun toString() = "StalkerMoviePage(redacted)"
+    }
+
+    private fun vodRows(js: JsonElement, maxRows: Int): com.google.gson.JsonArray {
+        val data = if (js.isJsonArray) js.asJsonArray else
+            js.takeIf { it.isJsonObject }?.asJsonObject?.get("data")
+                ?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
+        if (data.size() > maxRows) incomplete()
+        return data
+    }
+
+    suspend fun movieCategories(): List<VodCategory> {
+        val data = vodRows(authorized("get_categories", type = "vod"), 2_000)
+        val rows = linkedMapOf<String, VodCategory>()
+        for (value in data) {
+            currentCoroutineContext().ensureActive()
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val id = clean(row.scalar("id"), 128) ?: invalid()
+            if (id == "*") continue
+            val title = clean(row.scalar("title"), 512) ?: clean(row.scalar("name"), 512) ?: invalid()
+            if (rows.put(id, VodCategory(id, title)) != null) incomplete()
+        }
+        return rows.values.toList()
+    }
+
+    /** Read one page only. Never fetch the complete VOD catalogue into RAM.
+     * The caller uses rawCount/total/pageSize to advance even if a page
+     * contains only legacy series. No server-search capability is assumed. */
+    suspend fun moviePage(categoryId: String?, page: Int): MoviePage {
+        require(page in 1..12_000)
+        require(categoryId == null || clean(categoryId, 128) == categoryId)
+        val js = authorized("get_ordered_list", mapOf(
+            "category" to (categoryId ?: "*"), "genre" to "*", "fav" to "0",
+            "sortby" to "added", "p" to page.toString()), limit = 2L * 1024 * 1024, type = "vod")
+        val data = vodRows(js, 1_000)
+        val obj = js.takeIf { it.isJsonObject }?.asJsonObject
+        val total = if (obj?.has("total_items") == true)
+            obj.scalar("total_items")?.toLongOrNull()?.takeIf { it in 0..1_000_000L } ?: incomplete()
+        else null
+        val size = if (obj?.has("max_page_items") == true)
+            obj.scalar("max_page_items")?.toIntOrNull()?.takeIf { it in 1..1_000 } ?: incomplete()
+        else null
+        if (size != null && data.size() > size || total != null && data.size().toLong() > total)
+            incomplete()
+        if (total != null && size != null) {
+            val offset = (page - 1L) * size
+            if (data.size().toLong() != (total - offset).coerceIn(0L, size.toLong())) incomplete()
+        } else if (page == 1 && data.size() == 0 && total != null && total > 0) incomplete()
+
+        val endpoint = activeSession().endpoint
+        val base = endpoint.toString().substringBeforeLast('/').removeSuffix("/server") + "/"
+        val artworkBase = base.toHttpUrlOrNull() ?: invalid()
+        fun artwork(raw: String?): String? = clean(raw, 8192)?.let { artworkBase.resolve(it) }
+            ?.takeIf { url ->
+                url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null &&
+                    listOf(saved.username, saved.password, saved.mac, saved.serial, saved.deviceId,
+                        saved.deviceId2, saved.signature).filter { it.isNotBlank() }
+                        .none { it in url.pathSegments }
+            }?.toString()?.let(ArtworkPolicy::url)
+        fun text(raw: String?, limit: Int): String? = raw?.trim()?.takeIf {
+            it.isNotEmpty() && it != "null" && it.length <= limit &&
+                it.none { ch -> ch.isISOControl() && ch !in "\n\r\t" }
+        }
+        fun rating(raw: String?): Double? = raw?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it <= 10 }
+        val movies = ArrayList<Movie>(data.size())
+        val ids = HashSet<String>()
+        for (value in data) {
+            currentCoroutineContext().ensureActive()
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val id = clean(row.scalar("id"), 128) ?: invalid()
+            if (!ids.add(id)) incomplete()
+            val series = row.scalar("is_series")?.lowercase(java.util.Locale.ROOT)
+            if (series != null && series !in setOf("0", "false", "no", "1", "true", "yes")) invalid()
+            val numbers = row.get("series")
+            if (series in setOf("1", "true", "yes") ||
+                numbers?.takeIf { it.isJsonArray }?.asJsonArray?.size()?.let { it > 0 } == true ||
+                (row.scalar("season_number")?.toIntOrNull() ?: 0) > 0 ||
+                (row.scalar("episode_number")?.toIntOrNull() ?: 0) > 0 ||
+                (row.scalar("series_number")?.toIntOrNull() ?: 0) > 0) continue
+            // A title with no provider command is not yet a playable movie.
+            val command = clean(row.scalar("cmd"), 8192) ?: continue
+            val original = clean(row.scalar("o_name"), 512)
+            val title = clean(row.scalar("name"), 512) ?: original ?: invalid()
+            val category = clean(row.scalar("category_id"), 128)?.takeUnless { it == "*" || it == "0" }
+                ?: categoryId?.takeUnless { it == "*" || it == "0" }
+            val poster = artwork(row.scalar("screenshot_uri")) ?: artwork(row.scalar("pic"))
+            val genres = text(row.scalar("genres_str"), 4096)?.split(',')
+                ?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
+            movies.add(Movie(id, title, category, VodMetadata(
+                originalTitle = original,
+                overview = text(row.scalar("description"), 4096),
+                year = row.scalar("year")?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
+                rating = rating(row.scalar("rating_imdb")) ?: rating(row.scalar("rating_kinopoisk")),
+                poster = poster, genres = genres
+            ), command))
+        }
+        return MoviePage(movies, data.size(), total, size)
+    }
+
+    /** Resolve at each playback attempt, with the same verified shared session.
+     * Never fall back to the original command on portal failure. */
+    suspend fun movieStream(movie: Movie): PlayableStream {
+        require(clean(movie.command, 8192) == movie.command)
+        return streamFrom(authorized("create_link", mapOf("cmd" to movie.command, "series" to "",
+            "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0"),
+            type = "vod"), allowBare = true)
+    }
+
     /** UTC day table, with explicit archive markers. Do not infer time zones
      * from local wall-clock strings or retention units. */
     class EpgEntry(val id: String, val startMs: Long, val endMs: Long, val title: String,
@@ -344,8 +465,10 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             type = "tv_archive"))
     }
 
-    private fun streamFrom(js: JsonElement): PlayableStream {
-        val raw = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("cmd") ?: invalid()
+    private fun streamFrom(js: JsonElement, allowBare: Boolean = false): PlayableStream {
+        val raw = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("cmd")
+            ?: js.takeIf { allowBare && it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            ?: invalid()
         val url = raw.trim().split(Regex("\\s+")).lastOrNull()
             ?.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() &&
                 it.fragment == null && it.host !in setOf("localhost", "127.0.0.1", "::1", "0.0.0.0") }

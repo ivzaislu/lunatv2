@@ -298,4 +298,84 @@ class StalkerApiTest {
             assertEquals(0, server.requestCount)
         }
     }
+    @Test fun vodPagesKeepProviderIdsExcludeLegacySeriesAndResolveFreshLinks() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":{"data":[{"id":"*","title":"All"},{"id":"7","name":"Films"}]}}"""))
+            server.enqueue(json("""{"js":{"total_items":"3","max_page_items":"2","data":[{"id":"movie-x","name":"Film","category_id":"7","cmd":"ffmpeg http://localhost/vod/42","pic":"covers/a.jpg","description":"Plot","genres_str":"Drama, Crime","year":"2020","rating_imdb":"0","rating_kinopoisk":"8.1"},{"id":"legacy-x","name":"Legacy show","is_series":"1","series":[1,2],"cmd":"legacy-command"}]}}"""))
+            server.enqueue(json("""{"js":{"total_items":3,"max_page_items":2,"data":[{"id":"movie-y","name":"Another","cmd":"provider-command"}]}}"""))
+            server.enqueue(json("""{"js":{"cmd":"ffmpeg https://media.test/movie.mp4?token=one"}}"""))
+            server.enqueue(json("""{"js":"ffmpeg https://media.test/movie.mp4?token=two"}"""))
+            StalkerApi(connection(server, "/prefix/server/load.php")).use { api ->
+                assertEquals(listOf(VodCategory("7", "Films")), api.movieCategories())
+                val first = api.moviePage("7", 1)
+                assertEquals(2, first.rawCount)
+                assertEquals(3L, first.total)
+                assertEquals(2, first.pageSize)
+                val movie = first.movies.single()
+                val item = movie.item("source")
+                assertEquals(VodKey("source", MediaKind.MOVIE, "movie-x"), item.key)
+                assertEquals("7", item.categoryId)
+                assertEquals(server.url("/prefix/covers/a.jpg").toString(), item.poster)
+                assertEquals("Plot", item.overview)
+                assertEquals(2020, item.year)
+                assertEquals(8.1, item.rating!!, 0.001)
+                assertEquals(listOf("Drama", "Crime"), item.providerMetadata.genres)
+                assertFalse(movie.toString().contains("localhost"))
+                assertEquals("movie-y", api.moviePage("7", 2).movies.single().id)
+                val one = api.movieStream(movie)
+                val two = api.movieStream(movie)
+                assertNotEquals(one.url, two.url)
+                assertFalse(one.headers.keys.any { it.equals("Authorization", true) || it.equals("Cookie", true) })
+                assertEquals(7, server.requestCount)
+                repeat(2) { server.takeRequest() }
+                val category = server.takeRequest().requestUrl!!
+                assertEquals("vod", category.queryParameter("type"))
+                assertEquals("get_categories", category.queryParameter("action"))
+                val page = server.takeRequest().requestUrl!!
+                assertEquals("vod", page.queryParameter("type"))
+                assertEquals("get_ordered_list", page.queryParameter("action"))
+                assertEquals("7", page.queryParameter("category"))
+                assertEquals("1", page.queryParameter("p"))
+                assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("p"))
+                repeat(2) {
+                    val request = server.takeRequest()
+                    assertEquals("vod", request.requestUrl!!.queryParameter("type"))
+                    assertEquals("create_link", request.requestUrl!!.queryParameter("action"))
+                    assertEquals(movie.command, request.requestUrl!!.queryParameter("cmd"))
+                    assertEquals("Bearer portal-token", request.getHeader("Authorization"))
+                }
+            }
+        }
+    }
+
+    @Test fun vodRejectsInvalidCountsAndDuplicateIdsAndDoesNotUseOriginalCommand() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":{"total_items":2,"max_page_items":2,"data":[{"id":"a","name":"A","cmd":"https://media.test/a"}]}}"""))
+            server.enqueue(json("""{"js":{"data":[{"id":"a","name":"A","cmd":"https://media.test/a"},{"id":"a","name":"B","cmd":"https://media.test/b"}]}}"""))
+            server.enqueue(json("""{"js":[{"id":"a","name":"A","cmd":"https://media.test/a","pic":"https://media.test/poster?token=secret"},{"id":"s","name":"Series","series":[1],"cmd":"x"}]}"""))
+            server.enqueue(json("""{"js":{"cmd":"ffmpeg http://localhost/a"}}"""))
+            StalkerApi(connection(server)).use { api ->
+                repeat(2) {
+                    val error = try { api.moviePage(null, 1); error("Expected incomplete page") }
+                        catch (e: ProviderException) { e }
+                    assertEquals(ProviderFailure.INCOMPLETE, error.reason)
+                }
+                val page = api.moviePage(null, 1)
+                assertEquals(2, page.rawCount)
+                assertNull(page.total)
+                val movie = page.movies.single()
+                assertNull(movie.item("source").poster)
+                val error = try { api.movieStream(movie); error("Expected invalid stream") }
+                    catch (e: ProviderException) { e }
+                assertEquals(ProviderFailure.INVALID_RESPONSE, error.reason)
+                assertEquals(6, server.requestCount)
+            }
+        }
+    }
+
+
 }
