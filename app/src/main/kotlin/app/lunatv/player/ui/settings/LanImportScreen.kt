@@ -35,8 +35,9 @@ internal fun LanImportScreen() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingRow(stringResource(R.string.lan_server_enable), { controller.setEnabled(enabled != true) },
-            Modifier.focusRequester(first), checked = enabled == true, enabled = enabled != null && !saving)
+        SettingRow(stringResource(R.string.lan_server_enable), {
+            if (!saving) controller.setEnabled(enabled != true)
+        }, Modifier.focusRequester(first), checked = enabled == true, enabled = enabled != null)
         if (enabled == true) {
             when (state.status) {
                 LanServerController.Status.LISTENING -> {

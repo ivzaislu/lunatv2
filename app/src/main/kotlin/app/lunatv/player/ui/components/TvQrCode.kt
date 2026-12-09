@@ -14,15 +14,16 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlin.math.floor
 
+internal fun localQrMatrix(value: String) =
+    QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 1, 1,
+        mapOf(EncodeHintType.MARGIN to 4, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M))
+
 /** A passive QR code, generated locally once per value. No focus or network.
  * Standard black/white contrast and quiet zone are required for phone cameras. */
 @Composable
 internal fun TvQrCode(value: String, description: String, modifier: Modifier = Modifier) {
     val matrix = remember(value) {
-        runCatching {
-            QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 1, 1,
-                mapOf(EncodeHintType.MARGIN to 4, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M))
-        }.getOrNull()
+        runCatching { localQrMatrix(value) }.getOrNull()
     } ?: return
     Canvas(modifier.semantics { contentDescription = description }) {
         drawRect(Color.White)
