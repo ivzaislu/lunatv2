@@ -29,13 +29,21 @@ class StalkerSeriesRepository(
     private val roots = LinkedHashMap<Root, Saved<Row>>(128, .75f, true)
     private var seasonsCache: Pair<Root, Saved<List<Season>>>? = null
     private var episodeCache: Pair<Pair<Root, Int>, Saved<List<Episode>>>? = null
-    private var namespaces: Saved<List<Namespace>>? = null
+    private var namespaces: List<Namespace>? = null
 
     private fun failure(): Nothing = throw ProviderException(ProviderFailure.INCOMPLETE)
     private fun unavailable(): Nothing = throw ProviderException(ProviderFailure.UNSUPPORTED)
     private fun encode(s: String) = URLEncoder.encode(s, "UTF-8")
     private fun decode(s: String): String = URLDecoder.decode(s, "UTF-8").also {
         require(it.isNotBlank() && it.length <= 128 && it.none(Char::isISOControl))
+    }
+    /** Accept explicit numbers in provider labels, never ordinal positions or opaque IDs. */
+    private fun labelNumber(title: String?, season: Boolean): Int? {
+        val label = title?.trim() ?: return null
+        val words = if (season) "season|сезон" else "episode|эпизод|серия"
+        val number = label.toIntOrNull() ?: Regex("(?i)^(?:$words)\\s*#?\\s*([0-9]+)$")
+            .matchEntire(label)?.groupValues?.get(1)?.toIntOrNull()
+        return number?.takeIf { it in 1..100_000 }
     }
     private fun rootId(root: Root) = "${root.ns.name}:${encode(root.id)}"
     private fun root(value: String): Root {
@@ -82,7 +90,7 @@ class StalkerSeriesRepository(
             for (row in rows) categories.add(VodCategory(groupId(Group(ns, row.id)), row.title))
         }
         if (supported.isEmpty()) unavailable()
-        namespaces = Saved(supported.toList())
+        namespaces = supported.toList()
         return supported to categories
     }
     override suspend fun categories(kind: MediaKind): List<VodCategory> {
@@ -94,12 +102,13 @@ class StalkerSeriesRepository(
      * Raw mixed VOD totals are never displayed as the number of series. */
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage {
         require(kind == MediaKind.SERIES)
-        val scope = PlaylistIdentity.digest("stalker.series.root.v1", sourceId, revision, categoryId.orEmpty())
         val parts = cursor?.opaque?.split(':')
-        if (parts != null) require(parts.size == 7 && parts[0] == scope)
         return request { api ->
             val groups = if (categoryId != null) listOf(group(categoryId)) else
-                (namespaces?.takeIf { it.fresh() }?.value ?: available(api).first).map { Group(it, null) }
+                (namespaces ?: available(api).first).map { Group(it, null) }
+            val scope = PlaylistIdentity.digest("stalker.series.root.v1", sourceId, revision, categoryId.orEmpty(),
+                *groups.map { it.ns.name }.toTypedArray())
+            if (parts != null) require(parts.size == 7 && parts[0] == scope)
             var index = parts?.get(1)?.toIntOrNull() ?: if (parts == null) 0 else failure()
             var page = parts?.get(2)?.toIntOrNull() ?: if (parts == null) 1 else failure()
             var count = parts?.get(3)?.toLongOrNull() ?: if (parts == null) 0L else failure()
@@ -188,7 +197,7 @@ class StalkerSeriesRepository(
             listOf(Season(1, row))
         } else {
             collect(api, root, limit = 256).map { row ->
-                val n = row.seasonNumber ?: unavailable()
+                val n = row.seasonNumber ?: labelNumber(row.title, true) ?: unavailable()
                 Season(n, row)
             }.also { if (it.map { s -> s.number }.distinct().size != it.size) failure() }
                 .sortedBy { it.number }
@@ -235,7 +244,7 @@ class StalkerSeriesRepository(
         } else {
             if (root.ns == Namespace.LEGACY) unavailable()
             collect(api, root, season.row.id, limit = 1024).map { row ->
-                val n = row.episodeNumber ?: unavailable()
+                val n = row.episodeNumber ?: labelNumber(row.title, false) ?: unavailable()
                 entry(row, n, null, "id:${encode(row.id)}")
             }.sortedWith(compareBy({ it.item.episode }, { it.item.key.mediaId }))
         }
