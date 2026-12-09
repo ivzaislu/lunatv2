@@ -179,7 +179,7 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
         return combine(ref, rows, window, shift)
     }
 
-    fun clear(source: String?) = synchronized(lock) {
+    fun clear(source: String?): Unit = synchronized(lock) {
         epoch++
         val keys = days.keys.filter { source == null || it.source == source }
         for (key in keys) count -= days.remove(key)?.rows?.size ?: 0
