@@ -252,8 +252,25 @@ class StalkerApi(connection: Connection) : AutoCloseable {
 
     /** Counts refer to the unfiltered portal page, which may contain legacy series. */
     class MoviePage(val movies: List<Movie>, val rawCount: Int, val total: Long?,
-                    val pageSize: Int?) {
+                    val pageSize: Int?, val fingerprint: String) {
         override fun toString() = "StalkerMoviePage(redacted)"
+    }
+
+    private val movieLock = Any()
+    private class CachedMovie(val movie: Movie, val loaded: Long)
+    private val movieCache = LinkedHashMap<String, CachedMovie>(128, .75f, true)
+
+    private fun cachedMovie(id: String): Movie? = synchronized(movieLock) {
+        movieCache[id]?.takeIf {
+            System.nanoTime() - it.loaded in 0L..600_000_000_000L
+        }?.movie
+    }
+
+    private fun rememberMovies(rows: List<Movie>) = synchronized(movieLock) {
+        checkOpen()
+        val now = System.nanoTime()
+        for (row in rows) movieCache[row.id] = CachedMovie(row, now)
+        while (movieCache.size > 1_000) movieCache.remove(movieCache.keys.first())
     }
 
     private fun vodRows(js: JsonElement, maxRows: Int): com.google.gson.JsonArray {
@@ -281,12 +298,21 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     /** Read one page only. Never fetch the complete VOD catalogue into RAM.
      * The caller uses rawCount/total/pageSize to advance even if a page
      * contains only legacy series. No server-search capability is assumed. */
-    suspend fun moviePage(categoryId: String?, page: Int): MoviePage {
+    suspend fun moviePage(categoryId: String?, page: Int): MoviePage =
+        readMoviePage(categoryId, page)
+
+    private suspend fun readMoviePage(categoryId: String?, page: Int,
+                                      movieId: String? = null, searchHint: String? = null): MoviePage {
         require(page in 1..12_000)
         require(categoryId == null || clean(categoryId, 128) == categoryId)
-        val js = authorized("get_ordered_list", mapOf(
-            "category" to (categoryId ?: "*"), "genre" to "*", "fav" to "0",
-            "sortby" to "added", "p" to page.toString()), limit = 2L * 1024 * 1024, type = "vod")
+        val params = linkedMapOf("p" to page.toString())
+        if (movieId != null) params["movie_id"] = movieId
+        else {
+            params.putAll(mapOf("category" to (categoryId ?: "*"), "genre" to "*", "fav" to "0",
+                "sortby" to "added"))
+            if (searchHint != null) params["search"] = searchHint
+        }
+        val js = authorized("get_ordered_list", params, limit = 2L * 1024 * 1024, type = "vod")
         val data = vodRows(js, 1_000)
         val obj = js.takeIf { it.isJsonObject }?.asJsonObject
         val total = if (obj?.has("total_items") == true)
@@ -349,7 +375,45 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 poster = poster, genres = genres
             ), command))
         }
-        return MoviePage(movies, data.size(), total, size)
+        currentCoroutineContext().ensureActive()
+        rememberMovies(movies)
+        return MoviePage(movies, data.size(), total, size,
+            PlaylistIdentity.digest("stalker.movie.page", *ids.sorted().toTypedArray()))
+    }
+
+    /** Cold history contains only a provider ID; try exact lookup, a title
+     * hint, then a bounded scan. Never select by title alone. */
+    suspend fun movie(id: String, titleHint: String? = null): Movie {
+        require(clean(id, 128) == id)
+        checkOpen()
+        cachedMovie(id)?.let { return it }
+        suspend fun optional(block: suspend () -> MoviePage): MoviePage? = try {
+            block()
+        } catch (e: ProviderException) {
+            if (e.reason !in setOf(ProviderFailure.UNSUPPORTED, ProviderFailure.INVALID_RESPONSE,
+                    ProviderFailure.INCOMPLETE)) throw e
+            null
+        }
+        optional { readMoviePage(null, 1, movieId = id) }
+            ?.movies?.firstOrNull { it.id == id }?.let { return it }
+
+        suspend fun scan(hint: String?, limit: Int): Movie? {
+            val seen = HashSet<String>()
+            var consumed = 0L
+            for (p in 1..limit) {
+                currentCoroutineContext().ensureActive()
+                val page = if (hint == null) readMoviePage(null, p)
+                    else optional { readMoviePage(null, p, searchHint = hint) } ?: return null
+                page.movies.firstOrNull { it.id == id }?.let { return it }
+                consumed += page.rawCount
+                if (page.rawCount == 0 || !seen.add(page.fingerprint) ||
+                    page.total?.let { consumed >= it } == true) return null
+            }
+            return null
+        }
+        clean(titleHint, 120)?.let { scan(it, 8) }?.let { return it }
+        scan(null, 16)?.let { return it }
+        throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
     /** Resolve at each playback attempt, with the same verified shared session.
@@ -627,7 +691,10 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) calls.forEach { it.cancel() }
+        if (closed.compareAndSet(false, true)) {
+            calls.forEach { it.cancel() }
+            synchronized(movieLock) { movieCache.clear() }
+        }
     }
 
     override fun toString() = "StalkerApi(redacted)"
