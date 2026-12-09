@@ -24,6 +24,18 @@ class VodArtworkWindowTest {
         assertEquals(0f, vodPosterRowHeight(width, 0f, 8f), 0.01f)
     }
 
+    @Test fun seriesActionsAndSeasonsShareOriginAndEpisodesFit() {
+        for (height in listOf(150f, 180f, 205f, 236f, 270f, 400f)) {
+            val layout = vodSeriesActionLayout(height)
+            assertTrue(layout.top in 0f..56f)
+            assertTrue(layout.episodeWidth in 10f..150f)
+            assertTrue(layout.top + 102f + (layout.episodeWidth - 10f) * 9f / 16f <= height + 0.01f)
+        }
+        assertEquals(56f, vodSeriesActionLayout(270f).top, 0.01f)
+        assertEquals(150f, vodSeriesActionLayout(270f).episodeWidth, 0.01f)
+        assertEquals(25f, vodSeriesActionLayout(205f).top, 0.01f)
+    }
+
     @Test fun nextRowPeekIsSmallAndUsesOnlySurplusHeight() {
         val row = vodPosterRowHeight(914f, 530f, 8f)
         assertEquals(28f, vodNextRowPeekHeight(530f, row, 8f), 0.01f)

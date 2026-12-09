@@ -6,6 +6,20 @@ import app.lunatv.core.MediaKind
 
 internal const val VOD_POSTER_COLUMNS = 7
 
+internal data class VodSeriesActionLayout(val top: Float, val episodeWidth: Float)
+
+/** Keep actions and seasons at the same origin. Fit the episode strip in the
+ * remaining height, rather than scrolling the whole action panel with focus.
+ * 44dp season row + 8dp gap + 8dp bottom + 42dp episode chrome/padding.
+ */
+internal fun vodSeriesActionLayout(height: Float): VodSeriesActionLayout {
+    val available = height.coerceAtLeast(0f)
+    val top = (available - 180f).coerceIn(0f, 56f)
+    val pictureHeight = (available - top - 102f).coerceAtLeast(0f)
+    val width = (pictureHeight * 16f / 9f + 10f).coerceIn(10f, 150f)
+    return VodSeriesActionLayout(top, width)
+}
+
 /** Width drives the 2:3 poster, not the height of the screen. The unused
  * height belongs to the preview. On short screens reserve room for metadata
  * and let the image fit without cropping. All measurements are in dp.
