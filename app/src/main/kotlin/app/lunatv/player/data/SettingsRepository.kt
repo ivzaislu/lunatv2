@@ -12,9 +12,49 @@ import org.json.JSONObject
 private val Context.lunaSettings by preferencesDataStore(name = "luna_settings")
 
 enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
+internal enum class PlaylistSort { NAME, NAME_DESC, TYPE }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val playlistSortKey = stringPreferencesKey("playlist_sort_v1")
+    internal val playlistSort = store.data.map { p ->
+        PlaylistSort.entries.firstOrNull { it.name == p[playlistSortKey] } ?: PlaylistSort.NAME
+    }.distinctUntilChanged()
+    internal suspend fun setPlaylistSort(value: PlaylistSort) {
+        store.edit { it[playlistSortKey] = value.name }
+    }
+
+    private val groupKeyPrefix = "playlist_groups_v1_"
+    private fun groupKey(id: String) = stringPreferencesKey(groupKeyPrefix + id)
+    private fun decodeGroupPolicy(raw: String?): PlaylistGroupPolicy = runCatching {
+        if (raw == null) return@runCatching PlaylistGroupPolicy()
+        val json = JSONObject(raw)
+        val overrides = json.getJSONObject("overrides")
+        require(overrides.length() <= 20_000)
+        PlaylistGroupPolicy(json.optBoolean("alphabetical"), json.optBoolean("showNew", true),
+            overrides.keys().asSequence().associateWith { overrides.getBoolean(it) })
+    }.getOrDefault(PlaylistGroupPolicy())
+
+    internal val playlistGroups = store.data.map { p ->
+        p.asMap().entries.mapNotNull { (key, value) ->
+            if (key.name.startsWith(groupKeyPrefix) && value is String)
+                key.name.removePrefix(groupKeyPrefix) to decodeGroupPolicy(value)
+            else null
+        }.toMap()
+    }.distinctUntilChanged()
+
+    internal suspend fun updatePlaylistGroups(id: String, change: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
+        require(id.isNotBlank() && id.length <= 128)
+        store.edit { p ->
+            val key = groupKey(id)
+            val next = change(decodeGroupPolicy(p[key]))
+            require(next.overrides.size <= 20_000 && next.overrides.keys.all { it.length == 64 })
+            p[key] = JSONObject().put("alphabetical", next.alphabetical).put("showNew", next.showNew)
+                .put("overrides", JSONObject(next.overrides)).toString()
+        }
+    }
+
+    internal suspend fun removePlaylistGroups(id: String) { store.edit { it.remove(groupKey(id)) } }
     private val guideFeedsKey = stringPreferencesKey("guide_global_feeds_v2")
     private val oldGuideFeedsKey = stringPreferencesKey("guide_manual_feeds_v1")
     private fun decodeFeeds(p: Preferences): List<String> {

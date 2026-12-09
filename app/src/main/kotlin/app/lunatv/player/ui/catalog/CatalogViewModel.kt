@@ -18,15 +18,42 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import app.lunatv.core.PlaylistGroupPolicy
+import app.lunatv.player.data.PlaylistSort
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 internal class CatalogViewModel(application: Application) : AndroidViewModel(application) {
     private val graph = (application as LunaApplication).graph
     private val reader = graph.catalogReader
-    private val browser = CatalogBrowser(viewModelScope, load = reader::index)
+    private var groupPolicies = emptyMap<String, PlaylistGroupPolicy>()
+    private val browser = CatalogBrowser(viewModelScope, load = { source ->
+        val index = reader.index(source)
+        val policy = groupPolicies[source.sourceId] ?: PlaylistGroupPolicy()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { index.withGroups(policy) }
+    })
     val state = browser.state
     private var launchJob: Job? = null
-    init { viewModelScope.launch { reader.sources.collect { browser.sources(it) } } }
+    init {
+        viewModelScope.launch {
+            combine(reader.sources, graph.settings.playlistSort, graph.settings.playlistGroups) { sources, sort, policies ->
+                Triple(sources, sort, policies)
+            }.collect { (sources, sort, policies) ->
+                val changed = groupPolicies != policies
+                groupPolicies = policies
+                val ordered = when (sort) {
+                    PlaylistSort.NAME -> sources
+                    PlaylistSort.NAME_DESC -> sources.sortedByDescending { it.name.lowercase(Locale.ROOT) }
+                    // Reader's projection does not include protocol. Type order is
+                    // applied to the settings list, not guessed for channel navigation.
+                    PlaylistSort.TYPE -> sources
+                }
+                browser.sources(ordered)
+                if (changed) browser.refresh()
+            }
+        }
+    }
     fun activate() = browser.activate()
     fun cancelLaunch() { launchJob?.cancel() }
     fun deactivate() { launchJob?.cancel(); browser.deactivate() }

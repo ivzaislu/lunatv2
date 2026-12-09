@@ -80,6 +80,27 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
 
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
+    /** Settings only read aggregated group metadata, not URLs or a full channel index. */
+    internal fun liveGroups(id: String): Flow<List<PlaylistGroup>> = db.catalog().groups(id).map { rows ->
+        val counts = linkedMapOf<String, Int>()
+        for (row in rows) {
+            val name = row.groupName?.trim().orEmpty()
+            counts[name] = (counts[name] ?: 0) + row.count
+        }
+        counts.map { (name, count) -> PlaylistGroup(PlaylistIdentity.digest("group.v1", id, name), name, count) }
+    }
+
+    /** Renaming alone does not invalidate a successfully imported catalogue. */
+    internal suspend fun rename(id: String, name: String) = withContext(Dispatchers.IO) {
+        val label = SourceInput.name(name)
+        stalkerLock.withLock {
+            db.withTransaction {
+                val row = dao.get(id) ?: throw ProviderException(ProviderFailure.STORAGE)
+                check(dao.update(row.copy(name = label)) == 1)
+            }
+        }
+    }
+
     internal val movieSources = dao.movieSources()
     internal val seriesSources = dao.seriesSources()
 

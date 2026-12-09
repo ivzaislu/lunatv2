@@ -79,12 +79,22 @@ class PlaylistIndex private constructor(
         val rows = if (groupId == null) all else grouped[groupId].orEmpty()
         return rows.indexOfFirst { it.ref.stableId == stableId }.takeIf { it >= 0 }?.div(size)
     }
+    /** Preserve original refs/ordinals; only navigation visibility/order changes. */
+    fun withGroups(policy: PlaylistGroupPolicy): PlaylistIndex {
+        val visible = groups.filter { policy.visible(it.id) }
+            .let { if (policy.alphabetical) it.sortedBy { row -> row.name.lowercase(Locale.ROOT) } else it }
+        if (visible == groups) return this
+        val ids = visible.mapTo(HashSet()) { it.id }
+        return PlaylistIndex(sourceId, generation, visible, all.filter { it.groupId in ids },
+            grouped.filterKeys { it in ids })
+    }
+
     companion object {
         /** Aggregate navigation only: retain original source/generation/ordinal/stableId on every ref.
          * Equal group names are merged without deduplicating channels from different sources. */
         fun combine(indexes: List<PlaylistIndex>, checkCanceled: () -> Unit = {}): PlaylistIndex {
             require(indexes.isNotEmpty() && indexes.map { it.sourceId }.distinct().size == indexes.size)
-            require(indexes.sumOf { it.count.toLong() } in 1L..100_000L)
+            require(indexes.sumOf { it.count.toLong() } in 0L..100_000L)
             val names = linkedMapOf<String, String>()
             val buckets = linkedMapOf<String, MutableList<PlaylistListing>>()
             val all = ArrayList<PlaylistListing>()
@@ -135,6 +145,17 @@ class PlaylistIndex private constructor(
                 buckets.map { (id, rows) -> PlaylistGroup(id, labels.getValue(id), rows.size) }, all, buckets)
         }
     }
+}
+
+/** Group preferences use stable source-scoped group IDs, not row positions.
+ * Explicit overrides survive refresh; previously unknown groups follow showNew. */
+data class PlaylistGroupPolicy(val alphabetical: Boolean = false, val showNew: Boolean = true,
+                               val overrides: Map<String, Boolean> = emptyMap()) {
+    fun visible(id: String) = overrides[id] ?: showNew
+    fun setVisible(id: String, visible: Boolean) = copy(overrides = overrides + (id to visible))
+    fun setAll(ids: List<String>, visible: Boolean) = copy(overrides = overrides + ids.associateWith { visible })
+    fun setShowNew(ids: List<String>, enabled: Boolean) =
+        copy(showNew = enabled, overrides = overrides + ids.associateWith(::visible))
 }
 
 object PlaylistStreamPolicy {

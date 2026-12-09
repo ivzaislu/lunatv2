@@ -44,6 +44,7 @@ class CatalogArchiveRow(val ordinal: Int, val url: String, val catchupType: Stri
     override fun toString() = "CatalogArchiveRow(redacted)"
 }
 
+data class CatalogGroupCount(val groupName: String?, val count: Int, val firstOrdinal: Int)
 class CatalogSeedRow(val ordinal: Int, val title: String, val groupName: String?, val number: String?,
     val tvgId: String?, val streamKey: String)
 
@@ -68,6 +69,10 @@ interface CatalogDao {
     fun archiveEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogArchiveRow>
     @Query("SELECT DISTINCT tvgId FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND tvgId IS NOT NULL")
     fun guideIds(id: String, generation: String): List<String>
+    @Query("""SELECT e.groupName, COUNT(*) AS count, MIN(e.ordinal) AS firstOrdinal
+        FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId AND r.publishedGeneration = e.generation
+        WHERE e.sourceId = :id GROUP BY e.groupName ORDER BY firstOrdinal""")
+    fun groups(id: String): Flow<List<CatalogGroupCount>>
     @Query("SELECT * FROM sources WHERE id = :id") fun source(id: String): SourceRow?
     @Query("SELECT * FROM connections WHERE sourceId = :id") fun connection(id: String): ConnectionRow?
     @Query("SELECT * FROM catalog_runs WHERE sourceId = :id") fun run(id: String): CatalogRunRow?
