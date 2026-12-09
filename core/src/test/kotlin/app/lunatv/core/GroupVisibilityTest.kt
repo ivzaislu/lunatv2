@@ -30,6 +30,28 @@ class GroupVisibilityTest {
         assertTrue(policy.setAll(listOf(a, b), true).visible(a, "US| News"))
     }
 
+    @Test fun fullCountryAndLanguagePrefixesShareTheExistingCode() {
+        val names = mapOf(
+            "TURKISH YABANCI" to "TR", "TURKISH NETFLIX" to "TR", "TURKISH ANIME" to "TR",
+            "MALTA DRAMA" to "MT", "GREECE INTERNATIONAL SERIES" to "GR",
+            "GREECE TURKISH SERIES" to "GR", "GREECE ANIME" to "GR", "GREECE KIDS" to "GR",
+            "GREEK ASIATIKES SERIES" to "GR", "GREEK ELLINIKES SEIRES" to "GR",
+            "GREEK REALITY SHOWS" to "GR", "GR| SERIES" to "GR", "[Greek] Series" to "GR",
+            "turkish: Films" to "TR", "UNITED KINGDOM Movies" to "UK",
+            "GERMAN NETFLIX" to "DE", "FRANCE Films" to "FR")
+        names.forEach { (name, code) -> assertEquals(name, code, GroupPrefix.code(name)) }
+        listOf("NETFLIX", "DRAMA", "ACTION MOVIES", "INTERNATIONAL SERIES",
+            "BEST GREEK FILMS", "TURKISHNESS", "GREEKISH SERIES", "MALTAISE").forEach {
+            assertNull(it, GroupPrefix.code(it))
+        }
+        val policy = PlaylistGroupPolicy().setVisible("greek-anime", false).setPrefix("GR", false)
+        assertFalse(policy.visible("new", "GREECE FUTURE SERIES"))
+        assertFalse(policy.visible("old", "GREEK REALITY SHOWS"))
+        assertTrue(policy.visible("new", "TURKISH ANIME"))
+        assertFalse(policy.setPrefix("GR", true).visible("greek-anime", "GREECE ANIME"))
+        assertTrue(policy.setPrefix("GR", true).visible("old", "GREEK REALITY SHOWS"))
+    }
+
     @Test fun tvIndexKeepsOnlyEnabledPrefixRows() {
         val index = PlaylistIndex.build("source", "generation", listOf(
             PlaylistSeed(0, "US", "US| News", null, null, "one"),
@@ -43,8 +65,8 @@ class GroupVisibilityTest {
 
     private class Part(override val sourceId: String) : PlayableVodRepository {
         val calls = mutableListOf<String?>()
-        val rows = listOf(VodCategory("us", "US| Films"), VodCategory("de", "DE| Filme"),
-            VodCategory("ru", "RU| Фильмы"), VodCategory("other", "Other"))
+        val rows = listOf(VodCategory("us", "US| Films"), VodCategory("de", "GERMAN Filme"),
+            VodCategory("ru", "RUSSIAN Фильмы"), VodCategory("other", "Other"))
         override val supportsSearch = true
         override val supportsYearFilter = true
         override suspend fun categories(kind: MediaKind) = rows

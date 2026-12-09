@@ -30,6 +30,7 @@ class GroupSettingsTest {
             assertFalse(tv.visible("future", "|US| News"))
             assertTrue(tv.visible("future", "DE: News"))
             assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "[DE] Film"))
+            assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "GERMAN NETFLIX"))
             assertTrue(vod.getValue(MediaKind.MOVIE to id).visible("future", "RU: Film"))
             assertFalse(vod.getValue(MediaKind.SERIES to id).visible("future", "RU - Series"))
             reopened.updateVodGroups(id, MediaKind.MOVIE) { it.setPrefix("DE", true) }

@@ -151,16 +151,55 @@ class PlaylistIndex private constructor(
  * Explicit overrides survive refresh; previously unknown groups follow showNew. */
 /** Only explicit short pipe-delimited provider prefixes are grouped; no language guessing. */
 object GroupPrefix {
-    // Match explicit provider delimiters only; a bare word or title is not a language.
+    // Preserve existing explicit codes and recognize a curated set of full provider prefixes.
     private val patterns = listOf(
         Regex("^\uFEFF?\\s*\\|?\\s*([A-Za-z]{2,3})\\s*\\|"),
         Regex("^\uFEFF?\\s*\\[\\s*([A-Za-z]{2,3})\\s*\\]"),
         Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s*[:：｜]"),
         Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s+[-–—/]\\s+")
     )
-    fun code(name: String): String? = patterns.firstNotNullOfOrNull {
-        it.find(name)?.groupValues?.get(1)
-    }?.uppercase(Locale.ROOT)
+    // Country/language aliases are deliberately explicit. Do not group arbitrary
+    // first words (e.g. NETFLIX, DRAMA, ACTION), or inspect words inside a title.
+    // Codes remain compatible with stored block preferences.
+    private val aliases = mapOf(
+        "TURKISH" to "TR", "TURKEY" to "TR", "TÜRKİYE" to "TR", "TÜRKÇE" to "TR",
+        "GREECE" to "GR", "GREEK" to "GR", "MALTA" to "MT", "MALTESE" to "MT",
+        "GERMANY" to "DE", "GERMAN" to "DE", "DEUTSCH" to "DE", "DEUTSCHLAND" to "DE",
+        "RUSSIA" to "RU", "RUSSIAN" to "RU", "РОССИЯ" to "RU", "РУССКИЕ" to "RU",
+        "FRANCE" to "FR", "FRENCH" to "FR", "FRANÇAIS" to "FR",
+        "SPAIN" to "ES", "SPANISH" to "ES", "ESPAÑOL" to "ES",
+        "ITALY" to "IT", "ITALIAN" to "IT", "ITALIANO" to "IT",
+        "PORTUGAL" to "PT", "PORTUGUESE" to "PT",
+        "POLAND" to "PL", "POLISH" to "PL", "POLSKA" to "PL",
+        "NETHERLANDS" to "NL", "DUTCH" to "NL", "BELGIUM" to "BE",
+        "UKRAINE" to "UA", "UKRAINIAN" to "UA", "УКРАЇНА" to "UA",
+        "ROMANIA" to "RO", "ROMANIAN" to "RO",
+        "BULGARIA" to "BG", "BULGARIAN" to "BG",
+        "CROATIA" to "HR", "CROATIAN" to "HR", "SERBIA" to "RS", "SERBIAN" to "RS",
+        "ALBANIA" to "AL", "ALBANIAN" to "AL",
+        "HUNGARY" to "HU", "HUNGARIAN" to "HU",
+        "CZECH" to "CZ", "CZECHIA" to "CZ", "SLOVAKIA" to "SK", "SLOVAK" to "SK",
+        "SWEDEN" to "SE", "SWEDISH" to "SE", "NORWAY" to "NO", "NORWEGIAN" to "NO",
+        "DENMARK" to "DK", "DANISH" to "DK", "FINLAND" to "FI", "FINNISH" to "FI",
+        "UNITED KINGDOM" to "UK", "BRITISH" to "UK",
+        "UNITED STATES" to "US", "AMERICAN" to "US",
+        "ENGLISH" to "EN", "CANADA" to "CA", "AUSTRALIA" to "AU",
+        "BRAZIL" to "BR", "BRAZILIAN" to "BR", "MEXICO" to "MX",
+        "INDIA" to "IN", "INDIAN" to "IN", "PAKISTAN" to "PK", "PAKISTANI" to "PK",
+        "JAPAN" to "JP", "JAPANESE" to "JP", "CHINA" to "CN", "CHINESE" to "CN",
+        "KOREAN" to "KR", "SOUTH KOREA" to "KR", "THAILAND" to "TH", "THAI" to "TH"
+    )
+    private val aliasPattern = Regex("^\\s*[|\\[]?\\s*(" +
+        aliases.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } +
+        ")(?=$|\\s|[|\\]:：｜/–—-])")
+
+    fun code(name: String): String? {
+        val explicit = patterns.firstNotNullOfOrNull { it.find(name)?.groupValues?.get(1) }
+        if (explicit != null) return explicit.uppercase(Locale.ROOT)
+        val normalized = name.trimStart('\uFEFF').uppercase(Locale.ROOT)
+        val alias = aliasPattern.find(normalized)?.groupValues?.get(1) ?: return null
+        return aliases[alias]
+    }
     fun valid(value: String): Boolean = value.length in 2..3 && value.all { it in 'A'..'Z' }
 }
 
