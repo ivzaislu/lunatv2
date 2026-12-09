@@ -2,6 +2,7 @@ package app.lunatv.player.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -17,7 +18,6 @@ import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.SidePanel
 import app.lunatv.player.ui.components.browseRemote
 import app.lunatv.player.ui.components.LocalOpenMainMenu
-import app.lunatv.player.ui.components.openMenuOnLeft
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -44,6 +44,9 @@ import app.lunatv.player.ui.settings.SettingsPage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -190,21 +193,31 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else closeSettings()
     }
-    BackHandler(enabled = !menuOpen && !settingsOpen && !fullscreen && nav.back() != null) { vm.back() }
-
-    val menuButton = remember { FocusRequester() }
-    val content = remember { FocusRequester() }
-    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ drawer.main() })
-    LaunchedEffect(Unit) {
-        if (fullscreen || settingsOpen || busy) return@LaunchedEffect
-        val target = menuButton
-        repeat(10) {
-            withFrameNanos { }
-            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
-        }
+    // Section-specific BackHandlers are composed below and take precedence.
+    // At the browse root Back is a menu fallback for remotes without MENU.
+    BackHandler(enabled = !menuOpen && !settingsOpen && !fullscreen && !busy) {
+        if (nav.choosingSource) vm.back() else drawer.main()
     }
+
+    val content = remember { FocusRequester() }
+    val shell = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    var shellHasFocus by remember { mutableStateOf(false) }
+    var shellIsFocused by remember { mutableStateOf(false) }
+    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ drawer.main() })
     val window = LocalWindowInfo.current
     val modalOpen = menuOpen || settingsOpen
+    // Keep an invisible focus target only as a fallback for loading/empty
+    // content. The actual guide, poster grid and library own normal focus.
+    LaunchedEffect(nav.section, fullscreen, modalOpen, busy, shellHasFocus) {
+        if (fullscreen || modalOpen || busy || shellHasFocus) return@LaunchedEffect
+        snapshotFlow { window.isWindowFocused }.first { it }
+        repeat(2) { withFrameNanos { } }
+        if (!shellHasFocus) runCatching {
+            shell.requestFocus()
+            focusManager.moveFocus(FocusDirection.Enter)
+        }
+    }
     LaunchedEffect(modalOpen, nav.section, fullscreen) {
         val section = nav.section.name + if (fullscreen) ":player" else ":browse"
         if (modalOpen) focusReturn.capture(section)
@@ -226,21 +239,21 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 owner.stop()
         })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
-        Column(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
-            .then(remote), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CompactAction("☰", stringResource(R.string.ui_main_menu), { openMenu?.invoke() },
-                    Modifier.focusRequester(menuButton).openMenuOnLeft(openMenu).testTag("open_main_menu"), enabled = openMenu != null)
-                Text(stringResource(if (nav.choosingSource) R.string.choose_source else nav.section.label()),
-                    color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                CompactAction("⚙", stringResource(R.string.nav_settings), { openSettings() }, enabled = !busy)
-                Text(stringResource(R.string.brand), color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-            Box(
-                Modifier.fillMaxWidth().weight(1f).background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding),
-            ) {
+        Box(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
+            .then(remote)
+            .focusRequester(shell)
+            .onFocusChanged { state -> shellHasFocus = state.hasFocus; shellIsFocused = state.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (!shellIsFocused || openMenu == null) return@onPreviewKeyEvent false
+                val direction = event.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
+                if (!direction) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                    if (event.key == Key.DirectionLeft) openMenu()
+                    else focusManager.moveFocus(FocusDirection.Enter)
+                }
+                true
+            }.focusable()) {
+            Box(Modifier.fillMaxSize().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
