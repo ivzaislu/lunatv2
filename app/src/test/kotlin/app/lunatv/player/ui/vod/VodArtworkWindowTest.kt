@@ -56,6 +56,31 @@ class VodArtworkWindowTest {
         assertEquals((7..20).toSet(), window.map { it.key.mediaId.toInt() }.toSet())
     }
 
+    @Test fun movingOntoLeftmostPosterDoesNotOpenCategoriesOnRelease() {
+        val gesture = VodDirectionPress()
+        val left = 21
+        gesture.down(rows[1].key, left, 100L, 0, false)
+        assertFalse(gesture.up(rows[0].key, left, 100L, false))
+        gesture.down(rows[0].key, left, 200L, 0, true)
+        assertTrue(gesture.up(rows[0].key, left, 200L, false))
+        assertFalse(gesture.up(rows[0].key, left, 200L, false))
+    }
+
+    @Test fun repeatedAndCanceledEdgePressesCannotTriggerExtraNavigation() {
+        val gesture = VodDirectionPress()
+        val left = 21
+        gesture.down(rows[1].key, left, 100L, 0, false)
+        gesture.down(rows[0].key, left, 100L, 1, true)
+        assertFalse(gesture.up(rows[0].key, left, 100L, false))
+        gesture.down(rows[0].key, left, 200L, 0, true)
+        gesture.down(rows[0].key, left, 200L, 1, true)
+        assertFalse(gesture.up(rows[0].key, left, 200L, true))
+        gesture.down(rows[0].key, left, 300L, 0, true)
+        assertFalse(gesture.up(rows[7].key, left, 300L, false))
+        gesture.down(rows[0].key, left, 400L, 0, true)
+        assertFalse(gesture.up(rows[0].key, left, 401L, false))
+    }
+
     @Test fun verticalNavigationKeepsColumnAndHandlesPartialRows() {
         assertEquals(10, vodVerticalTarget(3, 21, true, false))
         assertEquals(3, vodVerticalTarget(10, 21, false, false))

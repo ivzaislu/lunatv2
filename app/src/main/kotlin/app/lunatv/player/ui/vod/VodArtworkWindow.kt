@@ -6,6 +6,26 @@ import app.lunatv.core.MediaKind
 
 internal const val VOD_POSTER_COLUMNS = 7
 
+/** A release on a newly focused poster is not a new directional press.
+ * Native downTime and original VodKey bind an intercepted edge gesture to
+ * its initial key-down; autorepeat cannot arm an edge after moving there.
+ */
+internal class VodDirectionPress {
+    private data class Press(val origin: VodKey, val code: Int, val downTime: Long)
+    private var armed: Press? = null
+
+    fun down(origin: VodKey, code: Int, downTime: Long, repeat: Int, intercept: Boolean) {
+        if (repeat == 0) armed = if (intercept) Press(origin, code, downTime) else null
+    }
+
+    fun up(origin: VodKey, code: Int, downTime: Long, canceled: Boolean): Boolean {
+        val press = armed ?: return false
+        if (press.code != code) return false
+        armed = null
+        return !canceled && press.origin == origin && press.downTime == downTime
+    }
+}
+
 internal data class VodSeriesActionLayout(val top: Float, val episodeWidth: Float)
 
 /** Keep actions and seasons at the same origin. Fit the episode strip in the

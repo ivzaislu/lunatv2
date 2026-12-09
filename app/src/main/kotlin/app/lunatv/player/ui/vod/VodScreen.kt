@@ -460,6 +460,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val targetItem = remember(rows, restore) { rows.firstOrNull { it.key == restore } ?: rows.first() }
     val target = targetItem.key
     var pendingIndex by remember(grid) { mutableStateOf<Int?>(null) }
+    val directionPress = remember(grid) { VodDirectionPress() }
     val pendingTarget = pendingIndex?.let { rows.getOrNull(it)?.key }
     val focusTarget = pendingTarget ?: target
     val slide by animateFloatAsState(if (expanded) 1f else 0f, tween(280), label = "vod_actions_slide")
@@ -592,13 +593,28 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                                 index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1
                             val down = event.key == Key.DirectionDown && index >= 0
                             val up = event.key == Key.DirectionUp && index >= VOD_POSTER_COLUMNS
-                            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                                if (leftEdge) { pendingIndex = null; onCategories() }
-                                if (rightEdge) pendingIndex = vodRightWrap(index, rows.size, hasMore)
-                                if (down || up) pendingIndex = vodVerticalTarget(index, rows.size, down, hasMore)
+                            val handled = leftEdge || rightEdge || down || up
+                            val native = event.nativeKeyEvent
+                            val direction = event.key == Key.DirectionLeft || event.key == Key.DirectionRight ||
+                                event.key == Key.DirectionUp || event.key == Key.DirectionDown
+                            if (!direction) return@onPreviewKeyEvent false
+                            when (event.type) {
+                                KeyEventType.KeyDown -> {
+                                    directionPress.down(item.key, native.keyCode, native.downTime,
+                                        native.repeatCount, handled)
+                                    if (!rightEdge && !down && !up) pendingIndex = null
+                                }
+                                KeyEventType.KeyUp -> {
+                                    val startedHere = directionPress.up(item.key, native.keyCode,
+                                        native.downTime, native.isCanceled)
+                                    if (startedHere && !expanded && slide == 0f && restoreFocusAllowed) {
+                                        if (leftEdge) { pendingIndex = null; onCategories() }
+                                        if (rightEdge) pendingIndex = vodRightWrap(index, rows.size, hasMore)
+                                        if (down || up) pendingIndex = vodVerticalTarget(index, rows.size, down, hasMore)
+                                    }
+                                }
                             }
-                            if (event.type == KeyEventType.KeyDown && !rightEdge && !down && !up) pendingIndex = null
-                            leftEdge || rightEdge || down || up
+                            handled
                         }, appearance, onContext, artworkIdentity = artworkConfig) { onSelect(item.key) }
                         }
                     }
