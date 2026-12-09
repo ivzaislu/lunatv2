@@ -441,4 +441,8 @@
     <string name="vod_preview_cast">Cast: %1$s</string>
     <string name="vod_preview_director">Director: %1$s</string>
     <string name="vod_trailer">Trailer</string>
+    <plurals name="vod_season_count">
+        <item quantity="one">%d season</item>
+        <item quantity="other">%d seasons</item>
+    </plurals>
 </resources>

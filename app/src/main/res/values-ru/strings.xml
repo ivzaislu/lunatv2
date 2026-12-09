@@ -440,4 +440,10 @@
     <string name="vod_preview_cast">В ролях: %1$s</string>
     <string name="vod_preview_director">Режиссёр: %1$s</string>
     <string name="vod_trailer">Трейлер</string>
+    <plurals name="vod_season_count">
+        <item quantity="one">%d сезон</item>
+        <item quantity="few">%d сезона</item>
+        <item quantity="many">%d сезонов</item>
+        <item quantity="other">%d сезона</item>
+    </plurals>
 </resources>

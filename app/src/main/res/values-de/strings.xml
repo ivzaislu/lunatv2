@@ -440,4 +440,8 @@
     <string name="vod_preview_cast">Besetzung: %1$s</string>
     <string name="vod_preview_director">Regie: %1$s</string>
     <string name="vod_trailer">Trailer</string>
+    <plurals name="vod_season_count">
+        <item quantity="one">%d Staffel</item>
+        <item quantity="other">%d Staffeln</item>
+    </plurals>
 </resources>

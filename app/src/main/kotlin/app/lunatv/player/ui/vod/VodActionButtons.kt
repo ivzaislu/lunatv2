@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun VodActionButtons(item: VodItem, first: FocusRequester, enabled: Boolean,
                              onWatch: ((VodKey) -> Unit)?, favoritesEnabled: Boolean,
-                             modifier: Modifier = Modifier) {
+                             modifier: Modifier = Modifier, downFocus: FocusRequester? = null) {
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
     val entries by graph.library.entries.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -44,14 +44,14 @@ internal fun VodActionButtons(item: VodItem, first: FocusRequester, enabled: Boo
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvButton(stringResource(R.string.ui_watch), { onWatch?.invoke(item.key) },
                 Modifier.then(if (canWatch) Modifier.focusRequester(first) else Modifier)
-                    .focusProperties { canFocus = enabled && canWatch },
+                    .focusProperties { canFocus = enabled && canWatch; down = downFocus ?: FocusRequester.Default },
                 enabled = enabled && canWatch)
             TvButton(stringResource(R.string.vod_trailer), {
                 if (trailer != null) error = !runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer")))
                 }.isSuccess
             }, Modifier.then(if (firstTrailer) Modifier.focusRequester(first) else Modifier)
-                .focusProperties { canFocus = enabled && canTrailer }, enabled = enabled && canTrailer)
+                .focusProperties { canFocus = enabled && canTrailer; down = downFocus ?: FocusRequester.Default }, enabled = enabled && canTrailer)
             TvButton(stringResource(R.string.nav_favorites), {
                 if (!busy) {
                     busy = true
@@ -64,7 +64,7 @@ internal fun VodActionButtons(item: VodItem, first: FocusRequester, enabled: Boo
                     }
                 }
             }, Modifier.then(if (firstFavorite) Modifier.focusRequester(first) else Modifier)
-                .focusProperties { canFocus = enabled && favoritesEnabled }, selected = favorite,
+                .focusProperties { canFocus = enabled && favoritesEnabled; down = downFocus ?: FocusRequester.Default }, selected = favorite,
                 enabled = enabled && favoritesEnabled)
         }
         if (error) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 13.sp)
