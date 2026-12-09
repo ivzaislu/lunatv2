@@ -71,6 +71,8 @@ import app.lunatv.player.ui.vod.LocalVodBrowseMemory
 import app.lunatv.player.ui.components.CompactAction
 import app.lunatv.player.ui.settings.SettingsBack
 import app.lunatv.player.ui.settings.LocalSettingsBack
+import app.lunatv.player.ui.settings.SettingsPages
+import app.lunatv.player.ui.settings.SettingsPageHost
 import app.lunatv.player.ui.components.FocusReturn
 import app.lunatv.player.ui.components.LocalFocusReturn
 import app.lunatv.player.ui.components.returnFocus
@@ -130,6 +132,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val menuOpen = drawer.level != null
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val innerSettingsBack = remember { SettingsBack() }
+    val settingsPages = remember { SettingsPages() }
     var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
     var selectedPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistChild by remember { mutableStateOf<PlaylistSettingsChild?>(null) }
@@ -178,6 +181,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     fun closeSettings() {
         if (busy) return
+        settingsPages.clear()
         innerSettingsBack.clear()
         sourceVm.clear()
         sourcePicker = null
@@ -189,6 +193,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     fun settingsBack() {
         if (busy) return
+        if (settingsPages.pop()) return
         if (innerSettingsBack.dispatch()) return
         val picker = sourcePicker
         if (picker != null) {
@@ -292,8 +297,9 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         (settingsPage == SettingsPage.PLAYLISTS && selectedPlaylist == null)))
         D.NavigationPanelWidth else D.DetailPanelWidth
     if (settingsOpen) SidePanel(right = true, width = settingsWidth, onClosed = ::closeSettings,
-        onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null) ::settingsBack else null, dismissEnabled = !busy) { close ->
+        onBack = ::settingsBack, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
+        SettingsPageHost(settingsPages) {
         Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             val title = when {
                 sourcePicker?.source != null && editing != null -> stringResource(when (sourceEditSection) {
@@ -358,6 +364,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         })
                 }
             }
+        }
         }
         }
     }

@@ -4,7 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 
 /** The right drawer's Dialog receives system Back before the underlying Activity.
- * Register inner actions explicitly so Back closes an expanded choice/test before its page.
+ * Register inner actions explicitly so Back closes local confirmations/tests before leaving their page.
+ * Separate selection pages are handled first by SettingsPages.
  */
 internal class SettingsBack {
     private val callbacks = LinkedHashMap<Any, () -> Unit>()

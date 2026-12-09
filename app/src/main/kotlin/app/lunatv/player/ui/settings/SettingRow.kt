@@ -70,30 +70,36 @@ internal fun SettingsHeading(label: String) {
         modifier = Modifier.padding(start = D.PanelPadding, top = D.HeadingTopPadding, bottom = D.ListLabelGap))
 }
 
-/** Explicit in-place selection. Back closes choices before leaving the settings page. */
+/** Choices are a separate page, never a list inserted below the row. */
 @Composable
 internal fun <T> SettingChoice(label: String, values: List<T>, selected: T, title: @Composable (T) -> String,
                                modifier: Modifier = Modifier, onChange: (T) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    var restore by remember { mutableStateOf(false) }
-    val row = remember { FocusRequester() }
-    val choice = remember { FocusRequester() }
-    fun close() { expanded = false; restore = true }
-    SettingsLocalBack(expanded, ::close)
-    Column(verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingRow(label, { if (expanded) close() else expanded = true },
-            modifier.focusRequester(row), value = title(selected), symbol = if (expanded) "⌃" else "›")
-        if (expanded) {
-            val target = values.indexOf(selected).coerceAtLeast(0)
-            values.forEachIndexed { index, value ->
-                SettingRow(title(value), { onChange(value); close() },
-                    Modifier.padding(start = D.PanelPadding).then(if (index == target) Modifier.focusRequester(choice) else Modifier),
-                    symbol = if (value == selected) "✓" else "", selected = value == selected)
+    val navigator = LocalSettingsPages.current
+    val change by rememberUpdatedState(onChange)
+    val choices by rememberUpdatedState(values)
+    val selection by rememberUpdatedState(selected)
+    val labelFor by rememberUpdatedState(title)
+    SettingsPageLink(label, modifier = modifier, value = title(selected), enabled = values.isNotEmpty()) { first ->
+        val options = choices
+        val target = options.indexOf(selection).coerceAtLeast(0)
+        val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = target)
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), state = list,
+            verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            items(options.size) { index ->
+                val option = options[index]
+                SettingRow(labelFor(option), {
+                    // Return to the original row before applying its selection.
+                    navigator.pop()
+                    change(option)
+                }, Modifier.then(if (index == target) Modifier.focusRequester(first) else Modifier),
+                    playlistEnabled = option == selection)
             }
-            LaunchedEffect(Unit) { withFrameNanos {}; runCatching { choice.requestFocus() } }
         }
-        LaunchedEffect(expanded, restore) {
-            if (!expanded && restore) { withFrameNanos {}; runCatching { row.requestFocus() }; restore = false }
+        LaunchedEffect(Unit) {
+            if (options.isNotEmpty()) {
+                list.scrollToItem(target)
+                repeat(6) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
+            }
         }
     }
 }

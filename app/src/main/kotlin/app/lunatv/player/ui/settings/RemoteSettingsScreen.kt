@@ -44,8 +44,6 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         Text(stringResource(R.string.remote_mapping_hint), color = C.Secondary, style = T.MenuValue)
         if (saved != null) {
-            var expanded by remember { mutableStateOf<RemoteButton?>(null) }
-            SettingsLocalBack(expanded != null) { expanded = null }
             RemoteButton.entries.forEach { button ->
                 val label = stringResource(when (button) {
                     RemoteButton.MENU -> R.string.remote_menu
@@ -58,12 +56,12 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                     RemoteButton.SUBTITLES -> R.string.osd_subtitles
                 })
 
-                SettingRow(label, { expanded = if (expanded == button) null else button },
-                    Modifier.then(if (button == RemoteButton.MENU) Modifier.focusRequester(first) else Modifier),
-                    symbol = if (expanded == button) "⌃" else "›")
-                if (expanded == button) {
+                SettingsPageLink(label,
+                    Modifier.then(if (button == RemoteButton.MENU) Modifier.focusRequester(first) else Modifier)) { firstGesture ->
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                     RemoteGesture.entries.forEach { gesture ->
-                        val actions = saved.remoteActions(button)
+                        val actions = (prefs ?: saved).remoteActions(button)
                         val selected = when (gesture) {
                             RemoteGesture.SINGLE -> actions.single
                             RemoteGesture.DOUBLE -> actions.double
@@ -92,10 +90,12 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                         RemoteBindingAction.SUBTITLES -> R.string.osd_subtitles
                         RemoteBindingAction.NONE, null -> R.string.remote_unassigned
                     })
-                        }, Modifier.padding(start = D.PanelPadding)) { action ->
+                        }, Modifier.then(if (gesture == RemoteGesture.SINGLE) Modifier.focusRequester(firstGesture) else Modifier)) { action ->
                             change { it.withRemoteAction(button, gesture, action) }
                         }
                     }
+                    }
+                    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { firstGesture.requestFocus() } }
                 }
             }
             var confirm by remember { mutableStateOf(false) }
