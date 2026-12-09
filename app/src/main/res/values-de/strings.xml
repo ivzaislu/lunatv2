@@ -513,4 +513,6 @@
     <string name="playlist_auto">Automatisch</string>
     <string name="playlist_custom">Benutzerdefiniert</string>
     <string name="playlist_device_auth">Geräteauthentifizierung</string>
+    <string name="playlist_epg_provider">EPG des Anbieters</string>
+    <string name="playlist_saved_epg">Gespeicherte EPG-Quellen</string>
 </resources>

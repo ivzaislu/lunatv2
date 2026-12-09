@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
+import app.lunatv.player.data.epgFeedScope
 import app.lunatv.player.data.PlaylistSort
 import app.lunatv.core.PlaylistGroupPolicy
 import app.lunatv.core.ChannelLogoSource
@@ -59,7 +60,7 @@ private fun ErrorLine(error: SourceError?) {
 }
 
 internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT, AUTH, FORMAT }
-internal enum class PlaylistSettingsChild { GROUPS, TMDB, ADVANCED }
+internal enum class PlaylistSettingsChild { GROUPS, TMDB, ADVANCED, GUIDE }
 
 @Composable
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
@@ -175,6 +176,12 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         if (child == PlaylistSettingsChild.ADVANCED) { returnChild = child; onChild(null) }
         else if (confirming) confirming = false else onSelect(null)
     }
+    if (child == PlaylistSettingsChild.GUIDE) {
+        PlaylistGuideScreen(source, onShift = { onEdit(source, SourceEditSection.GUIDE) }) {
+            returnChild = child; onChild(null)
+        }
+        return
+    }
     if (child == PlaylistSettingsChild.GROUPS) {
         PlaylistGroupsScreen(source) { returnChild = child; onChild(null) }
         return
@@ -184,6 +191,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         return
     }
     val saved = catalogs.firstOrNull { it.sourceId == source.id }
+    val guideSelections by settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     val logoOverrides by settings.playlistLogos.collectAsStateWithLifecycle(initialValue = emptyMap())
     val archiveDisabled by settings.archiveDisabled.collectAsStateWithLifecycle(initialValue = emptySet())
     val check = checks[source.id]
@@ -257,6 +265,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         returnChild == PlaylistSettingsChild.GROUPS -> "groups"
         returnChild == PlaylistSettingsChild.TMDB -> "tmdb"
         returnChild == PlaylistSettingsChild.ADVANCED -> "advanced"
+        returnChild == PlaylistSettingsChild.GUIDE -> SourceEditSection.GUIDE.name
         returnSection != SourceEditSection.ALL -> returnSection.name
         operationBusy -> if (source.loadLive && source.kind != SourceKind.VPORTAL) "groups" else "tmdb"
         else -> "enable"
@@ -273,8 +282,13 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
                 focusFor(SourceEditSection.CONNECTION.name), value = safeAddress ?: "—", enabled = !operationBusy)
             if (source.loadLive && source.kind != SourceKind.VPORTAL) {
-                SettingRow(stringResource(R.string.playlist_epg_sources), { onEdit(source, SourceEditSection.GUIDE) },
-                    focusFor(SourceEditSection.GUIDE.name), value = stringResource(if (connection?.epgUrl.isNullOrBlank()) R.string.playlist_epg_auto else R.string.playlist_epg_configured),
+                val guideChoice = guideSelections[source.id]
+                SettingRow(stringResource(R.string.playlist_epg_sources), { onChild(PlaylistSettingsChild.GUIDE) },
+                    focusFor(SourceEditSection.GUIDE.name), value = when {
+                        guideChoice == null -> stringResource(R.string.playlist_auto)
+                        guideChoice.isEmpty() -> stringResource(R.string.playlist_epg_provider)
+                        else -> stringResource(R.string.epg_source_count, guideChoice.size)
+                    },
                     enabled = !operationBusy)
                 SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
                     focusFor("groups"), enabled = source.loadLive)
@@ -333,6 +347,73 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     LaunchedEffect(source.id, child, returnSection) {
         repeat(10) { withFrameNanos {}; if (runCatching { val result: Any? = entry.requestFocus(); result != false }.getOrDefault(false)) return@LaunchedEffect }
     }
+}
+
+@Composable
+private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () -> Unit) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val settings = graph.settings
+    val feeds by settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
+    val selections by settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = null)
+    val selection = selections?.get(source.id)
+    val urls = feeds.orEmpty()
+    val ready = feeds != null && selections != null
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    val add = remember { FocusRequester() }
+    val input = remember { FocusRequester() }
+    fun change(action: suspend () -> Unit) {
+        if (saving || !ready) return
+        saving = true
+        scope.launch {
+            try { action(); failed = false }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+            finally { saving = false }
+        }
+    }
+    SettingsLocalBack(true) { if (!saving) {
+        if (adding) { adding = false; draft = "" } else back()
+    } }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        item {
+            SettingRow(stringResource(R.string.playlist_auto), { change { settings.setPlaylistGuide(source.id, null) } },
+                Modifier.focusRequester(first), playlistEnabled = selection == null, enabled = ready && !saving)
+            SettingRow(stringResource(R.string.playlist_epg_provider), { change { settings.setPlaylistGuide(source.id, emptySet()) } },
+                playlistEnabled = selection?.isEmpty() == true, enabled = ready && !saving)
+            SettingsHeading(stringResource(R.string.playlist_saved_epg))
+        }
+        items(urls, key = { epgFeedScope(it) }) { url ->
+            val id = epgFeedScope(url)
+            // Display host, never token-bearing path/query; index distinguishes same host.
+            val host = runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
+            val active = selection?.contains(id) == true
+            SettingRow("${urls.indexOf(url) + 1}. $host", {
+                change {
+                    val next = selection.orEmpty().filter { candidate -> urls.any { epgFeedScope(it) == candidate } }.toSet()
+                    settings.setPlaylistGuide(source.id, if (active) next - id else next + id)
+                }
+            }, playlistEnabled = active, enabled = ready && !saving)
+        }
+        item {
+            if (adding) {
+                Field(stringResource(R.string.epg_address), draft, { draft = it },
+                    Modifier.focusRequester(input), secret = true, enabled = !saving)
+                SettingRow(stringResource(R.string.guide_feed_save), {
+                    change { settings.addPlaylistGuide(source.id, draft); draft = ""; adding = false }
+                }, enabled = !saving && draft.isNotBlank())
+            } else SettingRow(stringResource(R.string.guide_feed_add), { adding = true },
+                Modifier.focusRequester(add), symbol = "+", enabled = ready && !saving && urls.size < 32)
+            SettingRow(stringResource(R.string.epg_shift), onShift, enabled = ready && !saving)
+            if (failed) ErrorLine(SourceError.INVALID)
+        }
+    }
+    LaunchedEffect(ready) { if (ready) { withFrameNanos {}; runCatching { first.requestFocus() } } }
+    LaunchedEffect(adding) { if (adding) { withFrameNanos {}; runCatching { input.requestFocus() } } }
 }
 
 @Composable
@@ -485,10 +566,9 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
                     playlistEnabled = format == option, enabled = !busy)
             }
         if (section == SourceEditSection.GUIDE) {
-            Field(stringResource(R.string.epg_address), epg, { epg = it }, Modifier.focusRequester(first), secret = true, enabled = !busy)
             val shifts = ((-1440..1440 step 30).toList() + listOfNotNull(shift.toIntOrNull())).distinct().sorted()
             SettingChoice(stringResource(R.string.epg_shift), shifts, shift.toIntOrNull() ?: 0,
-                title = { minutes -> String.format(java.util.Locale.ROOT, "%s%d:%02d",
+                modifier = Modifier.focusRequester(first), title = { minutes -> String.format(java.util.Locale.ROOT, "%s%d:%02d",
                     if (minutes < 0) "−" else "+", kotlin.math.abs(minutes) / 60, kotlin.math.abs(minutes) % 60) }) {
                 shift = it.toString()
             }

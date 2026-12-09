@@ -11,6 +11,12 @@ class SourceTest {
         assertTrue(a.loadMovies && a.loadSeries)
         assertNotEquals(a.id, b.id)
     }
+    @Test fun m3uSelectionDoesNotEnableUnsupportedVod() {
+        val source = SourceInput.selection(Source.create("List", SourceKind.M3U), true, true, true)
+        assertTrue(source.loadLive)
+        assertFalse(source.loadMovies)
+        assertFalse(source.loadSeries)
+    }
     @Test fun connectionIsValidatedWithoutPrintingSecrets() {
         val c = SourceInput.validate(SourceKind.VPORTAL, Connection("https://example.test/api", portalKey = "private-key"))
         assertEquals("https://example.test/api/", c.endpoint)

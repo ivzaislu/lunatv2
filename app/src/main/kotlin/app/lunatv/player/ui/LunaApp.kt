@@ -299,7 +299,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 sourcePicker?.source != null && editing != null -> stringResource(when (sourceEditSection) {
                     SourceEditSection.NAME -> R.string.source_name
                     SourceEditSection.CONNECTION -> R.string.source_address
-                    SourceEditSection.GUIDE -> R.string.playlist_epg_sources
+                    SourceEditSection.GUIDE -> R.string.epg_shift
                     SourceEditSection.AGENT -> R.string.playlist_user_agent
                     SourceEditSection.CONTENT -> R.string.content_selection
                     SourceEditSection.AUTH -> R.string.playlist_device_auth
@@ -307,6 +307,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     SourceEditSection.ALL -> sourcePicker?.source?.label() ?: R.string.playlists
                 })
                 sourcePicker != null -> stringResource(sourcePicker?.source?.label() ?: R.string.choose_source)
+                settingsPage == SettingsPage.PLAYLISTS && playlistChild == PlaylistSettingsChild.GUIDE ->
+                    stringResource(R.string.playlist_epg_sources)
                 settingsPage == SettingsPage.PLAYLISTS && playlistChild == PlaylistSettingsChild.GROUPS ->
                     stringResource(R.string.playlist_manage_groups)
                 settingsPage == SettingsPage.PLAYLISTS && playlistChild == PlaylistSettingsChild.ADVANCED ->

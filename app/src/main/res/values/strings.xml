@@ -514,4 +514,6 @@
     <string name="playlist_auto">Automatic</string>
     <string name="playlist_custom">Custom</string>
     <string name="playlist_device_auth">Device authentication</string>
+    <string name="playlist_epg_provider">Provider guide</string>
+    <string name="playlist_saved_epg">Saved guide sources</string>
 </resources>

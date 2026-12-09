@@ -50,7 +50,7 @@ internal fun TvEditableField(label: String, value: String, onChange: (String) ->
     LaunchedEffect(editing, restore) {
         if (!editing && restore) {
             snapshotFlow { window.isWindowFocused }.first { it }
-            repeat(6) { withFrameNanos {}; if (runCatching { row.requestFocus() }.getOrDefault(false)) {
+            repeat(6) { withFrameNanos {}; if (runCatching { val result: Any? = row.requestFocus(); result != false }.getOrDefault(false)) {
                 restore = false; return@LaunchedEffect
             } }
             restore = false

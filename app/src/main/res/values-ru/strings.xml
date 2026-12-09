@@ -515,4 +515,6 @@
     <string name="playlist_auto">Автоматически</string>
     <string name="playlist_custom">Пользовательский</string>
     <string name="playlist_device_auth">Авторизация устройства</string>
+    <string name="playlist_epg_provider">Телепрограмма провайдера</string>
+    <string name="playlist_saved_epg">Сохранённые источники</string>
 </resources>
