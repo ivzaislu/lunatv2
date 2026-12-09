@@ -177,6 +177,7 @@ internal class EpgService(
     }
 
     suspend fun clearCache(source: String? = null) = withContext(Dispatchers.IO) {
+        reader.clearNativeGuide(source)
         cache.mutex.withLock { cache.clear(source) }
         EpgDiagnostics.event(DiagnosticEvent.EPG_CACHE_CLEAR)
     }
@@ -190,7 +191,14 @@ internal class EpgService(
     suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis()): EpgNowNext? =
         withContext(Dispatchers.IO) {
             val input = try { reader.guideInput(listOf(ref)) }
-            catch (_: CatalogChanged) { null } ?: return@withContext null
+            catch (_: CatalogChanged) { return@withContext null }
+            if (input == null) {
+                val schedule = try { reader.nativeCached(ref, GuideWindow(now, now + 2 * 3600000L)) }
+                    catch (_: CatalogChanged) { null } ?: return@withContext null
+                val current = GuidePolicy.current(schedule, now)
+                val next = GuidePolicy.next(schedule, now)
+                return@withContext if (current == null && next == null) null else EpgNowNext(current, next)
+            }
             val key = GuideChannelKey(ref.sourceId, ref.stableId)
             val id = input.ids[key]
             val manual = if (input.shared) mappings.first()[key.mediaId] else null

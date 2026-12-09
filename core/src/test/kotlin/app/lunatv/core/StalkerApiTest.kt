@@ -231,6 +231,43 @@ class StalkerApiTest {
         }
     }
 
+    @Test fun nativeEpgPreservesUtcAndOnlyExplicitArchiveMarks() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(json("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"rec1","ch_id":"42","start_timestamp":1800000000,"stop_timestamp":1800003600,"name":"Past","mark_archive":1}]}}"""))
+            server.enqueue(json("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"rec2","ch_id":"42","start_timestamp":1800003600,"stop_timestamp":1800007200,"name":"Later","mark_archive":0}]}}"""))
+            server.enqueue(json("""{"js":{"cmd":"ffmpeg https://media.test/recording.ts"}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val rows = api.epgDay("42", "2027-01-15")
+                assertEquals(2, rows.size)
+                assertEquals(1_800_000_000_000L, rows[0].startMs)
+                assertTrue(rows[0].archived)
+                assertFalse(rows[1].archived)
+                assertEquals("https://media.test/recording.ts", api.archiveStream(rows[0].id).url)
+                val requests = List(5) { server.takeRequest() }
+                assertEquals("epg", requests[2].requestUrl!!.queryParameter("type"))
+                assertEquals("42", requests[2].requestUrl!!.queryParameter("ch_id"))
+                assertEquals("2", requests[3].requestUrl!!.queryParameter("p"))
+                assertEquals("tv_archive", requests[4].requestUrl!!.queryParameter("type"))
+                assertEquals("auto /media/rec1.mpg", requests[4].requestUrl!!.queryParameter("cmd"))
+            }
+        }
+    }
+
+    @Test fun nativeEpgRejectsWrongChannelAndDoesNotInventArchiveMark() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(json("""{"js":{"total_items":1,"data":[{"id":"x","ch_id":"99","start_timestamp":1800000000,"stop_timestamp":1800003600,"name":"Wrong","mark_archive":1}]}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val failure = try { api.epgDay("42", "2027-01-15"); error("Expected invalid channel") }
+                    catch (e: ProviderException) { e }
+                assertEquals(ProviderFailure.INVALID_RESPONSE, failure.reason)
+                server.enqueue(json("""{"js":{"total_items":1,"data":[{"id":"x","start_timestamp":1800000000,"stop_timestamp":1800003600,"name":"No channel","mark_archive":1}]}}"""))
+                assertFalse(api.epgDay("42", "2027-01-15").single().archived)
+            }
+        }
+    }
+
     @Test fun closedSessionCannotBeReused() = runBlocking {
         MockWebServer().use { server ->
             val api = StalkerApi(connection(server))

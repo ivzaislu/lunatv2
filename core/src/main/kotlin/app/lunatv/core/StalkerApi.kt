@@ -97,15 +97,15 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     }
 
     private suspend fun authorized(action: String, params: Map<String, String> = emptyMap(),
-                                   limit: Long = 1_048_576L): JsonElement {
+                                   limit: Long = 1_048_576L, type: String = "itv"): JsonElement {
         val first = activeSession()
         return try {
-            request(first.endpoint, action, first.token, params, type = "itv", limit = limit)
+            request(first.endpoint, action, first.token, params, type = type, limit = limit)
         } catch (e: ProviderException) {
             if (e.reason != ProviderFailure.AUTHENTICATION) throw e
             val renewed = activeSession(first)
             try {
-                request(renewed.endpoint, action, renewed.token, params, type = "itv", limit = limit)
+                request(renewed.endpoint, action, renewed.token, params, type = type, limit = limit)
             } catch (second: ProviderException) {
                 if (second.reason == ProviderFailure.AUTHENTICATION) lock.withLock {
                     if (session === renewed) session = null
@@ -237,6 +237,69 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         require(clean(command, 8192) == command)
         val js = authorized("create_link", mapOf("cmd" to command, "series" to "",
             "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0"))
+        return streamFrom(js)
+    }
+
+    /** UTC day table, with explicit archive markers. Do not infer time zones
+     * from local wall-clock strings or retention units. */
+    class EpgEntry(val id: String, val startMs: Long, val endMs: Long, val title: String,
+                   val description: String?, val archived: Boolean) {
+        override fun toString() = "StalkerEpgEntry(redacted)"
+    }
+
+    suspend fun epgDay(channelId: String, date: String): List<EpgEntry> {
+        require(clean(channelId, 128) == channelId && date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")))
+        val result = ArrayList<EpgEntry>()
+        val ids = HashSet<String>()
+        var expected: Int? = null
+        var stride: Int? = null
+        for (page in 1..32) {
+            currentCoroutineContext().ensureActive()
+            val js = authorized("get_simple_data_table", mapOf("ch_id" to channelId,
+                "date" to date, "p" to page.toString()), limit = 2L * 1024 * 1024, type = "epg")
+            val obj = js.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val data = obj.get("data")?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
+            val total = obj.scalar("total_items")?.toIntOrNull()?.takeIf { it in 0..2000 }
+                ?: if (obj.has("total_items")) incomplete() else null
+            val size = obj.scalar("max_page_items")?.toIntOrNull()?.takeIf { it in 1..2000 }
+                ?: if (obj.has("max_page_items")) incomplete() else null
+            if (total != null && expected != null && total != expected ||
+                size != null && stride != null && size != stride) incomplete()
+            if (expected == null) expected = total
+            if (stride == null) stride = size
+            if (result.size + data.size() > 2000 ||
+                expected?.let { result.size + data.size() > it } == true ||
+                stride?.let { data.size() > it } == true) incomplete()
+            for (value in data) {
+                val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+                if (row.has("ch_id") && row.scalar("ch_id") != channelId) invalid()
+                val id = clean(row.scalar("id"), 256) ?: invalid()
+                if (!ids.add(id)) incomplete()
+                val start = row.scalar("start_timestamp")?.toLongOrNull()?.takeIf { it in 0..32_503_680_000L } ?: invalid()
+                val end = row.scalar("stop_timestamp")?.toLongOrNull()?.takeIf { it in (start + 1)..32_503_680_000L } ?: invalid()
+                val title = clean(row.scalar("name"), 512) ?: invalid()
+                val description = row.scalar("descr")?.take(2000)
+                val archived = row.scalar("ch_id") == channelId && row.scalar("mark_archive").affirmative() &&
+                    id.matches(Regex("[A-Za-z0-9_-]{1,256}"))
+                result.add(EpgEntry(id, start * 1000L, end * 1000L, title, description, archived))
+            }
+            if (expected != null && result.size == expected) return result
+            if (data.size() == 0) {
+                if (expected != null) incomplete()
+                return result
+            }
+            if (expected != null && stride != null && data.size() != stride) incomplete()
+        }
+        incomplete()
+    }
+
+    suspend fun archiveStream(programmeId: String): PlayableStream {
+        require(programmeId.matches(Regex("[A-Za-z0-9_-]{1,256}")))
+        return streamFrom(authorized("create_link", mapOf("cmd" to "auto /media/${programmeId}.mpg"),
+            type = "tv_archive"))
+    }
+
+    private fun streamFrom(js: JsonElement): PlayableStream {
         val raw = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("cmd") ?: invalid()
         val url = raw.trim().split(Regex("\\s+")).lastOrNull()
             ?.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() &&
@@ -331,7 +394,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 .header("Accept", "application/json")
                 .header("User-Agent", saved.userAgent.ifBlank { "LunaTV" })
                 .header("X-User-Agent", "Model: MAG250; Link: WiFi")
-                .header("Cookie", "mac=" + saved.mac.replace(":", "%3A"))
+                .header("Cookie", "mac=" + saved.mac.replace(":", "%3A") +
+                    if (type == "epg" || type == "tv_archive") "; timezone=UTC" else "")
                 .header("Referer", saved.endpoint)
                 .apply { if (token != null) header("Authorization", "Bearer $token") }
                 .build()

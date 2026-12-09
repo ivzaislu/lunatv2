@@ -24,6 +24,45 @@ internal class CatalogReader(
 ) {
     private val dao = db.catalog()
     private val archiveMarks = ArchiveMarkCache()
+    private val stalkerGuide = StalkerGuideCache()
+
+    private class NativeGuide(val channel: String, val shift: Int)
+
+    private fun nativeGuide(ref: PlaylistRef): NativeGuide? = transaction {
+        val run = validate(ref.sourceId, ref.generation)
+        if (dao.source(ref.sourceId)?.kind != "STALKER") return@transaction null
+        if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+        val row = dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+        val channel = JSONObject(row.attributesJson).optString("stalker_channel_id")
+            .takeIf { it.isNotBlank() } ?: return@transaction null
+        val shift = dao.connection(ref.sourceId)?.epgShiftMinutes ?: throw CatalogUnreadable()
+        NativeGuide(channel, shift)
+    }
+
+    suspend fun nativeCached(ref: PlaylistRef, window: GuideWindow): GuideSchedule? = withContext(Dispatchers.IO) {
+        val native = nativeGuide(ref) ?: return@withContext null
+        stalkerGuide.cached(ref, native.channel, window, native.shift)
+    }
+
+    suspend fun nativeSchedule(ref: PlaylistRef, window: GuideWindow, force: Boolean = false): GuideSchedule? =
+        withContext(Dispatchers.IO) {
+            val native = nativeGuide(ref) ?: return@withContext null
+            val api = stalkerSession?.invoke(ref.sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+            val result = stalkerGuide.load(ref, native.channel, window, native.shift, api, force)
+            currentCoroutineContext().ensureActive()
+            transaction { validate(ref.sourceId, ref.generation) }
+            result
+        }
+
+    suspend fun hasNativeGuide(ref: PlaylistRef): Boolean = withContext(Dispatchers.IO) { nativeGuide(ref) != null }
+    fun clearNativeGuide(source: String?) = stalkerGuide.clear(source)
+
+    private fun archiveWindow(programme: GuideProgramme): GuideWindow =
+        GuideWindow(programme.startMs, minOf(programme.endMs, programme.startMs + 26 * 3600000L))
+
+    private fun nativeMatch(schedule: GuideSchedule?, programme: GuideProgramme): GuideProgramme? =
+        schedule?.programmes?.filter { it.startMs == programme.startMs && it.endMs == programme.endMs &&
+            it.catchupId != null }?.singleOrNull()
     val sources = dao.available().distinctUntilChanged()
     private fun <T> transaction(action: () -> T): T = db.runInTransaction(Callable { action() })
 
@@ -146,6 +185,11 @@ internal class CatalogReader(
                     val connection = dao.connection(ref.sourceId) ?: throw CatalogUnreadable()
                     row to connection.epgShiftMinutes
                 }
+                if (row.url.startsWith("stalker:")) {
+                    if (programme.endMs > now) return@withContext ArchiveDiagnostic.NOT_FINISHED
+                    return@withContext if (nativeMatch(nativeCached(ref, archiveWindow(programme)), programme) != null)
+                        ArchiveDiagnostic.READY else ArchiveDiagnostic.NO_METADATA
+                }
                 val result = if (row.url.startsWith("xtream:"))
                     XtreamApi.archiveCheck(row.url, row.catchupDays, programme.startMs, programme.endMs, now, shift)
                 else M3uCatchupResolver.resolve(row.url,
@@ -186,6 +230,18 @@ internal class CatalogReader(
             }
             for (schedule in batch) {
                 val row = metadata[byKey.getValue(schedule.channel).ordinal] ?: continue
+                if (row.url.startsWith("stalker:")) {
+                    val ref = byKey.getValue(schedule.channel)
+                    val matches = mutableSetOf<String>()
+                    val native = nativeGuide(ref)
+                    if (native != null) for (programme in schedule.programmes) {
+                        if (programme.endMs <= now && nativeMatch(stalkerGuide.cached(
+                            ref, native.channel, archiveWindow(programme), native.shift), programme) != null)
+                            matches.add(programme.id)
+                    }
+                    if (matches.isNotEmpty()) result[schedule.channel] = matches
+                    continue
+                }
                 val days = row.catchupDays?.takeIf { it in 1..365 } ?: continue
                 val catchup = M3uCatchup(row.catchupType, row.catchupSource, days, row.catchupCorrection)
                 val scope = if (M3uCatchupResolver.hasStaticArchiveUrl(catchup))
@@ -246,6 +302,16 @@ internal class CatalogReader(
                 if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
                 (dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()) to
                     (dao.connection(ref.sourceId) ?: throw CatalogUnreadable())
+            }
+            if (row.url.startsWith("stalker:")) {
+                if (programme.endMs > now) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val match = nativeMatch(nativeSchedule(ref, archiveWindow(programme), force = true), programme)
+                    ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val api = stalkerSession?.invoke(ref.sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val stream = api.archiveStream(requireNotNull(match.catchupId))
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                return@withContext ResolvedArchiveSegment(stream, false)
             }
             if (row.url.startsWith("xtream:")) {
                 val segment = XtreamApi(openXtreamConnection(connection)).archiveStream(row.url, row.catchupDays,

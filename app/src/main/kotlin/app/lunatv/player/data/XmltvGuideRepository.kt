@@ -76,6 +76,11 @@ internal class XmltvGuideRepository(
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
+                if (reader.hasNativeGuide(first)) {
+                    val native = requested.map { reader.nativeCached(it, window) ?: return@withContext null }
+                    mutableStatus.value = GuideCacheStatus.READY
+                    return@withContext GuidePolicy.validate(channels, native)
+                }
                 mutableStatus.value = GuideCacheStatus.NO_SOURCE
                 return@withContext channels.map { GuideSchedule(it, emptyList()) }
             }
@@ -109,6 +114,17 @@ internal class XmltvGuideRepository(
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
+                if (reader.hasNativeGuide(first)) {
+                    val force = refresh.getAndSet(false)
+                    mutableStatus.value = GuideCacheStatus.UPDATING
+                    try {
+                        val native = requested.map { ref -> reader.nativeSchedule(ref, window, force)
+                            ?: GuideSchedule(GuideChannelKey(ref.sourceId, ref.stableId), emptyList()) }
+                        mutableStatus.value = GuideCacheStatus.READY
+                        return@withContext GuidePolicy.validate(channels, native)
+                    } catch (e: CancellationException) { throw e }
+                      catch (e: Exception) { mutableStatus.value = GuideCacheStatus.STALE; throw e }
+                }
                 mutableStatus.value = GuideCacheStatus.NO_SOURCE
                 return@withContext channels.map { GuideSchedule(it, emptyList()) }
             }
