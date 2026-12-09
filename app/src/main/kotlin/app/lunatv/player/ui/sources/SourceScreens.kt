@@ -58,8 +58,8 @@ private fun ErrorLine(error: SourceError?) {
         color = C.Text, style = T.MenuLabel)
 }
 
-internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT }
-internal enum class PlaylistSettingsChild { GROUPS, TMDB }
+internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT, AUTH, FORMAT }
+internal enum class PlaylistSettingsChild { GROUPS, TMDB, ADVANCED }
 
 @Composable
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
@@ -171,15 +171,16 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         return
     }
 
-    SettingsLocalBack(child == null) {
-        if (confirming) confirming = false else onSelect(null)
+    SettingsLocalBack(child == null || child == PlaylistSettingsChild.ADVANCED) {
+        if (child == PlaylistSettingsChild.ADVANCED) { returnChild = child; onChild(null) }
+        else if (confirming) confirming = false else onSelect(null)
     }
     if (child == PlaylistSettingsChild.GROUPS) {
         PlaylistGroupsScreen(source) { returnChild = child; onChild(null) }
         return
     }
     if (child == PlaylistSettingsChild.TMDB) {
-        SourceTmdbPolicyScreen(source) { returnChild = child; onChild(null) }
+        SourceTmdbPolicyScreen(source) { returnChild = child; onChild(PlaylistSettingsChild.ADVANCED) }
         return
     }
     val saved = catalogs.firstOrNull { it.sourceId == source.id }
@@ -201,12 +202,61 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 if (uri.port >= 0) ":" + uri.port else ""
         } }.getOrNull()
     }
+    if (child == PlaylistSettingsChild.ADVANCED) {
+        val firstAdvanced = remember(source.id) { FocusRequester() }
+        val advancedTarget = when (returnSection) {
+            SourceEditSection.AGENT -> "agent"
+            SourceEditSection.FORMAT -> "format"
+            SourceEditSection.AUTH -> "auth"
+            else -> if (source.loadLive) "logo" else "agent"
+        }
+        fun advancedFocus(id: String) = if (advancedTarget == id) Modifier.focusRequester(firstAdvanced) else Modifier
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            item {
+                if (source.loadLive && source.kind != SourceKind.VPORTAL) {
+                SettingChoice<ChannelLogoSource?>(stringResource(R.string.settings_logo_source),
+                    listOf(null) + ChannelLogoSource.entries, logoOverrides[source.id], modifier = advancedFocus("logo"), title = { value ->
+                        stringResource(when (value) {
+                            null -> R.string.playlist_logo_global
+                            ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
+                            ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
+                            ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
+                            ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
+                        })
+                    }) { value -> change { settings.setPlaylistLogo(source.id, value) } }
+                val archiveEnabled = source.id !in archiveDisabled
+                SettingRow(stringResource(R.string.library_archive),
+                    { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
+                    value = if (archiveEnabled) stringResource(R.string.playlist_archive_provider) else null,
+                    checked = archiveEnabled)
+
+                }
+                if (source.kind != SourceKind.VPORTAL) {
+                    SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) }, advancedFocus("agent"),
+                        value = agentLabel(connection?.userAgent.orEmpty()), enabled = !operationBusy)
+                }
+                if (source.kind == SourceKind.XTREAM)
+                    SettingRow(stringResource(R.string.playlist_stream_format), { onEdit(source, SourceEditSection.FORMAT) },
+                        advancedFocus("format"), value = connection?.liveFormat ?: "AUTO", enabled = !operationBusy)
+                if (source.kind == SourceKind.STALKER)
+                    SettingRow(stringResource(R.string.playlist_device_auth), { onEdit(source, SourceEditSection.AUTH) },
+                        advancedFocus("auth"), enabled = !operationBusy)
+                if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries))
+                    SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) })
+                ErrorLine(error)
+            }
+        }
+        LaunchedEffect(source.id, returnSection) { withFrameNanos {}; runCatching { firstAdvanced.requestFocus() } }
+        return
+    }
+
     val entry = remember(source.id) { FocusRequester() }
     val target = when {
         importing -> "import"
         checking -> "check"
         returnChild == PlaylistSettingsChild.GROUPS -> "groups"
         returnChild == PlaylistSettingsChild.TMDB -> "tmdb"
+        returnChild == PlaylistSettingsChild.ADVANCED -> "advanced"
         returnSection != SourceEditSection.ALL -> returnSection.name
         operationBusy -> if (source.loadLive && source.kind != SourceKind.VPORTAL) "groups" else "tmdb"
         else -> "enable"
@@ -222,48 +272,33 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 focusFor(SourceEditSection.NAME.name), value = source.name, enabled = !operationBusy)
             SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
                 focusFor(SourceEditSection.CONNECTION.name), value = safeAddress ?: "—", enabled = !operationBusy)
-            if (source.kind != SourceKind.VPORTAL) {
+            if (source.loadLive && source.kind != SourceKind.VPORTAL) {
                 SettingRow(stringResource(R.string.playlist_epg_sources), { onEdit(source, SourceEditSection.GUIDE) },
                     focusFor(SourceEditSection.GUIDE.name), value = stringResource(if (connection?.epgUrl.isNullOrBlank()) R.string.playlist_epg_auto else R.string.playlist_epg_configured),
-                    enabled = !operationBusy)
-                SettingChoice<ChannelLogoSource?>(stringResource(R.string.settings_logo_source),
-                    listOf(null) + ChannelLogoSource.entries, logoOverrides[source.id], title = { value ->
-                        stringResource(when (value) {
-                            null -> R.string.playlist_logo_global
-                            ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
-                            ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
-                            ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
-                            ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
-                        })
-                    }) { value -> change { settings.setPlaylistLogo(source.id, value) } }
-                val archiveEnabled = source.id !in archiveDisabled
-                SettingRow(stringResource(R.string.library_archive),
-                    { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
-                    value = if (archiveEnabled) stringResource(R.string.playlist_archive_provider) else null,
-                    checked = archiveEnabled)
-                SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
-                    focusFor(SourceEditSection.AGENT.name), value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_configured),
                     enabled = !operationBusy)
                 SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
                     focusFor("groups"), enabled = source.loadLive)
             }
+            if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
             SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
                 focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
                     stringResource(R.string.nav_tv).takeIf { source.loadLive },
                     stringResource(R.string.nav_movies).takeIf { source.loadMovies },
                     stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), enabled = !operationBusy)
-            if (source.loadMovies || source.loadSeries)
-                SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) }, focusFor("tmdb"))
+            if (source.kind != SourceKind.VPORTAL)
+                SettingRow(stringResource(R.string.advanced_options), { onChild(PlaylistSettingsChild.ADVANCED) }, focusFor("advanced"))
             SettingsHeading(stringResource(R.string.playlist_updates))
-            Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
             if (source.kind != SourceKind.VPORTAL) {
                 if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
                     { if (importing) onCancelCheck() else onImport(source) },
                     focusFor("import"), enabled = importing || (!operationBusy && source.enabled))
-                SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
-                    { if (checking) onCancelCheck() else onCheck(source) },
-                    focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
+                if (!source.loadLive || checking)
+                    SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
+                        { if (checking) onCancelCheck() else onCheck(source) },
+                        focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
             }
+            if (active || check?.phase == CheckPhase.ERROR || saved?.partial == true)
+                Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
             progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
                 Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, style = T.MenuLabel)
                 if (p.failedPage != null) Text(stringResource(R.string.playlist_failed_page, p.failedPage,
@@ -351,6 +386,33 @@ internal fun Field(label: String, value: String, onChange: (String) -> Unit, mod
         secret = secret, enabled = enabled, placeholder = placeholder)
 }
 
+/** Literal profiles are selectable HTTP header values, not claimed captures of
+ * another app. Auto retains the current protocol defaults. Existing custom
+ * strings are never rewritten when the chooser opens. */
+private val agentProfiles = listOf("", "VLC", "TiviMate/4.6.0", "GSE Smart IPTV", "IPTVSmarters",
+    "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1812 Mobile Safari/533.3")
+
+@Composable
+private fun agentLabel(value: String): String = when {
+    value.isEmpty() -> stringResource(R.string.playlist_auto)
+    value == agentProfiles.last() -> "MAG250"
+    value in agentProfiles -> value
+    else -> stringResource(R.string.playlist_custom)
+}
+
+@Composable
+private fun AgentOptions(value: String, onChange: (String) -> Unit, first: FocusRequester, enabled: Boolean) {
+    var custom by remember { mutableStateOf(value !in agentProfiles) }
+    agentProfiles.forEachIndexed { index, agent ->
+        SettingRow(agentLabel(agent), { custom = false; onChange(agent) },
+            if (index == 0) Modifier.focusRequester(first) else Modifier,
+            playlistEnabled = !custom && value == agent, enabled = enabled)
+    }
+    SettingRow(stringResource(R.string.playlist_custom), { custom = true },
+        playlistEnabled = custom, enabled = enabled)
+    if (custom) Field("User-Agent", value.takeIf { it !in agentProfiles }.orEmpty(), onChange, enabled = enabled)
+}
+
 @Composable
 internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, error: SourceError?,
                         first: FocusRequester,
@@ -373,25 +435,26 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
     var format by remember(source?.id, kind) { mutableStateOf(old?.liveFormat ?: "AUTO") }
     var shift by remember(source?.id, kind) { mutableStateOf((old?.epgShiftMinutes ?: 0).toString()) }
     var live by remember(source?.id, kind) { mutableStateOf(source?.loadLive ?: (kind != SourceKind.VPORTAL)) }
-    var movies by remember(source?.id, kind) { mutableStateOf(source?.loadMovies ?: true) }
-    var series by remember(source?.id, kind) { mutableStateOf(source?.loadSeries ?: true) }
+    var movies by remember(source?.id, kind) { mutableStateOf(kind != SourceKind.M3U && (source?.loadMovies ?: true)) }
+    var series by remember(source?.id, kind) { mutableStateOf(kind != SourceKind.M3U && (source?.loadSeries ?: true)) }
     var advanced by remember(source?.id, kind) { mutableStateOf(false) }
     var link by remember(source?.id, kind) { mutableStateOf("") }
     var invalid by remember(source?.id, kind) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
         if (section == SourceEditSection.ALL || section == SourceEditSection.NAME)
-            Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first), enabled = !busy)
+            Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first),
+                enabled = !busy, placeholder = stringResource(R.string.playlist_auto))
         if ((section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) &&
             (kind == SourceKind.VPORTAL || kind == SourceKind.XTREAM)) {
-            Field(stringResource(R.string.full_link), link, { link = it }, secret = true, enabled = !busy)
-            TvButton(stringResource(R.string.import_link), {
+            Field(stringResource(R.string.full_link), link, { value ->
+                link = value
                 try {
-                    val parsed = if (kind == SourceKind.VPORTAL) ConnectionLinks.vportal(link) else ConnectionLinks.xtream(link)
+                    val parsed = if (kind == SourceKind.VPORTAL) ConnectionLinks.vportal(value) else ConnectionLinks.xtream(value)
                     endpoint = parsed.endpoint; username = parsed.username; password = parsed.password
                     portalKey = parsed.portalKey; link = ""; invalid = false
                 } catch (_: IllegalArgumentException) { invalid = true }
-            }, enabled = !busy && link.isNotBlank())
+            }, secret = true, enabled = !busy)
         }
         if (section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) {
         Field(stringResource(R.string.source_address), endpoint, { endpoint = it },
@@ -403,33 +466,36 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         }
         if (kind == SourceKind.STALKER) Field("MAC", mac, { mac = it.uppercase() }, enabled = !busy)
         if (kind == SourceKind.VPORTAL) Field(stringResource(R.string.portal_key), portalKey, { portalKey = it }, secret = true, enabled = !busy)
-        if (kind != SourceKind.VPORTAL) {
-            SettingRow(stringResource(R.string.advanced_options), { advanced = !advanced },
+        if (kind == SourceKind.STALKER && section == SourceEditSection.ALL)
+            SettingRow(stringResource(R.string.playlist_device_auth), { advanced = !advanced },
                 symbol = if (advanced) "⌃" else "›", enabled = !busy)
-            if (advanced) {
-                Field("User-Agent", agent, { agent = it }, enabled = !busy)
-                Field(stringResource(R.string.epg_address), epg, { epg = it }, secret = true, enabled = !busy)
-                Field(stringResource(R.string.epg_shift), shift, { shift = it }, enabled = !busy)
-                if (kind == SourceKind.XTREAM) SettingChoice(stringResource(R.string.playlist_stream_format), listOf("AUTO", "TS", "HLS"), format,
-                    title = { it }) { if (!busy) format = it }
-                if (kind == SourceKind.STALKER) {
-                    Field("Serial Number", serial, { serial = it }, enabled = !busy)
-                    Field("Device ID 1", device1, { device1 = it }, enabled = !busy)
-                    Field("Device ID 2", device2, { device2 = it }, enabled = !busy)
-                    Field("Signature", signature, { signature = it }, secret = true, enabled = !busy)
-                    Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
-                    Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)
-                }
+        }
+        if (kind == SourceKind.STALKER && (section == SourceEditSection.AUTH || (section == SourceEditSection.ALL && advanced))) {
+            Field("Serial Number", serial, { serial = it },
+                if (section == SourceEditSection.AUTH) Modifier.focusRequester(first) else Modifier, enabled = !busy)
+            Field("Device ID 1", device1, { device1 = it }, enabled = !busy)
+            Field("Device ID 2", device2, { device2 = it }, enabled = !busy)
+            Field("Signature", signature, { signature = it }, secret = true, enabled = !busy)
+            Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
+            Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)
+        }
+        if (section == SourceEditSection.FORMAT)
+            listOf("AUTO", "TS", "HLS").forEachIndexed { index, option ->
+                SettingRow(option, { format = option }, if (index == 0) Modifier.focusRequester(first) else Modifier,
+                    playlistEnabled = format == option, enabled = !busy)
             }
-        }
-        }
         if (section == SourceEditSection.GUIDE) {
             Field(stringResource(R.string.epg_address), epg, { epg = it }, Modifier.focusRequester(first), secret = true, enabled = !busy)
-            Field(stringResource(R.string.epg_shift), shift, { shift = it }, enabled = !busy)
+            val shifts = ((-1440..1440 step 30).toList() + listOfNotNull(shift.toIntOrNull())).distinct().sorted()
+            SettingChoice(stringResource(R.string.epg_shift), shifts, shift.toIntOrNull() ?: 0,
+                title = { minutes -> String.format(java.util.Locale.ROOT, "%s%d:%02d",
+                    if (minutes < 0) "−" else "+", kotlin.math.abs(minutes) / 60, kotlin.math.abs(minutes) % 60) }) {
+                shift = it.toString()
+            }
         }
         if (section == SourceEditSection.AGENT)
-            Field("User-Agent", agent, { agent = it }, Modifier.focusRequester(first), enabled = !busy)
-        if (section == SourceEditSection.ALL || section == SourceEditSection.CONTENT) {
+            AgentOptions(agent, { agent = it }, first, !busy)
+        if (section == SourceEditSection.CONTENT && kind != SourceKind.M3U) {
         Text(stringResource(R.string.content_selection), color = C.Secondary)
         Column(verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             if (kind != SourceKind.VPORTAL) SettingRow(stringResource(R.string.nav_tv), { live = !live },
@@ -446,9 +512,12 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         Column {
             SettingRow(stringResource(if (busy) R.string.saving_source else R.string.save_source), {
                 val minutes = shift.trim().toIntOrNull()
-                if (minutes == null) invalid = true else {
+                if (minutes == null || link.isNotBlank()) invalid = true else {
                     invalid = false
-                    onSave(name, Connection(endpoint, username, password, mac, portalKey, agent, epg,
+                    val resolvedName = name.ifBlank {
+                        runCatching { android.net.Uri.parse(endpoint).host }.getOrNull().orEmpty()
+                    }
+                    onSave(resolvedName, Connection(endpoint, username, password, mac, portalKey, agent, epg,
                         serial, device1, device2, signature, format, minutes), live, movies, series)
                 }
             }, enabled = !busy)

@@ -44,8 +44,10 @@ object SourceInput {
     }
     fun selection(source: Source, live: Boolean, movies: Boolean, series: Boolean): Source {
         val actualLive = live && source.kind != SourceKind.VPORTAL
-        require(actualLive || movies || series) { "Select content" }
-        return source.copy(loadLive = actualLive, loadMovies = movies, loadSeries = series)
+        val actualMovies = movies && source.kind != SourceKind.M3U
+        val actualSeries = series && source.kind != SourceKind.M3U
+        require(actualLive || actualMovies || actualSeries) { "Select content" }
+        return source.copy(loadLive = actualLive, loadMovies = actualMovies, loadSeries = actualSeries)
     }
     fun validate(kind: SourceKind, connection: Connection): Connection {
         val fields = listOf(connection.endpoint, connection.username, connection.password, connection.mac,

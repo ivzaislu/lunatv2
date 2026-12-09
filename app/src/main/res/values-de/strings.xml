@@ -510,4 +510,7 @@
     <string name="playlist_configured">Konfiguriert</string>
     <string name="playlist_stream_format">Streamformat</string>
     <string name="playlist_user_agent">User-Agent</string>
+    <string name="playlist_auto">Automatisch</string>
+    <string name="playlist_custom">Benutzerdefiniert</string>
+    <string name="playlist_device_auth">Geräteauthentifizierung</string>
 </resources>

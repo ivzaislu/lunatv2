@@ -512,4 +512,7 @@
     <string name="playlist_configured">Настроено</string>
     <string name="playlist_stream_format">Формат потока</string>
     <string name="playlist_user_agent">User-Agent</string>
+    <string name="playlist_auto">Автоматически</string>
+    <string name="playlist_custom">Пользовательский</string>
+    <string name="playlist_device_auth">Авторизация устройства</string>
 </resources>

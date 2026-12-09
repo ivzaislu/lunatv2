@@ -511,4 +511,7 @@
     <string name="playlist_configured">Configured</string>
     <string name="playlist_stream_format">Stream format</string>
     <string name="playlist_user_agent">User-Agent</string>
+    <string name="playlist_auto">Automatic</string>
+    <string name="playlist_custom">Custom</string>
+    <string name="playlist_device_auth">Device authentication</string>
 </resources>

@@ -91,10 +91,18 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     fun save(kind: SourceKind, name: String, connection: Connection, live: Boolean,
              movies: Boolean, series: Boolean, onSaved: () -> Unit) = perform {
         val id = _editing.value?.source?.id
-        if (id == null) repo.add(name, kind, connection, live, movies, series)
-        else { repo.edit(id, kind, name, connection, live, movies, series); checks.invalidate(id) }
+        val added = if (id == null) repo.add(name, kind, connection, live, movies, series)
+        else { repo.edit(id, kind, name, connection, live, movies, series); checks.invalidate(id); null }
         _editing.value = null
         onSaved()
+        if (added != null && added.kind != SourceKind.VPORTAL) {
+            // The import already authenticates/validates the provider; don't
+            // download M3U twice just to run an extra check.
+            if (added.loadLive) checks.start(added, CheckMode.IMPORT) {
+                val result = if (added.kind == SourceKind.XTREAM) catalog.importXtream(added.id) else catalog.import(added.id)
+                PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
+            } else checks.start(added)
+        }
     }
     fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled); checks.invalidate(source.id) }
     fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); checks.invalidate(source.id); onDeleted() }
