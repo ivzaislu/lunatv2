@@ -25,7 +25,8 @@ class AppGraph(app: Application) {
         M3uCatalogImporter(CatalogStore(database), cipher, scope, stalkerSession = sources::stalkerSession)
     internal val catalogReader by lazy {
         CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,
-            archiveAllowed = { id -> id !in settings.archiveDisabled.first() }) { settings.guideFeeds.first() }
+            archiveAllowed = { id -> id !in settings.archiveDisabled.first() },
+            playlistGuide = { id -> settings.playlistGuideSelections.first()[id] }) { settings.guideFeeds.first() }
     }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
@@ -52,6 +53,9 @@ class AppGraph(app: Application) {
     val settings by lazy { SettingsRepository(app) }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     init {
+        historyScope.launch {
+            settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
+        }
         historyScope.launch {
             while (true) {
                 try { vodCategories.prune() }

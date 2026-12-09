@@ -234,6 +234,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         mutableProgress.update { old -> if (old?.operation == operation) old.copy(stage = stage, errorCode = error, httpCode = if (http != 0) http else old.httpCode) else old }
     }
     private fun changed() { mutableRevision.update { it + 1 } }
+    internal fun guideSelectionChanged() { changed() }
     val mutex = Mutex() // shared across guide instances, protects staging and publication
     private val failures = mutableMapOf<String, Pair<String, Long>>()
     // Access only while holding mutex. Monotonic time avoids wall-clock jumps.
@@ -450,6 +451,48 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun rowsFor(snapshot: EpgSnapshot, id: String, from: Long, to: Long): List<EpgProgrammeRow> =
         location(snapshot, id)?.let { (scope, generation) -> dao.programmes(scope, generation, id, from, to) }.orEmpty()
 
+    // All selection reads use the same published manifest and feed generations.
+    // No second import or copy of XMLTV. Exact ID wins across selected members;
+    // weaker matching respects configured feed priority and rejects ambiguity.
+    private fun selectedMembers(snapshot: EpgSnapshot, scopes: Set<String>) =
+        members(snapshot).filter { it.sourceId in scopes }
+
+    private fun selectedLocation(snapshot: EpgSnapshot, id: String, scopes: Set<String>?): Pair<String, String>? =
+        if (scopes == null) location(snapshot, id)
+        else selectedMembers(snapshot, scopes).firstOrNull {
+            dao.hasChannel(it.sourceId, it.generation, id)
+        }?.let { it.sourceId to it.generation }
+
+    private fun selectedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
+                              scopes: Set<String>?): EpgMatch {
+        if (scopes == null) return matchChannel(snapshot, exact, names, manual)
+        val parts = selectedMembers(snapshot, scopes)
+        fun exists(id: String) = selectedLocation(snapshot, id, scopes) != null
+        if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
+            else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
+        if (exact != null && exists(exact)) return EpgMatch(exact, EpgMatchKind.EXACT)
+        if (exact != null) for (part in parts) {
+            val ids = dao.foldedIds(part.sourceId, part.generation, exact).filter {
+                selectedLocation(snapshot, it, scopes) == (part.sourceId to part.generation)
+            }
+            if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
+            if (ids.size == 1) return EpgMatch(ids.single(), EpgMatchKind.FOLDED_ID)
+        }
+        val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
+        if (normalized.isNotEmpty()) for (part in parts) {
+            val ids = dao.matchNames(part.sourceId, part.generation, normalized).filter {
+                selectedLocation(snapshot, it, scopes) == (part.sourceId to part.generation)
+            }
+            if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
+            if (ids.size == 1) return EpgMatch(ids.single(), EpgMatchKind.NAME)
+        }
+        return EpgMatch(null, EpgMatchKind.MISSING)
+    }
+    private fun selectedRows(snapshot: EpgSnapshot, id: String, from: Long, to: Long, scopes: Set<String>?) =
+        selectedLocation(snapshot, id, scopes)?.let { (scope, generation) ->
+            dao.programmes(scope, generation, id, from, to)
+        }.orEmpty()
+
     private fun existsFor(snapshot: EpgSnapshot, id: String): Boolean =
         location(snapshot, id)?.let { (scope, generation) -> dao.hasChannel(scope, generation, id) } ?: false
 
@@ -560,9 +603,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val to = from + 24 * 3600000L
         val hitsBefore = bindings.hits
         val missesBefore = bindings.misses
-        val matches = keys.map { key -> matchChannel(snapshot, input.ids[key], input.names[key].orEmpty(), overrides[key.mediaId]) }
+        val matches = keys.map { key -> selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
+            overrides[key.mediaId], input.selectedScopes) }
         val owners = matches.mapNotNull { it.id }.distinct().mapNotNull { id ->
-            location(snapshot, id)?.let { it to id }
+            selectedLocation(snapshot, id, input.selectedScopes)?.let { it to id }
         }.groupBy({ it.first }, { it.second })
         val withProgramme = HashSet<String>()
         val manifest = members(snapshot).isNotEmpty()
@@ -583,10 +627,14 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         result = result.copy(cacheHits = bindings.hits - hitsBefore, cacheMisses = bindings.misses - missesBefore)
         result
     }
-    fun channelIcon(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?, shared: Boolean): String? = transaction {
+    fun channelIcon(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,
+                    shared: Boolean, selectedScopes: Set<String>? = null): String? = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
-        val id = (if (shared) resolveChannel(snapshot, exact, names, manual) else exact) ?: return@transaction null
-        app.lunatv.core.ArtworkPolicy.url(location(snapshot, id)?.let { (owner, generation) -> dao.icon(owner, generation, id) })
+        val id = (if (shared) selectedMatch(snapshot, exact, names, manual, selectedScopes).id else exact)
+            ?: return@transaction null
+        app.lunatv.core.ArtworkPolicy.url(selectedLocation(snapshot, id, selectedScopes)?.let {
+            (owner, generation) -> dao.icon(owner, generation, id)
+        })
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
@@ -599,10 +647,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         results.distinctBy { it.channelId }.take(100).map { EpgChannelChoice(it.channelId, it.name ?: it.fallback) }
     }
     fun readResolved(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,
-                     from: Long, to: Long): List<EpgProgrammeRow> = transaction {
+                     from: Long, to: Long, selectedScopes: Set<String>? = null): List<EpgProgrammeRow> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) } ?: return@transaction emptyList()
-        val id = resolveChannel(snapshot, exact, names, manual) ?: return@transaction emptyList()
-        rowsFor(snapshot, id, from, to)
+        val id = selectedMatch(snapshot, exact, names, manual, selectedScopes).id ?: return@transaction emptyList()
+        selectedRows(snapshot, id, from, to, selectedScopes)
     }
 
     /** Read a complete batch from exactly one published generation; never take import mutex. */
@@ -611,12 +659,15 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                       overrides: Map<String, String>): Pair<EpgSnapshot, List<app.lunatv.core.GuideSchedule>>? = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) }
             ?: return@transaction null
+        if (input.selectedScopes != null && members(snapshot).isEmpty()) return@transaction null
         // HD/SD variants mapped to the same XMLTV ID share one read in this batch.
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         val schedules = keys.map { key ->
-            val id = if (input.shared) resolveChannel(snapshot, input.ids[key], input.names[key].orEmpty(),
-                overrides[key.mediaId]) else input.ids[key]
-            val rows = if (id == null) emptyList() else loaded.getOrPut(id) { rowsFor(snapshot, id, from, to) }
+            val id = if (input.shared) selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
+                overrides[key.mediaId], input.selectedScopes).id else input.ids[key]
+            val rows = if (id == null) emptyList() else loaded.getOrPut(id) {
+                selectedRows(snapshot, id, from, to, input.selectedScopes)
+            }
             app.lunatv.core.GuideSchedule(key, rows.map {
                 app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
                     it.endMs + input.offsetMs, it.title, it.description, it.catchupId)

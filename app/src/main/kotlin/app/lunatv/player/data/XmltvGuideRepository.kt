@@ -18,7 +18,8 @@ internal fun epgFeedScope(url: String) = EPG_FEED_SCOPE_PREFIX + PlaylistIdentit
 
 internal class GuideInput(val urls: List<String>, val shiftMinutes: Int, val ids: Map<GuideChannelKey, String>,
                           val shared: Boolean = false, val names: Map<GuideChannelKey, List<String>> = emptyMap(),
-                          val authenticatedXmltv: Boolean = false) {
+                          val authenticatedXmltv: Boolean = false,
+                          val selectedScopes: Set<String>? = null) {
     val offsetMs get() = if (shared) shiftMinutes * 60_000L else 0L
     fun scope(ref: PlaylistRef?): String = if (shared) GLOBAL_EPG_SCOPE else requireNotNull(ref).sourceId
     fun fingerprint(ref: PlaylistRef?): String =
@@ -90,7 +91,7 @@ internal class XmltvGuideRepository(
             currentCoroutineContext().ensureActive()
             val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
             if (fresh.fingerprint(first) != input.fingerprint(first) || fresh.ids != input.ids ||
-                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names) throw CatalogChanged()
+                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names || fresh.selectedScopes != input.selectedScopes) throw CatalogChanged()
             GuidePolicy.validate(channels, result.second)
         }
 
@@ -129,10 +130,14 @@ internal class XmltvGuideRepository(
                 return@withContext channels.map { GuideSchedule(it, emptyList()) }
             }
             val raw = input.rawWindow(window)
-            obtainSnapshot(first, requested, input, raw, refresh.getAndSet(false))
+            // An old merged snapshot cannot distinguish feed owners; convert
+            // it to the existing per-feed manifest before reading a selection.
+            val convert = input.selectedScopes != null &&
+                cache.snapshot(GLOBAL_EPG_SCOPE)?.let { !cache.isManifest(it) } == true
+            obtainSnapshot(first, requested, input, raw, refresh.getAndSet(false) || convert)
             val fresh = reader.guideInput(requested) ?: throw CatalogChanged()
             if (fresh.fingerprint(first) != input.fingerprint(first) || fresh.ids != input.ids ||
-                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names) throw CatalogChanged()
+                fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names || fresh.selectedScopes != input.selectedScopes) throw CatalogChanged()
             val rows = cache.readSchedules(input.scope(first), input.fingerprint(first), raw.startMs, raw.endMs,
                 channels, input, mappings()) ?: throw CatalogChanged()
             GuidePolicy.validate(channels, rows.second)

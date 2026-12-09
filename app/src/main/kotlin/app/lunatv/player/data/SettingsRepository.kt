@@ -80,8 +80,44 @@ class SettingsRepository(context: Context) {
     internal suspend fun removePlaylistGroups(id: String) {
         store.edit { p ->
             p.remove(groupKey(id))
+            p.remove(playlistGuideKey(id))
             p.remove(stringPreferencesKey(playlistLogoPrefix + id))
             p[archiveDisabledKey] = p[archiveDisabledKey].orEmpty() - id
+        }
+    }
+    // Absent: existing automatic policy. Empty set: provider only.
+    // Nonempty: selected saved feed scopes; no duplicate URLs or downloads.
+    private val playlistGuidePrefix = "playlist_guide_v1_"
+    private fun playlistGuideKey(id: String) = stringSetPreferencesKey(playlistGuidePrefix + id)
+    internal val playlistGuideSelections = store.data.map { p ->
+        p.asMap().entries.mapNotNull { (key, value) ->
+            if (key.name.startsWith(playlistGuidePrefix) && value is Set<*>)
+                key.name.removePrefix(playlistGuidePrefix) to value.filterIsInstance<String>().toSet()
+            else null
+        }.toMap()
+    }.distinctUntilChanged()
+    internal suspend fun setPlaylistGuide(id: String, selected: Set<String>?) {
+        require(id.isNotBlank() && id.length <= 128)
+        store.edit { p ->
+            val key = playlistGuideKey(id)
+            if (selected == null) p.remove(key)
+            else {
+                require(selected.size <= GuideFeeds.MAX_URLS &&
+                    selected.all { scope -> decodeFeeds(p).any { epgFeedScope(it) == scope } })
+                p[key] = selected
+            }
+        }
+    }
+    internal suspend fun addPlaylistGuide(id: String, url: String) {
+        require(id.isNotBlank() && id.length <= 128)
+        val valid = GuideFeeds.validate(listOf(url)).single()
+        store.edit { p ->
+            val urls = GuideFeeds.validate((decodeFeeds(p) + valid).distinct())
+            p[guideFeedsKey] = JSONArray(urls).toString()
+            p.remove(oldGuideFeedsKey)
+            val key = playlistGuideKey(id)
+            p[key] = (p[key].orEmpty().filter { scope -> urls.any { epgFeedScope(it) == scope } } +
+                epgFeedScope(valid)).toSet()
         }
     }
     private val guideFeedsKey = stringPreferencesKey("guide_global_feeds_v2")
@@ -104,6 +140,11 @@ class SettingsRepository(context: Context) {
         store.edit { p ->
             p[guideFeedsKey] = JSONArray(validated).toString()
             p.remove(oldGuideFeedsKey)
+            val scopes = validated.map(::epgFeedScope).toSet()
+            for ((key, value) in p.asMap().toMap()) {
+                if (key.name.startsWith(playlistGuidePrefix) && value is Set<*>)
+                    p[stringSetPreferencesKey(key.name)] = value.filterIsInstance<String>().filter { it in scopes }.toSet()
+            }
         }
     }
     internal suspend fun addGuideFeed(url: String) {

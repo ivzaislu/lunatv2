@@ -21,6 +21,7 @@ internal class CatalogReader(
     private val openXtreamConnection: (ConnectionRow) -> Connection = ConnectionCipher()::open,
     private val stalkerSession: (suspend (String) -> StalkerApi)? = null,
     private val archiveAllowed: suspend (String) -> Boolean = { true },
+    private val playlistGuide: suspend (String) -> Set<String>? = { null },
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -161,14 +162,22 @@ internal class CatalogReader(
         require(refs.size <= 50)
         val first = refs.first()
         require(refs.all { it.sourceId == first.sourceId && it.generation == first.generation })
-        val global = globalGuideInput()
+        val selection = playlistGuide(first.sourceId)
+        val global = globalGuideInput()?.takeUnless { selection?.isEmpty() == true }
+        val selected = selection?.takeIf { it.isNotEmpty() }?.let { scopes ->
+            global?.urls.orEmpty().map(::epgFeedScope).filter { it in scopes }.toSet()
+        }
         transaction {
             val run = validate(first.sourceId, first.generation)
             val connection = dao.connection(first.sourceId) ?: throw CatalogUnreadable()
-            val automatic = global == null && connection.epgUrl.isBlank() &&
+            // Explicit provider mode ignores an old manual override; automatic
+            // mode retains existing behavior for previously saved playlists.
+            val legacy = if (selection?.isEmpty() == true) "" else connection.epgUrl
+            if (selected != null && selected.isEmpty()) return@transaction null
+            val automatic = global == null && legacy.isBlank() &&
                 dao.source(first.sourceId)?.kind == "XTREAM"
             val urls = if (automatic) listOf(XtreamApi(openXtreamConnection(connection)).xmltvUrl())
-                else global?.urls ?: GuideFeeds.resolve(null, connection.epgUrl, headerFeeds(run))
+                else global?.urls ?: GuideFeeds.resolve(null, legacy, headerFeeds(run))
             if (urls.isEmpty()) return@transaction null
             require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
             val metadata = dao.guideEntries(first.sourceId, first.generation, refs.map { it.ordinal }).associateBy { it.ordinal }
@@ -181,7 +190,7 @@ internal class CatalogReader(
             }.toMap()
             val names = rows.mapValues { (_, row) -> listOfNotNull(row.tvgName, row.title) }
             GuideInput(urls, connection.epgShiftMinutes, ids, shared = global != null, names = names,
-                authenticatedXmltv = automatic)
+                authenticatedXmltv = automatic, selectedScopes = selected)
         }
     }
 

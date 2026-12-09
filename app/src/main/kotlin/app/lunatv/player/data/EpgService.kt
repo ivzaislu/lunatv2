@@ -53,6 +53,8 @@ internal class EpgService(
         val coverage = cache.coverage(snapshot)
         for (source in catalogs) {
             currentCoroutineContext().ensureActive()
+            val probe = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+            if (probe?.shared != true) continue
             val index = reader.index(source)
             var stats = EpgMatchingStats()
             var page = 0
@@ -107,8 +109,9 @@ internal class EpgService(
             currentCoroutineContext().ensureActive()
             val rows = index.page(null, page)
             if (rows.isEmpty()) break
-            val input = reader.guideInput(rows.map { it.ref }) ?: throw CatalogChanged()
-            if (!input.shared || input.fingerprint(null) != fingerprint) throw CatalogChanged()
+            val input = reader.guideInput(rows.map { it.ref }) ?: return@withContext null
+            if (!input.shared) return@withContext null
+            if (input.fingerprint(null) != fingerprint) throw CatalogChanged()
             cache.matchingStats(snapshot, rows.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
                 val row = rows[i]
                 if (filter.accepts(match, available) &&
@@ -128,7 +131,8 @@ internal class EpgService(
         val input = reader.guideInput(listOf(ref)) ?: return@withContext null
         val key = GuideChannelKey(ref.sourceId, ref.stableId)
         val override = if (input.shared) mappings.first()[key.mediaId] else null
-        cache.channelIcon(input.scope(ref), input.fingerprint(ref), input.ids[key], input.names[key].orEmpty(), override, input.shared)
+        cache.channelIcon(input.scope(ref), input.fingerprint(ref), input.ids[key], input.names[key].orEmpty(), override,
+            input.shared, input.selectedScopes)
     }
 
     suspend fun channelMetadata(ref: PlaylistRef): Pair<String?, List<String>>? = withContext(Dispatchers.IO) {
@@ -160,9 +164,10 @@ internal class EpgService(
     suspend fun refreshAll(): GuideCacheStatus {
         EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST)
         val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
-        if (reader.globalGuideInput() != null) return repo.refreshGlobal(force = true)
-        var result = GuideCacheStatus.NO_SOURCE
+        var result = if (reader.globalGuideInput() != null) repo.refreshGlobal(force = true) else GuideCacheStatus.NO_SOURCE
         for (source in sources.first()) {
+            val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+            if (input?.shared != false) continue
             val status = repo.refreshSource(source, force = true)
             if (status == GuideCacheStatus.STALE || result != GuideCacheStatus.STALE && status == GuideCacheStatus.READY)
                 result = status
@@ -211,7 +216,7 @@ internal class EpgService(
                 it.fingerprint == fingerprint && rawNow >= it.startMs && rawNow < it.endMs
             } ?: return@withContext null
             val end = minOf(rawNow + 24 * 3600000L, snapshot.endMs)
-            val rows = if (input.shared) cache.readResolved(scope, fingerprint, id, input.names[key].orEmpty(), manual, rawNow, end)
+            val rows = if (input.shared) cache.readResolved(scope, fingerprint, id, input.names[key].orEmpty(), manual, rawNow, end, input.selectedScopes)
                 else cache.readPublished(scope, fingerprint, requireNotNull(id), rawNow, end)
             val schedule = GuideSchedule(key, rows.map {
                 GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
@@ -219,7 +224,7 @@ internal class EpgService(
             currentCoroutineContext().ensureActive()
             val fresh = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { null } ?: return@withContext null
-            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.names != input.names || fresh.shiftMinutes != input.shiftMinutes) return@withContext null
+            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.names != input.names || fresh.shiftMinutes != input.shiftMinutes || fresh.selectedScopes != input.selectedScopes) return@withContext null
             val current = GuidePolicy.current(schedule, now)
             val next = GuidePolicy.next(schedule, now)
             if (current == null && next == null) null else EpgNowNext(current, next)
@@ -234,7 +239,7 @@ internal class EpgService(
         }.combine(feeds) { pair, urls ->
             // Global EPG is independent of playlist generation; don't cancel a global import
             // when a playlist is added, deleted, or re-imported.
-            Triple(if (urls.isEmpty()) pair.first else emptyList(), pair.second, urls)
+            Triple(pair.first, pair.second, urls)
         }.distinctUntilChanged().collectLatest { (sources, policy, urls) ->
             EpgDiagnostics.event(DiagnosticEvent.EPG_AUTO_POLICY, DiagnosticField.AUTO to if (policy.first) 1L else 0L,
                 DiagnosticField.TTL_HOURS to policy.second.toLong(), DiagnosticField.FEEDS to urls.size.toLong(),
@@ -250,9 +255,13 @@ internal class EpgService(
                     try { repository.refreshGlobal() }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* Bounded retry. */ }
-                } else for (source in sources) {
+                }
+                for (source in sources) {
                     currentCoroutineContext().ensureActive()
-                    try { repository.refreshSource(source) }
+                    try {
+                        val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+                        if (input?.shared == false) repository.refreshSource(source)
+                    }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* EPG must never interrupt playback; retry is bounded. */ }
                 }
