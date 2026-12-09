@@ -515,4 +515,9 @@
     <string name="playlist_device_auth">Geräteauthentifizierung</string>
     <string name="playlist_epg_provider">EPG des Anbieters</string>
     <string name="playlist_saved_epg">Gespeicherte EPG-Quellen</string>
+    <string name="lan_server_enable">Lokalen Server aktivieren</string>
+    <string name="lan_server_qr">QR-Code für die lokale Serveradresse</string>
+    <string name="lan_server_pin">PIN: %1$s</string>
+    <string name="lan_server_open">QR-Code scannen oder die Adresse im Browser im selben Netzwerk öffnen.</string>
+    <string name="lan_server_warning">Lokales HTTP ist unverschlüsselt. Zum Hinzufügen von Quellen ist die TV-PIN erforderlich. Nur in vertrauenswürdigen Netzwerken verwenden.</string>
 </resources>

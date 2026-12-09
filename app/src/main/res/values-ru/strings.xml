@@ -517,4 +517,9 @@
     <string name="playlist_device_auth">Авторизация устройства</string>
     <string name="playlist_epg_provider">Телепрограмма провайдера</string>
     <string name="playlist_saved_epg">Сохранённые источники</string>
+    <string name="lan_server_enable">Включить локальный сервер</string>
+    <string name="lan_server_qr">QR-код адреса локального сервера</string>
+    <string name="lan_server_pin">PIN: %1$s</string>
+    <string name="lan_server_open">Отсканируйте QR-код или откройте адрес в браузере в той же сети.</string>
+    <string name="lan_server_warning">Локальный HTTP не шифруется. Для добавления источников нужен PIN с экрана ТВ. Используйте доверенную сеть.</string>
 </resources>

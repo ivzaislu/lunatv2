@@ -516,4 +516,9 @@
     <string name="playlist_device_auth">Device authentication</string>
     <string name="playlist_epg_provider">Provider guide</string>
     <string name="playlist_saved_epg">Saved guide sources</string>
+    <string name="lan_server_enable">Enable local server</string>
+    <string name="lan_server_qr">QR code for the local server address</string>
+    <string name="lan_server_pin">PIN: %1$s</string>
+    <string name="lan_server_open">Scan the QR code or open the address in a browser on the same network.</string>
+    <string name="lan_server_warning">Local HTTP is not encrypted. Enter the TV PIN to add sources. Use a trusted network.</string>
 </resources>
