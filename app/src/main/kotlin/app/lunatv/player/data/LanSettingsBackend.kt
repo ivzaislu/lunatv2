@@ -184,7 +184,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         val feeds = settings.guideFeeds.first()
                         val names = settings.guideFeedNames.first()
                         heading(label(R.string.guide_manage_sources))
-                        feeds.forEachIndexed { index, url -> info("${index + 1}. ${names[url] ?: label(R.string.guide_manage_sources)}") }
+                        feeds.forEachIndexed { index, url -> info("${index + 1}. ${names[epgFeedScope(url)] ?: label(R.string.guide_manage_sources)}") }
                         info(label(R.string.lan_web_credentials_tv))
                     }
                     "tmdb" -> {
@@ -244,6 +244,19 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 flag(label(R.string.playlist_enable), "enabled", s.enabled)
                                 if (s.loadLive && s.kind != SourceKind.VPORTAL) {
                                     flag(label(R.string.playlist_archive_provider), "archive", s.id !in settings.archiveDisabled.first())
+                                    val feeds = settings.guideFeeds.first()
+                                    val names = settings.guideFeedNames.first()
+                                    val selection = settings.playlistGuideSelections.first()[s.id]
+                                    field(label(R.string.playlist_epg_sources), "guideMode",
+                                        if (selection == null) "AUTO" else if (selection.isEmpty()) "PROVIDER" else "SELECTED",
+                                        listOf("AUTO" to label(R.string.playlist_auto),
+                                            "PROVIDER" to label(R.string.playlist_epg_provider)) +
+                                            if (feeds.isEmpty()) emptyList() else listOf("SELECTED" to label(R.string.playlist_saved_epg)))
+                                    feeds.forEachIndexed { index, url ->
+                                        val key = epgFeedScope(url)
+                                        flag("${index + 1}. ${names[key] ?: label(R.string.guide_manage_sources)}",
+                                            "guide:$key", selection?.contains(key) == true)
+                                    }
                                     field(label(R.string.settings_logo_source), "logo",
                                         settings.playlistLogos.first()[s.id]?.name ?: "GLOBAL",
                                         listOf("GLOBAL" to label(R.string.playlist_logo_global)) + ChannelLogoSource.entries.map { it.name to enumLabel(it) })
@@ -269,13 +282,20 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 val p = policy(s.id, kind)
                                 heading(s.name + " · " + kindLabel(kind))
                                 link("source/${s.id}", s.name)
-                                flag(label(R.string.playlist_show_new_groups), "new", p.showNew)
-                                flag(label(R.string.playlist_group_sort), "alphabetical", p.alphabetical)
+                                if (rows.isNotEmpty()) {
+                                    flag(label(R.string.playlist_show_new_groups), "new", p.showNew)
+                                    flag(label(R.string.playlist_group_sort), "alphabetical", p.alphabetical)
+                                    field(label(R.string.ui_groups), "all", "none", listOf("none" to "—",
+                                        "show" to label(R.string.playlist_show_all_groups),
+                                        "hide" to label(R.string.playlist_hide_all_groups)))
+                                }
                                 val blocks = rows.mapNotNull { GroupPrefix.code(it.name) }.distinct().sorted()
                                 if (index == 0) blocks.forEach { code -> flag(code, "block:$code", p.prefixEnabled(code)) }
                                 val sorted = if (p.alphabetical) rows.sortedBy { it.name.lowercase(java.util.Locale.ROOT) } else rows
                                 sorted.drop(index * 100).take(100).forEach { row ->
-                                    flag(row.name, "group:${row.id}", p.visible(row.id))
+                                    val code = GroupPrefix.code(row.name)
+                                    if (code == null || p.prefixEnabled(code)) flag(row.name, "group:${row.id}", p.visible(row.id))
+                                    else info(row.name + " · " + label(R.string.source_disabled))
                                 }
                                 if (rows.isEmpty()) info(label(R.string.lan_web_no_groups))
                                 if (index > 0) link("groups/${s.id}/${kind.name}/${index-1}", "←")
@@ -338,7 +358,28 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "archive" -> { require(s.loadLive); settings.setArchiveEnabled(s.id, boolean(value)) }
                             "logo" -> { require(s.loadLive); settings.setPlaylistLogo(s.id,
                                 if (value == "GLOBAL") null else choice(value, ChannelLogoSource.entries)) }
-                            else -> errorValue()
+                            "guideMode" -> {
+                                require(s.loadLive && s.kind != SourceKind.VPORTAL)
+                                when (value) {
+                                    "AUTO" -> settings.setPlaylistGuide(s.id, null)
+                                    "PROVIDER" -> settings.setPlaylistGuide(s.id, emptySet())
+                                    "SELECTED" -> {
+                                        val all = settings.guideFeeds.first().map(::epgFeedScope).toSet()
+                                        require(all.isNotEmpty())
+                                        val previous = settings.playlistGuideSelections.first()[s.id].orEmpty().intersect(all)
+                                        settings.setPlaylistGuide(s.id, previous.ifEmpty { all })
+                                    }
+                                    else -> errorValue()
+                                }
+                            }
+                            else -> {
+                                require(s.loadLive && s.kind != SourceKind.VPORTAL && field.startsWith("guide:"))
+                                val key = field.removePrefix("guide:")
+                                val available = settings.guideFeeds.first().map(::epgFeedScope).toSet()
+                                require(key in available)
+                                val current = settings.playlistGuideSelections.first()[s.id].orEmpty().intersect(available)
+                                settings.setPlaylistGuide(s.id, if (boolean(value)) current + key else current - key)
+                            }
                         }
                         "policy" -> {
                             require(s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
@@ -353,8 +394,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         "groups" -> {
                             val kind = choice(parts[2], MediaKind.entries)
                             val rows = groups(s, kind)
-                            val enabled = boolean(value)
+                            val enabled = if (field == "all") false else boolean(value)
                             when {
+                                field == "all" -> {
+                                    require(rows.isNotEmpty() && value in setOf("none", "show", "hide"))
+                                    if (value != "none") editGroups(s.id, kind) { it.setAll(rows.map(Group::id), value == "show") }
+                                }
                                 field == "new" -> { require(rows.isNotEmpty()); editGroups(s.id, kind) { it.setShowNew(rows.map(Group::id), enabled) } }
                                 field == "alphabetical" -> editGroups(s.id, kind) { it.copy(alphabetical = enabled) }
                                 field.startsWith("block:") -> {

@@ -57,6 +57,7 @@ class LanImportServer(
     private var active: Socket? = null
     private var worker: Thread? = null
     private var writes = 0
+    private var settingsWrites = 0
     private var writeWindow = System.nanoTime()
     private var failedPins = 0
     private var pinWindow = System.nanoTime()
@@ -226,7 +227,7 @@ class LanImportServer(
         if (panelRoute) {
             val section = path.removePrefix("/panel/")
             requireHttp(LanSettingsPanel.validSection(section), 404)
-            takeWrite()
+            takeWrite(settings = true)
             val saved = try { checkNotNull(panel).update(section, fields.toMap()) }
                 catch (_: IllegalArgumentException) { false }
             requireHttp(saved, 400, "Invalid or unavailable setting. No change was applied.")
@@ -273,15 +274,16 @@ class LanImportServer(
         }
     }
 
-    private fun takeWrite() {
+    private fun takeWrite(settings: Boolean = false) {
         requireHttp(!closed.get(), 503)
         val now = System.nanoTime()
         if (now - writeWindow >= TimeUnit.HOURS.toNanos(1)) {
             writeWindow = now
             writes = 0
+            settingsWrites = 0
         }
-        requireHttp(writes < 64, 429)
-        writes++
+        if (settings) { requireHttp(settingsWrites < 256, 429); settingsWrites++ }
+        else { requireHttp(writes < 64, 429); writes++ }
     }
 
     private fun loginPage() = """<p>Pair with LunaTV using the PIN shown on your television.</p>
@@ -295,7 +297,7 @@ class LanImportServer(
         val nav = backend.sections.entries.joinToString("") { (id, name) ->
             "<a href='/panel/$id' class='${if (section == id) "active" else ""}'>${LanSettingsPanel.escape(name)}</a>"
         }
-        return "<nav>$nav</nav><main>" + backend.render(section, csrf) +
+        return "<nav>$nav</nav><main><small>Local HTTP · trusted network only. Session expires after 30 minutes.</small>" + backend.render(section, csrf) +
             """<p><a href="/playlist">M3U / XMLTV import</a></p>
 <form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>Disconnect</button></form></main>"""
     }

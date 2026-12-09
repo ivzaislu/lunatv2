@@ -130,4 +130,68 @@ class LanImportServerTest {
         }
     }
 
+
+    @Test fun panelRequiresPairingCookieAndSessionCsrfForEveryWrite() {
+        val changes = CopyOnWriteArrayList<Map<String, String>>()
+        val panel = object : LanSettingsPanel {
+            override val sections = mapOf("playlists" to "Playlists", "playback" to "Playback")
+            override fun render(section: String, csrf: String) =
+                """<p>PRIVATE_PANEL_DATA</p><input name="form_token" value="$csrf">"""
+            override fun update(section: String, fields: Map<String, String>): Boolean {
+                if (section != "playback" || fields != mapOf("field" to "buffer", "value" to "FAST")) return false
+                changes.add(fields)
+                return true
+            }
+        }
+        LanImportServer(loopback, 8, 0, accessPin = "12345678", panel = panel) { LanImportResult.SAVED }.use { server ->
+            server.start()
+            val host = URI(server.url).authority
+            fun get(path: String, cookie: String = "") = send(server,
+                "GET $path HTTP/1.1\r\nHost: $host\r\n$cookie\r\n")
+            fun submit(path: String, body: String, cookie: String = "", origin: String = server.url) =
+                send(server, "POST $path HTTP/1.1\r\nHost: $host\r\nOrigin: $origin\r\n" +
+                    "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.toByteArray().size}\r\n$cookie\r\n$body")
+            val login = get("/")
+            val publicToken = token(server)
+            assertFalse(login.contains("PRIVATE_PANEL_DATA"))
+            assertFalse(get("/panel/playback").contains("PRIVATE_PANEL_DATA"))
+            assertFalse(get("/playlist").contains("action=\"/playlist\""))
+            val change = "&field=buffer&value=FAST"
+            assertTrue(submit("/panel/playback", "form_token=$publicToken$change").startsWith("HTTP/1.1 403"))
+            val pair = submit("/pair", "form_token=$publicToken&pin=12345678")
+            assertTrue(pair.startsWith("HTTP/1.1 303"))
+            assertTrue(pair.contains("HttpOnly; SameSite=Strict; Max-Age=1800"))
+            val cookie = "Cookie: " + Regex("Set-Cookie: (luna_session=[a-f0-9]+)").find(pair)!!.groupValues[1] + "\r\n"
+            val page = get("/panel/playback", cookie)
+            assertTrue(page.contains("PRIVATE_PANEL_DATA"))
+            val csrf = Regex("""name="form_token" value="([a-f0-9]+)"""").find(page)!!.groupValues[1]
+            assertNotEquals(publicToken, csrf)
+            assertTrue(submit("/panel/playback", "form_token=$publicToken$change", cookie).startsWith("HTTP/1.1 403"))
+            assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie, "http://foreign.test").startsWith("HTTP/1.1 403"))
+            assertTrue(submit("/panel/playback", "form_token=$csrf&field=password&value=secret", cookie).startsWith("HTTP/1.1 400"))
+            assertTrue(changes.isEmpty())
+            assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie).startsWith("HTTP/1.1 303"))
+            assertEquals(1, changes.size)
+            assertTrue(submit("/logout", "form_token=$csrf", cookie).startsWith("HTTP/1.1 303"))
+            assertFalse(get("/panel/playback", cookie).contains("PRIVATE_PANEL_DATA"))
+            assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie).startsWith("HTTP/1.1 403"))
+        }
+    }
+
+    @Test fun browserSessionExpiresAndNewPairingRevokesPreviousBrowser() {
+        var clock = 0L
+        val sessions = LanBrowserSession { clock }
+        val first = sessions.issue("192.168.1.2")
+        val cookie = "luna_session=${first.token}"
+        assertNotNull(sessions.find(cookie, "192.168.1.2"))
+        assertNull(sessions.find(cookie, "192.168.1.3"))
+        val second = sessions.issue("192.168.1.2")
+        assertNull(sessions.find(cookie, "192.168.1.2"))
+        clock = java.util.concurrent.TimeUnit.MINUTES.toNanos(30)
+        assertNull(sessions.find("luna_session=${second.token}", "192.168.1.2"))
+        assertEquals("&lt;script&gt;&amp;&#39;&quot;", LanSettingsPanel.escape("<script>&'\""))
+        assertFalse(LanSettingsPanel.validSection("../settings"))
+        assertFalse(LanSettingsPanel.validSection("source/a?secret"))
+    }
+
 }
