@@ -7,7 +7,7 @@ import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.LibraryEntry
 import app.lunatv.player.data.movieRepository
-import app.lunatv.player.data.XtreamSeriesRepository
+import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.ArchiveHistoryEntry
 import app.lunatv.player.playback.*
 import kotlinx.coroutines.CancellationException
@@ -83,14 +83,17 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val available = if (episodes) graph.sources.seriesSources else graph.sources.movieSources
                     val source = available.first().firstOrNull { it.id == key.sourceId }
                         ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                    val repository: PlayableVodRepository = if (episodes) XtreamSeriesRepository(source, graph.sources)
+                    val repository: PlayableVodRepository = if (episodes) seriesRepository(source, graph.sources)
                         else movieRepository(source, graph.sources, entry.item.title)
                     val vod = VodKey(key.sourceId, key.kind, key.mediaId)
                     val item = repository.details(vod)
                     val prefs = graph.settings.playback.first()
-                    launch(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, entry.progress.resumeMs) {
+                    val playback = if (episodes) SeriesPlaybackQueue(repository, source.name)
+                        .launch(item, prefs, entry.progress.resumeMs)
+                    else PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, entry.progress.resumeMs) {
                         repository.resolve(vod)
-                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(key, item.title)))
+                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(key, item.title))
+                    launch(playback)
                     mutableError.value = false
                     return@launch
                 }

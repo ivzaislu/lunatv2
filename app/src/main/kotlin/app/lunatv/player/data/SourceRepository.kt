@@ -45,6 +45,15 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
             }
         }
 
+    internal suspend fun stalkerSeriesSession(expected: MovieSource): StalkerApi =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                if (expected.kind != SourceKind.STALKER.name || dao.seriesSource(expected.id) != expected)
+                    throw ProviderException(ProviderFailure.UNSUPPORTED)
+                stalkerClientLocked(expected.id)
+            }
+        }
+
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
     internal val movieSources = dao.movieSources()
@@ -64,6 +73,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     }
 
     internal suspend fun openSeriesSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
+        if (expected.kind != SourceKind.XTREAM.name) throw ProviderException(ProviderFailure.UNSUPPORTED)
         val row = db.withTransaction {
             if (dao.seriesSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
             dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)

@@ -61,7 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.movieRepository
-import app.lunatv.player.data.XtreamSeriesRepository
+import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.messageRes
 import app.lunatv.player.data.failedProviderArtwork
 import app.lunatv.player.data.appliedFields
@@ -117,11 +117,11 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
         val repository: PlayableVodRepository = remember(sources, activeId, memory, kind) {
             if (selectedSource == null) {
                 memory?.all(sources, kind, graph.sources) ?: CombinedVodRepository(sources.map { source ->
-                    if (kind == MediaKind.SERIES) XtreamSeriesRepository(source, graph.sources)
+                    if (kind == MediaKind.SERIES) seriesRepository(source, graph.sources)
                     else movieRepository(source, graph.sources)
                 }, allRevision(sources))
             } else if (kind == MediaKind.SERIES)
-                memory?.series(selectedSource, graph.sources) ?: XtreamSeriesRepository(selectedSource, graph.sources)
+                memory?.series(selectedSource, graph.sources) ?: seriesRepository(selectedSource, graph.sources)
             else memory?.movies(selectedSource, graph.sources) ?: movieRepository(selectedSource, graph.sources)
         }
         val scope = rememberCoroutineScope()

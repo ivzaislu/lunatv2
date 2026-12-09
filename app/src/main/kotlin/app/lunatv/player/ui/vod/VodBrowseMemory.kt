@@ -6,7 +6,7 @@ import app.lunatv.core.*
 import app.lunatv.player.data.MovieSource
 import app.lunatv.player.data.SourceRepository
 import app.lunatv.player.data.movieRepository
-import app.lunatv.player.data.XtreamSeriesRepository
+import app.lunatv.player.data.seriesRepository
 
 /** Session-only UI state. Two catalogs, three recent category/query views each.
  * No streams, credentials or on-disk catalog copies. Large inactive feeds are dropped.
@@ -57,11 +57,11 @@ internal class VodBrowseMemory {
         activeMovie?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.MOVIE) }
     }
 
-    private var activeSeries: Pair<MovieSource, XtreamSeriesRepository>? = null
-    fun series(source: MovieSource, repository: SourceRepository): XtreamSeriesRepository {
+    private var activeSeries: Pair<MovieSource, PlayableVodRepository>? = null
+    fun series(source: MovieSource, repository: SourceRepository): PlayableVodRepository {
         activeSeries?.takeIf { it.first == source }?.let { return it.second }
         activeSeries?.let { clear(it.first.id, MediaKind.SERIES) }
-        return XtreamSeriesRepository(source, repository).also { activeSeries = source to it }
+        return seriesRepository(source, repository).also { activeSeries = source to it }
     }
     fun pruneSeries(available: List<MovieSource>) {
         activeSeries?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.SERIES) }
@@ -76,7 +76,7 @@ internal class VodBrowseMemory {
         if (kind == MediaKind.SERIES) activeSeries?.let { clear(it.first.id, kind) }
         else activeMovie?.let { clear(it.first.id, kind) }
         val parts = sources.map { source ->
-            if (kind == MediaKind.SERIES) XtreamSeriesRepository(source, repository)
+            if (kind == MediaKind.SERIES) seriesRepository(source, repository)
             else movieRepository(source, repository)
         }
         val value = CombinedVodRepository(parts, allRevision(sources))
