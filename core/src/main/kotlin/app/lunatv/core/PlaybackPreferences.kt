@@ -8,7 +8,9 @@ enum class BufferProfile(val minMs: Int, val maxMs: Int, val startMs: Int, val r
 
 enum class PictureMode { FIT, FILL, ZOOM }
 enum class VideoQuality(val maxHeight: Int) { AUTO(Int.MAX_VALUE), SD(576), HD(720), FULL_HD(1080), UHD(2160) }
-enum class AudioOutput { AUTO, PCM }
+enum class AudioOutput { AUTO, PCM, STEREO }
+enum class VideoDecoder { AUTO, HARDWARE, SOFTWARE }
+enum class AudioDecoder { AUTO, SYSTEM, SOFTWARE }
 enum class AudioLanguage(val tag: String?) { AUTO(null), RUSSIAN("ru"), GERMAN("de"), ENGLISH("en") }
 enum class SubtitleLanguage(val tag: String?) { OFF(null), AUTO(null), RUSSIAN("ru"), GERMAN("de"), ENGLISH("en") }
 enum class PlaybackKind { LIVE, VOD, ARCHIVE, TIMESHIFT, RECORDING }
@@ -34,6 +36,8 @@ data class PlaybackPreferences(
     val infoHoldAction: RemoteBindingAction? = null,
     val vodSpeed: Float = 1f,
     val extraRemoteActions: Map<RemoteButton, RemotePressActions> = emptyMap(),
+    val videoDecoder: VideoDecoder = VideoDecoder.AUTO,
+    val audioDecoder: AudioDecoder = AudioDecoder.AUTO,
 ) {
     fun resetPlaybackOnly() = PlaybackPreferences().copy(menuAction = menuAction, infoAction = infoAction,
         menuDoubleAction = menuDoubleAction, menuHoldAction = menuHoldAction,

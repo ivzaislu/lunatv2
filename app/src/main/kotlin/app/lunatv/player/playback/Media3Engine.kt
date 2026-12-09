@@ -119,7 +119,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(buffer.minMs, buffer.maxMs, buffer.startMs, buffer.rebufferMs)
                 .setPrioritizeTimeOverSizeThresholds(true).build()
-            val renderers = AudioRenderers(app, preferences.audioOutput).setEnableDecoderFallback(preferences.decoderFallback)
+            val renderers = AudioRenderers(app, preferences)
             val p = ExoPlayer.Builder(app, renderers)
                 .setLoadControl(load)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))

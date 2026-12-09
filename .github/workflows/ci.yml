@@ -8,7 +8,7 @@ permissions:
 jobs:
   unit-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -22,7 +22,13 @@ jobs:
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+      - uses: actions/cache@v4
+        with:
+          path: .ffmpeg-build/generated
+          key: ffmpeg-audio-linux-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - name: Build pinned FFmpeg audio extension
+        run: bash scripts/build-ffmpeg.sh
       - name: Compile and run tests (no APK)
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Compile and optimize performance variant (no APK)

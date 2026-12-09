@@ -523,4 +523,12 @@
     <string name="lan_server_open">Отсканируйте QR-код или откройте адрес в браузере в той же сети.</string>
     <string name="lan_server_warning">Локальный HTTP не шифруется. Для добавления источников нужен PIN с экрана ТВ. Используйте доверенную сеть.</string>
     <string name="settings_test_stream_type">Тип потока</string>
+    <string name="video_decoder">Видеодекодер</string>
+    <string name="audio_decoder">Аудиодекодер</string>
+    <string name="decoder_hardware">Аппаратный</string>
+    <string name="decoder_video_software">Программный (Android)</string>
+    <string name="decoder_system">Системный</string>
+    <string name="decoder_audio_software">FFmpeg в приоритете</string>
+    <string name="audio_output_stereo">Стерео (PCM 2.0)</string>
+    <string name="decoder_unavailable">Недоступен</string>
 </resources>

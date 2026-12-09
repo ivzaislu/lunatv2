@@ -259,6 +259,8 @@ class SettingsRepository(context: Context) {
         val audio = stringPreferencesKey("play_audio_language")
         val subtitles = stringPreferencesKey("play_subtitles")
         val output = stringPreferencesKey("play_audio_output")
+        val videoDecoder = stringPreferencesKey("play_video_decoder")
+        val audioDecoder = stringPreferencesKey("play_audio_decoder")
         val afr = booleanPreferencesKey("play_auto_frame_rate")
         val fallback = booleanPreferencesKey("play_decoder_fallback")
         val osd = intPreferencesKey("play_osd_seconds")
@@ -291,6 +293,8 @@ class SettingsRepository(context: Context) {
         osdOnStart = p[P.showOsd] ?: true,
         autoFrameRate = p[P.afr] ?: false,
         audioOutput = enum(p[P.output], AudioOutput.AUTO),
+        videoDecoder = enum(p[P.videoDecoder], VideoDecoder.AUTO),
+        audioDecoder = enum(p[P.audioDecoder], AudioDecoder.AUTO),
         menuAction = RemoteBindings.decode(RemoteButton.MENU, p[P.menuAction]),
         infoAction = RemoteBindings.decode(RemoteButton.INFO, p[P.infoAction]),
         menuDoubleAction = RemoteBindingAction.entries.firstOrNull { it.name == p[P.menuDoubleAction] },
@@ -322,6 +326,8 @@ class SettingsRepository(context: Context) {
         p[P.showOsd] = next.osdOnStart
         p[P.afr] = next.autoFrameRate
         p[P.output] = next.audioOutput.name
+        p[P.videoDecoder] = next.videoDecoder.name
+        p[P.audioDecoder] = next.audioDecoder.name
         p[P.menuAction] = next.menuAction.name
         p[P.infoAction] = next.infoAction.name
         next.menuDoubleAction?.let { p[P.menuDoubleAction] = it.name } ?: p.remove(P.menuDoubleAction)

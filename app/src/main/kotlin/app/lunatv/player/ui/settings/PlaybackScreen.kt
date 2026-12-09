@@ -73,29 +73,47 @@ internal fun PlaybackSettingsScreen() {
         SettingChoice(stringResource(R.string.video_quality), VideoQuality.entries, p.quality, { value ->
             if (value == VideoQuality.AUTO) stringResource(R.string.play_auto) else value.maxHeight.toString() + "p"
         }) { value -> change { it.copy(quality = value) } }
+        SettingChoice(stringResource(R.string.video_decoder), VideoDecoder.entries, p.videoDecoder, { value ->
+            stringResource(when (value) {
+                VideoDecoder.AUTO -> R.string.play_auto
+                VideoDecoder.HARDWARE -> R.string.decoder_hardware
+                VideoDecoder.SOFTWARE -> R.string.decoder_video_software
+            })
+        }) { value -> change { it.copy(videoDecoder = value) } }
+        val ffmpegAvailable = remember { app.lunatv.player.playback.FfmpegAudioSupport.available() }
+        SettingChoice(stringResource(R.string.audio_decoder),
+            if (ffmpegAvailable) AudioDecoder.entries else listOf(AudioDecoder.AUTO, AudioDecoder.SYSTEM),
+            p.audioDecoder, { value -> stringResource(when (value) {
+                AudioDecoder.AUTO -> R.string.play_auto
+                AudioDecoder.SYSTEM -> R.string.decoder_system
+                AudioDecoder.SOFTWARE -> R.string.decoder_audio_software
+            }) }) { value -> change { it.copy(audioDecoder = value) } }
         SettingRow(stringResource(R.string.decoder_fallback), { change { it.copy(decoderFallback = !it.decoderFallback) } },
             checked = p.decoderFallback)
         SettingRow(stringResource(R.string.auto_frame_rate), { change { it.copy(autoFrameRate = !it.autoFrameRate) } },
             checked = p.autoFrameRate)
         SettingsPageLink(stringResource(R.string.settings_preview_enabled), value = previewLabel(a.previewMode)) { first ->
             SettingsList(first) {
-                PreviewMode.entries.forEachIndexed { index, mode ->
-                    SettingRow(previewLabel(mode), { changeAppearance { it.withPreviewMode(mode) } },
-                        Modifier.then(if (index == a.previewMode.ordinal) Modifier.focusRequester(first) else Modifier),
-                        playlistEnabled = a.previewMode == mode)
+                SettingChoice(stringResource(R.string.settings_preview_enabled), PreviewMode.entries, a.previewMode,
+                    { previewLabel(it) }, Modifier.focusRequester(first)) { mode ->
+                    changeAppearance { it.withPreviewMode(mode) }
                 }
-                if (a.previewMode == PreviewMode.AUTOMATIC)
-                    SettingChoice(stringResource(R.string.preview_delay), listOf(1000, 1500, 2000), a.previewDelayMs,
-                        { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms ->
-                        changeAppearance { it.copy(previewDelayMs = ms) }
-                    }
+                SettingChoice(stringResource(R.string.preview_delay),
+                    if (a.previewMode == PreviewMode.AUTOMATIC) listOf(1000, 1500, 2000) else emptyList(),
+                    a.previewDelayMs, { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms ->
+                    changeAppearance { it.copy(previewDelayMs = ms) }
+                }
                 if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
             }
         }
         SettingsPageLink(stringResource(R.string.osd_audio)) { first ->
             SettingsList(first) {
                 SettingChoice(stringResource(R.string.audio_output), AudioOutput.entries, p.audioOutput, { value ->
-                    stringResource(if (value == AudioOutput.AUTO) R.string.audio_output_auto else R.string.audio_output_pcm)
+                    stringResource(when (value) {
+                        AudioOutput.AUTO -> R.string.audio_output_auto
+                        AudioOutput.PCM -> R.string.audio_output_pcm
+                        AudioOutput.STEREO -> R.string.audio_output_stereo
+                    })
                 }, Modifier.focusRequester(first)) { value -> change { it.copy(audioOutput = value) } }
                 SettingChoice(stringResource(R.string.audio_language), AudioLanguage.entries, p.audioLanguage, { value ->
                     stringResource(when (value) {

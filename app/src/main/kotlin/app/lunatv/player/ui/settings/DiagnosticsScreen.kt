@@ -47,6 +47,9 @@ internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackL
                 checked = current)
             LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
         }
+        val ffmpegVersion = remember { app.lunatv.player.playback.FfmpegAudioSupport.version() }
+        Text("FFmpeg: " + (ffmpegVersion ?: stringResource(R.string.decoder_unavailable)),
+            color = C.Secondary, style = T.MenuValue)
         playback?.let { prefs ->
             SettingsPageLink(stringResource(R.string.test_playback)) { first ->
                 val navigator = LocalSettingsPages.current

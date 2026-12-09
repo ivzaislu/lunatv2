@@ -522,4 +522,12 @@
     <string name="lan_server_open">Scan the QR code or open the address in a browser on the same network.</string>
     <string name="lan_server_warning">Local HTTP is not encrypted. Enter the TV PIN to add sources. Use a trusted network.</string>
     <string name="settings_test_stream_type">Stream type</string>
+    <string name="video_decoder">Video decoder</string>
+    <string name="audio_decoder">Audio decoder</string>
+    <string name="decoder_hardware">Hardware</string>
+    <string name="decoder_video_software">Software (Android)</string>
+    <string name="decoder_system">System</string>
+    <string name="decoder_audio_software">Prefer FFmpeg</string>
+    <string name="audio_output_stereo">Stereo (PCM 2.0)</string>
+    <string name="decoder_unavailable">Unavailable</string>
 </resources>

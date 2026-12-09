@@ -521,4 +521,12 @@
     <string name="lan_server_open">QR-Code scannen oder die Adresse im Browser im selben Netzwerk öffnen.</string>
     <string name="lan_server_warning">Lokales HTTP ist unverschlüsselt. Zum Hinzufügen von Quellen ist die TV-PIN erforderlich. Nur in vertrauenswürdigen Netzwerken verwenden.</string>
     <string name="settings_test_stream_type">Streamtyp</string>
+    <string name="video_decoder">Videodecoder</string>
+    <string name="audio_decoder">Audiodecoder</string>
+    <string name="decoder_hardware">Hardware</string>
+    <string name="decoder_video_software">Software (Android)</string>
+    <string name="decoder_system">System</string>
+    <string name="decoder_audio_software">FFmpeg bevorzugen</string>
+    <string name="audio_output_stereo">Stereo (PCM 2.0)</string>
+    <string name="decoder_unavailable">Nicht verfügbar</string>
 </resources>

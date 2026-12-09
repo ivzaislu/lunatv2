@@ -24,6 +24,18 @@ if (providers.environmentVariable("CI").orNull == "true") {
     }
 }
 
+// Native audio extension is generated from pinned upstream sources.
+val ffmpegRoot = rootProject.layout.projectDirectory.dir(".ffmpeg-build/generated")
+val buildFfmpegAudio = tasks.register<Exec>("buildFfmpegAudio") {
+    workingDir(rootProject.projectDir)
+    commandLine("bash", rootProject.file("scripts/build-ffmpeg.sh").absolutePath)
+    inputs.file(rootProject.file("scripts/build-ffmpeg.sh"))
+    outputs.dir(ffmpegRoot)
+    // The script checks the exact build fingerprint and all ABI outputs.
+    outputs.upToDateWhen { false }
+}
+tasks.named("preBuild").configure { dependsOn(buildFfmpegAudio) }
+
 android {
     namespace = "app.lunatv.player"
     compileSdk = 35
@@ -45,7 +57,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             matchingFallbacks += listOf("release")
             versionNameSuffix = "-performance"
         }
@@ -60,6 +72,9 @@ android {
         }
     }
     sourceSets.getByName("test").resources.srcDir("schemas")
+    sourceSets.getByName("main").java.srcDir(ffmpegRoot.dir("java"))
+    sourceSets.getByName("main").jniLibs.srcDir(ffmpegRoot.dir("jniLibs"))
+    sourceSets.getByName("main").assets.srcDir(ffmpegRoot.dir("licenses"))
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -70,6 +85,8 @@ kotlin { jvmToolchain(17) }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-decoder:1.5.1")
+    compileOnly("org.checkerframework:checker-qual:3.43.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
