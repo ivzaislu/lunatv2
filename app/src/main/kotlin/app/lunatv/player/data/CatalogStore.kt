@@ -44,6 +44,8 @@ class CatalogArchiveRow(val ordinal: Int, val url: String, val catchupType: Stri
     override fun toString() = "CatalogArchiveRow(redacted)"
 }
 
+data class CatalogLogoCounts(val total: Int, val withUrl: Int)
+
 data class CatalogGroupCount(val groupName: String?, val count: Int, val firstOrdinal: Int)
 class CatalogSeedRow(val ordinal: Int, val title: String, val groupName: String?, val number: String?,
     val tvgId: String?, val streamKey: String)
@@ -73,6 +75,11 @@ interface CatalogDao {
         FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId AND r.publishedGeneration = e.generation
         WHERE e.sourceId = :id GROUP BY e.groupName ORDER BY firstOrdinal""")
     fun groups(id: String): Flow<List<CatalogGroupCount>>
+    @Query("""SELECT COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN e.logo IS NOT NULL AND TRIM(e.logo) != '' THEN 1 ELSE 0 END), 0) AS withUrl
+        FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId AND r.publishedGeneration = e.generation
+        WHERE e.sourceId = :id""")
+    fun logoCounts(id: String): CatalogLogoCounts
     @Query("SELECT * FROM sources WHERE id = :id") fun source(id: String): SourceRow?
     @Query("SELECT * FROM connections WHERE sourceId = :id") fun connection(id: String): ConnectionRow?
     @Query("SELECT * FROM catalog_runs WHERE sourceId = :id") fun run(id: String): CatalogRunRow?

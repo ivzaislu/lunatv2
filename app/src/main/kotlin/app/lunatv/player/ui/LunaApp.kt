@@ -344,6 +344,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     }
                     else -> SettingsHub(settingsPage, { settingsPage = it }, busy,
                         onPlayback = { value -> closeSettings(); owner.open(value, PlaybackMode.FULLSCREEN) },
+                        catalogs = catalogs, progress = importProgress,
                         playlists = {
                             SourceList(sources, busy, error, selected = selectedPlaylist, onSelect = {
                                 selectedPlaylist = it; playlistChild = null; sourceEditSection = SourceEditSection.ALL

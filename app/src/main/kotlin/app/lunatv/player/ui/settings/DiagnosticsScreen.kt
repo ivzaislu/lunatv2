@@ -22,7 +22,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackLaunch) -> Unit) {
+internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackLaunch) -> Unit,
+                               catalogs: List<app.lunatv.player.data.CatalogSummary>,
+                               progress: app.lunatv.player.data.ImportProgress?) {
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val enabled by settings.diagnosticsEnabled.collectAsStateWithLifecycle(initialValue = null)
     val playback by settings.playback.collectAsStateWithLifecycle(initialValue = null)
@@ -30,7 +32,32 @@ internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackL
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        SettingsPageLink(stringResource(R.string.diag_device), Modifier.focusRequester(first)) { input ->
+            DeviceDiagnosticsScreen(input)
+        }
+        SettingsPageLink(stringResource(R.string.diag_memory)) { input ->
+            MemoryDiagnosticsScreen(input)
+        }
+        SettingsPageLink(stringResource(R.string.diag_playback), enabled = playback != null) { input ->
+            playback?.let { PlaybackDiagnosticsScreen(it, onPlayback, input) }
+        }
+        SettingsPageLink(stringResource(R.string.diag_playlists)) { input ->
+            PlaylistDiagnosticsScreen(catalogs, progress, input)
+        }
+        SettingsPageLink(stringResource(R.string.epg_diagnostics)) { input ->
+            GuideMatchingScreen(input, detailed = true)
+        }
+        SettingsPageLink(stringResource(R.string.diag_logos)) { input ->
+            LogoDiagnosticsScreen(input)
+        }
+        SettingsPageLink(stringResource(R.string.tmdb_stats_title)) { input ->
+            TmdbDiagnosticsScreen(input)
+        }
+        SettingsPageLink(stringResource(R.string.diag_remote)) { input ->
+            RemoteDiagnosticsScreen(input)
+        }
         val current = enabled
         if (current != null) {
             SettingRow(stringResource(R.string.diagnostics_logging), {
@@ -43,27 +70,9 @@ internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackL
                         finally { busy = false }
                     }
                 }
-            }, Modifier.focusRequester(first), enabled = !busy,
-                checked = current)
-            LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+            }, enabled = !busy, checked = current)
         }
-        val ffmpegVersion = remember { app.lunatv.player.playback.FfmpegAudioSupport.version() }
-        Text("FFmpeg: " + (ffmpegVersion ?: stringResource(R.string.decoder_unavailable)),
-            color = C.Secondary, style = T.MenuValue)
-        playback?.let { prefs ->
-            SettingsPageLink(stringResource(R.string.test_playback)) { first ->
-                val navigator = LocalSettingsPages.current
-                PlaybackTestScreen(prefs, onPlayback, first = first) { navigator.pop() }
-            }
-        }
-        SettingsPageLink(stringResource(R.string.epg_diagnostics)) { input ->
-            GuideMatchingScreen(input, detailed = true)
-        }
-        SettingsPageLink(stringResource(R.string.tmdb_stats_title)) { input ->
-            TmdbDiagnosticsScreen(input)
-        }
-        Text(stringResource(R.string.diagnostics_hint), color = C.Secondary, style = T.MenuValue)
-        Text("adb logcat -s LunaDiagnostics:I", color = C.Text, style = T.MenuValue)
-        if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
+        if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary, style = T.MenuValue)
     }
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
 }

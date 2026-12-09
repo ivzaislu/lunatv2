@@ -21,6 +21,8 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
     private val cache = object : LruCache<String, Cached>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Cached) = value.bitmap.allocationByteCount
     }
+    val diagnostics = ArtworkDiagnostics()
+    fun cacheUsage() = ArtworkCacheUsage(cache.size(), cache.maxSize())
     private val permits = Semaphore(3)
     // Fixed stripes avoid an unbounded per-URL mutex map. A cancelled caller
     // releases its stripe, so another visible row can retry independently.
@@ -66,21 +68,37 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
     suspend fun load(scope: String, candidates: List<String?>, maxSide: Int,
                      channelLogo: Boolean = false): Bitmap? {
         require(maxSide in 32..1024)
-        for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {
+        val origin = if (!channelLogo) null else if (scope == "epg-live") LogoSource.EPG else LogoSource.PLAYLIST
+        val urls = candidates.mapNotNull(ArtworkPolicy::url).distinct()
+        if (urls.isEmpty()) diagnostics.event(origin, LogoEvent.NO_URL)
+        for (url in urls) {
             val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
             val ttlMs = ArtworkPolicy.cacheTtlMs(url)
-            cached(key, ttlMs)?.let { return it }
-            if (recentMiss(key)) continue
+            cached(key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
+            if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
             val stripe = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
             val bitmap = stripe.withLock {
-                cached(key, ttlMs) ?: if (recentMiss(key)) null else permits.withPermit {
-                    val bytes = http.fetch(url, channelLogo)
-                    val decoded = bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
+                cached(key, ttlMs)?.also { diagnostics.event(origin, LogoEvent.CACHE_HIT) }
+                    ?: if (recentMiss(key)) {
+                        diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
+                        null
+                    } else permits.withPermit {
+                    val fetched = http.fetchResult(url, channelLogo)
+                    val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
                     currentCoroutineContext().ensureActive()
                     if (decoded != null) {
                         misses.remove(key)
                         cache.put(key, Cached(decoded, nowMs()))
-                    } else misses.put(key, nowMs())
+                        diagnostics.event(origin, LogoEvent.LOADED)
+                    } else {
+                        misses.put(key, nowMs())
+                        diagnostics.event(origin, when (fetched.failure) {
+                            ArtworkFailure.HTTP -> LogoEvent.HTTP
+                            ArtworkFailure.NETWORK -> LogoEvent.NETWORK
+                            ArtworkFailure.REJECTED -> LogoEvent.REJECTED
+                            null -> LogoEvent.DECODE
+                        })
+                    }
                     decoded
                 }
             }

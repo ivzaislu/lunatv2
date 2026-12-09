@@ -45,7 +45,10 @@ internal enum class SettingsPage(val label: Int, val implemented: Boolean = fals
 
 @Composable
 internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, busy: Boolean,
-                         onPlayback: (PlaybackLaunch) -> Unit, playlists: @Composable () -> Unit) {
+                         onPlayback: (PlaybackLaunch) -> Unit,
+                         catalogs: List<app.lunatv.player.data.CatalogSummary> = emptyList(),
+                         progress: app.lunatv.player.data.ImportProgress? = null,
+                         playlists: @Composable () -> Unit) {
     val first = remember { FocusRequester() }
     var last by remember { mutableStateOf(SettingsPage.PLAYLISTS) }
     val list = rememberLazyListState()
@@ -76,7 +79,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.TMDB -> TmdbSettingsScreen()
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
-        SettingsPage.DIAGNOSTICS -> DiagnosticsScreen(onPlayback)
+        SettingsPage.DIAGNOSTICS -> DiagnosticsScreen(onPlayback, catalogs, progress)
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             Text("LunaTV", color = C.Text, style = T.Brand)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, style = T.MenuValue)

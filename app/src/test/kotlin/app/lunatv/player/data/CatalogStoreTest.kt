@@ -479,4 +479,22 @@ class CatalogStoreTest {
         assertNull(db.catalog().summary(source.id))
     }
 
+
+    @Test fun logoCountsOnlyIncludePublishedRows() = runBlocking {
+        assertEquals(CatalogLogoCounts(0, 0), db.catalog().logoCounts(source.id))
+        val first = store.begin(source.id)
+        fun logoRow(ticket: CatalogTicket, ordinal: Int, logo: String?) =
+            CatalogPayload.entry(ticket, ordinal, M3uChannel("Channel $ordinal", "https://stream.test/$ordinal",
+                null, null, null, logo, null, emptyMap(), M3uCatchup(null, null, null, null), emptyMap()))
+        store.append(first, listOf(logoRow(first, 0, "https://logos.test/one.png"), logoRow(first, 1, null)))
+        assertEquals(CatalogLogoCounts(0, 0), db.catalog().logoCounts(source.id))
+        store.publish(first, 2, 0, 0)
+        assertEquals(CatalogLogoCounts(2, 1), db.catalog().logoCounts(source.id))
+        val second = store.begin(source.id)
+        store.append(second, listOf(logoRow(second, 0, null)))
+        assertEquals(CatalogLogoCounts(2, 1), db.catalog().logoCounts(source.id))
+        store.publish(second, 1, 0, 0)
+        assertEquals(CatalogLogoCounts(1, 0), db.catalog().logoCounts(source.id))
+    }
+
 }

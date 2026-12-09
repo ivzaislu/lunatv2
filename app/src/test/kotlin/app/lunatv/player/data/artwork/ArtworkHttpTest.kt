@@ -66,4 +66,19 @@ class ArtworkHttpTest {
             assertNull(loader.fetch(server.url("/logo").toString()))
         }
     }
+
+    @Test fun diagnosticReasonsDistinguishHttpAndRejectedPayload() = runBlocking {
+        MockWebServer().use { server ->
+            val loader = ArtworkHttp()
+            server.enqueue(MockResponse().setResponseCode(404))
+            assertEquals(ArtworkFailure.HTTP, loader.fetchResult(server.url("/missing").toString(), true).failure)
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("not an image"))
+            assertEquals(ArtworkFailure.REJECTED, loader.fetchResult(server.url("/wrong").toString(), true).failure)
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody("bytes"))
+            val result = loader.fetchResult(server.url("/logo").toString(), true)
+            assertNull(result.failure)
+            assertArrayEquals("bytes".toByteArray(), result.bytes)
+        }
+    }
+
 }

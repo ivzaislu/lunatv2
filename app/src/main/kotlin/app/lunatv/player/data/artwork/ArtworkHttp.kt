@@ -26,30 +26,37 @@ internal class ArtworkHttp {
     private sealed interface Reply {
         data class Image(val bytes: ByteArray) : Reply
         data class Redirect(val location: String) : Reply
+        data class Failure(val reason: ArtworkFailure) : Reply
     }
 
-    suspend fun fetch(raw: String, channelLogo: Boolean = false): ByteArray? {
-        var url = ArtworkPolicy.url(raw)?.toHttpUrlOrNull() ?: return null
-        // Bound the entire chain, not each hop independently.
+    suspend fun fetch(raw: String, channelLogo: Boolean = false): ByteArray? =
+        fetchResult(raw, channelLogo).bytes
+
+    /** Report only fixed categories; never expose URLs, response bodies or exception messages. */
+    suspend fun fetchResult(raw: String, channelLogo: Boolean = false): ArtworkFetchResult {
+        var url = ArtworkPolicy.url(raw)?.toHttpUrlOrNull()
+            ?: return ArtworkFetchResult(failure = ArtworkFailure.REJECTED)
+        val rejected = ArtworkFetchResult(failure = ArtworkFailure.REJECTED)
         return withTimeoutOrNull(12_000L) {
             val visited = hashSetOf<String>()
             repeat(if (channelLogo) 4 else 1) {
-                if (!visited.add(url.toString())) return@withTimeoutOrNull null
+                if (!visited.add(url.toString())) return@withTimeoutOrNull rejected
                 when (val reply = request(url.toString(), channelLogo)) {
-                    is Reply.Image -> return@withTimeoutOrNull reply.bytes
+                    is Reply.Image -> return@withTimeoutOrNull ArtworkFetchResult(bytes = reply.bytes)
                     is Reply.Redirect -> {
-                        if (!channelLogo) return@withTimeoutOrNull null
-                        val resolved = url.resolve(reply.location) ?: return@withTimeoutOrNull null
+                        if (!channelLogo) return@withTimeoutOrNull rejected
+                        val resolved = url.resolve(reply.location) ?: return@withTimeoutOrNull rejected
                         val next = ArtworkPolicy.url(resolved.toString())?.toHttpUrlOrNull()
-                            ?: return@withTimeoutOrNull null
-                        if (url.isHttps && !next.isHttps) return@withTimeoutOrNull null
+                            ?: return@withTimeoutOrNull rejected
+                        if (url.isHttps && !next.isHttps) return@withTimeoutOrNull rejected
                         url = next
                     }
-                    null -> return@withTimeoutOrNull null
+                    is Reply.Failure -> return@withTimeoutOrNull ArtworkFetchResult(failure = reply.reason)
+                    null -> return@withTimeoutOrNull rejected
                 }
             }
-            null
-        }
+            rejected
+        } ?: ArtworkFetchResult(failure = ArtworkFailure.NETWORK)
     }
 
     private suspend fun request(url: String, channelLogo: Boolean): Reply? =
@@ -59,7 +66,7 @@ internal class ArtworkHttp {
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resume(null)
+                    if (continuation.isActive) continuation.resume(Reply.Failure(ArtworkFailure.NETWORK))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -76,8 +83,9 @@ internal class ArtworkHttp {
                                 // validates the format and dimensions before publishing.
                                 val validType = type == null || type in supportedTypes ||
                                     (channelLogo && type in logoTypes)
-                                if (r.code != 200 || body == null || !validType ||
-                                    body.contentLength() > ArtworkPolicy.MAX_BYTES) null
+                                if (r.code != 200) Reply.Failure(ArtworkFailure.HTTP)
+                                else if (body == null || !validType ||
+                                    body.contentLength() > ArtworkPolicy.MAX_BYTES) Reply.Failure(ArtworkFailure.REJECTED)
                                 else {
                                     val output = ByteArrayOutputStream()
                                     val buffer = ByteArray(8192)
@@ -90,12 +98,13 @@ internal class ArtworkHttp {
                                         if (total > ArtworkPolicy.MAX_BYTES) break
                                         output.write(buffer, 0, count)
                                     }
-                                    if (!continuation.isActive || total !in 1..ArtworkPolicy.MAX_BYTES) null
+                                    if (!continuation.isActive || total !in 1..ArtworkPolicy.MAX_BYTES) Reply.Failure(ArtworkFailure.REJECTED)
                                     else Reply.Image(output.toByteArray())
                                 }
                             }
                         }
-                    } catch (_: Exception) { null }
+                    } catch (_: IOException) { Reply.Failure(ArtworkFailure.NETWORK) }
+                      catch (_: Exception) { Reply.Failure(ArtworkFailure.REJECTED) }
                     if (continuation.isActive) continuation.resume(reply)
                 }
             })

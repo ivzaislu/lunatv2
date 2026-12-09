@@ -298,6 +298,11 @@ internal class CatalogReader(
         result
     }
 
+    /** Published rows only; no credential reads, channel list allocation or network. */
+    suspend fun logoCounts(sourceId: String): CatalogLogoCounts = withContext(Dispatchers.IO) {
+        dao.logoCounts(sourceId)
+    }
+
     /** Read the logo on demand, never keep its URL in the channel index. */
     suspend fun logo(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
         try {
