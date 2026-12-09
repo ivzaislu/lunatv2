@@ -137,6 +137,8 @@ class LanImportServerTest {
             override val sections = mapOf("playlists" to "Playlists", "playback" to "Playback")
             override fun render(section: String, csrf: String) =
                 """<p>PRIVATE_PANEL_DATA</p><input name="form_token" value="$csrf">"""
+            override fun revision(section: String): String? = if (section == "playback") "12" else null
+            override fun autoRefresh(section: String): Boolean = section == "playback"
             override fun status(section: String): String? =
                 if (section == "playlists") "RUNNING · 12" else null
             override fun renderQuery(section: String, csrf: String, query: Map<String, String>): String {
@@ -163,6 +165,7 @@ class LanImportServerTest {
             assertFalse(get("/panel/playback").contains("PRIVATE_PANEL_DATA"))
             assertFalse(get("/playlist").contains("action=\"/playlist\""))
             assertTrue(get("/status/playlists").startsWith("HTTP/1.1 403"))
+            assertTrue(get("/revision/playback").startsWith("HTTP/1.1 403"))
             val change = "&field=buffer&value=FAST"
             assertTrue(submit("/panel/playback", "form_token=$publicToken$change").startsWith("HTTP/1.1 403"))
             assertEquals(server.url + "/#pin=1234", LanImportPolicy.pairingUrl(server.url, "1234"))
@@ -177,6 +180,11 @@ class LanImportServerTest {
             val cookie = "Cookie: " + Regex("Set-Cookie: (luna_session=[a-f0-9]+)").find(pair)!!.groupValues[1] + "\r\n"
             val page = get("/panel/playback", cookie)
             assertTrue(page.contains("PRIVATE_PANEL_DATA"))
+            assertTrue(page.contains("class=\"shell\""))
+            assertTrue(page.contains("aria-current=\'page\'"))
+            assertTrue(page.contains("data-revision=\'12\'"))
+            assertTrue(get("/revision/playback", cookie).endsWith("12"))
+            assertTrue(get("/revision/guide", cookie).startsWith("HTTP/1.1 204"))
             val progress = get("/status/playlists", cookie)
             assertTrue(progress.startsWith("HTTP/1.1 200"))
             assertTrue(progress.contains("Content-Type: text/plain; charset=utf-8"))
@@ -203,6 +211,7 @@ class LanImportServerTest {
             assertTrue(submit("/logout", "form_token=$csrf", cookie).startsWith("HTTP/1.1 303"))
             assertFalse(get("/panel/playback", cookie).contains("PRIVATE_PANEL_DATA"))
             assertTrue(get("/status/playlists", cookie).startsWith("HTTP/1.1 403"))
+            assertTrue(get("/revision/playback", cookie).startsWith("HTTP/1.1 403"))
             assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie).startsWith("HTTP/1.1 403"))
         }
     }
