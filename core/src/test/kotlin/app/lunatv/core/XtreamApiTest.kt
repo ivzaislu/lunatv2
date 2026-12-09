@@ -78,7 +78,7 @@ class XtreamApiTest {
         }
     }
 
-    @Test fun liveIconsResolveRelativeAddressesWithoutProviderCredentials() {
+    @Test fun liveIconsResolveRelativeAddressesWithoutProviderCredentials() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)
             server.enqueue(body("""[{"stream_id":1,"name":"A","stream_icon":" /icons/a.png "},{"stream_id":2,"name":"B","stream_icon":"icons/b.png"},{"stream_id":3,"name":"C","stream_icon":"https://logos.test/a.png?username=private"},{"stream_id":4,"name":"D","stream_icon":"null"}]"""))
