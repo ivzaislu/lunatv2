@@ -406,4 +406,57 @@ class CatalogStoreTest {
         assertFalse(ticket.toString().contains("private"))
 
     }
+    @Test fun stalkerPartialImportPublishesVerifiedRowsAndRetainsUnseenPreviousChannels() = runBlocking {
+        val stalker = Source("st", "Stalker", SourceKind.STALKER)
+        db.sources().insert(SourceRow.from(stalker))
+        db.sources().insertConnection(ConnectionRow(stalker.id, "https://portal.test/c/"))
+        fun append(ticket: CatalogTicket, id: String, title: String) {
+            store.append(ticket, listOf(CatalogPayload.stalkerLive(ticket, ticket.nextOrdinal,
+                StalkerApi.LiveChannel(id, title, "g", null, null, null, "cmd-$id"), "Group")))
+        }
+        val old = store.begin(stalker.id, SourceKind.STALKER)
+        append(old, "1", "Old one")
+        append(old, "2", "Old two")
+        store.publish(old, 2, 0, 0)
+        val next = store.begin(stalker.id, SourceKind.STALKER)
+        append(next, "1", "Updated one")
+        append(next, "3", "New three")
+        val partial = store.publishPartialStalker(next, 81, ProviderFailure.INVALID_RESPONSE)
+        assertTrue(partial.partial)
+        assertEquals(3, partial.entries)
+        assertEquals(partial, db.catalog().summary(stalker.id))
+        assertEquals(listOf("Updated one", "New three", "Old two"),
+            db.catalog().publishedPage(stalker.id, 0, 10).map { it.title })
+        assertEquals(81, JSONObject(db.catalog().run(stalker.id)!!.headerJson!!).getInt("failedPage"))
+        store.discard(next)
+        assertEquals(3, db.catalog().publishedPage(stalker.id, 0, 10).size)
+        val completed = store.begin(stalker.id, SourceKind.STALKER)
+        append(completed, "1", "Updated one")
+        assertFalse(store.publish(completed, 1, 0, 0).partial)
+        assertEquals(1, db.catalog().publishedPage(stalker.id, 0, 10).size)
+    }
+
+    @Test fun firstStalkerPartialImportSurvivesDiscardAndCancellationDoesNotPublish() = runBlocking {
+        val stalker = Source("first", "First", SourceKind.STALKER)
+        db.sources().insert(SourceRow.from(stalker))
+        db.sources().insertConnection(ConnectionRow(stalker.id, "https://portal.test/c/"))
+        fun stage(): CatalogTicket {
+            val ticket = store.begin(stalker.id, SourceKind.STALKER)
+            store.append(ticket, listOf(CatalogPayload.stalkerLive(ticket, 0,
+                StalkerApi.LiveChannel("1", "One", null, null, null, null, "cmd"), null)))
+            return ticket
+        }
+        val interrupted = stage()
+        assertThrows(CancellationException::class.java) {
+            store.publishPartialStalker(interrupted, 2, ProviderFailure.NETWORK) { throw CancellationException() }
+        }
+        store.discard(interrupted)
+        assertNull(db.catalog().summary(stalker.id))
+        val partial = stage()
+        store.publishPartialStalker(partial, 2, ProviderFailure.NETWORK)
+        store.discard(partial)
+        assertTrue(db.catalog().summary(stalker.id)!!.partial)
+        assertEquals("One", db.catalog().publishedPage(stalker.id, 0, 1).single().title)
+    }
+
 }

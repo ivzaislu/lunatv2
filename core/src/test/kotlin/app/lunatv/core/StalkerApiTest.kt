@@ -441,4 +441,29 @@ class StalkerApiTest {
         }
     }
 
+    @Test fun lateMalformedPageRetriesSamePageWithoutLosingVerifiedPrefix() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"1","name":"One","cmd":"one"}]}}"""))
+            repeat(3) { server.enqueue(json("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"2","name":"Broken"}]}}""")) }
+            StalkerApi(connection(server)).use { api ->
+                val ids = mutableListOf<String>()
+                val attempts = mutableListOf<Int>()
+                val failure = try {
+                    api.scanLiveChannels(retryPages = true, onAttempt = { attempts.add(it) }) { rows ->
+                        ids.addAll(rows.map { it.id })
+                    }
+                    error("Expected invalid response")
+                } catch (e: ProviderException) { e.reason }
+                assertEquals(ProviderFailure.INVALID_RESPONSE, failure)
+                assertEquals(listOf("1"), ids)
+                assertEquals(listOf(1, 2), attempts)
+                assertEquals(6, server.requestCount)
+                val requests = List(6) { server.takeRequest().requestUrl!! }
+                assertEquals(listOf("1", "2", "2", "2"), requests.drop(2).map { it.queryParameter("p") })
+            }
+        }
+    }
+
 }
