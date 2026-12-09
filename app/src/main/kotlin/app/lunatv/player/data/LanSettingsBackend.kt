@@ -11,11 +11,43 @@ import app.lunatv.player.playback.FfmpegAudioSupport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-/** Browser adapter over the same repositories as TV. No credential reads or serialized
- * Connection objects. Each form applies exactly one validated value, not a stale snapshot. */
+/** Browser adapter over the TV repositories. Connection secrets are write-only in
+ * HTML; partial edits merge with the current stored values under the repository lock. */
 internal class LanSettingsBackend(private val context: Context, private val graph: AppGraph,
-                                  private val scope: CoroutineScope) : LanSettingsPanel {
+                                  private val scope: CoroutineScope, private val importer: M3uCatalogImporter) : LanSettingsPanel {
     private val settings get() = graph.settings
+    private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
+    private var operation: Job? = null
+    @Volatile private var operationStatus = ""
+    @Volatile private var operationSource: String? = null
+    private fun startOperation(id: String?, work: suspend () -> String) {
+        require(operation?.isActive != true)
+        operationSource = id
+        operationStatus = "RUNNING"
+        operation = scope.launch {
+            try { operationStatus = work() }
+            catch (e: CancellationException) { operationStatus = "CANCELLED"; throw e }
+            catch (_: Exception) { operationStatus = "FAILED" }
+        }
+    }
+    private fun startSource(source: Source) = startOperation(source.id) {
+        if (source.loadLive) {
+            val result = when (source.kind) {
+                SourceKind.M3U -> importer.import(source.id)
+                SourceKind.XTREAM -> importer.importXtream(source.id)
+                SourceKind.STALKER -> importer.importStalker(source.id)
+                else -> errorValue()
+            }
+            if (result.partial) "PARTIAL · ${result.entries}" else "DONE · ${result.entries}"
+        } else {
+            when (source.kind) {
+                SourceKind.XTREAM -> XtreamApi(checkNotNull(graph.sources.open(source.id)).second).validateAccess()
+                SourceKind.STALKER -> graph.sources.stalkerSession(source.id).validateAccess(refresh = true)
+                else -> errorValue()
+            }
+            "VERIFIED"
+        }
+    }
     private fun label(id: Int) = context.getString(id)
     override val sections: Map<String, String> get() = linkedMapOf(
         "playlists" to label(R.string.playlists), "playback" to label(R.string.playback_settings),
@@ -53,6 +85,70 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             body.append("<form class='setting' method='post' action='/panel/$section'>")
             body.append("""<input type="hidden" name="form_token" value="$csrf"><input type="hidden" name="field" value="${esc(key)}">
 <label>${esc(title)}<input name="value" maxlength="120" required value="${esc(current)}"></label><button>${esc(label(R.string.ui_apply))}</button></form>""")
+        }
+        fun beginForm() {
+            body.append("<form method='post' action='/panel/$section' autocomplete='off'><input type='hidden' name='form_token' value='$csrf'>")
+        }
+        fun input(title: String, key: String, current: String = "", password: Boolean = false,
+                  required: Boolean = false, max: Int = 8192) {
+            body.append("<label>${esc(title)}<input name='${esc(key)}' type='${if (password) "password" else "text"}' maxlength='$max' autocomplete='off' spellcheck='false'${if (required) " required" else ""} value='${esc(current)}'></label>")
+        }
+        fun check(title: String, key: String, checked: Boolean = false, required: Boolean = false) {
+            body.append("<label><input type='checkbox' name='${esc(key)}' value='1'${if (checked) " checked" else ""}${if (required) " required" else ""}> ${esc(title)}</label>")
+        }
+        fun select(title: String, key: String, current: String, options: List<String>) {
+            body.append("<label>${esc(title)}<select name='${esc(key)}'>")
+            options.forEach { v -> body.append("<option value='${esc(v)}'${if (v == current) " selected" else ""}>${esc(v)}</option>") }
+            body.append("</select></label>")
+        }
+        fun endForm(title: String = label(R.string.save_source)) {
+            body.append("<button>${esc(title)}</button></form>")
+        }
+        fun acknowledge() {
+            check(label(R.string.lan_web_credentials_tv), "ack", required = true)
+        }
+        fun confirm(title: String, key: String) {
+            field(title, key, "no", listOf("no" to "—", "confirm" to title))
+        }
+        fun connectionForm(kind: SourceKind, source: Source?, previous: Connection?) {
+            heading(source?.name ?: label(R.string.add_source))
+            info(kind.name)
+            if (source != null) info(label(R.string.lan_web_keep_values))
+            beginForm()
+            input(label(R.string.source_name), "name", source?.name.orEmpty(), max = 120)
+            val keys = LanSourceInput.fields(kind)
+            val titles = linkedMapOf(
+                "endpoint" to label(R.string.source_address), "fullLink" to "Xtream URL",
+                "username" to label(R.string.source_username), "password" to label(R.string.source_password),
+                "mac" to "MAC", "serial" to "Serial", "deviceId" to "Device ID 1",
+                "deviceId2" to "Device ID 2", "signature" to "Signature", "userAgent" to "User-Agent",
+                "epgUrl" to label(R.string.guide_feed_url))
+            titles.forEach { (key, title) ->
+                if (key in keys) {
+                    input(title, key, password = key in setOf("password", "signature"))
+                    if (source != null && LanSourceInput.canClear(kind, key))
+                        check(label(R.string.lan_web_clear_field) + ": " + title, "clear_$key")
+                }
+            }
+            if (kind == SourceKind.XTREAM) select(label(R.string.playlist_stream_format), "format",
+                previous?.liveFormat ?: "AUTO", listOf("AUTO", "TS", "HLS"))
+            input(label(R.string.epg_shift), "shift", (previous?.epgShiftMinutes ?: 0).toString(), max = 5)
+            check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
+            if (kind != SourceKind.M3U) {
+                check(label(R.string.nav_movies), "movies", source?.loadMovies ?: true)
+                check(label(R.string.nav_series), "series", source?.loadSeries ?: true)
+            }
+            acknowledge()
+            endForm()
+        }
+        fun progress(id: String? = null) {
+            if (operationStatus.isNotEmpty() && (id == null || operationSource == id)) {
+                info(label(R.string.playlist_updates) + ": " + operationStatus)
+                if (operation?.isActive == true && operationSource != null)
+                    importer.progress.value?.takeIf { it.sourceId == operationSource }?.let {
+                        info("${it.stage.name} · ${it.entries}")
+                    }
+            }
         }
         override fun toString() = body.toString()
     }
@@ -115,7 +211,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private fun parts(section: String) = section.split('/')
     private fun validRoute(section: String): Boolean {
         val p = parts(section)
-        return section in sections || p.size == 2 && p[0] in setOf("source", "policy") ||
+        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed") ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true
     }
 
@@ -126,6 +222,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 when (section) {
                     "playlists" -> {
                         heading(label(R.string.playlists))
+                        supportedKinds.forEach { kind -> link("add/${kind.name}", label(R.string.add_source) + " · " + kind.name) }
+                        progress()
                         val sources = graph.sources.sources.first()
                         sources.take(200).forEach { s ->
                             link("source/${s.id}", "${s.name} · ${s.kind.name} · " +
@@ -178,14 +276,24 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     }
                     "guide" -> {
                         heading(label(R.string.settings_guide))
+                        progress()
+                        field(label(R.string.guide_refresh), "refresh", "no", listOf("no" to "—", "confirm" to label(R.string.guide_refresh)))
                         val g = settings.guide.first()
                 flag(label(R.string.guide_auto_refresh), "automaticRefresh", g.automaticRefresh)
                 numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
                         val feeds = settings.guideFeeds.first()
                         val names = settings.guideFeedNames.first()
                         heading(label(R.string.guide_manage_sources))
-                        feeds.forEachIndexed { index, url -> info("${index + 1}. ${names[epgFeedScope(url)] ?: label(R.string.guide_manage_sources)}") }
-                        info(label(R.string.lan_web_credentials_tv))
+                        feeds.forEachIndexed { index, url ->
+                            val id = epgFeedScope(url)
+                            link("feed/$id", "${index + 1}. ${names[id] ?: label(R.string.guide_manage_sources)}")
+                        }
+                        heading(label(R.string.guide_feed_add))
+                        beginForm()
+                        input(label(R.string.source_name), "name", max = 120)
+                        input(label(R.string.guide_feed_url), "url", required = true)
+                        acknowledge()
+                        endForm()
                     }
                     "tmdb" -> {
                         heading(label(R.string.settings_tmdb))
@@ -193,7 +301,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         info(label(if (p.hasToken) R.string.tmdb_token_saved else R.string.tmdb_token_missing))
                         if (p.hasToken) flag(label(R.string.tmdb_enable), "enabled", p.enabled)
                         enums(label(R.string.tmdb_language), "language", p.language, TmdbLanguage.entries)
-                        info(label(R.string.lan_web_credentials_tv))
+                        info(graph.tmdb.connectionStatus.value.name)
+                        beginForm()
+                        input(label(R.string.tmdb_token), "token", password = true, required = true)
+                        acknowledge()
+                        endForm(label(R.string.tmdb_save_token))
+                        if (p.hasToken) confirm(label(R.string.tmdb_remove_token), "removeToken")
                     }
                     "remote" -> {
                         heading(label(R.string.settings_remote))
@@ -235,6 +348,29 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     }
                     else -> {
                         val parts = parts(section)
+                        when (parts[0]) {
+                            "add" -> connectionForm(choice(parts[1], supportedKinds), null, null)
+                            "connection" -> {
+                                val (s, previous) = checkNotNull(graph.sources.open(parts[1]))
+                                require(s.kind in supportedKinds)
+                                connectionForm(s.kind, s, previous)
+                            }
+                            "feed" -> {
+                                val feeds = settings.guideFeeds.first()
+                                val url = feeds.firstOrNull { epgFeedScope(it) == parts[1] } ?: errorValue()
+                                val name = settings.guideFeedNames.first()[parts[1]].orEmpty()
+                                heading(name.ifBlank { label(R.string.guide_manage_sources) })
+                                info(label(R.string.lan_web_keep_values))
+                                beginForm()
+                                input(label(R.string.source_name), "name", name, max = 120)
+                                input(label(R.string.guide_feed_url), "url")
+                                acknowledge()
+                                endForm()
+                                field(label(R.string.guide_feed_priority), "position", feeds.indexOf(url).toString(),
+                                    feeds.indices.map { it.toString() to (it + 1).toString() })
+                                confirm(label(R.string.guide_feed_remove), "remove")
+                            }
+                            else -> {
                         val s = source(parts[1])
                         when (parts[0]) {
                             "source" -> {
@@ -242,6 +378,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 info(s.kind.name)
                                 textField(label(R.string.source_name), "name", s.name)
                                 flag(label(R.string.playlist_enable), "enabled", s.enabled)
+                                if (s.kind in supportedKinds) {
+                                    link("connection/${s.id}", label(R.string.lan_web_edit_connection))
+                                    if (s.enabled) confirm(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
+                                }
+                                progress(s.id)
+                                confirm(label(R.string.delete_source), "delete")
                                 if (s.loadLive && s.kind != SourceKind.VPORTAL) {
                                     flag(label(R.string.playlist_archive_provider), "archive", s.id !in settings.archiveDisabled.first())
                                     val feeds = settings.guideFeeds.first()
@@ -264,7 +406,6 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 kinds(s).forEach { kind -> link("groups/${s.id}/${kind.name}/0", kindLabel(kind) + " · " + label(R.string.ui_groups)) }
                                 if (s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
                                     link("policy/${s.id}", label(R.string.tmdb_source_policy))
-                                info(label(R.string.lan_web_credentials_tv))
                             }
                             "policy" -> {
                                 require(s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
@@ -302,6 +443,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 if ((index + 1) * 100 < rows.size) link("groups/${s.id}/${kind.name}/${index+1}", "→")
                             }
                         }
+                            }
+                        }
                     }
                 }
             }.toString()
@@ -310,7 +453,38 @@ internal class LanSettingsBackend(private val context: Context, private val grap
 
     override fun update(section: String, fields: Map<String, String>): Boolean = runBlocking(scope.coroutineContext) {
         withTimeout(7000L) {
-            require(validRoute(section) && fields.keys == setOf("field", "value"))
+            require(validRoute(section))
+            val route = parts(section)
+            if (route[0] in setOf("add", "connection")) {
+                require(operation?.isActive != true)
+                if (route[0] == "add") {
+                    val kind = choice(route[1], supportedKinds)
+                    val connection = LanSourceInput.parse(kind, fields)
+                    val name = LanSourceInput.name(fields["name"], connection)
+                    val selection = LanSourceInput.selection(Source.create(name, kind), fields)
+                    val added = graph.sources.add(name, kind, connection, selection.loadLive, selection.loadMovies, selection.loadSeries)
+                    startSource(added)
+                } else graph.sources.patch(route[1]) { current, previous ->
+                    require(current.kind in supportedKinds)
+                    val connection = LanSourceInput.parse(current.kind, fields, previous)
+                    val name = fields["name"].orEmpty().ifBlank { current.name }
+                    LanSourceInput.selection(current.copy(name = name), fields) to connection
+                }
+                return@withTimeout true
+            }
+            if (section == "tmdb" && fields.keys == setOf("token", "ack")) {
+                require(fields["ack"] == "1")
+                graph.tmdb.submitBrowserKey(fields.getValue("token"))
+                return@withTimeout true
+            }
+            if (route[0] in setOf("guide", "feed") && fields.keys == setOf("name", "url", "ack")) {
+                require(fields["ack"] == "1")
+                val old = if (route[0] == "feed") settings.guideFeeds.first().firstOrNull { epgFeedScope(it) == route[1] } ?: errorValue() else null
+                val url = fields.getValue("url").ifBlank { old.orEmpty() }
+                settings.saveGuideFeed(old, url, fields.getValue("name"))
+                return@withTimeout true
+            }
+            require(fields.keys == setOf("field", "value"))
             val field = fields.getValue("field")
             val value = fields.getValue("value")
             require(field.length <= 160 && value.length <= 160)
@@ -330,11 +504,13 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 "guide" -> when(field) {
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
+                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") startOperation(null) { graph.epg.refreshAll(); "FINISHED" } }
                     else -> errorValue()
                 }
                 "tmdb" -> when(field) {
                     "enabled" -> { require(graph.tmdb.preferences.first().hasToken); graph.tmdb.setEnabled(boolean(value)) }
                     "language" -> graph.tmdb.setLanguage(choice(value, TmdbLanguage.entries))
+                    "removeToken" -> { require(value in setOf("no", "confirm")); if (value == "confirm") graph.tmdb.clearToken() }
                     else -> errorValue()
                 }
                 "remote" -> {
@@ -350,11 +526,33 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 else -> {
                     val parts = parts(section)
                     require(parts.size >= 2)
+                    if (parts[0] == "feed") {
+                        val feeds = settings.guideFeeds.first()
+                        val url = feeds.firstOrNull { epgFeedScope(it) == parts[1] } ?: errorValue()
+                        when(field) {
+                            "position" -> settings.moveGuideFeed(url, number(value, feeds.indices.toList()))
+                            "remove" -> { require(value in setOf("no", "confirm")); if (value == "confirm") settings.removeGuideFeed(url) }
+                            else -> errorValue()
+                        }
+                        return@withTimeout true
+                    }
                     val s = source(parts[1])
                     when(parts[0]) {
                         "source" -> when(field) {
                             "name" -> graph.sources.rename(s.id, SourceInput.name(value))
                             "enabled" -> graph.sources.setEnabled(s.id, boolean(value))
+                            "refresh" -> {
+                                require(value in setOf("no", "confirm") && s.enabled && s.kind in supportedKinds)
+                                if (value == "confirm") startSource(s)
+                            }
+                            "delete" -> {
+                                require(value in setOf("no", "confirm") && operation?.isActive != true)
+                                if (value == "confirm") {
+                                    graph.sources.delete(s.id)
+                                    graph.tmdb.removeSourcePolicy(s.id)
+                                    settings.removePlaylistGroups(s.id)
+                                }
+                            }
                             "archive" -> { require(s.loadLive); settings.setArchiveEnabled(s.id, boolean(value)) }
                             "logo" -> { require(s.loadLive); settings.setPlaylistLogo(s.id,
                                 if (value == "GLOBAL") null else choice(value, ChannelLogoSource.entries)) }

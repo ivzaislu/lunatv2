@@ -622,6 +622,9 @@
     <string name="groups_block_disabled_hint">Блок скрыт. Настройки отдельных групп сохранены.</string>
     <string name="groups_enable_source">Включите плейлист, чтобы загрузить категории.</string>
     <string name="groups_open_block">Открыть группы %1$s</string>
-    <string name="lan_web_credentials_tv">Пароли, API-ключи и приватные URL редактируются на телевизоре. Локальный HTTP не шифруется.</string>
+    <string name="lan_web_credentials_tv">Локальный HTTP не шифруется. Вводите приватные ссылки и учётные данные только в доверенной сети.</string>
     <string name="lan_web_no_groups">Нет сохранённых групп. Сначала откройте этот каталог на телевизоре.</string>
+    <string name="lan_web_keep_values">Пустые поля подключения сохраняют прежние значения. Сохранённые секреты не отображаются.</string>
+    <string name="lan_web_clear_field">Очистить сохранённое значение</string>
+    <string name="lan_web_edit_connection">Настройки подключения</string>
 </resources>

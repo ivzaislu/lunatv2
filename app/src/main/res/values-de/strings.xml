@@ -620,6 +620,9 @@
     <string name="groups_block_disabled_hint">Block ausgeblendet. Einzelne Gruppeneinstellungen bleiben erhalten.</string>
     <string name="groups_enable_source">Playlist aktivieren, um Kategorien zu laden.</string>
     <string name="groups_open_block">Gruppen in %1$s öffnen</string>
-    <string name="lan_web_credentials_tv">Zugangsdaten, API-Schlüssel und private URLs am Fernseher bearbeiten. Lokales HTTP ist unverschlüsselt.</string>
+    <string name="lan_web_credentials_tv">Lokales HTTP ist unverschlüsselt. Private URLs und Zugangsdaten nur im vertrauenswürdigen Netz eingeben.</string>
     <string name="lan_web_no_groups">Keine gespeicherten Gruppen. Zuerst diesen Katalog am Fernseher öffnen.</string>
+    <string name="lan_web_keep_values">Leere Verbindungsfelder behalten gespeicherte Werte. Gespeicherte Geheimnisse werden nicht angezeigt.</string>
+    <string name="lan_web_clear_field">Gespeicherten Wert löschen</string>
+    <string name="lan_web_edit_connection">Verbindungseinstellungen</string>
 </resources>
