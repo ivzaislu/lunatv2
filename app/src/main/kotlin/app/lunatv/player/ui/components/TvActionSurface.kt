@@ -31,6 +31,7 @@ internal fun TvActionSurface(
     Button(onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = D.ButtonHeight).lunaFocusFrame(enabled = enabled),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
+        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
         contentPadding = contentPadding,
         colors = lunaButtonColors(selected, base = base, normalText = normalText),
         scale = ButtonDefaults.scale(focusedScale = 1f),

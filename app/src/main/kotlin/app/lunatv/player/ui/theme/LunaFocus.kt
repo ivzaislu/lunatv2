@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Border
 
 /** One TV focus treatment, independent of selection and of layout size.
  * The border is drawn inside the existing bounds, so lazy rows do not shift or clip
@@ -38,4 +39,16 @@ internal fun lunaButtonColors(selected: Boolean = false, base: Color = LunaColor
     focusedContentColor = LunaColors.Text,
     pressedContainerColor = LunaColors.Focus,
     pressedContentColor = LunaColors.Text,
+)
+
+/** TV Material's default focusedDisabledBorder uses its own capsule shape,
+ * even when a rectangular ButtonShape is supplied. Luna owns the focus frame
+ * for every state, including buttons that become disabled while focused. */
+@Composable
+internal fun lunaButtonBorder() = ButtonDefaults.border(
+    border = Border.None,
+    focusedBorder = Border.None,
+    pressedBorder = Border.None,
+    disabledBorder = Border.None,
+    focusedDisabledBorder = Border.None
 )

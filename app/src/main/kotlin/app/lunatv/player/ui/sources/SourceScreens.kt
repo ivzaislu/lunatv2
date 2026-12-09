@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
 import app.lunatv.player.data.epgFeedScope
-import app.lunatv.player.data.PlaylistSort
 import app.lunatv.core.PlaylistGroupPolicy
 import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.VodCategorySummary
@@ -78,14 +77,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val settings = graph.settings
     val scope = rememberCoroutineScope()
-    val sort by settings.playlistSort.collectAsStateWithLifecycle(initialValue = PlaylistSort.NAME)
-    val ordered = remember(sources, sort) {
-        when (sort) {
-            PlaylistSort.NAME -> sources
-            PlaylistSort.NAME_DESC -> sources.sortedByDescending { it.name.lowercase(java.util.Locale.ROOT) }
-            PlaylistSort.TYPE -> sources.sortedWith(compareBy({ it.kind.name }, { it.name.lowercase(java.util.Locale.ROOT) }))
-        }
-    }
+    // Use the repository's existing name order. No sort setting in the playlist menu.
+    val ordered = sources
     val revisions by graph.sources.summarySources.collectAsStateWithLifecycle(initialValue = emptyList())
     val counts by produceState<Map<String, Pair<VodCategorySummary?, VodCategorySummary?>>>(emptyMap(), revisions, selected) {
         value = graph.vodCategories.peek(revisions)
@@ -149,15 +142,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             }
             item {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                    SettingChoice(stringResource(R.string.playlist_sort), PlaylistSort.entries, sort, title = {
-                        stringResource(when (it) {
-                            PlaylistSort.NAME -> R.string.playlist_sort_name
-                            PlaylistSort.NAME_DESC -> R.string.playlist_sort_desc
-                            PlaylistSort.TYPE -> R.string.playlist_sort_type
-                        })
-                    }) { value -> change { settings.setPlaylistSort(value) } }
                     SettingRow(stringResource(R.string.add_source), onAdd,
-                        Modifier.then(if (ordered.isEmpty()) Modifier.focusRequester(first) else Modifier), symbol = "+", enabled = !busy)
+                        Modifier.then(if (ordered.isEmpty()) Modifier.focusRequester(first) else Modifier), enabled = !busy)
                     SettingRow(stringResource(if (updatingAll) R.string.cancel else R.string.playlist_update_all),
                         if (updatingAll) onCancelCheck else onUpdateAll,
                         enabled = !busy && (updatingAll || (checks.values.none { it.phase == CheckPhase.CHECKING } &&

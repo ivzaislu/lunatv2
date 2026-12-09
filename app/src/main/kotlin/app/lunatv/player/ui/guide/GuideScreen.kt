@@ -483,6 +483,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                     focusedContentColor = C.Text, pressedContainerColor = C.Focus,
                                     pressedContentColor = C.Text) else lunaButtonColors(selected = live),
                                 shape = ButtonDefaults.shape(shape = D.ButtonShape),
+        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
                                 scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
                                 if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
                                     modifier = Modifier.padding(end = 3.dp))

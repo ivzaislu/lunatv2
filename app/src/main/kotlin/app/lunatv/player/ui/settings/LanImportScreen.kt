@@ -96,17 +96,16 @@ internal fun LanImportScreen() {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingsHeading(stringResource(R.string.lan_import_title))
-        Text(stringResource(R.string.lan_import_hint), color = C.Secondary, style = T.MenuValue)
         SettingRow(stringResource(if (enabled) R.string.lan_import_stop else R.string.lan_import_start), {
             error = null; enabled = !enabled
         }, Modifier.focusRequester(first))
+        if (!enabled) Text(stringResource(R.string.lan_import_hint), color = C.Secondary, style = T.MenuValue)
         url?.let {
-            Text(it, color = C.Accent, style = T.PanelTitle)
-            Text(stringResource(R.string.lan_import_open), color = C.Text, style = T.MenuLabel)
+            Text(it, color = C.Accent, style = T.MenuSelected)
+            Text(stringResource(R.string.lan_import_open), color = C.Secondary, style = T.MenuValue)
         }
         if (enabled && url == null) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
-        error?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
-        Text(stringResource(R.string.lan_import_warning), color = C.Secondary, style = T.MenuValue)
+        error?.let { Text(stringResource(it), color = C.Text, style = T.MenuValue) }
+        Text(stringResource(R.string.lan_import_warning), color = C.Secondary, style = T.MenuHint)
     }
 }

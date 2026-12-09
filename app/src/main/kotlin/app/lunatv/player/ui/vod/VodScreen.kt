@@ -928,6 +928,7 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
     Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus).contextPress(onClick) { onContext(ContextTarget(item, contextFocus)) }
         .returnFocus().fillMaxWidth().lunaFocusFrame(D.PosterShape).testTag("vod_" + item.key.mediaId),
         shape = ButtonDefaults.shape(shape = D.PosterShape),
+        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
         colors = lunaButtonColors(),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1325,6 +1326,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                             }
                             .lunaFocusFrame(D.PosterShape),
                         shape = ButtonDefaults.shape(shape = D.PosterShape),
+        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
                         colors = lunaButtonColors(selected = episode.key == selectedEpisode),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

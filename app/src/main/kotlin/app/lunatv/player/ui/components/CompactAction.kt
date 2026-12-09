@@ -22,6 +22,7 @@ internal fun CompactAction(symbol: String, label: String, onClick: () -> Unit,
     Button(onClick = onClick, enabled = enabled,
         modifier = modifier.returnFocus().size(width = 40.dp, height = 36.dp).lunaFocusFrame(enabled = enabled).semantics { contentDescription = label },
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
+        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
         colors = lunaButtonColors(selected),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(4.dp)) {
         if (selected && enabled) Text(symbol, color = C.Accent, fontSize = 19.sp, maxLines = 1)
