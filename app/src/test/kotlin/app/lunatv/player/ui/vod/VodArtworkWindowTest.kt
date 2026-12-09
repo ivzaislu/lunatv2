@@ -32,6 +32,27 @@ class VodArtworkWindowTest {
         assertEquals(0f, vodNextRowPeekHeight(300f, 156f, 8f), 0.01f)
     }
 
+    @Test fun nextRowPreviewNeverContainsPreviousRowOrCurrentRow() {
+        assertEquals(rows.subList(7, 14), vodNextRowItems(rows, 0))
+        assertEquals(rows.subList(14, 21), vodNextRowItems(rows, 13))
+        assertEquals(rows.subList(98, 100), vodNextRowItems(rows, 91))
+        assertTrue(vodNextRowItems(rows, 98).isEmpty())
+        assertTrue(vodNextRowItems(rows, -1).isEmpty())
+        val visible = (7..13).map { it to vodGridKey(rows[it].key) }
+        val window = visibleVodArtworkRows(rows, visible, rows[10].key, true)
+        assertEquals(rows[10], window.first())
+        assertEquals((7..20).toSet(), window.map { it.key.mediaId.toInt() }.toSet())
+    }
+
+    @Test fun verticalNavigationKeepsColumnAndHandlesPartialRows() {
+        assertEquals(10, vodVerticalTarget(3, 21, true, false))
+        assertEquals(3, vodVerticalTarget(10, 21, false, false))
+        assertNull(vodVerticalTarget(3, 21, false, false))
+        assertEquals(14, vodVerticalTarget(13, 15, true, false))
+        assertNull(vodVerticalTarget(14, 15, true, false))
+        assertEquals(14, vodVerticalTarget(10, 14, true, true))
+    }
+
     @Test fun rightFromSeventhCardMovesToNextRowOrWaitsForNextPage() {
         assertNull(vodRightWrap(5, 14, false))
         assertEquals(7, vodRightWrap(6, 14, false))

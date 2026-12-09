@@ -33,6 +33,23 @@ internal fun vodRightWrap(index: Int, count: Int, hasMore: Boolean): Int? =
     (index + 1).takeIf { index >= 0 && index < count &&
         index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1 && (it < count || hasMore) }
 
+/** Preserve the column when possible, clamping on an incomplete final row.
+ * If another page exists, wait for the first item of the new row rather than
+ * relying on Compose to focus a partially visible neighbour. */
+internal fun vodVerticalTarget(index: Int, count: Int, down: Boolean, hasMore: Boolean): Int? {
+    if (index !in 0 until count) return null
+    if (!down) return (index - VOD_POSTER_COLUMNS).takeIf { it >= 0 }
+    val start = vodRowStart(index) + VOD_POSTER_COLUMNS
+    if (start >= count) return start.takeIf { hasMore }
+    return (index + VOD_POSTER_COLUMNS).coerceAtMost(count - 1)
+}
+
+internal fun vodNextRowItems(rows: List<VodItem>, rowStart: Int): List<VodItem> {
+    if (rowStart < 0 || rowStart >= rows.size) return emptyList()
+    val start = (vodRowStart(rowStart) + VOD_POSTER_COLUMNS).coerceAtMost(rows.size)
+    return rows.subList(start, (start + VOD_POSTER_COLUMNS).coerceAtMost(rows.size))
+}
+
 internal fun vodRowStart(index: Int): Int =
     if (index < 0) -1 else index / VOD_POSTER_COLUMNS * VOD_POSTER_COLUMNS
 
@@ -55,10 +72,13 @@ internal fun vodGridKey(key: VodKey): String =
 /** The lazy grid can report old indices during a list change. Validate its keys
  * and keep the focused item first, without indexing or copying the whole catalog. */
 internal fun visibleVodArtworkRows(rows: List<VodItem>, visible: List<Pair<Int, Any>>,
-                                  focused: VodKey?): List<VodItem> {
+                                  focused: VodKey?, showPeek: Boolean = false): List<VodItem> {
     val window = visible.mapNotNull { (index, key) ->
         rows.getOrNull(index)?.takeIf { vodGridKey(it.key) == key }
     }.distinctBy { it.key }
     val first = window.firstOrNull { it.key == focused }
-    return (if (first == null) window else listOf(first) + window.filterNot { it.key == first.key }).take(32)
+    val prioritized = if (first == null) window else listOf(first) + window.filterNot { it.key == first.key }
+    val index = if (focused == null) visible.firstOrNull()?.first ?: -1 else rows.indexOfFirst { it.key == focused }
+    val next = if (showPeek) vodNextRowItems(rows, index) else emptyList()
+    return (prioritized + next).distinctBy { it.key }.take(32)
 }

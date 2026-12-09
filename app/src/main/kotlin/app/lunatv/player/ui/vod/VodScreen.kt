@@ -73,6 +73,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.ContentScale
 import app.lunatv.player.ui.theme.lunaFocusFrame
@@ -371,15 +372,16 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val active = prefs?.takeIf { it.active && allowTmdbArtwork }
     val artwork = remember(grid, active, locale) { mutableStateMapOf<VodKey, VodMetadata?>() }
     val latestFocus by rememberUpdatedState(restore)
+    var peekVisible by remember(grid) { mutableStateOf(false) }
 
-    // Read only layout-visible rows. One request at a time; a new viewport cancels
+    // Read only layout-visible rows and the small decorative next-row preview. One request at a time; a new viewport cancels
     // pending work and drops non-visible results, independently of the 10 min API cache.
     LaunchedEffect(grid, rows, active, locale, expanded) {
         if (expanded) return@LaunchedEffect
         val expected = active ?: return@LaunchedEffect
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.map { it.index to it.key } to latestFocus }
-            .collectLatest { (visible, focusedKey) ->
-                val window = visibleVodArtworkRows(rows, visible, focusedKey)
+        snapshotFlow { Triple(grid.layoutInfo.visibleItemsInfo.map { it.index to it.key }, latestFocus, peekVisible) }
+            .collectLatest { (visible, focusedKey, showPeek) ->
+                val window = visibleVodArtworkRows(rows, visible, focusedKey, showPeek)
                 val keys = window.mapTo(hashSetOf()) { it.key }
                 artwork.keys.toList().filterNot { it in keys }.forEach { artwork.remove(it) }
                 delay(180)
@@ -435,6 +437,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         val peek = vodNextRowPeekHeight(maxHeight.value, posterRowHeight.value, D.CardGap.value).dp
         val previewSpace = if (peek > 0.dp) D.CardGap + peek else 0.dp
         val infoHeight = maxHeight - posterRowHeight - previewSpace
+        SideEffect { peekVisible = peek > 0.dp }
         if (backdropKey == target) {
             val urls = listOf(selected.enrichment?.backdrop, selected.providerMetadata.backdrop)
             if (urls.any { it != null }) {
@@ -446,8 +449,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
         Column(Modifier.fillMaxSize()) {
             VodSelectionInfo(selected, Modifier.fillMaxWidth().height(infoHeight))
-            // One complete row plus a small, faded preview of the NEXT row.
-            // Matching bottom padding lets the last row align at the top too.
+            // The focusable grid is exactly one row tall. The next-row preview
+            // is a separate, non-focusable layer and cannot influence scroll offsets.
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 val rowHeight = posterRowHeight
                 if (expanded || slide > 0f) {
@@ -456,12 +459,13 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 40.dp, end = 16.dp)
                             .graphicsLayer { alpha = slide })
                 }
-                Box(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * slide }.clipToBounds()) {
+                Column(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * slide }.clipToBounds()) {
                     LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
-                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                        modifier = Modifier.fillMaxWidth().height(rowHeight).clipToBounds(),
                         state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
                         verticalArrangement = Arrangement.spacedBy(D.CardGap),
-                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = previewSpace)) {
+                        userScrollEnabled = false,
+                        contentPadding = PaddingValues(horizontal = 4.dp)) {
                 items(rows, key = { vodGridKey(it.key) }) { item ->
                     val metadata = if (item.key == target) selected.enrichment else artwork[item.key]
                     PosterCard(item, (if (item.key == focusTarget) Modifier.focusRequester(focus) else Modifier)
@@ -476,21 +480,39 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                             val leftEdge = event.key == Key.DirectionLeft && index >= 0 && index % VOD_POSTER_COLUMNS == 0
                             val rightEdge = event.key == Key.DirectionRight && index >= 0 &&
                                 index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1
+                            val down = event.key == Key.DirectionDown && index >= 0
+                            val up = event.key == Key.DirectionUp && index >= VOD_POSTER_COLUMNS
                             if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
                                 if (leftEdge) { pendingIndex = null; onCategories() }
                                 if (rightEdge) pendingIndex = vodRightWrap(index, rows.size, hasMore)
+                                if (down || up) pendingIndex = vodVerticalTarget(index, rows.size, down, hasMore)
                             }
-                            if (event.type == KeyEventType.KeyDown && !rightEdge) pendingIndex = null
-                            leftEdge || rightEdge
+                            if (event.type == KeyEventType.KeyDown && !rightEdge && !down && !up) pendingIndex = null
+                            leftEdge || rightEdge || down || up
                         }, appearance, onContext, posterOverride = if (item.key == target) selected.poster else metadata?.poster,
                         ratingOverride = if (item.key == target) selected.rating else metadata?.rating) { onSelect(item.key) }
                         }
                     }
-                    if (peek > 0.dp && focusedRow >= 0 && focusedRow + VOD_POSTER_COLUMNS < rows.size) {
-                        // Decorative only; travels with the grid and never takes focus.
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(peek)
-                            .background(Brush.verticalGradient(listOf(
+                    if (peek > 0.dp) {
+                        Spacer(Modifier.height(D.CardGap))
+                        val next = vodNextRowItems(rows, focusedRow)
+                        if (next.isNotEmpty()) Box(Modifier.fillMaxWidth().height(peek).clipToBounds()) {
+                            Row(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
+                                .height(rowHeight).padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(D.CardGap)) {
+                                repeat(VOD_POSTER_COLUMNS) { column ->
+                                    val item = next.getOrNull(column)
+                                    if (item == null) Spacer(Modifier.weight(1f))
+                                    else Box(Modifier.weight(1f).fillMaxHeight()
+                                        .background(C.Navigation, D.PosterShape).padding(5.dp)) {
+                                        VodPoster(item, Modifier.fillMaxWidth().height((rowHeight - 34.dp).coerceAtLeast(0.dp)),
+                                            artwork[item.key]?.poster, ContentScale.Fit)
+                                    }
+                                }
+                            }
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
                                 C.Background.copy(alpha = 0.15f), C.Background.copy(alpha = 0.90f)))))
+                        } else Spacer(Modifier.height(peek))
                     }
                 }
             }
@@ -510,13 +532,13 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
         pendingIndex = null
     }
-    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused, expanded) {
+    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused, expanded, pendingIndex) {
         if (!restoreFocusAllowed || searchFocused || expanded || pendingIndex != null || focusedRow < 0) return@LaunchedEffect
-        // Let Compose finish its normal focus relocation before snapping to a row.
-        withFrameNanos { }
-        snapshotFlow { grid.isScrollInProgress }.first { !it }
-        if (grid.firstVisibleItemIndex != focusedRow || grid.firstVisibleItemScrollOffset != 0)
-            grid.scrollToItem(focusedRow)
+        // Observe late focus relocation too, not just the first idle frame.
+        snapshotFlow { Triple(grid.isScrollInProgress, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
+            .collect { (scrolling, index, offset) ->
+                if (!scrolling && (index != focusedRow || offset != 0)) grid.scrollToItem(focusedRow)
+            }
     }
     LaunchedEffect(grid, restoreFocusAllowed, expanded) {
         if (!restoreFocusAllowed || editingSearch) return@LaunchedEffect
