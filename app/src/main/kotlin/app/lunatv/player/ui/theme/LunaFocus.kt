@@ -24,10 +24,14 @@ internal fun Modifier.lunaFrame(shape: Shape, highlighted: Boolean,
 @Composable
 internal fun Modifier.lunaFocusFrame(shape: Shape = LunaDimensions.ButtonShape,
                                      enabled: Boolean = true,
-                                     idleColor: Color = Color.Transparent): Modifier {
+                                     idleColor: Color = Color.Transparent,
+                                     selected: Boolean = false): Modifier {
     var focused by remember { mutableStateOf(false) }
+    // A selected destination stays visible when focus moves elsewhere.
+    // The existing 2 dp bright focus frame always wins over the quiet 1 dp selection frame.
+    val restColor = if (selected) LunaColors.Accent.copy(alpha = .65f) else idleColor
     return onFocusChanged { focused = it.isFocused }
-        .lunaFrame(shape, enabled && focused, idleColor)
+        .lunaFrame(shape, enabled && focused, restColor)
 }
 
 @Composable

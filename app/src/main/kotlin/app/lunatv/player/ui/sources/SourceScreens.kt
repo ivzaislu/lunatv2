@@ -367,9 +367,9 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                 SettingRow(stringResource(R.string.playlist_auto), { change { settings.setPlaylistGuide(source.id, null) } },
-                    Modifier.focusRequester(first), playlistEnabled = selection == null, enabled = ready && !saving)
+                    Modifier.focusRequester(first), selected = selection == null, enabled = ready && !saving)
                 SettingRow(stringResource(R.string.playlist_epg_provider), { change { settings.setPlaylistGuide(source.id, emptySet()) } },
-                    playlistEnabled = selection?.isEmpty() == true, enabled = ready && !saving)
+                    selected = selection?.isEmpty() == true, enabled = ready && !saving)
                 SettingsHeading(stringResource(R.string.playlist_saved_epg))
             }
         }
@@ -423,7 +423,7 @@ private fun AgentOptions(value: String, onChange: (String) -> Unit, first: Focus
     agentProfiles.forEachIndexed { index, agent ->
         SettingRow(agentLabel(agent), { onChange(agent) },
             if (index == 0) Modifier.focusRequester(first) else Modifier,
-            playlistEnabled = value == agent, enabled = enabled)
+            selected = value == agent, enabled = enabled)
     }
     SettingsPageLink(stringResource(R.string.playlist_custom), value = value.takeIf { it !in agentProfiles },
         enabled = enabled) { input ->
@@ -527,7 +527,7 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         if (section == SourceEditSection.FORMAT)
             listOf("AUTO", "TS", "HLS").forEachIndexed { index, option ->
                 SettingRow(option, { format = option }, if (index == 0) Modifier.focusRequester(first) else Modifier,
-                    playlistEnabled = format == option, enabled = !busy)
+                    selected = format == option, enabled = !busy)
             }
         if (section == SourceEditSection.GUIDE) {
             val shifts = ((-1440..1440 step 30).toList() + listOfNotNull(shift.toIntOrNull())).distinct().sorted()

@@ -53,7 +53,8 @@ internal fun Modifier.contextPress(onOpen: () -> Unit, onContext: () -> Unit): M
     }
 }
 
-internal data class ContextAction(val label: String, val run: () -> Unit, val restoreFocus: Boolean = true)
+internal data class ContextAction(val label: String, val run: () -> Unit, val restoreFocus: Boolean = true,
+                                  val selected: Boolean = false)
 internal data class ContextTarget<T>(val item: T, val focus: FocusRequester)
 
 /** Single right-hand overlay, no catalog disposal. Execute selected action after close animation. */
@@ -84,7 +85,8 @@ internal fun ItemContextPanel(title: String?, target: FocusRequester?, actions: 
             Text(title, color = C.Text, fontSize = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             actions.forEachIndexed { index, action ->
                 SettingRow(action.label, { if (pending == null) { pending = action; close() } },
-                    Modifier.then(if (index == 0) Modifier.focusRequester(first) else Modifier))
+                    Modifier.then(if (index == 0) Modifier.focusRequester(first) else Modifier),
+                    selected = action.selected)
             }
             if (actions.isNotEmpty()) LaunchedEffect(target) {
                 repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }

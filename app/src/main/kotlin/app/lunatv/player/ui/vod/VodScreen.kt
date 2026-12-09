@@ -1368,7 +1368,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                                     episodeHasFocus = episode.key
                                 } else if (episodeHasFocus == episode.key) episodeHasFocus = null
                             }
-                            .lunaFocusFrame(D.PosterShape),
+                            .lunaFocusFrame(D.PosterShape, selected = episode.key == selectedEpisode),
                         shape = ButtonDefaults.shape(shape = D.PosterShape),
         border = app.lunatv.player.ui.theme.lunaButtonBorder(),
                         colors = lunaButtonColors(selected = episode.key == selectedEpisode),

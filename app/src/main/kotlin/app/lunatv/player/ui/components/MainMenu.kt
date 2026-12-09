@@ -211,7 +211,6 @@ private fun MainMenuRow(section: Section, title: String, selected: Boolean,
                 colorFilter = ColorFilter.tint(LocalContentColor.current))
             Text(title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = if (selected) T.MenuSelected else T.MenuLabel)
-            if (selected) Text("✓", style = T.MenuSelected)
         }
     }
 }

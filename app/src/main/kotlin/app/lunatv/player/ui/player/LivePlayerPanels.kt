@@ -62,7 +62,8 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                            trailing: (@Composable () -> Unit)? = null, categoryTitle: Boolean = false,
                            guideRow: Boolean = false) {
     Button(onClick = onClick, modifier = modifier.fillMaxWidth()
-        .heightIn(min = if (guideRow) 44.dp else if (supportingText != null) 48.dp else 34.dp).lunaFocusFrame(),
+        .heightIn(min = if (guideRow) 44.dp else if (supportingText != null) 48.dp else 34.dp)
+        .lunaFocusFrame(selected = selected),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         border = app.lunatv.player.ui.theme.lunaButtonBorder(),
         colors = ButtonDefaults.colors(containerColor = if (selected) C.Focus.copy(alpha = .60f) else C.Surface.copy(alpha = .18f),

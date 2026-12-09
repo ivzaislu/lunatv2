@@ -36,7 +36,7 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEachIndexed { index, choice ->
                     Surface(onClick = { choice.choose(); if (choice.closeAfterChoose) dismiss() },
-                        modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier).lunaFocusFrame(shape),
+                        modifier = Modifier.fillMaxWidth().then(if (index == start) Modifier.focusRequester(focus) else Modifier).lunaFocusFrame(shape, selected = choice.selected),
                         shape = ClickableSurfaceDefaults.shape(shape),
                         colors = ClickableSurfaceDefaults.colors(containerColor = if (choice.selected) C.Raised else C.Surface,
                             focusedContainerColor = C.Focus, contentColor = C.Text, focusedContentColor = C.Text,
@@ -44,7 +44,6 @@ internal fun OsdPicker(title: String, choices: List<OsdChoice>, close: () -> Uni
                         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(choice.label, Modifier.weight(1f), color = C.Text, fontSize = 15.sp)
-                            if (choice.selected) Text("✓", color = C.Accent, fontSize = 18.sp)
                         }
                     }
                 }

@@ -36,7 +36,8 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
         toggleableState = if (toggle) ToggleableState.On else ToggleableState.Off
     } else Modifier
     val visible = LocalSettingsPageVisible.current
-    TvActionSurface(onClick = onClick, enabled = enabled && visible,
+    val active = selected || symbol == "✓"
+    TvActionSurface(onClick = onClick, enabled = enabled && visible, selected = active,
         modifier = modifier.fillMaxWidth().then(semantic),
         contentPadding = PaddingValues(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -53,8 +54,7 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
             when {
                 toggle != null && playlistEnabled == null -> TvSwitchIndicator(toggle, enabled)
                 playlistEnabled != null -> Unit
-                symbol == "✓" || selected -> TvCheckIndicator(true, enabled)
-                symbol.isNotEmpty() -> Text(symbol, style = T.MenuLabel)
+                symbol.isNotEmpty() && symbol != "✓" -> Text(symbol, style = T.MenuLabel)
             }
         }
     }
@@ -88,7 +88,7 @@ internal fun <T> SettingChoice(label: String, values: List<T>, selected: T, titl
                     navigator.pop()
                     change(option)
                 }, Modifier.then(if (index == target) Modifier.focusRequester(first) else Modifier),
-                    playlistEnabled = option == selection)
+                    selected = option == selection)
             }
         }
         LaunchedEffect(Unit) {

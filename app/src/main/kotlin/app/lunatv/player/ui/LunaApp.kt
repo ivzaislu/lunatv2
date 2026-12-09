@@ -93,7 +93,7 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
         onClick = onClick, enabled = enabled, selected = selected,
         modifier = modifier.returnFocus()
     ) {
-        Text(if (selected) "✓ $label" else label, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = if (selected) T.MenuSelected else T.MenuLabel)
     }
 }

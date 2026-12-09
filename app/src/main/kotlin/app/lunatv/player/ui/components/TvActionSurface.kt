@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -28,8 +30,10 @@ internal fun TvActionSurface(
     contentPadding: PaddingValues = PaddingValues(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding),
     content: @Composable RowScope.() -> Unit
 ) {
+    val selection = if (selected) Modifier.semantics { this.selected = true } else Modifier
     Button(onClick = onClick, enabled = enabled,
-        modifier = modifier.heightIn(min = D.ButtonHeight).lunaFocusFrame(enabled = enabled),
+        modifier = modifier.heightIn(min = D.ButtonHeight).then(selection)
+            .lunaFocusFrame(enabled = enabled, selected = selected),
         shape = ButtonDefaults.shape(shape = D.ButtonShape),
         border = app.lunatv.player.ui.theme.lunaButtonBorder(),
         contentPadding = contentPadding,

@@ -289,11 +289,12 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val sourceFocus = sourceMenuFocus
     ItemContextPanel(if (sourceFocus != null) stringResource(R.string.guide_select_source) else null,
         sourceFocus, if (sourceFocus == null) emptyList() else buildList {
-            add(ContextAction((if (state.sourceId == null) "✓  " else "") + stringResource(R.string.catalog_all_playlists),
-                { vm.source(null) }, state.sourceId == null))
+            add(ContextAction(stringResource(R.string.catalog_all_playlists),
+                { vm.source(null) }, state.sourceId == null, selected = state.sourceId == null))
             state.sources.forEach { source ->
-                add(ContextAction((if (source.sourceId == state.sourceId) "✓  " else "") + source.name,
-                    { vm.source(source.sourceId) }, source.sourceId == state.sourceId))
+                add(ContextAction(source.name,
+                    { vm.source(source.sourceId) }, source.sourceId == state.sourceId,
+                    selected = source.sourceId == state.sourceId))
             }
             add(ContextAction(stringResource(R.string.playlists), onManage))
         }, onClosed = { sourceMenuFocus = null })
