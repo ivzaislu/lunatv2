@@ -281,8 +281,10 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         return data
     }
 
-    suspend fun movieCategories(): List<VodCategory> {
-        val data = vodRows(authorized("get_categories", type = "vod"), 2_000)
+    suspend fun movieCategories(): List<VodCategory> = vodCategories("vod")
+
+    private suspend fun vodCategories(type: String): List<VodCategory> {
+        val data = vodRows(authorized("get_categories", type = type), 2_000)
         val rows = linkedMapOf<String, VodCategory>()
         for (value in data) {
             currentCoroutineContext().ensureActive()
@@ -338,21 +340,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             if (data.size().toLong() != (total - offset).coerceIn(0L, size.toLong())) incomplete()
         } else if (page == 1 && data.size() == 0 && total != null && total > 0) incomplete()
 
-        val endpoint = activeSession().endpoint
-        val base = endpoint.toString().substringBeforeLast('/').removeSuffix("/server") + "/"
-        val artworkBase = base.toHttpUrlOrNull() ?: invalid()
-        fun artwork(raw: String?): String? = clean(raw, 8192)?.let { artworkBase.resolve(it) }
-            ?.takeIf { url ->
-                url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null &&
-                    listOf(saved.username, saved.password, saved.mac, saved.serial, saved.deviceId,
-                        saved.deviceId2, saved.signature).filter { it.isNotBlank() }
-                        .none { it in url.pathSegments }
-            }?.toString()?.let(ArtworkPolicy::url)
-        fun text(raw: String?, limit: Int): String? = raw?.trim()?.takeIf {
-            it.isNotEmpty() && it != "null" && it.length <= limit &&
-                it.none { ch -> ch.isISOControl() && ch !in "\n\r\t" }
-        }
-        fun rating(raw: String?): Double? = raw?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it <= 10 }
+        val metadata = vodMetadataReader()
         val movies = ArrayList<Movie>(data.size())
         val ids = HashSet<String>()
         for (value in data) {
@@ -374,16 +362,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             val title = clean(row.scalar("name"), 512) ?: original ?: invalid()
             val category = clean(row.scalar("category_id"), 128)?.takeUnless { it == "*" || it == "0" }
                 ?: categoryId?.takeUnless { it == "*" || it == "0" }
-            val poster = artwork(row.scalar("screenshot_uri")) ?: artwork(row.scalar("pic"))
-            val genres = text(row.scalar("genres_str"), 4096)?.split(',')
-                ?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
-            movies.add(Movie(id, title, category, VodMetadata(
-                originalTitle = original,
-                overview = text(row.scalar("description"), 4096),
-                year = row.scalar("year")?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
-                rating = rating(row.scalar("rating_imdb")) ?: rating(row.scalar("rating_kinopoisk")),
-                poster = poster, genres = genres
-            ), command))
+            movies.add(Movie(id, title, category, metadata(row), command))
         }
         currentCoroutineContext().ensureActive()
         rememberMovies(movies)
@@ -426,13 +405,138 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
+    private suspend fun vodMetadataReader(): (JsonObject) -> VodMetadata {
+        val endpoint = activeSession().endpoint
+        val base = endpoint.toString().substringBeforeLast('/').removeSuffix("/server") + "/"
+        val artworkBase = base.toHttpUrlOrNull() ?: invalid()
+        fun artwork(raw: String?): String? = clean(raw, 8192)?.let { artworkBase.resolve(it) }
+            ?.takeIf { url ->
+                url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null &&
+                    listOf(saved.username, saved.password, saved.mac, saved.serial, saved.deviceId,
+                        saved.deviceId2, saved.signature).filter { it.isNotBlank() }
+                        .none { it in url.pathSegments }
+            }?.toString()?.let(ArtworkPolicy::url)
+        fun text(raw: String?, limit: Int): String? = raw?.trim()?.takeIf {
+            it.isNotEmpty() && it != "null" && it.length <= limit &&
+                it.none { ch -> ch.isISOControl() && ch !in "\n\r\t" }
+        }
+        fun rating(raw: String?): Double? = raw?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it <= 10 }
+        return { row ->
+            VodMetadata(
+                originalTitle = clean(row.scalar("o_name"), 512),
+                overview = text(row.scalar("description"), 4096),
+                year = row.scalar("year")?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
+                rating = rating(row.scalar("rating_imdb")) ?: rating(row.scalar("rating_kinopoisk")),
+                poster = artwork(row.scalar("screenshot_uri")) ?: artwork(row.scalar("pic")),
+                genres = text(row.scalar("genres_str"), 4096)?.split(',')
+                    ?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
+            )
+        }
+    }
+
+    /** Modern type=series and legacy type=vod IDs are independent namespaces. */
+    enum class SeriesNamespace(internal val type: String) { MODERN("series"), LEGACY("vod") }
+
+    class SeriesRow(val id: String, val title: String?, val categoryId: String?,
+                    val metadata: VodMetadata, val command: String?,
+                    val seasonNumber: Int?, val episodeNumber: Int?,
+                    val episodeNumbers: List<Int>) {
+        override fun toString() = "StalkerSeriesRow(redacted)"
+    }
+
+    class SeriesPage(val rows: List<SeriesRow>, val rawCount: Int, val total: Long?,
+                     val pageSize: Int?, val fingerprint: String, val unpagedArray: Boolean) {
+        override fun toString() = "StalkerSeriesPage(redacted)"
+    }
+
+    suspend fun seriesCategories(namespace: SeriesNamespace): List<VodCategory> =
+        vodCategories(namespace.type)
+
+    /** Root catalogue, season list, or episodes of ONE selected season.
+     * Each call reads exactly one bounded portal response. No eager episode scan. */
+    suspend fun seriesPage(namespace: SeriesNamespace, page: Int,
+                           categoryId: String? = null, seriesId: String? = null,
+                           seasonId: String? = null): SeriesPage {
+        require(page in 1..12_000)
+        require(categoryId == null || clean(categoryId, 128) == categoryId)
+        require(seriesId == null || clean(seriesId, 128) == seriesId)
+        require(seasonId == null || clean(seasonId, 128) == seasonId)
+        require(seriesId == null || categoryId == null)
+        require(seasonId == null || (seriesId != null && namespace == SeriesNamespace.MODERN))
+        val params = linkedMapOf("p" to page.toString())
+        if (seriesId == null) params.putAll(mapOf("category" to (categoryId ?: "*"),
+            "genre" to "*", "fav" to "0", "sortby" to "added"))
+        else {
+            params["movie_id"] = seriesId
+            if (namespace == SeriesNamespace.MODERN) {
+                params["season_id"] = seasonId ?: "0"
+                params["episode_id"] = "0"
+            }
+        }
+        val js = authorized("get_ordered_list", params, limit = 2L * 1024 * 1024, type = namespace.type)
+        val data = vodRows(js, 1_000)
+        val obj = js.takeIf { it.isJsonObject }?.asJsonObject
+        val total = if (obj?.has("total_items") == true)
+            obj.scalar("total_items")?.toLongOrNull()?.takeIf { it in 0..1_000_000L } ?: incomplete()
+        else null
+        val size = if (obj?.has("max_page_items") == true)
+            obj.scalar("max_page_items")?.toIntOrNull()?.takeIf { it in 1..1_000 } ?: incomplete()
+        else null
+        if (size != null && data.size() > size || total != null && data.size().toLong() > total)
+            incomplete()
+        if (total != null && size != null) {
+            val offset = (page - 1L) * size
+            if (data.size().toLong() != (total - offset).coerceIn(0L, size.toLong())) incomplete()
+        } else if (page == 1 && data.size() == 0 && total != null && total > 0) incomplete()
+        val metadata = vodMetadataReader()
+        val ids = HashSet<String>()
+        val rows = ArrayList<SeriesRow>(data.size())
+        fun number(raw: String?): Int? = raw?.toIntOrNull()?.takeIf { it in 1..100_000 }
+        for (value in data) {
+            currentCoroutineContext().ensureActive()
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val id = clean(row.scalar("id"), 128) ?: invalid()
+            if (!ids.add(id)) incomplete()
+            val flag = row.scalar("is_series")?.lowercase(java.util.Locale.ROOT)
+            if (flag != null && flag !in setOf("0", "false", "no", "1", "true", "yes")) invalid()
+            val array = row.get("series")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (array != null && array.size() > 1_000) incomplete()
+            val numbers = array?.map { n ->
+                number(n.takeIf { it.isJsonPrimitive }?.asString) ?: invalid()
+            }.orEmpty()
+            if (numbers.distinct().size != numbers.size) incomplete()
+            val legacySeries = flag in setOf("1", "true", "yes") || numbers.isNotEmpty()
+            if (namespace == SeriesNamespace.LEGACY && !legacySeries) continue
+            // A legacy ID lookup must return the actual requested root record.
+            if (namespace == SeriesNamespace.LEGACY && seriesId != null && id != seriesId) continue
+            val title = clean(row.scalar("name"), 512) ?: clean(row.scalar("o_name"), 512)
+            if (seriesId == null && title == null) invalid()
+            rows.add(SeriesRow(id, title,
+                clean(row.scalar("category_id"), 128)?.takeUnless { it == "*" || it == "0" }
+                    ?: categoryId?.takeUnless { it == "*" || it == "0" },
+                metadata(row), clean(row.scalar("cmd"), 8192),
+                number(row.scalar("season_number")),
+                number(row.scalar("episode_number")) ?: number(row.scalar("series_number")),
+                numbers))
+        }
+        return SeriesPage(rows, data.size(), total, size,
+            PlaylistIdentity.digest("stalker.series.page", *ids.sorted().toTypedArray()), js.isJsonArray)
+    }
+
+    /** A numbered legacy/season command supplies series=N. Individual modern
+     * episode commands use an empty series parameter, never a guessed number. */
+    suspend fun episodeStream(command: String, episodeNumber: Int? = null): PlayableStream {
+        require(clean(command, 8192) == command)
+        require(episodeNumber == null || episodeNumber in 1..100_000)
+        return streamFrom(authorized("create_link", mapOf("cmd" to command,
+            "series" to (episodeNumber?.toString() ?: ""), "forced_storage" to "undefined",
+            "disable_ad" to "0", "download" to "0"), type = "vod"), allowBare = true)
+    }
+
     /** Resolve at each playback attempt, with the same verified shared session.
      * Never fall back to the original command on portal failure. */
     suspend fun movieStream(movie: Movie): PlayableStream {
-        require(clean(movie.command, 8192) == movie.command)
-        return streamFrom(authorized("create_link", mapOf("cmd" to movie.command, "series" to "",
-            "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0"),
-            type = "vod"), allowBare = true)
+        return episodeStream(movie.command)
     }
 
     /** UTC day table, with explicit archive markers. Do not infer time zones

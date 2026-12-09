@@ -378,4 +378,67 @@ class StalkerApiTest {
     }
 
 
+    @Test fun modernSeriesUsesLazySeasonAndEpisodeRoutesAndFreshLinks() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":[{"id":"7","title":"Series"}]}"""))
+            server.enqueue(json("""{"js":{"total_items":1,"max_page_items":1,"data":[{"id":"42","name":"Show","category_id":"7"}]}}"""))
+            server.enqueue(json("""{"js":[{"id":"season-x","name":"Season 2","season_number":2}]}"""))
+            server.enqueue(json("""{"js":[{"id":"episode-x","name":"Episode 4","episode_number":4,"cmd":"opaque-episode"}]}"""))
+            server.enqueue(json("""{"js":{"cmd":"https://media.test/episode.mp4?token=1"}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val ns = StalkerApi.SeriesNamespace.MODERN
+                assertEquals(listOf(VodCategory("7", "Series")), api.seriesCategories(ns))
+                val title = api.seriesPage(ns, 1, categoryId = "7").rows.single()
+                assertEquals("42", title.id)
+                val season = api.seriesPage(ns, 1, seriesId = title.id).rows.single()
+                assertEquals(2, season.seasonNumber)
+                assertEquals(5, server.requestCount)
+                val page = api.seriesPage(ns, 1, seriesId = title.id, seasonId = season.id)
+                assertTrue(page.unpagedArray)
+                val episode = page.rows.single()
+                assertEquals(4, episode.episodeNumber)
+                assertEquals("https://media.test/episode.mp4?token=1", api.episodeStream(episode.command!!).url)
+                val requests = List(7) { server.takeRequest().requestUrl!! }
+                assertEquals("series", requests[2].queryParameter("type"))
+                assertEquals("get_categories", requests[2].queryParameter("action"))
+                assertEquals("7", requests[3].queryParameter("category"))
+                assertEquals("42", requests[4].queryParameter("movie_id"))
+                assertEquals("0", requests[4].queryParameter("season_id"))
+                assertEquals("season-x", requests[5].queryParameter("season_id"))
+                assertEquals("0", requests[5].queryParameter("episode_id"))
+                assertEquals("vod", requests[6].queryParameter("type"))
+                assertEquals("", requests[6].queryParameter("series"))
+                assertEquals("opaque-episode", requests[6].queryParameter("cmd"))
+            }
+        }
+    }
+
+    @Test fun legacySeriesExcludesFilmsAndUsesProviderEpisodeNumbers() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":[{"id":"42","name":"Legacy","is_series":"1","series":[2,5],"cmd":"legacy-command"},{"id":"movie","name":"Film","cmd":"movie-command"}]}"""))
+            server.enqueue(json("""{"js":[{"id":"wrong","name":"Other","is_series":1,"series":[1],"cmd":"wrong"},{"id":"42","name":"Legacy","is_series":1,"series":[2,5],"cmd":"legacy-command"}]}"""))
+            server.enqueue(json("""{"js":"https://media.test/legacy.mp4"}"""))
+            StalkerApi(connection(server)).use { api ->
+                val ns = StalkerApi.SeriesNamespace.LEGACY
+                val root = api.seriesPage(ns, 1)
+                assertEquals(2, root.rawCount)
+                val title = root.rows.single()
+                assertEquals(listOf(2, 5), title.episodeNumbers)
+                val details = api.seriesPage(ns, 1, seriesId = "42").rows.single()
+                assertEquals("42", details.id)
+                assertEquals("https://media.test/legacy.mp4", api.episodeStream(details.command!!, 5).url)
+                val requests = List(5) { server.takeRequest().requestUrl!! }
+                assertEquals("vod", requests[2].queryParameter("type"))
+                assertEquals("42", requests[3].queryParameter("movie_id"))
+                assertNull(requests[3].queryParameter("season_id"))
+                assertEquals("5", requests[4].queryParameter("series"))
+                assertEquals("legacy-command", requests[4].queryParameter("cmd"))
+            }
+        }
+    }
+
 }
