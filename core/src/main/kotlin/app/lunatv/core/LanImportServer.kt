@@ -64,6 +64,7 @@ class LanImportServer(
     private var settingsWrites = 0
     private var writeWindow = System.nanoTime()
     private var failedPins = 0
+    private var totalFailedPins = 0
     private var pinWindow = System.nanoTime()
     init {
         require(accessPin == null || accessPin.matches(Regex("[0-9]{4}")))
@@ -234,7 +235,7 @@ class LanImportServer(
             takeWrite(settings = true)
             val saved = try { checkNotNull(panel).update(section, fields.toMap()) }
                 catch (_: IllegalArgumentException) { false }
-            requireHttp(saved, 400, "Invalid or unavailable setting. No change was applied.")
+            requireHttp(saved, 400, "Invalid or unavailable setting. Refresh and check the saved value.")
             val destination = when {
                 section.startsWith("add/") -> "/panel/playlists"
                 section.startsWith("connection/") -> "/panel/source/" + section.substringAfter('/')
@@ -277,10 +278,12 @@ class LanImportServer(
             pinWindow = now
             failedPins = 0
         }
+        requireHttp(totalFailedPins < 20, 429, "Too many incorrect PIN attempts. Restart the local server on the TV.")
         requireHttp(failedPins < 5, 429, "Too many incorrect PIN attempts. Try again in a minute.")
         if (!java.security.MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8),
                 supplied.orEmpty().toByteArray(Charsets.UTF_8))) {
             failedPins++
+            totalFailedPins++
             throw Rejected(403, "Enter the PIN shown in LunaTV settings.")
         }
     }
@@ -309,7 +312,7 @@ class LanImportServer(
             "<a href='/panel/$id' class='${if (section == id) "active" else ""}'>${LanSettingsPanel.escape(name)}</a>"
         }
         return "<nav>$nav</nav><main><small>Local HTTP · trusted network only. Session expires after 30 minutes.</small>" + backend.render(section, csrf) +
-            """<p><a href="/playlist">M3U / XMLTV import</a></p>
+            """<p><a href="/panel/$section">Refresh</a></p>
 <form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>Disconnect</button></form></main>"""
     }
 

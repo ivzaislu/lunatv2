@@ -17,7 +17,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                   private val scope: CoroutineScope, private val importer: M3uCatalogImporter) : LanSettingsPanel {
     private val settings get() = graph.settings
     private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
-    private var operation: Job? = null
+    @Volatile private var operation: Job? = null
     @Volatile private var operationStatus = ""
     @Volatile private var operationSource: String? = null
     private fun startOperation(id: String?, work: suspend () -> String) {
@@ -231,7 +231,6 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         }
                         if (sources.isEmpty()) info(label(R.string.diag_no_playlists))
                         if (sources.size > 200) info("Only the first 200 playlists are shown.")
-                        info(label(R.string.lan_web_credentials_tv))
                     }
                     "playback" -> {
                         heading(label(R.string.playback_settings))
@@ -540,7 +539,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     when(parts[0]) {
                         "source" -> when(field) {
                             "name" -> graph.sources.rename(s.id, SourceInput.name(value))
-                            "enabled" -> graph.sources.setEnabled(s.id, boolean(value))
+                            "enabled" -> { require(operation?.isActive != true || operationSource != s.id); graph.sources.setEnabled(s.id, boolean(value)) }
                             "refresh" -> {
                                 require(value in setOf("no", "confirm") && s.enabled && s.kind in supportedKinds)
                                 if (value == "confirm") startSource(s)

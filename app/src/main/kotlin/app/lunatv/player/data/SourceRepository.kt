@@ -152,7 +152,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         pair.first to cipher.open(pair.second)
     }
     suspend fun edit(id: String, kind: SourceKind, name: String, connection: Connection,
-                     live: Boolean, movies: Boolean, series: Boolean) =
+                     live: Boolean, movies: Boolean, series: Boolean): Unit =
         patch(id) { current, _ ->
             require(current.kind == kind)
             SourceInput.selection(current.copy(name = name), live, movies, series) to connection
@@ -160,7 +160,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
 
     /** Browser patches resolve omitted credentials against the latest saved connection
      * under the same mutation lock and Room transaction as TV edits. */
-    internal suspend fun patch(id: String, change: (Source, Connection) -> Pair<Source, Connection>) =
+    internal suspend fun patch(id: String, change: (Source, Connection) -> Pair<Source, Connection>): Unit =
         withContext(Dispatchers.IO) {
             stalkerLock.withLock {
                 db.withTransaction {
@@ -190,6 +190,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                         check(dao.updateConnection(cipher.seal(id, validated)) == 1)
                         if (!sameProvider) CatalogStore(db).invalidate(id)
                     }
+                    Unit
                 }
             }
         }

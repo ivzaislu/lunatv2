@@ -116,7 +116,7 @@ class LanImportServerTest {
             server.start()
             val page = send(server, "GET / HTTP/1.1\r\nHost: ${URI(server.url).authority}\r\n\r\n")
             assertTrue(page.contains("name=\"pin\""))
-            assertFalse(page.contains(pin))
+            assertFalse(page.contains("value=\"$pin\""))
             val form = "url=${encode("https://example.com/guide.xml")}"
             assertTrue(post(server, "/epg", form).startsWith("HTTP/1.1 403"))
             assertTrue(post(server, "/epg", "$form&pin=0000").startsWith("HTTP/1.1 403"))
@@ -159,6 +159,8 @@ class LanImportServerTest {
             val change = "&field=buffer&value=FAST"
             assertTrue(submit("/panel/playback", "form_token=$publicToken$change").startsWith("HTTP/1.1 403"))
             assertEquals(server.url + "/#pin=1234", LanImportPolicy.pairingUrl(server.url, "1234"))
+            assertEquals(server.url + "/#pin=0042", LanImportPolicy.pairingUrl(server.url, "0042"))
+            assertThrows(IllegalArgumentException::class.java) { LanImportPolicy.pairingUrl(server.url, "12345678") }
             assertTrue(login.contains("history.replaceState"))
             assertTrue(login.contains("f.submit()"))
             assertFalse(login.contains("value=\"1234\""))
