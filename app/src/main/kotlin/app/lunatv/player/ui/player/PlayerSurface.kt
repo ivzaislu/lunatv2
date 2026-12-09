@@ -43,7 +43,11 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                            onArchiveNeighbour: ((GuideProgramme) -> Unit)? = null, onExit: () -> Unit) {
     val state = sessionState.playback
     val waiting = sessionState.waiting
-    val terminal = sessionState.stage == ConnectionStage.FINISHED && (state.phase == PlayPhase.ERROR || state.phase == PlayPhase.ENDED)
+    val ended = sessionState.stage == ConnectionStage.FINISHED && state.phase == PlayPhase.ENDED
+    val error = sessionState.stage == ConnectionStage.FINISHED && state.phase == PlayPhase.ERROR
+    // Natural completion is handled by FullscreenPlayer. No end/Stop dialog,
+    // even while the next episode is being resolved.
+    val terminal = error || ended
     var overlay by remember { mutableStateOf(if (prefs.osdOnStart) Overlay.INFO else Overlay.NONE) }
     var interaction by remember { mutableIntStateOf(0) }
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -78,7 +82,7 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     } else state.positionMs
     val canSeek = seekLimit != null && !waiting && !terminal
     val options = overlay == Overlay.OPTIONS
-    val showControls = options || terminal
+    val showControls = !ended && (options || error)
     val gestures = remember { RemoteGestures() }
     val gestureKeys = remember { mutableSetOf<Key>() }
     fun show(mode: Overlay) { overlay = mode; interaction++ }
@@ -478,12 +482,12 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
             if (message == null) BufferingSpinner(Modifier.align(Alignment.Center))
             else Text(message, Modifier.align(Alignment.Center).background(C.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(18.dp), color = C.Text, fontSize = 18.sp)
         }
-        if (terminal) {
+        if (error) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {
                 Column(Modifier.widthIn(max = 520.dp).background(C.Surface, RoundedCornerShape(12.dp)).padding(26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(stringResource(if (state.phase == PlayPhase.ENDED) R.string.play_ended else R.string.play_error), color = C.Text, fontSize = 23.sp)
-                    if (state.phase == PlayPhase.ERROR) Text(stringResource(when (state.error) {
+                    Text(stringResource(R.string.play_error), color = C.Text, fontSize = 23.sp)
+                    Text(stringResource(when (state.error) {
                         PlayError.AUTHENTICATION -> R.string.play_auth_error
                         PlayError.NETWORK -> R.string.play_network_error
                         PlayError.INVALID_STREAM -> R.string.play_invalid_error
@@ -502,11 +506,10 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (state.phase == PlayPhase.ERROR) TvButton(stringResource(R.string.play_retry), { session.retryNow(); show(Overlay.INFO) }, Modifier.focusRequester(controls))
+                        TvButton(stringResource(R.string.play_retry), { session.retryNow(); show(Overlay.INFO) }, Modifier.focusRequester(controls))
                         if (onReturnLive != null) TvButton(stringResource(R.string.guide_return_live),
-                            { if (onReturnLive.invoke()) show(Overlay.INFO) },
-                            if (state.phase == PlayPhase.ENDED) Modifier.focusRequester(controls) else Modifier)
-                        TvButton(stringResource(R.string.test_stop), onExit, if (state.phase == PlayPhase.ENDED && onReturnLive == null) Modifier.focusRequester(controls) else Modifier)
+                            { if (onReturnLive.invoke()) show(Overlay.INFO) })
+                        TvButton(stringResource(R.string.back), { back() })
                     }
                 }
             }

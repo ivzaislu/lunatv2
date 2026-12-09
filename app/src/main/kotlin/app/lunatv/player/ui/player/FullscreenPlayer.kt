@@ -36,13 +36,21 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
     val latestPrefs by rememberUpdatedState(prefs)
     LaunchedEffect(launch) {
-        if (launch.seriesTarget == null) return@LaunchedEffect
         session.state.first { it.stage == ConnectionStage.FINISHED && it.playback.phase == PlayPhase.ENDED }
-        try { owner.advanceSeries(launch, latestPrefs) }
+        if (owner.launch !== launch || owner.mode != PlaybackMode.FULLSCREEN) return@LaunchedEffect
+        val advanced = try { owner.advanceSeries(launch, latestPrefs) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             if (owner.launch === launch)
                 android.widget.Toast.makeText(context, R.string.ui_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+            false
+        }
+        // The queue may have advanced, or the user may have left while it was loading.
+        // Never exit a replacement launch or a restarted playback session.
+        if (!advanced && owner.launch === launch && owner.mode == PlaybackMode.FULLSCREEN &&
+            session.state.value.stage == ConnectionStage.FINISHED &&
+            session.state.value.playback.phase == PlayPhase.ENDED) {
+            if (launch.archiveProgramme == null || !owner.returnToLive(latestPrefs)) exit()
         }
     }
     val scope = rememberCoroutineScope()
