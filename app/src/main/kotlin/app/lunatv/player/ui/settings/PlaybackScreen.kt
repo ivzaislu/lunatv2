@@ -20,6 +20,8 @@ import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -50,7 +52,7 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
     }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_group_video))
         SettingChoice(stringResource(R.string.buffer_profile), BufferProfile.entries, p.buffer, { value ->
             stringResource(when (value) {
@@ -72,12 +74,12 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
         SettingChoice(stringResource(R.string.vod_speed), PlaybackSpeedPolicy.rates, p.vodSpeed, { value ->
             java.text.NumberFormat.getInstance().format(value.toDouble()) + "×"
         }) { value -> change { it.copy(vodSpeed = value) } }
-        Text(stringResource(R.string.vod_speed_hint), color = C.Secondary, fontSize = 14.sp)
+        Text(stringResource(R.string.vod_speed_hint), color = C.Secondary, style = T.MenuValue)
         SettingsHeading(stringResource(R.string.settings_group_audio))
         SettingChoice(stringResource(R.string.audio_output), AudioOutput.entries, p.audioOutput, { value ->
             stringResource(if (value == AudioOutput.AUTO) R.string.audio_output_auto else R.string.audio_output_pcm)
         }) { value -> change { it.copy(audioOutput = value) } }
-        Text(stringResource(R.string.audio_output_hint), color = C.Secondary, fontSize = 14.sp)
+        Text(stringResource(R.string.audio_output_hint), color = C.Secondary, style = T.MenuValue)
         SettingChoice(stringResource(R.string.audio_language), AudioLanguage.entries, p.audioLanguage, { value ->
             stringResource(when (value) {
                 AudioLanguage.AUTO -> R.string.play_auto
@@ -98,15 +100,13 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
         SettingChoice(stringResource(R.string.subtitle_text_size), SubtitleTextSize.entries, p.subtitleTextSize, { value ->
             value.percent.toString() + "%"
         }) { value -> change { it.copy(subtitleTextSize = value) } }
-        Text(stringResource(R.string.subtitle_text_size_hint), color = C.Secondary, fontSize = 14.sp)
+        Text(stringResource(R.string.subtitle_text_size_hint), color = C.Secondary, style = T.MenuValue)
         SettingsHeading(stringResource(R.string.settings_group_advanced))
         SettingRow(stringResource(R.string.auto_frame_rate), { change { it.copy(autoFrameRate = !it.autoFrameRate) } },
-            value = stringResource(if (p.autoFrameRate) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.autoFrameRate) "●" else "○")
-        Text(stringResource(R.string.auto_frame_rate_hint), color = C.Secondary, fontSize = 14.sp)
+            checked = p.autoFrameRate)
+        Text(stringResource(R.string.auto_frame_rate_hint), color = C.Secondary, style = T.MenuValue)
         SettingRow(stringResource(R.string.decoder_fallback), { change { it.copy(decoderFallback = !it.decoderFallback) } },
-            value = stringResource(if (p.decoderFallback) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.decoderFallback) "●" else "○")
+            checked = p.decoderFallback)
         SettingsHeading(stringResource(R.string.settings_group_osd))
         SettingChoice(stringResource(R.string.osd_timeout), listOf(2, 3, 5, 7, 10, 15, 20), p.osdSeconds, { value ->
             stringResource(R.string.seconds_value, value)
@@ -115,8 +115,7 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
             value.toString() + "%"
         }) { value -> change { it.copy(osdOpacity = value) } }
         SettingRow(stringResource(R.string.osd_on_start), { change { it.copy(osdOnStart = !it.osdOnStart) } },
-            value = stringResource(if (p.osdOnStart) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.osdOnStart) "●" else "○")
+            checked = p.osdOnStart)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
         SettingRow(stringResource(R.string.test_playback), { test = true })
         var confirm by remember { mutableStateOf(false) }

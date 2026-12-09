@@ -18,6 +18,8 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.TmdbSourceStats
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -62,16 +64,15 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
     }
     SettingsLocalBack(true, onBack)
     val loaded = policies != null
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
-            Text(source.name, color = C.Text, fontSize = 21.sp)
-            Text(stringResource(R.string.tmdb_source_hint), color = C.Secondary, fontSize = 13.sp)
-            if (prefs?.active != true) Text(stringResource(R.string.tmdb_source_key_hint), color = C.Secondary, fontSize = 13.sp)
+            Text(source.name, color = C.Text, style = T.PanelTitle)
+            Text(stringResource(R.string.tmdb_source_hint), color = C.Secondary, style = T.MenuValue)
+            if (prefs?.active != true) Text(stringResource(R.string.tmdb_source_key_hint), color = C.Secondary, style = T.MenuValue)
             SettingRow(stringResource(R.string.tmdb_enable), { update { it.copy(enabled = !it.enabled) } },
                 Modifier.focusRequester(first),
-                value = stringResource(if (current.enabled) R.string.source_enabled else R.string.source_disabled),
                 checked = current.enabled, enabled = loaded)
-            if (failed) Text(stringResource(R.string.source_storage_error), color = C.Text, fontSize = 13.sp)
+            if (failed) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuLabel)
         }
         if (current.enabled && loaded) {
             items(TmdbField.entries, key = { it.name }) { field ->
@@ -86,7 +87,7 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
         }
         item {
             SettingsHeading(stringResource(R.string.tmdb_stats_title))
-            Text(stringResource(R.string.tmdb_stats_hint), color = C.Secondary, fontSize = 12.sp)
+            Text(stringResource(R.string.tmdb_stats_hint), color = C.Secondary, style = T.MenuValue)
             val rows = listOf(
                 R.string.tmdb_stats_lookups to diagnostics.lookups,
                 R.string.tmdb_stats_found to diagnostics.found,
@@ -101,8 +102,8 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
                 R.string.tmdb_stats_fallbacks to diagnostics.artworkFallbacks)
             rows.forEach { (label, count) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(label), color = C.Secondary, fontSize = 13.sp)
-                    Text(count.toString(), color = C.Text, fontSize = 13.sp)
+                    Text(stringResource(label), color = C.Secondary, style = T.MenuValue)
+                    Text(count.toString(), color = C.Text, style = T.MenuLabel)
                 }
             }
             SettingRow(stringResource(R.string.tmdb_stats_reset), { settings.diagnostics.reset(source.id) })

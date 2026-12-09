@@ -18,6 +18,8 @@ import app.lunatv.core.PreviewMode
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
@@ -53,20 +55,17 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
         withFrameNanos {}
         runCatching { (if (restoreOsd) osdRow else first).requestFocus() }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_group_vod))
         SettingChoice(stringResource(R.string.ui_poster_columns), (5..8).toList(), p.posterColumns,
             { it.toString() }, Modifier.focusRequester(first)) { value -> change { it.copy(posterColumns = value) } }
         SettingRow(stringResource(R.string.settings_show_year), { change { it.copy(showYear = !it.showYear) } },
-            value = stringResource(if (p.showYear) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showYear) "●" else "○")
+            checked = p.showYear)
         SettingRow(stringResource(R.string.settings_show_rating), { change { it.copy(showRating = !it.showRating) } },
-            value = stringResource(if (p.showRating) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showRating) "●" else "○")
+            checked = p.showRating)
         SettingsHeading(stringResource(R.string.nav_tv))
         SettingRow(stringResource(R.string.settings_show_logos), { change { it.copy(showChannelLogos = !it.showChannelLogos) } },
-            value = stringResource(if (p.showChannelLogos) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showChannelLogos) "●" else "○")
+            checked = p.showChannelLogos)
         if (p.showChannelLogos)
             SettingChoice(stringResource(R.string.settings_logo_source), ChannelLogoSource.entries.toList(),
                 p.channelLogoSource, { source -> stringResource(when (source) {
@@ -76,8 +75,7 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
                     ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
                 }) }) { source -> change { it.copy(channelLogoSource = source) } }
         SettingRow(stringResource(R.string.settings_show_numbers), { change { it.copy(showChannelNumbers = !it.showChannelNumbers) } },
-            value = stringResource(if (p.showChannelNumbers) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showChannelNumbers) "●" else "○")
+            checked = p.showChannelNumbers)
         SettingChoice(stringResource(R.string.settings_preview_enabled), PreviewMode.entries.toList(), p.previewMode,
             { mode -> stringResource(when (mode) {
                 PreviewMode.OFF -> R.string.play_off
@@ -89,11 +87,9 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
                 { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms -> change { it.copy(previewDelayMs = ms) } }
         SettingsHeading(stringResource(R.string.settings_group_osd))
         SettingRow(stringResource(R.string.settings_osd_clock), { change { it.copy(showOsdClock = !it.showOsdClock) } },
-            value = stringResource(if (p.showOsdClock) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showOsdClock) "●" else "○")
+            checked = p.showOsdClock)
         SettingRow(stringResource(R.string.settings_osd_technical), { change { it.copy(showOsdTechnical = !it.showOsdTechnical) } },
-            value = stringResource(if (p.showOsdTechnical) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showOsdTechnical) "●" else "○")
+            checked = p.showOsdTechnical)
         SettingRow(stringResource(R.string.settings_osd_actions), { editingOsd = true }, Modifier.focusRequester(osdRow))
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }

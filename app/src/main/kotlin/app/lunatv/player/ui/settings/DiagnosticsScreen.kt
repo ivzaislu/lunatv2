@@ -16,6 +16,8 @@ import androidx.tv.material3.Text
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -27,7 +29,7 @@ internal fun DiagnosticsScreen() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         val current = enabled
         if (current != null) {
             SettingRow(stringResource(R.string.diagnostics_logging), {
@@ -41,12 +43,11 @@ internal fun DiagnosticsScreen() {
                     }
                 }
             }, Modifier.focusRequester(first), enabled = !busy,
-                value = stringResource(if (current) R.string.source_enabled else R.string.source_disabled),
-                symbol = if (current) "●" else "○")
+                checked = current)
             LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
         }
-        Text(stringResource(R.string.diagnostics_hint), color = C.Secondary, fontSize = 13.sp)
-        Text("adb logcat -s LunaDiagnostics:I", color = C.Text, fontSize = 12.sp)
+        Text(stringResource(R.string.diagnostics_hint), color = C.Secondary, style = T.MenuValue)
+        Text("adb logcat -s LunaDiagnostics:I", color = C.Text, style = T.MenuValue)
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

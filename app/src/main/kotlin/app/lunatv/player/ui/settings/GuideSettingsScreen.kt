@@ -21,6 +21,8 @@ import app.lunatv.player.data.EpgImportStage
 import app.lunatv.player.data.EpgMatchingReport
 import app.lunatv.player.data.EpgMatchingStats
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -105,48 +107,45 @@ internal fun GuideSettingsScreen() {
     val p = prefs
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_guide))
         SettingRow(stringResource(R.string.guide_manage_sources), { editingFeeds = true },
             Modifier.focusRequester(first), hint = stringResource(R.string.guide_manage_sources_hint))
         SettingRow(stringResource(R.string.guide_auto_refresh), { change { it.copy(automaticRefresh = !it.automaticRefresh) } },
-            value = stringResource(if (p.automaticRefresh) R.string.source_enabled else R.string.source_disabled),
-            hint = stringResource(R.string.guide_auto_hint), symbol = if (p.automaticRefresh) "●" else "○")
+            hint = stringResource(R.string.guide_auto_hint), checked = p.automaticRefresh)
         SettingChoice(stringResource(R.string.guide_interval), GuidePreferences.HOURS, p.refreshHours,
             { stringResource(R.string.guide_interval_hours, it) }) { hours -> change { it.copy(refreshHours = hours) } }
         SettingRow(stringResource(R.string.guide_show_now_next), { change { it.copy(showNowNext = !it.showNowNext) } },
-            value = stringResource(if (p.showNowNext) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showNowNext) "●" else "○")
+            checked = p.showNowNext)
         SettingRow(stringResource(R.string.guide_show_progress), { change { it.copy(showProgress = !it.showProgress) } },
-            value = stringResource(if (p.showProgress) R.string.source_enabled else R.string.source_disabled),
-            symbol = if (p.showProgress) "●" else "○", enabled = p.showNowNext)
+            checked = p.showProgress, enabled = p.showNowNext)
         SettingsHeading(stringResource(R.string.guide_manage_sources))
-        Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, fontSize = 12.sp)
+        Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, style = T.MenuValue)
         if (feeds.isNotEmpty()) Text(stringResource(R.string.epg_cached_counts,
-            counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, fontSize = 12.sp)
+            counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, style = T.MenuValue)
         if (feeds.isNotEmpty()) {
             SettingRow(stringResource(R.string.epg_binding_manager), { editingBindings = true },
                 enabled = catalogs.isNotEmpty(), hint = stringResource(R.string.epg_binding_manager_hint))
             SettingRow(stringResource(R.string.epg_check_matching), { matchingRequest++ }, enabled = !matchingLoading)
-            if (matchingLoading) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
-            else if (matchingFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)
+            if (matchingLoading) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
+            else if (matchingFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
             else if (matchingRequest > 0 && matching == null)
-                Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary, style = T.MenuValue)
             matching?.let { report ->
                 val all = report.playlists.fold(EpgMatchingStats()) { acc, item -> acc + item.stats }
-                Text(stringResource(R.string.epg_matching_summary, all.matched, all.total, all.unmatched), color = C.Text, fontSize = 14.sp)
+                Text(stringResource(R.string.epg_matching_summary, all.matched, all.total, all.unmatched), color = C.Text, style = T.MenuLabel)
                 Text(stringResource(R.string.epg_matching_details, all.exact + all.foldedId, all.name, all.manual,
-                    all.ambiguous, all.invalidManual), color = C.Secondary, fontSize = 12.sp)
-                Text(stringResource(R.string.epg_matching_extended, all.withId, all.relaxed), color = C.Secondary, fontSize = 12.sp)
-                Text(stringResource(R.string.epg_matching_id_alias, all.textualId, all.idAlias), color = C.Secondary, fontSize = 12.sp)
-                Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, fontSize = 12.sp)
+                    all.ambiguous, all.invalidManual), color = C.Secondary, style = T.MenuValue)
+                Text(stringResource(R.string.epg_matching_extended, all.withId, all.relaxed), color = C.Secondary, style = T.MenuValue)
+                Text(stringResource(R.string.epg_matching_id_alias, all.textualId, all.idAlias), color = C.Secondary, style = T.MenuValue)
+                Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, style = T.MenuValue)
                 val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 Text(stringResource(R.string.epg_actual_range, report.coverage.firstMs?.let { format.format(Date(it)) } ?: "—",
-                    report.coverage.lastMs?.let { format.format(Date(it)) } ?: "—"), color = C.Secondary, fontSize = 12.sp)
-                if (all.examples.isNotEmpty()) Text(stringResource(R.string.epg_unmatched_examples, all.examples.joinToString(" · ")), color = C.Secondary, fontSize = 12.sp)
+                    report.coverage.lastMs?.let { format.format(Date(it)) } ?: "—"), color = C.Secondary, style = T.MenuValue)
+                if (all.examples.isNotEmpty()) Text(stringResource(R.string.epg_unmatched_examples, all.examples.joinToString(" · ")), color = C.Secondary, style = T.MenuValue)
                 report.playlists.forEach { item ->
                     Text(item.source.name + ": " + stringResource(R.string.epg_matching_summary,
-                        item.stats.matched, item.stats.total, item.stats.unmatched), color = C.Secondary, fontSize = 12.sp)
+                        item.stats.matched, item.stats.total, item.stats.unmatched), color = C.Secondary, style = T.MenuValue)
                 }
             }
         }
@@ -160,19 +159,19 @@ internal fun GuideSettingsScreen() {
                 EpgImportStage.FAILED -> R.string.ui_load_failed
                 EpgImportStage.CANCELED -> R.string.epg_stage_cancel
             }
-            Text(stringResource(stage), color = C.Text, fontSize = 14.sp)
+            Text(stringResource(stage), color = C.Text, style = T.MenuLabel)
             if (state.feed > 0) {
                 Text(stringResource(R.string.epg_feed_progress, state.feed, state.feeds,
-                    state.bytes / 1024, state.entries, state.channels), color = C.Secondary, fontSize = 12.sp)
+                    state.bytes / 1024, state.entries, state.channels), color = C.Secondary, style = T.MenuValue)
             }
             if (state.stage == EpgImportStage.FAILED) Text(
                 if (state.errorCode == 10) stringResource(R.string.epg_empty_result)
                 else stringResource(R.string.epg_error_code, state.errorCode, state.httpCode),
-                color = C.Secondary, fontSize = 12.sp)
+                color = C.Secondary, style = T.MenuValue)
         }
         run {
             val date = updated?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
-            Text(stringResource(R.string.guide_last_update, date ?: "—"), color = C.Secondary, fontSize = 12.sp)
+            Text(stringResource(R.string.guide_last_update, date ?: "—"), color = C.Secondary, style = T.MenuValue)
             SettingRow(stringResource(R.string.guide_refresh), {
                 runAction {
                     when (graph.epg.refreshAll()) {
@@ -186,7 +185,7 @@ internal fun GuideSettingsScreen() {
             SettingRow(stringResource(R.string.guide_clear_cache), { confirmClear = true },
                 Modifier.focusRequester(clearRow), enabled = !busy && !confirmClear)
             if (confirmClear) {
-                Text(stringResource(R.string.guide_clear_confirm), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.guide_clear_confirm), color = C.Secondary, style = T.MenuValue)
                 SettingRow(stringResource(R.string.guide_clear_yes), {
                     closeConfirm()
                     runAction { graph.epg.clearCache(); R.string.guide_cache_cleared }
@@ -195,6 +194,6 @@ internal fun GuideSettingsScreen() {
             }
         }
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
-        result?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
+        result?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
     }
 }

@@ -16,6 +16,8 @@ import app.lunatv.core.OsdLayout
 import app.lunatv.player.R
 import app.lunatv.player.ui.components.CompactAction
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 
 @Composable
 private fun actionLabel(id: String): String = when (id) {
@@ -45,9 +47,9 @@ internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayou
     val first = remember { FocusRequester() }
     var confirm by remember { mutableStateOf(false) }
     SettingsLocalBack(true) { if (confirm) confirm = false else onClose() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_osd_actions))
-        Text(stringResource(R.string.settings_osd_actions_hint), color = C.Secondary, fontSize = 12.sp)
+        Text(stringResource(R.string.settings_osd_actions_hint), color = C.Secondary, style = T.MenuValue)
         safe.order.forEachIndexed { index, id ->
             key(id) {
                 val required = id in OsdLayout.REQUIRED
@@ -56,7 +58,7 @@ internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayou
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     SettingRow(actionLabel(id), { if (!required) update { it.toggle(id) } },
                         Modifier.weight(1f).then(if (index == 0) Modifier.focusRequester(first) else Modifier),
-                        value = stringResource(if (required) R.string.settings_osd_required else if (visible) R.string.source_enabled else R.string.source_disabled),
+                        value = if (required) stringResource(R.string.settings_osd_required) else null,
                         checked = visible, enabled = !required)
                     CompactAction("↑", stringResource(R.string.settings_move_up), { if (index > 0) update { it.move(id, -1) } })
                     CompactAction("↓", stringResource(R.string.settings_move_down), { if (index < safe.order.lastIndex) update { it.move(id, 1) } })
