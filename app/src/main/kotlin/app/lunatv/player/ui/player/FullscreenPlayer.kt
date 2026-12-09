@@ -14,7 +14,6 @@ import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
-import app.lunatv.core.PlayPhase
 import kotlinx.coroutines.CancellationException
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.R
