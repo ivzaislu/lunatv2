@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,7 +124,7 @@ internal class M3uCatalogImporter(
         }
     }
 
-    suspend fun import(sourceId: String): CatalogSummary = suspendCancellableCoroutine { continuation ->
+    suspend fun import(sourceId: String): CatalogSummary = coroutineScope { suspendCancellableCoroutine { continuation ->
         val operation = sequence.incrementAndGet()
         val started = System.nanoTime()
         var bytes = 0L
@@ -158,7 +159,7 @@ internal class M3uCatalogImporter(
         val active = AtomicReference<M3uHttpLoad?>()
         fun checkCanceled() { if (canceled.get()) throw CancellationException("Catalog import canceled") }
         continuation.invokeOnCancellation { canceled.set(true); active.get()?.cancel() }
-        scope.launch(Dispatchers.IO) {
+        launch(Dispatchers.IO) {
             var ticket: CatalogTicket? = null
             val result = try {
                 checkCanceled()
@@ -228,7 +229,7 @@ internal class M3uCatalogImporter(
             }
             continuation.resumeWith(result)
         }
-    }
+    } }
 }
 
 /** SQL fields for catalog metadata; JSON only for variable-length header/attribute maps. */

@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.room.Room
 import app.lunatv.player.data.*
 import app.lunatv.player.data.artwork.ArtworkLoader
+import app.lunatv.player.ui.sources.*
+import app.lunatv.core.SourceKind
+import app.lunatv.core.XtreamApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
@@ -21,8 +24,21 @@ class AppGraph(app: Application) {
     private val database by lazy { Room.databaseBuilder(app, LunaDatabase::class.java, "luna.db").addMigrations(CredentialsMigration.fromV4()).fallbackToDestructiveMigrationFrom(1, 2, 3).build() }
     private val cipher by lazy { ConnectionCipher() }
     val sources by lazy { SourceRepository(database, cipher) }
-    internal fun catalog(scope: kotlinx.coroutines.CoroutineScope) =
-        M3uCatalogImporter(CatalogStore(database), cipher, scope, stalkerSession = sources::stalkerSession)
+    internal val catalog by lazy {
+        M3uCatalogImporter(CatalogStore(database), cipher, historyScope, stalkerSession = sources::stalkerSession)
+    }
+    internal val sourceOperations by lazy {
+        val scope = kotlinx.coroutines.CoroutineScope(historyScope.coroutineContext + kotlinx.coroutines.Dispatchers.Main.immediate)
+        val checker = M3uSourceChecker(scope)
+        val checks = SourceCheckController(scope, sources::open, checker::check,
+            xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
+            stalkerCheck = { id -> sources.stalkerSession(id).validateAccess(refresh = true) },
+            stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } })
+        SourceOperations(scope, checks, { sources.sources.first() }, { source, _ ->
+            val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
+            PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
+        })
+    }
     internal val catalogReader by lazy {
         CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,
             archiveAllowed = { id -> id !in settings.archiveDisabled.first() },

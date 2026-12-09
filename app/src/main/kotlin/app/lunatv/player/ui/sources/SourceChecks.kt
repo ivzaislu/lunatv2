@@ -17,6 +17,8 @@ import app.lunatv.core.ProviderFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,20 +63,20 @@ internal class M3uSourceChecker(
 ) {
     companion object { private val loader by lazy { M3uHttpLoader() } }
 
-    suspend fun check(connection: Connection): PlaylistCounts = suspendCancellableCoroutine { continuation ->
+    suspend fun check(connection: Connection): PlaylistCounts = coroutineScope { suspendCancellableCoroutine { continuation ->
         val operation = try { factory(connection) } catch (e: Exception) {
             continuation.resumeWith(Result.failure(e))
             return@suspendCancellableCoroutine
         }
         // Register before scheduling: cancellation also interrupts a blocked HTTP read.
         continuation.invokeOnCancellation { operation.cancel() }
-        scope.launch(dispatcher) {
+        launch(dispatcher) {
             if (!continuation.isActive) return@launch
             val result = try { Result.success(operation.execute()) }
                 catch (e: Exception) { Result.failure(e) }
             continuation.resumeWith(result)
         }
-    }
+    } }
 }
 
 /** Main-thread confined. A generation prevents late completion after cancel/edit/new check. */
@@ -105,17 +107,17 @@ internal class SourceCheckController(
         mutable.value = mutable.value - id
     }
     fun start(source: Source, mode: CheckMode = CheckMode.CHECK,
-              operation: suspend (Connection) -> PlaylistCounts = check) {
+              operation: suspend (Connection) -> PlaylistCounts = check): Job? {
         cancel()
         if (source.kind != SourceKind.M3U &&
             !(source.kind == SourceKind.XTREAM && xtreamCheck != null && (mode == CheckMode.CHECK || source.loadLive)) &&
             !(source.kind == SourceKind.STALKER && source.enabled &&
                 (mode == CheckMode.CHECK && stalkerCheck != null ||
-                    mode == CheckMode.IMPORT && source.loadLive && stalkerImport != null))) return
+                    mode == CheckMode.IMPORT && source.loadLive && stalkerImport != null))) return null
         val token = generation
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
-        job = scope.launch {
+        val startedJob = scope.launch(start = CoroutineStart.LAZY) {
             val started = System.nanoTime()
             if (mode == CheckMode.CHECK) Diagnostics.event(DiagnosticEvent.CHECK_START)
             val result = try {
@@ -181,5 +183,8 @@ internal class SourceCheckController(
                 job = null
             }
         }
+        job = startedJob
+        startedJob.start()
+        return startedJob
     }
 }

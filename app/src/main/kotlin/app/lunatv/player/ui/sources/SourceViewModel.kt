@@ -18,49 +18,30 @@ class SourceEdit(val source: Source, val connection: Connection) {
 }
 
 class SourceViewModel(application: Application) : AndroidViewModel(application) {
-    private val repo = (application as LunaApplication).graph.sources
+    private val graph = (application as LunaApplication).graph
+    private val repo = graph.sources
+    private val operations = graph.sourceOperations
     val sources = repo.sources.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val _editing = MutableStateFlow<SourceEdit?>(null)
     val editing = _editing.asStateFlow()
     private val _busy = MutableStateFlow(false)
-    val busy = _busy.asStateFlow()
+    val busy = combine(_busy, operations.mutating) { local, shared -> local || shared }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val _error = MutableStateFlow<SourceError?>(null)
     val error = _error.asStateFlow()
 
-    private val catalog = (application as LunaApplication).graph.catalog(viewModelScope)
+    private val catalog = graph.catalog
     internal val importProgress = catalog.progress
     internal val catalogSummaries = catalog.summaries.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), emptyList())
-    private val mutableUpdatingAll = MutableStateFlow(false)
-    internal val updatingAll = mutableUpdatingAll.asStateFlow()
-    private var batchJob: kotlinx.coroutines.Job? = null
-    internal fun updateAll() {
-        if (_busy.value || batchJob?.isActive == true || checks.states.value.values.any { it.phase == CheckPhase.CHECKING }) return
-        batchJob = viewModelScope.launch {
-            mutableUpdatingAll.value = true
-            try {
-                for (source in sources.value.filter { it.enabled && it.loadLive && it.kind != SourceKind.VPORTAL }) {
-                    importCatalog(source)
-                    checks.awaitCurrent()
-                }
-            } finally { mutableUpdatingAll.value = false }
-        }
-    }
+    internal val updatingAll = operations.updatingAll
+    internal fun updateAll() { if (!_busy.value) operations.updateAll() }
     internal fun importCatalog(source: Source) {
-        if (!_busy.value && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)) checks.start(source, CheckMode.IMPORT) {
-            val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
-            PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
-        }
+        if (!_busy.value) operations.start(source, CheckMode.IMPORT)
     }
-
-    private val checker = M3uSourceChecker(viewModelScope)
-    private val checks = SourceCheckController(viewModelScope, repo::open, checker::check,
-        xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
-        stalkerCheck = { id -> repo.stalkerSession(id).validateAccess(refresh = true) },
-        stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } })
-    internal val checkStates = checks.states
-    internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
-    fun cancelCheck() { batchJob?.cancel(); checks.cancel() }
+    internal val checkStates = operations.states
+    internal fun check(source: Source) { if (!_busy.value) operations.start(source, CheckMode.CHECK) }
+    fun cancelCheck() { operations.cancel() }
 
     // Closing a settings page must not cancel an already requested import.
     fun clear() { if (!_busy.value) { _editing.value = null; _error.value = null } }
@@ -68,14 +49,14 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         repo.rename(id, name)
         _editing.value = null
         onSaved()
+        null
     }
-    private fun perform(action: suspend () -> Unit) {
-        if (_busy.value) return
-        cancelCheck()
+    private fun perform(action: suspend () -> Source?) {
+        if (_busy.value || operations.busy.value) return
         _busy.value = true
         _error.value = null
         viewModelScope.launch {
-            try { action() }
+            try { operations.mutate(startAfter = { it }, action = action) }
             catch (e: CancellationException) { throw e }
             catch (_: IllegalArgumentException) { _error.value = SourceError.INVALID }
             catch (_: Exception) { _error.value = SourceError.STORAGE }
@@ -87,23 +68,18 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         val (stored, connection) = checkNotNull(repo.open(source.id))
         _editing.value = SourceEdit(stored, connection)
         onReady()
+        null
     }
     fun save(kind: SourceKind, name: String, connection: Connection, live: Boolean,
              movies: Boolean, series: Boolean, onSaved: () -> Unit) = perform {
         val id = _editing.value?.source?.id
         val added = if (id == null) repo.add(name, kind, connection, live, movies, series)
-        else { repo.edit(id, kind, name, connection, live, movies, series); checks.invalidate(id); null }
+        else { repo.edit(id, kind, name, connection, live, movies, series); operations.invalidate(id); null }
         _editing.value = null
         onSaved()
-        if (added != null && added.kind != SourceKind.VPORTAL) {
-            // The import already authenticates/validates the provider; don't
-            // download M3U twice just to run an extra check.
-            if (added.loadLive) checks.start(added, CheckMode.IMPORT) {
-                val result = if (added.kind == SourceKind.XTREAM) catalog.importXtream(added.id) else catalog.import(added.id)
-                PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
-            } else checks.start(added)
-        }
+        added
     }
-    fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled); checks.invalidate(source.id) }
-    fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); checks.invalidate(source.id); onDeleted() }
+
+    fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled); operations.invalidate(source.id); null }
+    fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); operations.invalidate(source.id); onDeleted(); null }
 }
