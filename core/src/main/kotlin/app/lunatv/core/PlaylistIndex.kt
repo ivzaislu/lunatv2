@@ -160,7 +160,7 @@ data class PlaylistGroupPolicy(val alphabetical: Boolean = false, val showNew: B
                                val overrides: Map<String, Boolean> = emptyMap(),
                                val disabledPrefixes: Set<String> = emptySet()) {
     fun visible(id: String) = overrides[id] ?: showNew
-    fun visible(id: String, name: String) = visible(id) && GroupPrefix.code(name) !in disabledPrefixes
+    fun visible(id: String, name: String) = visible(id) && (GroupPrefix.code(name)?.let { it !in disabledPrefixes } ?: true)
     fun prefixEnabled(prefix: String) = prefix !in disabledPrefixes
     fun setPrefix(prefix: String, enabled: Boolean): PlaylistGroupPolicy {
         require(GroupPrefix.valid(prefix))

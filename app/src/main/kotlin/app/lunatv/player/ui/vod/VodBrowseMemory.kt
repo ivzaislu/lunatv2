@@ -37,6 +37,16 @@ internal class VodBrowseSession {
     var categoryInitialized by mutableStateOf(false)
     var query by mutableStateOf(VodQuery())
     private val views = LinkedHashMap<Pair<String?, VodQuery>, VodViewport>(4, 0.75f, true)
+    var groupRouteVersion by mutableStateOf<String?>(null)
+        private set
+    fun updateGroupRoutes(signature: String) {
+        if (groupRouteVersion == signature) return
+        if (groupRouteVersion != null) {
+            views.clear()
+            selected = null
+        }
+        groupRouteVersion = signature
+    }
     fun view(category: String?, query: VodQuery): VodViewport {
         val key = category to query
         val value = views.getOrPut(key) { VodViewport() }

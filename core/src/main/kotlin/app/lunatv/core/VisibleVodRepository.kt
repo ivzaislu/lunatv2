@@ -20,8 +20,6 @@ fun vodPolicyRevision(policy: PlaylistGroupPolicy): String = PlaylistIdentity.di
 class VisibleVodRepository(private val delegate: PlayableVodRepository, private val kind: MediaKind,
                            private val policy: PlaylistGroupPolicy) : PlayableVodRepository by delegate {
     init { require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES) }
-    override val supportedOrders: Set<VodOrder> =
-        if (policy.restrictsGroups) setOf(VodOrder.SOURCE) else delegate.supportedOrders
     val restricted get() = policy.restrictsGroups
     private data class Groups(val rows: List<VodCategory>, val allowed: Set<String>, val fingerprint: String)
     @Volatile private var groups: Groups? = null
@@ -46,7 +44,8 @@ class VisibleVodRepository(private val delegate: PlayableVodRepository, private 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
         require(kind == this.kind)
         if (!restricted) return delegate.queryPage(kind, categoryId, query, cursor)
-        if (query.order !in supportedOrders) throw ProviderException(ProviderFailure.UNSUPPORTED)
+        if (query.order !in supportedOrders || (categoryId == null && query.order != VodOrder.SOURCE))
+            throw ProviderException(ProviderFailure.UNSUPPORTED)
         val snapshot = groups ?: run { categories(kind); requireNotNull(groups) }
         if (categoryId != null) {
             if (categoryId !in snapshot.allowed) return VodPage(emptyList())

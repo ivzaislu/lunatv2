@@ -98,7 +98,7 @@ class SettingsRepository(context: Context) {
         p.asMap().entries.mapNotNull { (key, value) ->
             if (!key.name.startsWith(vodGroupPrefix) || value !is String) return@mapNotNull null
             val parts = key.name.removePrefix(vodGroupPrefix).split(':', limit = 2)
-            val kind = MediaKind.entries.firstOrNull { it.name == parts.firstOrNull() }
+            val kind = MediaKind.entries.firstOrNull { it.name == parts.firstOrNull() } ?: return@mapNotNull null
             if (parts.size == 2 && (kind == MediaKind.MOVIE || kind == MediaKind.SERIES))
                 (kind to parts[1]) to decodeGroupPolicy(value)
             else null

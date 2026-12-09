@@ -24,6 +24,7 @@ import app.lunatv.player.ui.theme.LunaTypography as T
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 private data class GroupRow(val id: String, val name: String, val channels: Int? = null)
 
@@ -174,8 +175,8 @@ private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusReq
         }
     }
     var requested by remember { mutableStateOf(false) }
-    LaunchedEffect(ready, live, source.enabled) {
-        if (requested) return@LaunchedEffect
+    LaunchedEffect(ready, live, source.enabled, visible) {
+        if (!visible || requested) return@LaunchedEffect
         if (live && !ready) return@LaunchedEffect
         if (!live && !source.enabled && !ready) return@LaunchedEffect
         withFrameNanos {}

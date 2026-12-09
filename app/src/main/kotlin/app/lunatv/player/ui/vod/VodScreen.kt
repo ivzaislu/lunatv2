@@ -253,7 +253,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
     val columns = VOD_POSTER_COLUMNS
-    val viewport = remember(session, category, query) { session.view(category, query) }
+    val viewport = remember(session, category, query, session.groupRouteVersion) { session.view(category, query) }
     var feed by viewport::feed
     var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
     var failed by remember(repository, kind, category, query) { mutableStateOf(false) }
@@ -276,6 +276,11 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
     var cachedCategoryFailed by remember(repository, kind) { mutableStateOf(false) }
     var cachedSummaries by remember(repository, kind) { mutableStateOf<Map<String, VodCategorySummary>>(emptyMap()) }
+    val restrictedGroups = when (repository) {
+        is VisibleVodRepository -> repository.restricted
+        is CombinedVodRepository -> repository.restrictedGroups
+        else -> false
+    }
     if (categoryUpdates != null) {
         val updates by rememberUpdatedState(categoryUpdates)
         LaunchedEffect(repository, kind, revision) {
@@ -283,13 +288,19 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             try {
                 updates(revision > 0).collect { result ->
                     if (result.summaries.isNotEmpty()) {
-                        val rows = withContext(Dispatchers.IO) {
-                            when (repository) {
+                        val (rows, groupSignature) = withContext(Dispatchers.IO) {
+                            val rows = when (repository) {
                                 is CombinedVodRepository -> repository.replaceCategories(kind, result.summaries.mapValues { it.value.categories })
                                 is VisibleVodRepository -> repository.replaceCategories(result.summaries[repository.sourceId]?.categories.orEmpty())
                                 else -> result.summaries[repository.sourceId]?.categories.orEmpty()
                             }
+                            val signature = if (restrictedGroups) PlaylistIdentity.digest("vod.visible.summaries",
+                                *result.summaries.toSortedMap().flatMap { (source, summary) ->
+                                    listOf(source) + summary.categories.flatMap { listOf(it.id, it.title, it.parentId.orEmpty()) }
+                                }.toTypedArray()) else null
+                            rows to signature
                         }
+                        groupSignature?.let(session::updateGroupRoutes)
                         cachedSummaries = result.summaries
                         cachedCategoryState = VodLoad.Ready(rows)
                     } else if (cachedCategoryState !is VodLoad.Ready) {
@@ -306,11 +317,6 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
     val categoryLoad = if (categoryUpdates == null)
         loadVod(repository, kind, revision) { repository.categories(kind) } else cachedCategoryState
-    val restrictedGroups = when (repository) {
-        is VisibleVodRepository -> repository.restricted
-        is CombinedVodRepository -> repository.restrictedGroups
-        else -> false
-    }
     LaunchedEffect(session, categoryLoad, restrictedGroups) {
         if (restrictedGroups && categoryLoad is VodLoad.Ready && category != null &&
             categoryLoad.data.none { it.id == category }) {
@@ -339,8 +345,13 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     // A restricted repository must have the visible category routes installed
     // before issuing All or a selected-category query.
     val groupRoutesReady = !restrictedGroups || categoryLoad is VodLoad.Ready
-    LaunchedEffect(repository, kind, category, query, request, session.categoryInitialized, groupRoutesReady) {
-        if (!groupRoutesReady || (preferInitialCategory && !session.categoryInitialized)) return@LaunchedEffect
+    val availableOrders = if (restrictedGroups && category == null) setOf(VodOrder.SOURCE) else repository.supportedOrders
+    LaunchedEffect(availableOrders, query.order) {
+        if (query.order !in availableOrders) query = query.copy(order = VodOrder.SOURCE)
+    }
+    LaunchedEffect(repository, kind, category, query, request, session.categoryInitialized, groupRoutesReady, session.groupRouteVersion) {
+        if (query.order !in availableOrders || !groupRoutesReady ||
+            (preferInitialCategory && !session.categoryInitialized)) return@LaunchedEffect
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
         failed = false
@@ -432,7 +443,10 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             }
         }
         if (!yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (feed.items.isEmpty()) {
+            if (!groupRoutesReady) {
+                if (categoryLoad == VodLoad.Failed) RetryVod { revision++ }
+                else Text(stringResource(R.string.ui_loading), color = C.Secondary)
+            } else if (feed.items.isEmpty()) {
                 when {
                     failed -> RetryVod(retry = ::retryPage)
                     (!groupRoutesReady || (preferInitialCategory && !session.categoryInitialized)) && categoryLoad == VodLoad.Failed ->
@@ -478,8 +492,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         }, false))
         if (item.key.kind == MediaKind.MOVIE && onPlay != null)
             add(ContextAction(stringResource(R.string.ui_watch), { onPlay.invoke(item.key) }, false))
-        if (repository.supportedOrders.size > 1) {
-            val orders = VodOrder.entries.filter { it in repository.supportedOrders }
+        if (availableOrders.size > 1) {
+            val orders = VodOrder.entries.filter { it in availableOrders }
             val nextOrder = orders[(orders.indexOf(query.order) + 1) % orders.size]
             val label = when (nextOrder) {
                 VodOrder.SOURCE -> R.string.ui_order_source
