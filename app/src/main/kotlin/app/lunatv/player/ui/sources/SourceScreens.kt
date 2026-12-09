@@ -346,20 +346,9 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
 
 @Composable
 internal fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
-                  secret: Boolean = false, enabled: Boolean = true) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.ListLabelGap)) {
-        Text(label, color = C.Secondary, style = T.MenuValue)
-        BasicTextField(
-            value = value, onValueChange = { if (it.length <= 8192) onChange(it) },
-            enabled = enabled, singleLine = true,
-            textStyle = T.FieldValue.copy(color = C.Text),
-            cursorBrush = SolidColor(C.Accent),
-            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = modifier.fillMaxWidth().lunaFocusFrame(RoundedCornerShape(7.dp), enabled = enabled, idleColor = C.Divider)
-                .background(C.Surface, D.ButtonShape).padding(D.PanelPadding),
-        )
-    }
+                  secret: Boolean = false, enabled: Boolean = true, placeholder: String? = null) {
+    app.lunatv.player.ui.components.TvEditableField(label, value, onChange, modifier,
+        secret = secret, enabled = enabled, placeholder = placeholder)
 }
 
 @Composable

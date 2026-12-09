@@ -33,11 +33,8 @@ internal fun PlaybackTestScreen(prefs: PlaybackPreferences, onPlayback: (Playbac
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         Text(stringResource(R.string.test_playback), color = C.Text, style = T.PanelTitle)
         Text(stringResource(R.string.test_stream_hint), color = C.Secondary, style = T.MenuValue)
-        BasicTextField(url, { if (it.length <= 8192) url = it }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            textStyle = T.FieldValue.copy(color = C.Text), cursorBrush = SolidColor(C.Accent),
-            modifier = Modifier.fillMaxWidth().lunaFocusFrame(idleColor = C.Divider)
-                .background(C.Surface, D.ButtonShape).padding(D.PanelPadding))
+        app.lunatv.player.ui.components.TvEditableField(stringResource(R.string.source_address),
+            url, { url = it }, secret = true)
         TvButton(stringResource(R.string.test_stream_kind, stringResource(if (live) R.string.test_kind_live else R.string.test_kind_video)), { live = !live })
         Text(stringResource(R.string.test_kind_hint), color = C.Secondary, style = T.MenuValue)
         TvButton(stringResource(R.string.test_play), {
