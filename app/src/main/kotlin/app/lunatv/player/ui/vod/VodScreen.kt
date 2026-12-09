@@ -63,6 +63,9 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.XtreamMovieRepository
 import app.lunatv.player.data.XtreamSeriesRepository
 import app.lunatv.player.data.messageRes
+import app.lunatv.player.data.failedProviderArtwork
+import app.lunatv.player.data.appliedFields
+import app.lunatv.player.data.fallbackFields
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackRequest
@@ -477,10 +480,14 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 }
             } else null
             val merged = row.withPreviewDetails(detail).copy(enrichment = null)
-            val lookup = if (mayEnrich && active != null && rule.needsLookup(merged))
+            val unavailable = if (mayEnrich)
+                graph.artwork.failedProviderArtwork(merged, rule, probeBackdrop = near)
+            else emptySet()
+            val lookup = if (mayEnrich && active != null && rule.needsLookup(merged, unavailable = unavailable))
                 withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale) }
             else null
-            val item = merged.copy(enrichment = if (mayEnrich) rule.select(merged, lookup?.metadata) else null)
+            val item = merged.copy(enrichment = if (mayEnrich)
+                rule.select(merged, lookup?.metadata, unavailable) else null)
             posterJobs.addLast(launch {
                 val posters = listOfNotNull(item.enrichment?.poster, item.providerMetadata.poster).distinct()
                 if (posters.isNotEmpty()) withTimeoutOrNull(1200L) {
@@ -488,6 +495,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 }
                 ensureActive()
                 prepared[row.key] = PreparedVodCard(row, item, !needDetail || detail != null)
+                graph.tmdb.diagnostics.applied(row.key.sourceId, item.enrichment.appliedFields(),
+                    item.enrichment.fallbackFields(unavailable))
                 preparedAt[row.key] = android.os.SystemClock.elapsedRealtime()
                 while (prepared.size > 128) {
                     val oldest = preparedAt.entries.filter { it.key !in window }.minByOrNull { it.value }?.key
@@ -529,12 +538,16 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         } ?: return@LaunchedEffect
         val merged = targetItem.withPreviewDetails(detail).copy(enrichment = null)
         val rule = policy(target)
-        val result = if (active != null && allowTmdbArtwork && policyMap != null && rule.needsLookup(merged))
+        val unavailable = if (active != null && allowTmdbArtwork && policyMap != null && rule.enabled)
+            graph.artwork.failedProviderArtwork(merged, rule) else emptySet()
+        val result = if (active != null && allowTmdbArtwork && policyMap != null &&
+            rule.needsLookup(merged, unavailable = unavailable))
             withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale) }?.metadata else null
         ensureActive()
-        extraInfo[target] = android.os.SystemClock.elapsedRealtime() to merged.copy(
-            enrichment = if (active != null && policyMap != null && repository.supportsTmdb)
-                rule.select(merged, result) else null)
+        val enrichment = if (active != null && policyMap != null && repository.supportsTmdb)
+            rule.select(merged, result, unavailable) else null
+        extraInfo[target] = android.os.SystemClock.elapsedRealtime() to merged.copy(enrichment = enrichment)
+        graph.tmdb.diagnostics.applied(target.sourceId, enrichment.appliedFields(), enrichment.fallbackFields(unavailable))
         while (extraInfo.size > 16) {
             val oldest = extraInfo.minByOrNull { it.value.first }?.key ?: break
             extraInfo.remove(oldest)
@@ -556,6 +569,40 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
 
     // Warm at most three likely backdrops, separately from poster preparation.
     // The shared ArtworkLoader still enforces the 16 MiB cache and three decodes.
+    // Repair a selected card only after confirmed provider image failures.
+    LaunchedEffect(target, card, active, policyMap, locale, restoreFocusAllowed, searchFocused, expanded) {
+        val current = card ?: return@LaunchedEffect
+        val expected = active ?: return@LaunchedEffect
+        if (!allowTmdbArtwork || policyMap == null || !restoreFocusAllowed || searchFocused || expanded) return@LaunchedEffect
+        val rule = policy(target)
+        if (!rule.enabled) return@LaunchedEffect
+        delay(300)
+        val provider = current.item.copy(enrichment = null)
+        val unavailable = graph.artwork.failedProviderArtwork(provider, rule)
+            .filterTo(mutableSetOf()) { field ->
+                when (field) {
+                    TmdbField.POSTER -> current.item.enrichment?.poster == null
+                    TmdbField.BACKDROP -> current.item.enrichment?.backdrop == null
+                    else -> false
+                }
+            }
+        if (unavailable.isEmpty()) return@LaunchedEffect
+        val raw = withTimeoutOrNull(1800L) { graph.tmdb.lookup(provider, expected, locale) }?.metadata
+        val replacement = rule.select(provider, raw, unavailable)
+        val poster = replacement?.poster?.takeIf { TmdbField.POSTER in unavailable }
+        val backdrop = replacement?.backdrop?.takeIf { TmdbField.BACKDROP in unavailable }
+        if (poster == null && backdrop == null) return@LaunchedEffect
+        if (poster != null) withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(poster), 512) }
+        if (backdrop != null) withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(backdrop), 1024) }
+        ensureActive()
+        if (prepared[target] == current) {
+            val old = current.item.enrichment ?: VodMetadata()
+            val next = old.copy(poster = poster ?: old.poster, backdrop = backdrop ?: old.backdrop)
+            prepared[target] = current.copy(item = current.item.copy(enrichment = next))
+            val count = listOfNotNull(poster, backdrop).size
+            graph.tmdb.diagnostics.applied(target.sourceId, count, count)
+        }
+    }
     val backdropNeighbors = listOf(targetIndex, targetIndex + 1, targetIndex - 1)
         .filter { it in rows.indices }.mapNotNull { index ->
             val row = rows[index]
@@ -817,9 +864,14 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
     val metadata = loadVod(providerItem, tmdb, locale, policyMap) {
         val prefs = tmdb
         if (providerItem != null && prefs != null && prefs.active && repository.supportsTmdb &&
-            policyMap != null && policy.needsLookup(providerItem))
-            graph.tmdb.lookup(providerItem, prefs, locale)
-        else null
+            policyMap != null && policy.enabled) {
+            val unavailable = graph.artwork.failedProviderArtwork(providerItem, policy)
+            val result = if (policy.needsLookup(providerItem, unavailable = unavailable))
+                graph.tmdb.lookup(providerItem, prefs, locale) else null
+            val selected = policy.select(providerItem, result?.metadata, unavailable)
+            graph.tmdb.diagnostics.applied(key.sourceId, selected.appliedFields(), selected.fallbackFields(unavailable))
+            result to selected
+        } else null
     }
     val first = remember(key) { FocusRequester() }
     val seasonFocus = remember(key) { FocusRequester() }
@@ -830,7 +882,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
             VodLoad.Failed -> RetryVod { revision++ }
             is VodLoad.Ready -> {
                 val tmdbResult = (metadata as? VodLoad.Ready)?.data
-                val item = load.data.copy(enrichment = policy.select(load.data, tmdbResult?.metadata))
+                val item = load.data.copy(enrichment = tmdbResult?.second)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
@@ -840,7 +892,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                             val label = when (metadata) {
                                 VodLoad.Loading -> R.string.tmdb_checking
                                 VodLoad.Failed -> R.string.tmdb_invalid_response
-                                is VodLoad.Ready -> tmdbResult?.status?.messageRes() ?: R.string.tmdb_not_checked
+                                is VodLoad.Ready -> tmdbResult?.first?.status?.messageRes() ?: R.string.tmdb_not_checked
                             }
                             Text(stringResource(label), color = C.Secondary, fontSize = 12.sp)
                         }
@@ -1011,9 +1063,32 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
             originalTitle = it.providerMetadata.originalTitle, year = it.providerMetadata.year,
             externalIds = it.providerMetadata.externalIds), enrichment = null)
     }
-    val needsSeason = policy.needsSeasonLookup(seasonRow)
+    val imageFailures = remember(series, season, expected, policy, locale) { mutableStateMapOf<VodKey, Set<TmdbField>>() }
+    var seasonPosterFailed by remember(series, season, expected, policy, locale) { mutableStateOf(false) }
+    LaunchedEffect(expected, policy, seasonRow, feed.items) {
+        if (expected == null) return@LaunchedEffect
+        val poster = seasonRow.providerMetadata.poster
+        if (policy.mode(TmdbField.POSTER) == TmdbFieldMode.MISSING && ArtworkPolicy.url(poster) != null) {
+            withTimeoutOrNull(1200L) { graph.artwork.load("vod:${series.sourceId}", listOf(poster), 256) }
+            seasonPosterFailed = graph.artwork.knownUnavailable("vod:${series.sourceId}", poster, 256)
+        }
+        if (policy.mode(TmdbField.EPISODE_STILL) != TmdbFieldMode.MISSING) return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.index } }.collectLatest { visible ->
+            val start = visible.minOrNull() ?: 0
+            val end = minOf(feed.items.size, (visible.maxOrNull() ?: start) + 5)
+            if (start !in 0..end) return@collectLatest
+            for (episode in feed.items.subList(start, end).take(12)) {
+                if (imageFailures.containsKey(episode.key)) continue
+                val failed = graph.artwork.failedProviderArtwork(episode, policy, probeBackdrop = false)
+                if (failed.isNotEmpty()) imageFailures[episode.key] = failed
+            }
+            while (imageFailures.size > 128) imageFailures.remove(imageFailures.keys.first())
+        }
+    }
+    val seasonUnavailable = if (seasonPosterFailed) setOf(TmdbField.POSTER) else emptySet()
+    val needsSeason = policy.needsSeasonLookup(seasonRow, seasonUnavailable)
     val needed = expected != null && parent != null &&
-        (needsSeason || feed.items.any { policy.needsLookup(it) })
+        (needsSeason || feed.items.any { policy.needsLookup(it, unavailable = imageFailures[it.key].orEmpty()) })
     val metadataLoad = loadVod(parent, season, expected, policy, locale, needed) {
         if (!needed || expected == null || parent == null) null
         else {
@@ -1022,7 +1097,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
         }
     }
     val raw = (metadataLoad as? VodLoad.Ready)?.data?.takeIf { it.number == season }
-    val seasonExtra = policy.selectSeason(seasonRow, raw?.metadata)
+    val seasonExtra = policy.selectSeason(seasonRow, raw?.metadata, seasonUnavailable)
     val seasonMeta = seasonRow.providerMetadata.let { provider ->
         VodMetadata(title = seasonExtra?.title ?: provider.title ?: seasonRow.title,
             overview = seasonExtra?.overview ?: provider.overview,
@@ -1033,10 +1108,29 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
     val seasonInfo = VodPartInfo(seasonLabel, seasonMeta.title?.takeUnless { it.equals(seasonLabel, true) },
         seasonMeta, seasonPoster = seasonMeta.poster, providerPoster = seasonRow.providerMetadata.poster)
     val imageConfig = remember(expected, policy, locale) { Any() }
-    val displayRows = remember(feed.items, raw, policy) {
+    val failedImages = imageFailures.toMap()
+    val displayRows = remember(feed.items, raw, policy, failedImages) {
         feed.items.map { episode ->
-            episode.copy(enrichment = policy.select(episode, raw?.forEpisode(series, episode)))
+            episode.copy(enrichment = policy.select(episode, raw?.forEpisode(series, episode),
+                failedImages[episode.key].orEmpty()))
         }
+    }
+    val countedSeason = remember(series, season, expected, policy, locale) { mutableSetOf<VodMetadata>() }
+    val countedEpisodes = remember(series, season, expected, policy, locale) { mutableMapOf<VodKey, VodMetadata>() }
+    LaunchedEffect(seasonExtra, displayRows, raw, failedImages, seasonUnavailable) {
+        if (raw == null) return@LaunchedEffect
+        if (seasonExtra != null && countedSeason.add(seasonExtra)) {
+            graph.tmdb.diagnostics.applied(series.sourceId, seasonExtra.appliedFields(),
+                seasonExtra.fallbackFields(seasonUnavailable))
+        }
+        for (episode in displayRows) {
+            val extra = episode.enrichment ?: continue
+            if (countedEpisodes[episode.key] == extra) continue
+            countedEpisodes[episode.key] = extra
+            graph.tmdb.diagnostics.applied(series.sourceId, extra.appliedFields(),
+                extra.fallbackFields(failedImages[episode.key].orEmpty()))
+        }
+        while (countedEpisodes.size > 512) countedEpisodes.remove(countedEpisodes.keys.first())
     }
     var selectedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
     var focusedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }

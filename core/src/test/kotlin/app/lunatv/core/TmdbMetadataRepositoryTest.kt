@@ -13,6 +13,22 @@ class TmdbMetadataRepositoryTest {
 
     private fun response(json: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(json)
 
+    @Test fun diagnosticEventsCountNetworkCallsAndCacheHitsSeparately() = runBlocking {
+        MockWebServer().use { server ->
+            val api = TmdbMetadataRepository("test-token", server.url("/3/"))
+            val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+            val events = mutableListOf<TmdbEvent>()
+            server.enqueue(response("""{"id":42,"title":"Film"}"""))
+            api.lookup(movie, "en-US") { events.add(it) }
+            api.lookup(movie, "en-US") { events.add(it) }
+            assertEquals(1, events.count { it == TmdbEvent.HTTP_REQUEST })
+            assertEquals(1, events.count { it == TmdbEvent.CACHE_HIT })
+            assertEquals(2, events.count { it == TmdbEvent.FOUND })
+            assertEquals(2, events.count { it == TmdbEvent.LOOKUP })
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun seasonLookupUsesVerifiedParentAndMatchesOnlyProviderEpisodes() = runBlocking {
         MockWebServer().use { server ->
             var now = 0L

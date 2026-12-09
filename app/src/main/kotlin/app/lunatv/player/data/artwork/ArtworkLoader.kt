@@ -42,6 +42,15 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         return null
     }
 
+    /** Only a completed failed fetch/decode qualifies; cancelled or timed-out
+     * warm-up does not mark a URL broken. Scope and decode size must match.
+     */
+    fun knownUnavailable(scope: String, raw: String?, maxSide: Int): Boolean {
+        val url = ArtworkPolicy.url(raw) ?: return false
+        val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
+        return cached(key, ArtworkPolicy.cacheTtlMs(url)) == null && recentMiss(key)
+    }
+
     /** Synchronous RAM hit: re-entering an already decoded card needs no blank frame. */
     fun cachedCandidate(scope: String, candidates: List<String?>, maxSide: Int): Bitmap? {
         // A cached lower-priority image is not the final choice while the preferred

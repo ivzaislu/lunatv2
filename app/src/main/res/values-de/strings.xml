@@ -460,4 +460,18 @@
     <string name="tmdb_field_directors">Regie</string>
     <string name="tmdb_reset_policy">Feldregeln zurücksetzen</string>
     <string name="tmdb_field_episode_still">Episodenbilder</string>
+    <string name="tmdb_stats_title">TMDB-Diagnose</string>
+    <string name="tmdb_stats_hint">Aktuelle App-Sitzung. Abfragen und angewendete Felder, keine eindeutigen Filme. HTTP zählt API-Aufrufe ohne Bilder und Schlüsselprüfung.</string>
+    <string name="tmdb_stats_lookups">Metadatenabfragen</string>
+    <string name="tmdb_stats_found">Treffer</string>
+    <string name="tmdb_stats_no_match">Keine eindeutigen Treffer</string>
+    <string name="tmdb_stats_no_id">Keine sichere ID</string>
+    <string name="tmdb_stats_http">HTTP-API-Aufrufe</string>
+    <string name="tmdb_stats_cache">RAM-Cache-Treffer</string>
+    <string name="tmdb_stats_errors">Abfragefehler</string>
+    <string name="tmdb_stats_seasons">Staffelabfragen</string>
+    <string name="tmdb_stats_seasons_found">Gefundene Staffeln</string>
+    <string name="tmdb_stats_fields">Angewendete Felder</string>
+    <string name="tmdb_stats_fallbacks">Ersatzbildfelder</string>
+    <string name="tmdb_stats_reset">Zähler zurücksetzen</string>
 </resources>

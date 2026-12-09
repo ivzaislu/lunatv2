@@ -39,6 +39,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
     private var keyJob: Job? = null
     private val connection = MutableStateFlow(TmdbStatus.NOT_CHECKED)
     val connectionStatus = connection.asStateFlow()
+    val diagnostics = TmdbDiagnostics()
 
     /** Called only by the UI. Ignore partial input, debounce complete credentials. */
     fun submitKey(raw: String) {
@@ -103,6 +104,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
 
     suspend fun removeSourcePolicy(sourceId: String) {
         store.edit { it.remove(stringPreferencesKey(policyPrefix + sourceId)) }
+        diagnostics.reset(sourceId)
     }
 
     suspend fun saveToken(value: String, activate: Boolean = false) = withContext(Dispatchers.IO) {
@@ -170,7 +172,9 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
                 fun policy(p: Map<String, TmdbEnrichmentPolicy>) = p[series.key.sourceId] ?: TmdbEnrichmentPolicy()
                 if (policy(sourcePolicies.first()) != expectedPolicy) return@withContext null
                 val api = clientFor(expected) ?: return@withContext null
-                val result = api.lookupSeason(series, number, expected.language.tag ?: systemLocale)
+                val result = api.lookupSeason(series, number, expected.language.tag ?: systemLocale) {
+                    diagnostics.event(series.key.sourceId, it)
+                }
                 if (preferences.first() == expected && policy(sourcePolicies.first()) == expectedPolicy) result else null
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { null }
@@ -185,7 +189,9 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
             if (!expected.active) return@withContext TmdbLookup(TmdbStatus.DISABLED)
             try {
                 val api = clientFor(expected) ?: return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
-                val result = api.lookup(item, expected.language.tag ?: systemLocale)
+                val result = api.lookup(item, expected.language.tag ?: systemLocale) {
+                    diagnostics.event(item.key.sourceId, it)
+                }
                 if (preferences.first() == expected) result else TmdbLookup(TmdbStatus.NOT_CHECKED)
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { TmdbLookup(TmdbStatus.STORAGE_ERROR) }

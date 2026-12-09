@@ -9,6 +9,23 @@ class TmdbEnrichmentPolicyTest {
     private val raw = VodMetadata(title = "TMDB", poster = "https://image.tmdb.org/t/p/w500/a.jpg",
         backdrop = "https://image.tmdb.org/t/p/w780/b.jpg", overview = "Description", rating = 9.0, year = 2021)
 
+    @Test fun confirmedImageFailureAllowsOnlyMissingArtworkAndNeverOverridesProviderMode() {
+        val policy = TmdbEnrichmentPolicy(modes = TmdbField.entries.associateWith { TmdbFieldMode.PROVIDER } +
+            (TmdbField.POSTER to TmdbFieldMode.MISSING))
+        val failed = setOf(TmdbField.POSTER, TmdbField.RATING)
+        assertFalse(policy.needsLookup(item))
+        assertTrue(policy.needsLookup(item, unavailable = failed))
+        val result = policy.select(item, raw, failed)!!
+        assertEquals(raw.poster, result.poster)
+        assertNull(result.rating)
+        assertNull(policy.copy(enabled = false).select(item, raw, failed))
+        val strict = policy.copy(modes = TmdbField.entries.associateWith { TmdbFieldMode.PROVIDER })
+        assertNull(strict.select(item, raw, failed))
+        val season = VodSeason(1, providerMetadata = item.providerMetadata)
+        assertEquals(raw.poster, policy.selectSeason(season, raw, failed)?.poster)
+        assertNull(strict.selectSeason(season, raw, failed))
+    }
+
     @Test fun missingOnlyPreservesProviderAndAddsAbsentFields() {
         val result = item.copy(enrichment = TmdbEnrichmentPolicy().select(item, raw))
         assertEquals(item.title, result.title)

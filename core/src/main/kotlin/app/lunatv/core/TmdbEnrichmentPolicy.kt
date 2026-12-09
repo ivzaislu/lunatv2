@@ -34,19 +34,25 @@ data class TmdbEnrichmentPolicy(val enabled: Boolean = true, val modes: Map<Tmdb
             TmdbFieldMode.PREFER -> true
         }
 
-    private fun allowed(item: VodItem, field: TmdbField): Boolean {
+    private fun allowed(item: VodItem, field: TmdbField, unavailable: Set<TmdbField> = emptySet()): Boolean {
+        if (item.key.kind == MediaKind.LIVE) return false
         if (item.key.kind == MediaKind.EPISODE && field !in episodeFields) return false
         if (item.key.kind != MediaKind.EPISODE && field == TmdbField.EPISODE_STILL) return false
         if (field == TmdbField.RUNTIME && item.key.kind == MediaKind.SERIES) return false
-        return allowed(item.providerMetadata, item.providerTitle, field)
+        return (field in artworkFields && field in unavailable && mode(field) == TmdbFieldMode.MISSING) ||
+            allowed(item.providerMetadata, item.providerTitle, field)
     }
 
-    fun needsSeasonLookup(season: VodSeason): Boolean =
-        seasonFields.any { allowed(season.providerMetadata, season.title, it) }
+    private fun allowedSeason(season: VodSeason, field: TmdbField, unavailable: Set<TmdbField>) =
+        (field == TmdbField.POSTER && field in unavailable && mode(field) == TmdbFieldMode.MISSING) ||
+            allowed(season.providerMetadata, season.title, field)
 
-    fun selectSeason(season: VodSeason, raw: VodMetadata?): VodMetadata? {
-        if (raw == null || !needsSeasonLookup(season)) return null
-        fun use(field: TmdbField) = allowed(season.providerMetadata, season.title, field)
+    fun needsSeasonLookup(season: VodSeason, unavailable: Set<TmdbField> = emptySet()): Boolean =
+        seasonFields.any { allowedSeason(season, it, unavailable) }
+
+    fun selectSeason(season: VodSeason, raw: VodMetadata?, unavailable: Set<TmdbField> = emptySet()): VodMetadata? {
+        if (raw == null || !needsSeasonLookup(season, unavailable)) return null
+        fun use(field: TmdbField) = allowedSeason(season, field, unavailable)
         return VodMetadata(
             title = raw.title?.takeIf { use(TmdbField.TITLE) },
             overview = raw.overview?.takeIf { use(TmdbField.OVERVIEW) },
@@ -55,28 +61,30 @@ data class TmdbEnrichmentPolicy(val enabled: Boolean = true, val modes: Map<Tmdb
             year = raw.year?.takeIf { use(TmdbField.YEAR) })
     }
 
-    fun needsLookup(item: VodItem, fields: Set<TmdbField> = TmdbField.entries.toSet()): Boolean =
-        fields.any { allowed(item, it) }
+    fun needsLookup(item: VodItem, fields: Set<TmdbField> = TmdbField.entries.toSet(),
+                    unavailable: Set<TmdbField> = emptySet()): Boolean =
+        fields.any { allowed(item, it, unavailable) }
 
     /** Mask raw TMDB response, without touching provider identities or availability. */
-    fun select(item: VodItem, raw: VodMetadata?): VodMetadata? {
-        if (raw == null || !needsLookup(item)) return null
+    fun select(item: VodItem, raw: VodMetadata?, unavailable: Set<TmdbField> = emptySet()): VodMetadata? {
+        if (raw == null || !needsLookup(item, unavailable = unavailable)) return null
+        fun use(field: TmdbField) = allowed(item, field, unavailable)
         return VodMetadata(
-            title = raw.title?.takeIf { allowed(item, TmdbField.TITLE) },
-            originalTitle = raw.originalTitle?.takeIf { allowed(item, TmdbField.TITLE) },
-            poster = raw.poster?.takeIf { allowed(item, TmdbField.POSTER) && ArtworkPolicy.url(it) != null },
+            title = raw.title?.takeIf { use(TmdbField.TITLE) },
+            originalTitle = raw.originalTitle?.takeIf { use(TmdbField.TITLE) },
+            poster = raw.poster?.takeIf { use(TmdbField.POSTER) && ArtworkPolicy.url(it) != null },
             backdrop = raw.backdrop?.takeIf {
-                allowed(item, if (item.key.kind == MediaKind.EPISODE) TmdbField.EPISODE_STILL else TmdbField.BACKDROP)
+                use(if (item.key.kind == MediaKind.EPISODE) TmdbField.EPISODE_STILL else TmdbField.BACKDROP)
                     && ArtworkPolicy.url(it) != null
             },
-            overview = raw.overview?.takeIf { allowed(item, TmdbField.OVERVIEW) },
-            rating = raw.rating?.takeIf { allowed(item, TmdbField.RATING) },
-            year = raw.year?.takeIf { allowed(item, TmdbField.YEAR) },
-            genres = raw.genres.takeIf { allowed(item, TmdbField.GENRES) }.orEmpty(),
-            runtimeMinutes = raw.runtimeMinutes?.takeIf { allowed(item, TmdbField.RUNTIME) },
-            cast = raw.cast.takeIf { allowed(item, TmdbField.CAST) }.orEmpty(),
-            directors = raw.directors.takeIf { allowed(item, TmdbField.DIRECTORS) }.orEmpty(),
-            trailerYoutubeId = raw.trailerYoutubeId?.takeIf { allowed(item, TmdbField.TRAILER) }
+            overview = raw.overview?.takeIf { use(TmdbField.OVERVIEW) },
+            rating = raw.rating?.takeIf { use(TmdbField.RATING) },
+            year = raw.year?.takeIf { use(TmdbField.YEAR) },
+            genres = raw.genres.takeIf { use(TmdbField.GENRES) }.orEmpty(),
+            runtimeMinutes = raw.runtimeMinutes?.takeIf { use(TmdbField.RUNTIME) },
+            cast = raw.cast.takeIf { use(TmdbField.CAST) }.orEmpty(),
+            directors = raw.directors.takeIf { use(TmdbField.DIRECTORS) }.orEmpty(),
+            trailerYoutubeId = raw.trailerYoutubeId?.takeIf { use(TmdbField.TRAILER) }
         )
     }
 
@@ -84,6 +92,7 @@ data class TmdbEnrichmentPolicy(val enabled: Boolean = true, val modes: Map<Tmdb
         TmdbField.entries.joinToString(",") { "${it.name}=${configuredMode(it).name}" }
 
     companion object {
+        private val artworkFields = setOf(TmdbField.POSTER, TmdbField.BACKDROP, TmdbField.EPISODE_STILL)
         private val episodeFields = setOf(TmdbField.TITLE, TmdbField.OVERVIEW, TmdbField.RATING,
             TmdbField.YEAR, TmdbField.RUNTIME, TmdbField.CAST, TmdbField.DIRECTORS, TmdbField.EPISODE_STILL)
         private val seasonFields = setOf(TmdbField.TITLE, TmdbField.OVERVIEW, TmdbField.RATING,

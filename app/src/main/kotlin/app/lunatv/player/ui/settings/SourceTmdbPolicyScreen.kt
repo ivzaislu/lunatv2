@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
+import app.lunatv.player.data.TmdbSourceStats
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
@@ -47,6 +48,8 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
     val policies by settings.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
     val prefs by settings.preferences.collectAsStateWithLifecycle(initialValue = null)
     val current = policies?.get(source.id) ?: TmdbEnrichmentPolicy()
+    val stats by settings.diagnostics.sources.collectAsStateWithLifecycle()
+    val diagnostics = stats[source.id] ?: TmdbSourceStats()
     val first = remember(source.id) { FocusRequester() }
     val scope = rememberCoroutineScope()
     var failed by remember(source.id) { mutableStateOf(false) }
@@ -81,6 +84,29 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
             item {
                 SettingRow(stringResource(R.string.tmdb_reset_policy), { update { TmdbEnrichmentPolicy() } })
             }
+        }
+        item {
+            SettingsHeading(stringResource(R.string.tmdb_stats_title))
+            Text(stringResource(R.string.tmdb_stats_hint), color = C.Secondary, fontSize = 12.sp)
+            val rows = listOf(
+                R.string.tmdb_stats_lookups to diagnostics.lookups,
+                R.string.tmdb_stats_found to diagnostics.found,
+                R.string.tmdb_stats_no_match to diagnostics.noMatch,
+                R.string.tmdb_stats_no_id to diagnostics.noId,
+                R.string.tmdb_stats_http to diagnostics.http,
+                R.string.tmdb_stats_cache to diagnostics.cacheHits,
+                R.string.tmdb_stats_errors to diagnostics.errors,
+                R.string.tmdb_stats_seasons to diagnostics.seasonLookups,
+                R.string.tmdb_stats_seasons_found to diagnostics.seasonsFound,
+                R.string.tmdb_stats_fields to diagnostics.fieldsApplied,
+                R.string.tmdb_stats_fallbacks to diagnostics.artworkFallbacks)
+            rows.forEach { (label, count) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(label), color = C.Secondary, fontSize = 13.sp)
+                    Text(count.toString(), color = C.Text, fontSize = 13.sp)
+                }
+            }
+            SettingRow(stringResource(R.string.tmdb_stats_reset), { settings.diagnostics.reset(source.id) })
         }
         item { SettingRow(stringResource(R.string.back), onBack) }
     }

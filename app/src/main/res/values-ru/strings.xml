@@ -462,4 +462,18 @@
     <string name="tmdb_field_directors">Режиссёры</string>
     <string name="tmdb_reset_policy">Сбросить правила полей</string>
     <string name="tmdb_field_episode_still">Кадры эпизодов</string>
+    <string name="tmdb_stats_title">Диагностика TMDB</string>
+    <string name="tmdb_stats_hint">Текущий сеанс приложения. Считаются обращения и применения полей, а не уникальные фильмы. HTTP — запросы API без картинок и проверки ключа.</string>
+    <string name="tmdb_stats_lookups">Обращения за метаданными</string>
+    <string name="tmdb_stats_found">Найдено совпадений</string>
+    <string name="tmdb_stats_no_match">Нет совпадения</string>
+    <string name="tmdb_stats_no_id">Нет надёжного ID</string>
+    <string name="tmdb_stats_http">HTTP-запросы API</string>
+    <string name="tmdb_stats_cache">Попадания в RAM-кеш</string>
+    <string name="tmdb_stats_errors">Ошибки запросов</string>
+    <string name="tmdb_stats_seasons">Обращения за сезонами</string>
+    <string name="tmdb_stats_seasons_found">Найдено сезонов</string>
+    <string name="tmdb_stats_fields">Применено полей</string>
+    <string name="tmdb_stats_fallbacks">Резервные изображения</string>
+    <string name="tmdb_stats_reset">Сбросить счётчики</string>
 </resources>

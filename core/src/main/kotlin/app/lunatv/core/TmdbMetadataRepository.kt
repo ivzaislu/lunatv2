@@ -23,6 +23,8 @@ enum class TmdbStatus {
 
 data class TmdbLookup(val status: TmdbStatus, val metadata: VodMetadata? = null)
 
+enum class TmdbEvent { HTTP_REQUEST, CACHE_HIT, LOOKUP, FOUND, NO_MATCH, NO_ID, ERROR, SEASON_LOOKUP, SEASON_FOUND }
+
 /** Descriptive data only. Neither this map nor season metadata defines availability. */
 data class TmdbSeasonMetadata(val seriesId: Long, val number: Int, val metadata: VodMetadata,
                               val episodes: Map<Int, VodMetadata>) {
@@ -85,7 +87,19 @@ class TmdbMetadataRepository internal constructor(
 
     override suspend fun find(item: VodItem, locale: String): VodMetadata? = lookup(item, locale).metadata
 
-    suspend fun lookup(item: VodItem, locale: String): TmdbLookup {
+    suspend fun lookup(item: VodItem, locale: String, onEvent: (TmdbEvent) -> Unit = {}): TmdbLookup {
+        onEvent(TmdbEvent.LOOKUP)
+        val result = lookupInternal(item, locale, onEvent)
+        onEvent(when (result.status) {
+            TmdbStatus.FOUND -> TmdbEvent.FOUND
+            TmdbStatus.NO_MATCH -> TmdbEvent.NO_MATCH
+            TmdbStatus.NO_ID -> TmdbEvent.NO_ID
+            else -> TmdbEvent.ERROR
+        })
+        return result
+    }
+
+    private suspend fun lookupInternal(item: VodItem, locale: String, onEvent: (TmdbEvent) -> Unit): TmdbLookup {
         val expected = when (item.key.kind) {
             MediaKind.MOVIE -> MetadataKind.MOVIE
             MediaKind.SERIES -> MetadataKind.TV
@@ -105,13 +119,14 @@ class TmdbMetadataRepository internal constructor(
             val now = clock()
             cache.entries.removeAll { now >= it.value.expires }
             cache[key]?.let {
+                onEvent(TmdbEvent.CACHE_HIT)
                 return@withLock TmdbLookup(if (it.metadata == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, it.metadata)
             }
             if (now < blockedUntil) return@withLock TmdbLookup(blockedStatus)
             val result = try {
-                val id = tmdb ?: imdb?.let { lookup(it, expected, language) }
-                    ?: search?.let { searchId(it, expected, language) }
-                val metadata = id?.let { details(it, expected, language) }
+                val id = tmdb ?: imdb?.let { lookup(it, expected, language, onEvent) }
+                    ?: search?.let { searchId(it, expected, language, onEvent) }
+                val metadata = id?.let { details(it, expected, language, onEvent) }
                 // Validate details again after a title search, not just the search result.
                 if (search != null && metadata != null &&
                     !search.matches(metadata.title, metadata.originalTitle, metadata.year)) null
@@ -145,9 +160,18 @@ class TmdbMetadataRepository internal constructor(
      * Resolve the parent through the existing strict matcher first; never guess a TV ID.
      * Shared lock/backoff with movie/series lookups and bounded, ten-minute RAM cache.
      */
-    suspend fun lookupSeason(series: VodItem, number: Int, locale: String): TmdbSeasonMetadata? {
+    suspend fun lookupSeason(series: VodItem, number: Int, locale: String,
+                             onEvent: (TmdbEvent) -> Unit = {}): TmdbSeasonMetadata? {
+        onEvent(TmdbEvent.SEASON_LOOKUP)
+        val result = lookupSeasonInternal(series, number, locale, onEvent)
+        if (result != null) onEvent(TmdbEvent.SEASON_FOUND)
+        return result
+    }
+
+    private suspend fun lookupSeasonInternal(series: VodItem, number: Int, locale: String,
+                                             onEvent: (TmdbEvent) -> Unit): TmdbSeasonMetadata? {
         if (series.key.kind != MediaKind.SERIES || number !in 0..10_000) return null
-        val ids = lookup(series, locale).metadata?.externalIds ?: return null
+        val ids = lookup(series, locale, onEvent).metadata?.externalIds ?: return null
         val id = ids.tmdbId?.takeIf { ids.kind == MetadataKind.TV } ?: return null
         val language = languageTag(locale)
         val key = SeasonKey(id, number, language)
@@ -155,10 +179,10 @@ class TmdbMetadataRepository internal constructor(
             currentCoroutineContext().ensureActive()
             val now = clock()
             seasonCache.entries.removeAll { now >= it.value.expires }
-            seasonCache[key]?.let { return@withLock it.data }
+            seasonCache[key]?.let { onEvent(TmdbEvent.CACHE_HIT); return@withLock it.data }
             if (now < blockedUntil) return@withLock null
             val result = try {
-                seasonDetails(id, number, language)
+                seasonDetails(id, number, language, onEvent)
             } catch (e: ProviderException) {
                 blockedUntil = clock() + when (e.reason) {
                     ProviderFailure.AUTHENTICATION -> 300_000L
@@ -166,6 +190,7 @@ class TmdbMetadataRepository internal constructor(
                     else -> 30_000L
                 }
                 blockedStatus = e.reason.tmdbStatus()
+                onEvent(TmdbEvent.ERROR)
                 return@withLock null
             }
             currentCoroutineContext().ensureActive()
@@ -176,8 +201,8 @@ class TmdbMetadataRepository internal constructor(
         }
     }
 
-    private suspend fun seasonDetails(id: Long, number: Int, language: String): TmdbSeasonMetadata? {
-        val data = get(listOf("tv", id.toString(), "season", number.toString()), mapOf("language" to language))
+    private suspend fun seasonDetails(id: Long, number: Int, language: String, onEvent: (TmdbEvent) -> Unit): TmdbSeasonMetadata? {
+        val data = get(listOf("tv", id.toString(), "season", number.toString()), mapOf("language" to language), onEvent)
             ?: return null
         if (data.long("season_number") != number.toLong()) invalid()
         fun year(row: JsonObject) = row.text("air_date", 32)?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 }
@@ -210,20 +235,20 @@ class TmdbMetadataRepository internal constructor(
             poster = image(data.text("poster_path", 256), "w500"), rating = rating(data)), episodes)
     }
 
-    private suspend fun lookup(imdb: String, kind: MetadataKind, language: String): Long? {
-        val data = get(listOf("find", imdb), mapOf("external_source" to "imdb_id", "language" to language)) ?: return null
+    private suspend fun lookup(imdb: String, kind: MetadataKind, language: String, onEvent: (TmdbEvent) -> Unit): Long? {
+        val data = get(listOf("find", imdb), mapOf("external_source" to "imdb_id", "language" to language), onEvent) ?: return null
         val entries = data.array(if (kind == MetadataKind.MOVIE) "movie_results" else "tv_results") ?: return null
         if (entries.size() != 1) return null
         return entries[0].takeIf { it.isJsonObject }?.asJsonObject?.long("id")
             ?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
     }
 
-    private suspend fun searchId(search: TmdbTitleQuery, kind: MetadataKind, language: String): Long? {
+    private suspend fun searchId(search: TmdbTitleQuery, kind: MetadataKind, language: String, onEvent: (TmdbEvent) -> Unit): Long? {
         val movie = kind == MetadataKind.MOVIE
         val data = get(listOf("search", if (movie) "movie" else "tv"), mapOf(
             "query" to search.title, "language" to language, "include_adult" to "false",
             (if (movie) "primary_release_year" else "first_air_date_year") to search.year.toString(),
-            "page" to "1")) ?: return null
+            "page" to "1"), onEvent) ?: return null
         // Never pick the first/popular hit, nor claim uniqueness with unseen pages.
         val entries = data.array("results") ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
         val pages = data.long("total_pages") ?: throw ProviderException(ProviderFailure.INVALID_RESPONSE)
@@ -240,10 +265,10 @@ class TmdbMetadataRepository internal constructor(
         return matches.singleOrNull()
     }
 
-    private suspend fun details(id: Long, kind: MetadataKind, language: String): VodMetadata? {
+    private suspend fun details(id: Long, kind: MetadataKind, language: String, onEvent: (TmdbEvent) -> Unit): VodMetadata? {
         val movie = kind == MetadataKind.MOVIE
         val data = get(listOf(if (movie) "movie" else "tv", id.toString()),
-            mapOf("language" to language, "append_to_response" to "credits,videos")) ?: return null
+            mapOf("language" to language, "append_to_response" to "credits,videos"), onEvent) ?: return null
         if (data.long("id") != id) throw ProviderException(ProviderFailure.INVALID_RESPONSE)
         fun names(owner: JsonObject?, field: String, count: Int): List<String> =
             owner?.array(field)?.asSequence()?.take(100)?.mapNotNull { row ->
@@ -283,7 +308,8 @@ class TmdbMetadataRepository internal constructor(
     private fun image(path: String?, size: String): String? =
         path?.takeIf { IMAGE.matches(it) }?.let { "https://image.tmdb.org/t/p/$size$it" }
 
-    private suspend fun get(parts: List<String>, query: Map<String, String>): JsonObject? =
+    private suspend fun get(parts: List<String>, query: Map<String, String>,
+                            onEvent: (TmdbEvent) -> Unit = {}): JsonObject? =
         suspendCancellableCoroutine { continuation ->
             val url = base.newBuilder().apply {
                 parts.forEach { addPathSegment(it) }
@@ -295,6 +321,7 @@ class TmdbMetadataRepository internal constructor(
             }.header("Accept", "application/json").build()
             val call = HTTP.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
+            onEvent(TmdbEvent.HTTP_REQUEST)
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     continuation.resumeWith(Result.failure(ProviderException(ProviderFailure.NETWORK)))

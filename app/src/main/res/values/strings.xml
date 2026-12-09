@@ -461,4 +461,18 @@
     <string name="tmdb_field_directors">Directors</string>
     <string name="tmdb_reset_policy">Reset field rules</string>
     <string name="tmdb_field_episode_still">Episode stills</string>
+    <string name="tmdb_stats_title">TMDB diagnostics</string>
+    <string name="tmdb_stats_hint">Current app session. Counts include repeated lookups and applied fields, not unique films. HTTP counts API calls (not images or key checks).</string>
+    <string name="tmdb_stats_lookups">Metadata lookups</string>
+    <string name="tmdb_stats_found">Matches found</string>
+    <string name="tmdb_stats_no_match">No unique match</string>
+    <string name="tmdb_stats_no_id">No reliable identity</string>
+    <string name="tmdb_stats_http">API HTTP requests</string>
+    <string name="tmdb_stats_cache">RAM cache hits</string>
+    <string name="tmdb_stats_errors">Lookup errors</string>
+    <string name="tmdb_stats_seasons">Season lookups</string>
+    <string name="tmdb_stats_seasons_found">Seasons found</string>
+    <string name="tmdb_stats_fields">Applied fields</string>
+    <string name="tmdb_stats_fallbacks">Artwork fallback fields</string>
+    <string name="tmdb_stats_reset">Reset session counters</string>
 </resources>

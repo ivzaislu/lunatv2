@@ -21,13 +21,18 @@ class ArtworkLoaderTest {
             var clock = 1000L
             val loader = ArtworkLoader(nowMs = { clock })
             val url = server.url("/logo.png").toString()
+            assertFalse(loader.knownUnavailable("epg-live", url, 128))
             val results = List(3) { async { loader.load("epg-live", listOf(url), 128) } }.awaitAll()
+            assertTrue(loader.knownUnavailable("epg-live", url, 128))
+            assertFalse(loader.knownUnavailable("another-source", url, 128))
+            assertFalse(loader.knownUnavailable("epg-live", url, 256))
             assertTrue(results.all { it == null })
             assertEquals(1, server.requestCount)
             clock += 29_999L
             assertNull(loader.load("epg-live", listOf(url), 128))
             assertEquals(1, server.requestCount)
             clock++
+            assertFalse(loader.knownUnavailable("epg-live", url, 128))
             assertNull(loader.load("epg-live", listOf(url), 128))
             assertEquals(2, server.requestCount)
             assertNull(loader.load("another-source", listOf(url), 128))
