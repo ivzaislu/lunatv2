@@ -72,7 +72,7 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
             }
             SettingRow(stringResource(R.string.guide_show_now_next),
                 { changeGuide { it.copy(showNowNext = !it.showNowNext) } }, checked = g.showNowNext)
-            if (g.showNowNext) SettingRow(stringResource(R.string.guide_show_progress),
+            SettingRow(stringResource(R.string.guide_show_progress),
                 { changeGuide { it.copy(showProgress = !it.showProgress) } }, checked = g.showProgress)
         }
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)

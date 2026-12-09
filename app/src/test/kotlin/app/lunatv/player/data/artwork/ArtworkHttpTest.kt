@@ -20,6 +20,37 @@ class ArtworkHttpTest {
         }
     }
 
+    @Test fun piconFollowsBoundedRedirectWithoutProviderCredentials() = runBlocking {
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                origin.enqueue(MockResponse().setResponseCode(302).setHeader("Location", cdn.url("/real.png")))
+                cdn.enqueue(MockResponse().setHeader("Content-Type", "image/x-png").setBody("sample"))
+                val loader = ArtworkHttp()
+                assertArrayEquals("sample".toByteArray(),
+                    loader.fetch(origin.url("/logo?private=token").toString(), channelLogo = true))
+                val request = cdn.takeRequest()
+                assertEquals("/real.png", request.path)
+                assertNull(request.getHeader("Authorization"))
+                assertNull(request.getHeader("Cookie"))
+                assertNull(request.getHeader("Referer"))
+            }
+        }
+    }
+
+    @Test fun piconRedirectLoopAndHtmlRemainRejected() = runBlocking {
+        MockWebServer().use { server ->
+            val loader = ArtworkHttp()
+            server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "/logo"))
+            assertNull(loader.fetch(server.url("/logo").toString(), channelLogo = true))
+            assertEquals(1, server.requestCount)
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+            assertNull(loader.fetch(server.url("/logo").toString(), channelLogo = true))
+            for (hop in 1..4) server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/hop$hop"))
+            assertNull(loader.fetch(server.url("/start").toString(), channelLogo = true))
+            assertEquals(6, server.requestCount)
+        }
+    }
+
     @Test fun rejectsRedirectHtmlAndOversizedChunkedResponse() = runBlocking {
         MockWebServer().use { server ->
             val loader = ArtworkHttp()

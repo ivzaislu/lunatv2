@@ -34,17 +34,22 @@ internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Compos
     val feeds = if (useEpg) graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList()).value else emptyList()
     val mappingFlow = remember(graph, ref.stableId) { graph.settings.guideMappings.map { it[ref.stableId] }.distinctUntilChanged() }
     val mapping = if (useEpg) mappingFlow.collectAsStateWithLifecycle(initialValue = null).value else null
-    val key = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, selected, publication, feeds, mapping)
-    ArtworkImage(key, modifier, load = {
+    val selectionFlow = remember(graph, ref.sourceId) {
+        graph.settings.playlistGuideSelections.map { it[ref.sourceId] }.distinctUntilChanged()
+    }
+    val selection = if (useEpg) selectionFlow.collectAsStateWithLifecycle(initialValue = null).value else null
+    val visualKey = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, selected, feeds, mapping, selection)
+    val key = visualKey + publication
+    ArtworkImage(key, modifier, retainKey = visualKey, retainOnFailure = false, load = {
         selected.firstAvailable { origin ->
             when (origin) {
                 LogoOrigin.PLAYLIST -> graph.artwork.load("live:${ref.sourceId}:${ref.generation}",
-                    listOf(graph.catalogReader.logo(ref)), 128)
+                    listOf(graph.catalogReader.logo(ref)), 128, channelLogo = true)
                 LogoOrigin.EPG -> {
                     val icon = try { graph.epg.channelIcon(ref) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
-                    graph.artwork.load("epg-live", listOf(icon), 128)
+                    graph.artwork.load("epg-live", listOf(icon), 128, channelLogo = true)
                 }
             }
         }

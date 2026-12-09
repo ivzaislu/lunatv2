@@ -78,6 +78,18 @@ class XtreamApiTest {
         }
     }
 
+    @Test fun liveIconsResolveRelativeAddressesWithoutProviderCredentials() {
+        MockWebServer().use { server ->
+            val api = client(server)
+            server.enqueue(body("""[{"stream_id":1,"name":"A","stream_icon":" /icons/a.png "},{"stream_id":2,"name":"B","stream_icon":"icons/b.png"},{"stream_id":3,"name":"C","stream_icon":"https://logos.test/a.png?username=private"},{"stream_id":4,"name":"D","stream_icon":"null"}]"""))
+            val channels = api.liveChannels()
+            assertEquals(server.url("/icons/a.png").toString(), channels[0].logo)
+            assertEquals(server.url("/panel/icons/b.png").toString(), channels[1].logo)
+            assertNull(channels[2].logo)
+            assertNull(channels[3].logo)
+        }
+    }
+
     @Test fun malformedOrDuplicateLiveEntriesNeverProducePartialSuccess() = runBlocking {
         MockWebServer().use { server ->
             val api = client(server)

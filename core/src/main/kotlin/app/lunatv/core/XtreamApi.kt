@@ -167,7 +167,9 @@ class XtreamApi(connection: Connection) {
             } ?: invalid()
             val epgId = epg?.trim()?.takeIf { it.isNotEmpty() && it != "null" &&
                 it.length <= 512 && it.none(Char::isISOControl) }
-            val safeLogo = ArtworkPolicy.url(logo)?.takeIf { value ->
+            val safeLogo = logo?.trim()?.takeIf { it.isNotEmpty() && it != "null" &&
+                it.length <= 8192 && it.none(Char::isISOControl) }
+                ?.let { api.resolve(it) }?.toString()?.let(ArtworkPolicy::url)?.takeIf { value ->
                 val url = value.toHttpUrlOrNull() ?: return@takeIf false
                 // Avoid persisting logos containing the saved credential pair.
                 val parts = url.pathSegments + (0 until url.querySize).mapNotNull { url.queryParameterValue(it) }
