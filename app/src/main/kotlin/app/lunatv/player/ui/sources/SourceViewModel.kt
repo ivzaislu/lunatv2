@@ -25,7 +25,9 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     private val _editing = MutableStateFlow<SourceEdit?>(null)
     val editing = _editing.asStateFlow()
     private val _busy = MutableStateFlow(false)
-    val busy = combine(_busy, operations.mutating) { local, shared -> local || shared }
+    val busy = combine(_busy, operations.mutating, operations.busy, operations.states, operations.updatingAll) { local, shared, active, states, batch ->
+        local || shared || (active && !batch && states.values.none { it.phase == CheckPhase.CHECKING })
+    }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val _error = MutableStateFlow<SourceError?>(null)
     val error = _error.asStateFlow()

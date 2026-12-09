@@ -106,6 +106,9 @@ internal class SourceCheckController(
         if (activeId == id) cancel()
         mutable.value = mutable.value - id
     }
+    fun storageFailure(id: String, mode: CheckMode) {
+        mutable.value = mutable.value + (id to SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE, mode = mode))
+    }
     fun start(source: Source, mode: CheckMode = CheckMode.CHECK,
               operation: suspend (Connection) -> PlaylistCounts = check): Job? {
         cancel()

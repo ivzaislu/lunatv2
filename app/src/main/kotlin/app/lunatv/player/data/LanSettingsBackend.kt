@@ -36,6 +36,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         scope.launch { operations.states.collect { changes.incrementAndGet() } }
         scope.launch { operations.busy.collect { changes.incrementAndGet() } }
         scope.launch { operations.updatingAll.collect { changes.incrementAndGet() } }
+        scope.launch { operations.storageFailed.collect { changes.incrementAndGet() } }
         scope.launch { graph.epg.manualBusy.collect { changes.incrementAndGet() } }
         scope.launch { graph.epg.revision.collect { changes.incrementAndGet() } }
     }
@@ -387,11 +388,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             val p = importer.progress.value?.takeIf { it.sourceId == last && it.stage !in setOf(ImportStage.DONE, ImportStage.FAILED) }
             val title = label(when {
                 operations.updatingAll.value -> R.string.playlist_update_all
-                operations.states.value[last]?.mode == CheckMode.CHECK -> R.string.source_check_running
+                last?.let { operations.states.value[it]?.mode } == CheckMode.CHECK -> R.string.source_check_running
                 else -> R.string.source_import_running
             })
             return "RUNNING · $title" + (p?.let { " · ${it.entries}" } ?: "")
         }
+        if (id == null && operations.storageFailed.value) return label(R.string.source_storage_error)
         val key = id ?: last ?: return null
         val state = operations.states.value[key] ?: return if (key == last) label(R.string.epg_stage_cancel) else null
         val title = when (state.phase) {

@@ -37,7 +37,7 @@ class AppGraph(app: Application) {
         SourceOperations(scope, checks, { sources.sources.first() }, { source, _ ->
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
             PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
-        })
+        }, onCanceled = catalog::clearCanceledProgress)
     }
     internal val catalogReader by lazy {
         CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,

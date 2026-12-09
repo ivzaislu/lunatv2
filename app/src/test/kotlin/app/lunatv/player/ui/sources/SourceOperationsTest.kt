@@ -100,4 +100,26 @@ class SourceOperationsTest {
         assertFalse(coordinator.busy.value)
         assertFalse(coordinator.mutating.value)
     }
+
+    @Test fun failedSourceLookupDoesNotCrashOrLeaveCoordinatorLocked() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var broken = true
+        val controller = SourceCheckController(this, { a to connection }, { error("unexpected check") })
+        val coordinator = SourceOperations(this, controller, {
+            if (broken) throw IllegalStateException("private storage detail")
+            listOf(a)
+        }, { _, _ -> PlaylistCounts(1, 0, 0) }, dispatcher)
+        assertTrue(coordinator.start(a))
+        runCurrent()
+        assertTrue(coordinator.storageFailed.value)
+        assertEquals(CheckFailure.STORAGE, coordinator.states.value[a.id]?.failure)
+        assertFalse(coordinator.busy.value)
+        assertFalse(coordinator.states.value.toString().contains("private"))
+        broken = false
+        assertTrue(coordinator.start(a))
+        runCurrent()
+        assertFalse(coordinator.storageFailed.value)
+        assertEquals(CheckPhase.VERIFIED, coordinator.states.value[a.id]?.phase)
+    }
+
 }

@@ -18,7 +18,8 @@ internal class SourceOperations(
     private val checks: SourceCheckController,
     private val sources: suspend () -> List<Source>,
     private val import: suspend (Source, Connection) -> PlaylistCounts,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val onCanceled: (String) -> Unit = {}
 ) {
     val states = checks.states
     private val mutableBusy = MutableStateFlow(false)
@@ -29,18 +30,29 @@ internal class SourceOperations(
     val updatingAll = mutableBatch.asStateFlow()
     private val mutableLastSource = MutableStateFlow<String?>(null)
     val lastSource = mutableLastSource.asStateFlow()
+    private val mutableStorageFailed = MutableStateFlow(false)
+    val storageFailed = mutableStorageFailed.asStateFlow()
     private var active: Job? = null
 
     private fun supported(source: Source, mode: CheckMode) =
         source.enabled && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER) &&
             (mode != CheckMode.IMPORT || source.loadLive)
 
-    private fun begin(batch: Boolean, sourceId: String? = null, work: suspend () -> Unit): Boolean {
+    private fun begin(batch: Boolean, sourceId: String? = null, mode: CheckMode = CheckMode.IMPORT,
+                      work: suspend () -> Unit): Boolean {
         if (mutableBusy.value) return false
         mutableBusy.value = true
         mutableBatch.value = batch
         mutableLastSource.value = sourceId
-        val job = scope.launch(start = CoroutineStart.LAZY) { work() }
+        mutableStorageFailed.value = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try { work() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                mutableStorageFailed.value = true
+                mutableLastSource.value?.let { checks.storageFailure(it, mode) }
+            }
+        }
         active = job
         job.invokeOnCompletion {
             scope.launch {
@@ -57,7 +69,7 @@ internal class SourceOperations(
 
     private suspend fun runOne(source: Source, mode: CheckMode) {
         val current = sources().firstOrNull { it.id == source.id && it.kind == source.kind && supported(it, mode) }
-            ?: return
+            ?: run { checks.storageFailure(source.id, mode); return }
         mutableLastSource.value = current.id
         val job = checks.start(current, mode) { connection -> import(current, connection) } ?: return
         try { job.join() }
@@ -65,13 +77,14 @@ internal class SourceOperations(
             if (!currentCoroutineContext().isActive) {
                 checks.cancel()
                 withContext(NonCancellable) { job.join() }
+                onCanceled(current.id)
             }
         }
     }
 
     fun start(source: Source, mode: CheckMode = if (source.loadLive) CheckMode.IMPORT else CheckMode.CHECK): Boolean {
         if (!supported(source, mode)) return false
-        return begin(false, source.id) { runOne(source, mode) }
+        return begin(false, source.id, mode) { runOne(source, mode) }
     }
 
     fun updateAll(): Boolean = begin(true) {

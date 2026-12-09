@@ -33,6 +33,11 @@ internal class M3uCatalogImporter(
     private val mutableProgress = MutableStateFlow<ImportProgress?>(null)
     val progress = mutableProgress.asStateFlow()
     private val sequence = java.util.concurrent.atomic.AtomicLong()
+    fun clearCanceledProgress(id: String) {
+        mutableProgress.update { old ->
+            if (old?.sourceId == id && old.stage !in setOf(ImportStage.DONE, ImportStage.FAILED)) null else old
+        }
+    }
 
     suspend fun importXtream(sourceId: String): CatalogSummary = importPortal(sourceId, SourceKind.XTREAM)
     suspend fun importStalker(sourceId: String): CatalogSummary = importPortal(sourceId, SourceKind.STALKER)
