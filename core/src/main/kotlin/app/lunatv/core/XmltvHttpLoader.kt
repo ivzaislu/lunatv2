@@ -160,9 +160,7 @@ class XmltvHttpLoad internal constructor(
                                 decoded.use {
                                     return XmltvParser.parse(it, wantedIds, fromMs, toMs, shiftMinutes,
                                         limits.xml, ::checkParse, { channel ->
-                                            val icon = channel.icon?.let { target.resolve(it) }
-                                                ?.takeUnless { target.isHttps && !it.isHttps }
-                                                ?.toString()?.let(ArtworkPolicy::url)
+                                            val icon = ArtworkPolicy.xmltvIcon(target, channel.icon)
                                             onChannel(XmltvChannel(channel.id, channel.names, icon))
                                         }, onReadProgress = watchdog::progress,
                                         onProgramme = onProgramme)

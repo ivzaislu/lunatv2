@@ -1,5 +1,6 @@
 package app.lunatv.core
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Artwork URLs may contain private query tokens. Never use them as log or persistent cache keys. */
@@ -14,6 +15,14 @@ object ArtworkPolicy {
         val parsed = raw.toHttpUrlOrNull() ?: return null
         if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty() || parsed.fragment != null) return null
         return parsed.toString()
+    }
+
+    /** XMLTV icon references are independent image requests, not redirects of
+     * the authenticated guide download. A declared HTTP icon is permitted even
+     * in an HTTPS guide; no guide authentication headers are sent to it. */
+    fun xmltvIcon(base: HttpUrl, raw: String?): String? {
+        if (raw.isNullOrBlank() || raw.length > 8192 || raw.any(Char::isISOControl)) return null
+        return base.resolve(raw.trim())?.toString()?.let(::url)
     }
 
     /** TMDB uses the same ten-minute RAM policy for metadata and images.

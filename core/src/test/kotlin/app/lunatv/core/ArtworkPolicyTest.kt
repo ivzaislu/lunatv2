@@ -1,5 +1,7 @@
 package app.lunatv.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,5 +38,13 @@ class ArtworkPolicyTest {
         assertNull(ArtworkPolicy.sampleSize(8192, 8192, 320))
         assertNull(ArtworkPolicy.sampleSize(0, 100, 320))
         assertNull(ArtworkPolicy.sampleSize(400, 400, 1))
+    }
+    @Test fun xmltvIconsUseIndependentAddressesWithoutGuideCredentials() {
+        val base = "https://epg.example.test/guide.xml?token=private".toHttpUrlOrNull()!!
+        assertEquals("http://images.example.test/icon.png", ArtworkPolicy.xmltvIcon(base,
+            "http://images.example.test/icon.png"))
+        assertEquals("https://epg.example.test/logos/icon.png", ArtworkPolicy.xmltvIcon(base, "logos/icon.png"))
+        assertNull(ArtworkPolicy.xmltvIcon(base, "https://user:pass@images.example.test/icon.png"))
+        assertNull(ArtworkPolicy.xmltvIcon(base, "file:///tmp/icon.png"))
     }
 }

@@ -190,16 +190,16 @@ class EpgCacheStoreTest {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->
                 val cache = EpgCacheStore(db)
-                fun publish(url: String, title: String): EpgSnapshot {
+                fun publish(url: String, title: String, icon: String? = null): EpgSnapshot {
                     val scope = epgFeedScope(url)
                     val generation = cache.begin(scope)
                     cache.append(listOf(row(scope, generation, title)))
-                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "channel", "", "channel")))
+                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "channel", "", "channel", icon)))
                     return EpgSnapshot(scope, scope, generation, 0, 1000, 100, 1, 1, 100, 200)
                         .also { cache.publish(it, notify = false) {} }
                 }
                 val a = publish("https://a.test/guide", "A")
-                val b = publish("https://b.test/guide", "B")
+                val b = publish("https://b.test/guide", "B", "https://b.test/icon.png")
                 val manifest = cache.publishManifest("global", listOf(0 to a, 1 to b)) {}
                 assertEquals("A", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel",
                     emptyList(), null, 100, 200).single().title)
@@ -207,6 +207,12 @@ class EpgCacheStoreTest {
                     emptyList(), null, 100, 200, setOf(b.sourceId)).single().title)
                 assertTrue(cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel",
                     emptyList(), null, 100, 200, setOf("missing")).isEmpty())
+                assertEquals("https://b.test/icon.png", cache.channelIcon(GLOBAL_EPG_SCOPE, "global",
+                    "channel", emptyList(), null, true))
+                assertNull(cache.channelIcon(GLOBAL_EPG_SCOPE, "global", "channel",
+                    emptyList(), null, true, setOf(a.sourceId)))
+                assertEquals("https://b.test/icon.png", cache.channelIcon(GLOBAL_EPG_SCOPE, "global",
+                    "channel", emptyList(), null, true, setOf(b.sourceId)))
                 val key = app.lunatv.core.GuideChannelKey("playlist", "channel")
                 val input = GuideInput(listOf("https://a.test/guide", "https://b.test/guide"),
                     0, mapOf(key to "channel"), shared = true, selectedScopes = setOf(b.sourceId))

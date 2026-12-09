@@ -632,9 +632,23 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
         val id = (if (shared) selectedMatch(snapshot, exact, names, manual, selectedScopes).id else exact)
             ?: return@transaction null
-        app.lunatv.core.ArtworkPolicy.url(selectedLocation(snapshot, id, selectedScopes)?.let {
-            (owner, generation) -> dao.icon(owner, generation, id)
+        val owner = selectedLocation(snapshot, id, selectedScopes)
+        val primary = app.lunatv.core.ArtworkPolicy.url(owner?.let {
+            (source, generation) -> dao.icon(source, generation, id)
         })
+        if (primary != null) return@transaction primary
+        // Schedule ownership stays unchanged. An identical channel ID in another
+        // allowed feed can supply a missing icon, without guessing by channel name.
+        if (shared) {
+            val candidates = if (selectedScopes == null) members(snapshot)
+                else selectedMembers(snapshot, selectedScopes)
+            for (part in candidates) {
+                if (owner == (part.sourceId to part.generation)) continue
+                val icon = app.lunatv.core.ArtworkPolicy.url(dao.icon(part.sourceId, part.generation, id))
+                if (icon != null) return@transaction icon
+            }
+        }
+        null
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
