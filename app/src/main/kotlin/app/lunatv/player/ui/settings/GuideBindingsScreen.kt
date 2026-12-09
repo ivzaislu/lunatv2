@@ -46,7 +46,7 @@ private fun EpgBindingIssue.label() = when (match.kind) {
 }
 
 @Composable
-internal fun GuideBindingsScreen(onBack: () -> Unit) {
+internal fun GuideBindingsScreen(first: FocusRequester) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val sources by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -59,7 +59,7 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
     var pages by remember(source, filter, query, feeds, publication) { mutableStateOf(listOf(0)) }
     var retry by remember { mutableIntStateOf(0) }
     var returnIndex by remember { mutableStateOf<Int?>(null) }
-    val controls = remember { FocusRequester() }
+    val controls = first
     val itemFocus = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val list = rememberLazyListState()
@@ -73,7 +73,6 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
-    SettingsLocalBack(true) { onBack() }
     LaunchedEffect(source) { withFrameNanos {}; runCatching { controls.requestFocus() } }
     LaunchedEffect(result, loading, returnIndex) {
         val restore = returnIndex ?: return@LaunchedEffect
@@ -87,12 +86,14 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         returnIndex = null
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingsHeading(stringResource(R.string.epg_binding_manager))
         if (source == null) {
             Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, style = T.MenuValue)
         } else {
             SettingChoice(stringResource(R.string.guide_select_source), sources, source,
                 { it.name }, Modifier.focusRequester(controls)) { sourceId = it.sourceId }
+            SettingsPageLink(stringResource(R.string.epg_check_matching)) { input ->
+                GuideMatchingScreen(input, detailed = false)
+            }
             SettingChoice(stringResource(R.string.epg_binding_filter), EpgIssueFilter.entries, filter,
                 { stringResource(it.label()) }) { filter = it }
             TvEditableField(stringResource(R.string.ui_search), query, { query = it.take(512) })

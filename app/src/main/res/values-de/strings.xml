@@ -309,16 +309,16 @@
     <string name="guide_clear_yes">Leeren</string>
     <string name="guide_clear_no">Abbrechen</string>
     <string name="guide_cache_cleared">EPG-Cache geleert</string>
-    <string name="guide_no_catalog">Importiere eine Live-M3U-Wiedergabeliste, um deren EPG zu verwalten.</string>
-    <string name="guide_manage_sources">EPG-Quellen verwalten</string>
-    <string name="guide_manage_sources_hint">Gemeinsame XMLTV-URLs für alle Wiedergabelisten hinzufügen, bearbeiten und priorisieren.</string>
+    <string name="guide_no_catalog">Importieren Sie eine Live-TV-Playlist, um deren EPG zu verwalten.</string>
+    <string name="guide_manage_sources">EPG-Quellen</string>
+    <string name="guide_manage_sources_hint">Gemeinsame XMLTV-Bibliothek. Quellen werden in den Playlist-Einstellungen zugewiesen.</string>
     <string name="guide_feed_no_playlist">Zuerst eine Wiedergabeliste hinzufügen.</string>
     <string name="guide_feed_url">XMLTV-URL</string>
-    <string name="guide_feed_save">URL speichern</string>
+    <string name="guide_feed_save">Speichern</string>
     <string name="guide_feed_invalid">Eine gültige, eindeutige HTTP- oder HTTPS-URL eingeben (bis zu 32 Quellen).</string>
     <string name="guide_feed_saved">EPG-Quellen gespeichert</string>
-    <string name="guide_feed_add">EPG-Quelle hinzufügen</string>
-    <string name="guide_feed_priority">Gemeinsame manuelle Quellen gelten für alle Wiedergabelisten. Die erste passende Quelle hat Vorrang.</string>
+    <string name="guide_feed_add">Quelle hinzufügen</string>
+    <string name="guide_feed_priority">Die erste passende ausgewählte Quelle hat Vorrang.</string>
     <string name="guide_feed_item">%1$d. %2$s</string>
     <string name="guide_feed_edit">URL bearbeiten</string>
     <string name="guide_feed_up">Hoch</string>
@@ -531,4 +531,8 @@
     <string name="decoder_unavailable">Nicht verfügbar</string>
     <string name="stats_pcm_output">Konfigurierte PCM-Ausgabe: %1$d Kan.</string>
     <string name="stats_encoded_output">Kodierte Audioausgabe</string>
+    <string name="guide_feed_order">Quellenpriorität</string>
+    <string name="guide_feed_delete_confirm">Diese Quelle aus der EPG-Bibliothek und den Playlist-Zuweisungen entfernen?</string>
+    <string name="guide_refresh_saved">Alle gespeicherten Quellen aktualisieren</string>
+    <string name="epg_diagnostics">EPG-Diagnose</string>
 </resources>

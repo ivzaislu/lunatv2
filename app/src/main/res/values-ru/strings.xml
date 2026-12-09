@@ -309,16 +309,16 @@
     <string name="guide_clear_yes">Очистить</string>
     <string name="guide_clear_no">Отмена</string>
     <string name="guide_cache_cleared">Кеш EPG очищен</string>
-    <string name="guide_no_catalog">Импортируйте M3U-плейлист с телеканалами для управления EPG.</string>
-    <string name="guide_manage_sources">Управление источниками EPG</string>
-    <string name="guide_manage_sources_hint">Добавление, редактирование и приоритет общих XMLTV URL для всех плейлистов.</string>
+    <string name="guide_no_catalog">Импортируйте плейлист с телеканалами для управления EPG.</string>
+    <string name="guide_manage_sources">Источники EPG</string>
+    <string name="guide_manage_sources_hint">Общая библиотека XMLTV. Источники назначаются в настройках плейлиста.</string>
     <string name="guide_feed_no_playlist">Сначала добавьте плейлист.</string>
     <string name="guide_feed_url">URL XMLTV</string>
-    <string name="guide_feed_save">Сохранить URL</string>
+    <string name="guide_feed_save">Сохранить</string>
     <string name="guide_feed_invalid">Введите действительный уникальный HTTP или HTTPS URL (до 32 источников).</string>
     <string name="guide_feed_saved">Источники EPG сохранены</string>
-    <string name="guide_feed_add">Добавить источник EPG</string>
-    <string name="guide_feed_priority">Общие ручные источники действуют для всех плейлистов. Первый подходящий источник имеет приоритет.</string>
+    <string name="guide_feed_add">Добавить источник</string>
+    <string name="guide_feed_priority">Первый подходящий выбранный источник имеет приоритет.</string>
     <string name="guide_feed_item">%1$d. %2$s</string>
     <string name="guide_feed_edit">Изменить URL</string>
     <string name="guide_feed_up">Выше</string>
@@ -533,4 +533,8 @@
     <string name="decoder_unavailable">Недоступен</string>
     <string name="stats_pcm_output">Выход PCM (настройка): %1$d кан.</string>
     <string name="stats_encoded_output">Выход кодированного звука</string>
+    <string name="guide_feed_order">Приоритет источника</string>
+    <string name="guide_feed_delete_confirm">Удалить этот источник из библиотеки EPG и назначений плейлистов?</string>
+    <string name="guide_refresh_saved">Обновить все источники</string>
+    <string name="epg_diagnostics">Диагностика EPG</string>
 </resources>

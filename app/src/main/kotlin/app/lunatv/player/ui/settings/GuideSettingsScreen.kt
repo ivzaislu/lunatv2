@@ -9,8 +9,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.GuidePreferences
@@ -18,63 +16,69 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.data.EpgImportStage
-import app.lunatv.player.data.EpgMatchingReport
-import app.lunatv.player.data.EpgMatchingStats
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaTypography as T
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+internal fun GuideCacheStatus.messageRes(): Int = when (this) {
+    GuideCacheStatus.READY -> R.string.guide_update_done
+    GuideCacheStatus.STALE -> R.string.guide_stale
+    GuideCacheStatus.NO_SOURCE -> R.string.guide_no_source
+    GuideCacheStatus.UPDATING -> R.string.ui_loading
+}
+
+internal fun guideDate(value: Long?): String = value?.let {
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))
+} ?: "—"
+
+@Composable
+internal fun GuideImportStatus(detailed: Boolean = false) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val progress by graph.epg.progress.collectAsStateWithLifecycle()
+    val state = progress ?: return
+    if (!detailed && state.stage in listOf(EpgImportStage.DONE, EpgImportStage.CANCELED)) return
+    val stage = when (state.stage) {
+        EpgImportStage.CONNECTING -> R.string.epg_stage_connect
+        EpgImportStage.DOWNLOADING -> R.string.epg_stage_download
+        EpgImportStage.PARSING -> R.string.epg_stage_parse
+        EpgImportStage.PUBLISHING -> R.string.epg_stage_publish
+        EpgImportStage.DONE -> R.string.guide_update_done
+        EpgImportStage.FAILED -> R.string.ui_load_failed
+        EpgImportStage.CANCELED -> R.string.epg_stage_cancel
+    }
+    Text(stringResource(stage), color = C.Text, style = T.MenuLabel)
+    if (detailed && state.feed > 0) Text(stringResource(R.string.epg_feed_progress,
+        state.feed, state.feeds, state.bytes / 1024, state.entries, state.channels),
+        color = C.Secondary, style = T.MenuValue)
+    if (state.stage == EpgImportStage.FAILED) Text(
+        if (state.errorCode == 10) stringResource(R.string.epg_empty_result)
+        else if (detailed) stringResource(R.string.epg_error_code, state.errorCode, state.httpCode)
+        else stringResource(R.string.guide_stale),
+        color = C.Secondary, style = T.MenuValue)
+}
 
 @Composable
 internal fun GuideSettingsScreen() {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
-    val progress by graph.epg.progress.collectAsStateWithLifecycle()
-    val publication by graph.epg.revision.collectAsStateWithLifecycle()
-    var counts by remember(feeds) { mutableStateOf<Pair<Long, Int>?>(null) }
-    LaunchedEffect(feeds, publication) {
-        counts = try { graph.epg.globalCounts() }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
-    }
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
-    var matching by remember(feeds, publication, catalogs, overrides) { mutableStateOf<EpgMatchingReport?>(null) }
-    var matchingLoading by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
-    var matchingFailed by remember(feeds, publication, catalogs, overrides) { mutableStateOf(false) }
-    // A publication invalidates the displayed report; do not launch another expensive
-    // audit automatically while the previous generation is being retired.
-    var matchingRequest by remember(feeds, publication, catalogs, overrides) { mutableIntStateOf(0) }
-    LaunchedEffect(feeds, publication, catalogs, overrides, matchingRequest) {
-        if (matchingRequest == 0 || feeds.isEmpty()) return@LaunchedEffect
-        matchingLoading = true
-        matchingFailed = false
-        try { matching = graph.epg.matchingStats() }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { matchingFailed = true }
-        finally { matchingLoading = false }
-    }
-    var editingFeeds by remember { mutableStateOf(false) }
-    var editingBindings by remember { mutableStateOf(false) }
-    if (editingBindings) { GuideBindingsScreen(onBack = { editingBindings = false }); return }
-    if (editingFeeds) { GuideFeedsScreen(onBack = { editingFeeds = false }); return }
+    val publication by graph.epg.revision.collectAsStateWithLifecycle()
+    val visible = LocalSettingsPageVisible.current
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Int?>(null) }
-    var updated by remember(feeds) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(feeds, busy, publication) {
-        while (true) {
-            updated = try { graph.epg.lastUpdated() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-            delay(10_000)
-        }
+    var updated by remember { mutableStateOf<Long?>(null) }
+    // Cache publication / configuration / completion events replace the 10s poll.
+    LaunchedEffect(feeds, catalogs, publication, busy, visible) {
+        if (visible) updated = try { graph.epg.lastUpdated() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
     }
     fun change(update: (GuidePreferences) -> GuidePreferences) {
         scope.launch {
@@ -96,87 +100,30 @@ internal fun GuideSettingsScreen() {
     }
     val p = prefs
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
-    LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingsHeading(stringResource(R.string.settings_guide))
-        SettingRow(stringResource(R.string.guide_manage_sources), { editingFeeds = true },
-            Modifier.focusRequester(first), hint = stringResource(R.string.guide_manage_sources_hint))
+    LaunchedEffect(Unit) { repeat(6) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        SettingsPageLink(stringResource(R.string.guide_manage_sources), Modifier.focusRequester(first),
+            value = stringResource(R.string.epg_source_count, feeds.size)) { input ->
+            GuideFeedsScreen(input)
+        }
         SettingRow(stringResource(R.string.guide_auto_refresh), { change { it.copy(automaticRefresh = !it.automaticRefresh) } },
-            hint = stringResource(R.string.guide_auto_hint), checked = p.automaticRefresh)
-        SettingChoice(stringResource(R.string.guide_interval), GuidePreferences.HOURS, p.refreshHours,
-            { stringResource(R.string.guide_interval_hours, it) }) { hours -> change { it.copy(refreshHours = hours) } }
-        SettingRow(stringResource(R.string.guide_show_now_next), { change { it.copy(showNowNext = !it.showNowNext) } },
-            checked = p.showNowNext)
-        SettingRow(stringResource(R.string.guide_show_progress), { change { it.copy(showProgress = !it.showProgress) } },
-            checked = p.showProgress, enabled = p.showNowNext)
-        SettingsHeading(stringResource(R.string.guide_manage_sources))
-        Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, style = T.MenuValue)
-        if (feeds.isNotEmpty()) Text(stringResource(R.string.epg_cached_counts,
-            counts?.first ?: 0L, counts?.second ?: 0), color = C.Secondary, style = T.MenuValue)
-        if (feeds.isNotEmpty()) {
-            SettingRow(stringResource(R.string.epg_binding_manager), { editingBindings = true },
-                enabled = catalogs.isNotEmpty(), hint = stringResource(R.string.epg_binding_manager_hint))
-            SettingRow(stringResource(R.string.epg_check_matching), { matchingRequest++ }, enabled = !matchingLoading)
-            if (matchingLoading) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
-            else if (matchingFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
-            else if (matchingRequest > 0 && matching == null)
-                Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary, style = T.MenuValue)
-            matching?.let { report ->
-                val all = report.playlists.fold(EpgMatchingStats()) { acc, item -> acc + item.stats }
-                Text(stringResource(R.string.epg_matching_summary, all.matched, all.total, all.unmatched), color = C.Text, style = T.MenuLabel)
-                Text(stringResource(R.string.epg_matching_details, all.exact + all.foldedId, all.name, all.manual,
-                    all.ambiguous, all.invalidManual), color = C.Secondary, style = T.MenuValue)
-                Text(stringResource(R.string.epg_matching_extended, all.withId, all.relaxed), color = C.Secondary, style = T.MenuValue)
-                Text(stringResource(R.string.epg_matching_id_alias, all.textualId, all.idAlias), color = C.Secondary, style = T.MenuValue)
-                Text(stringResource(R.string.epg_matching_current, all.withProgramme), color = C.Secondary, style = T.MenuValue)
-                val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                Text(stringResource(R.string.epg_actual_range, report.coverage.firstMs?.let { format.format(Date(it)) } ?: "—",
-                    report.coverage.lastMs?.let { format.format(Date(it)) } ?: "—"), color = C.Secondary, style = T.MenuValue)
-                if (all.examples.isNotEmpty()) Text(stringResource(R.string.epg_unmatched_examples, all.examples.joinToString(" · ")), color = C.Secondary, style = T.MenuValue)
-                report.playlists.forEach { item ->
-                    Text(item.source.name + ": " + stringResource(R.string.epg_matching_summary,
-                        item.stats.matched, item.stats.total, item.stats.unmatched), color = C.Secondary, style = T.MenuValue)
-                }
-            }
+            checked = p.automaticRefresh)
+        if (p.automaticRefresh)
+            SettingChoice(stringResource(R.string.guide_interval), GuidePreferences.HOURS, p.refreshHours,
+                { stringResource(R.string.guide_interval_hours, it) }) { hours -> change { it.copy(refreshHours = hours) } }
+        SettingsPageLink(stringResource(R.string.epg_binding_manager),
+            enabled = feeds.isNotEmpty() && catalogs.isNotEmpty()) { input ->
+            GuideBindingsScreen(input)
         }
-        progress?.let { state ->
-            val stage = when (state.stage) {
-                EpgImportStage.CONNECTING -> R.string.epg_stage_connect
-                EpgImportStage.DOWNLOADING -> R.string.epg_stage_download
-                EpgImportStage.PARSING -> R.string.epg_stage_parse
-                EpgImportStage.PUBLISHING -> R.string.epg_stage_publish
-                EpgImportStage.DONE -> R.string.guide_update_done
-                EpgImportStage.FAILED -> R.string.ui_load_failed
-                EpgImportStage.CANCELED -> R.string.epg_stage_cancel
-            }
-            Text(stringResource(stage), color = C.Text, style = T.MenuLabel)
-            if (state.feed > 0) {
-                Text(stringResource(R.string.epg_feed_progress, state.feed, state.feeds,
-                    state.bytes / 1024, state.entries, state.channels), color = C.Secondary, style = T.MenuValue)
-            }
-            if (state.stage == EpgImportStage.FAILED) Text(
-                if (state.errorCode == 10) stringResource(R.string.epg_empty_result)
-                else stringResource(R.string.epg_error_code, state.errorCode, state.httpCode),
-                color = C.Secondary, style = T.MenuValue)
-        }
-        run {
-            val date = updated?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
-            Text(stringResource(R.string.guide_last_update, date ?: "—"), color = C.Secondary, style = T.MenuValue)
-            SettingRow(stringResource(R.string.guide_refresh), {
-                runAction {
-                    when (graph.epg.refreshAll()) {
-                        GuideCacheStatus.READY -> R.string.guide_update_done
-                        GuideCacheStatus.STALE -> R.string.guide_stale
-                        GuideCacheStatus.NO_SOURCE -> R.string.guide_no_source
-                        GuideCacheStatus.UPDATING -> R.string.ui_loading
-                    }
-                }
-            }, enabled = !busy)
-            SettingsConfirmLink(stringResource(R.string.guide_clear_cache), stringResource(R.string.guide_clear_yes),
-                { runAction { graph.epg.clearCache(); R.string.guide_cache_cleared } }, enabled = !busy,
-                message = stringResource(R.string.guide_clear_confirm), cancelLabel = stringResource(R.string.guide_clear_no))
-        }
-        if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
+        SettingRow(stringResource(R.string.guide_refresh), {
+            runAction { graph.epg.refreshAll().messageRes() }
+        }, value = updated?.let { stringResource(R.string.guide_last_update, guideDate(it)) }, enabled = !busy)
+        GuideImportStatus()
+        if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
         result?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
+        SettingsConfirmLink(stringResource(R.string.guide_clear_cache), stringResource(R.string.guide_clear_yes),
+            { runAction { graph.epg.clearCache(); R.string.guide_cache_cleared } }, enabled = !busy,
+            message = stringResource(R.string.guide_clear_confirm), cancelLabel = stringResource(R.string.guide_clear_no))
     }
 }

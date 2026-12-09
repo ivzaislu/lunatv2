@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 internal fun AppearanceScreen(onBack: () -> Unit) {
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val saved by settings.appearance.collectAsStateWithLifecycle(initialValue = null)
+    val guide by settings.guide.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var failed by remember { mutableStateOf(false) }
@@ -61,6 +62,19 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
                 }) }) { source -> change { it.copy(channelLogoSource = source) } }
         SettingRow(stringResource(R.string.settings_show_numbers), { change { it.copy(showChannelNumbers = !it.showChannelNumbers) } },
             checked = p.showChannelNumbers)
+        guide?.let { g ->
+            fun changeGuide(update: (app.lunatv.core.GuidePreferences) -> app.lunatv.core.GuidePreferences) {
+                scope.launch {
+                    try { settings.updateGuide(update); failed = false }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
+            }
+            SettingRow(stringResource(R.string.guide_show_now_next),
+                { changeGuide { it.copy(showNowNext = !it.showNowNext) } }, checked = g.showNowNext)
+            if (g.showNowNext) SettingRow(stringResource(R.string.guide_show_progress),
+                { changeGuide { it.copy(showProgress = !it.showProgress) } }, checked = g.showProgress)
+        }
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

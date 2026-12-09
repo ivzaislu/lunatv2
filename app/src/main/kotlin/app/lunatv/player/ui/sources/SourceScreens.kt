@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
 import app.lunatv.player.data.epgFeedScope
+import app.lunatv.player.data.guideFeedDisplayName
+import app.lunatv.player.ui.settings.GuideFeedAddScreen
 import app.lunatv.core.PlaylistGroupPolicy
 import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.VodCategorySummary
@@ -345,6 +347,7 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val settings = graph.settings
     val feeds by settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
+    val feedNames by settings.guideFeedNames.collectAsStateWithLifecycle(initialValue = emptyMap())
     val selections by settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = null)
     val selection = selections?.get(source.id)
     val urls = feeds.orEmpty()
@@ -376,10 +379,9 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
         }
         items(urls, key = { epgFeedScope(it) }) { url ->
             val id = epgFeedScope(url)
-            // Display host, never token-bearing path/query; index distinguishes same host.
-            val host = runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
+            val title = guideFeedDisplayName(url, feedNames)
             val active = selection?.contains(id) == true
-            SettingRow("${urls.indexOf(url) + 1}. $host", {
+            SettingRow("${urls.indexOf(url) + 1}. $title", {
                 change {
                     val next = selection.orEmpty().filter { candidate -> urls.any { epgFeedScope(it) == candidate } }.toSet()
                     settings.setPlaylistGuide(source.id, if (active) next - id else next + id)
@@ -389,25 +391,7 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                 SettingsPageLink(stringResource(R.string.guide_feed_add), enabled = ready && !saving && urls.size < 32) { input ->
-                    val navigator = LocalSettingsPages.current
-                    val page = remember { navigator.stack.last() }
-                    var draft by remember { mutableStateOf("") }
-                    var error by remember { mutableStateOf(false) }
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                        Field(stringResource(R.string.epg_address), draft, { draft = it },
-                            Modifier.focusRequester(input), secret = true, enabled = !saving)
-                        SettingRow(stringResource(R.string.guide_feed_save), {
-                            change {
-                                try {
-                                    settings.addPlaylistGuide(source.id, draft)
-                                    navigator.popIfCurrent(page)
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { error = true }
-                            }
-                        }, enabled = !saving && draft.isNotBlank())
-                        if (error) ErrorLine(SourceError.INVALID)
-                    }
-                    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
+                    GuideFeedAddScreen(input) { url, name -> settings.addPlaylistGuide(source.id, url, name) }
                 }
                 SettingRow(stringResource(R.string.epg_shift), onShift, symbol = "›", enabled = ready && !saving)
                 if (failed) ErrorLine(SourceError.INVALID)

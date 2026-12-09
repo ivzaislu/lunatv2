@@ -309,16 +309,16 @@
     <string name="guide_clear_yes">Clear</string>
     <string name="guide_clear_no">Cancel</string>
     <string name="guide_cache_cleared">EPG cache cleared</string>
-    <string name="guide_no_catalog">Import a live M3U playlist to manage its EPG.</string>
-    <string name="guide_manage_sources">Manage playlist EPG sources</string>
-    <string name="guide_manage_sources_hint">Add, edit and prioritize shared XMLTV URLs for all playlists.</string>
+    <string name="guide_no_catalog">Import a live TV playlist to manage its EPG.</string>
+    <string name="guide_manage_sources">EPG sources</string>
+    <string name="guide_manage_sources_hint">Shared XMLTV library; assign saved sources in playlist settings.</string>
     <string name="guide_feed_no_playlist">Add a playlist first.</string>
     <string name="guide_feed_url">XMLTV URL</string>
-    <string name="guide_feed_save">Save URL</string>
+    <string name="guide_feed_save">Save</string>
     <string name="guide_feed_invalid">Enter a valid unique HTTP or HTTPS URL (up to 32 sources).</string>
     <string name="guide_feed_saved">EPG sources saved</string>
-    <string name="guide_feed_add">Add EPG source</string>
-    <string name="guide_feed_priority">Shared manual sources apply to every playlist. The first matching feed has priority.</string>
+    <string name="guide_feed_add">Add source</string>
+    <string name="guide_feed_priority">The first matching selected source has priority.</string>
     <string name="guide_feed_item">%1$d. %2$s</string>
     <string name="guide_feed_edit">Edit URL</string>
     <string name="guide_feed_up">Up</string>
@@ -532,4 +532,8 @@
     <string name="decoder_unavailable">Unavailable</string>
     <string name="stats_pcm_output">Configured PCM output: %1$d ch</string>
     <string name="stats_encoded_output">Encoded audio output</string>
+    <string name="guide_feed_order">Source priority</string>
+    <string name="guide_feed_delete_confirm">Remove this source from the EPG library and playlist assignments?</string>
+    <string name="guide_refresh_saved">Refresh all saved sources</string>
+    <string name="epg_diagnostics">EPG diagnostics</string>
 </resources>

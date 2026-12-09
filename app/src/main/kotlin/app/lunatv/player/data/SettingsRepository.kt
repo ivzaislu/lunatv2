@@ -113,13 +113,18 @@ class SettingsRepository(context: Context) {
             }
         }
     }
-    internal suspend fun addPlaylistGuide(id: String, url: String) {
+    internal suspend fun addPlaylistGuide(id: String, url: String, name: String = "") {
         require(id.isNotBlank() && id.length <= 128)
         val valid = GuideFeeds.validate(listOf(url)).single()
         store.edit { p ->
             val urls = GuideFeeds.validate((decodeFeeds(p) + valid).distinct())
-            p[guideFeedsKey] = JSONArray(urls).toString()
-            p.remove(oldGuideFeedsKey)
+            writeGuideFeeds(p, urls)
+            val names = decodeFeedNames(p).toMutableMap()
+            val feedScope = epgFeedScope(valid)
+            if (feedScope !in names && name.isNotBlank()) {
+                names[feedScope] = validateFeedName(name)
+                writeFeedNames(p, names)
+            }
             val key = playlistGuideKey(id)
             p[key] = (p[key].orEmpty().filter { scope -> urls.any { epgFeedScope(it) == scope } } +
                 epgFeedScope(valid)).toSet()
@@ -140,24 +145,89 @@ class SettingsRepository(context: Context) {
         }.distinct().take(GuideFeeds.MAX_URLS).toList())
     }
     internal val guideFeeds = store.data.map(::decodeFeeds).distinctUntilChanged()
-    internal suspend fun setGuideFeeds(urls: List<String>) {
-        val validated = GuideFeeds.validate(urls)
-        store.edit { p ->
-            p[guideFeedsKey] = JSONArray(validated).toString()
-            p.remove(oldGuideFeedsKey)
-            val scopes = validated.map(::epgFeedScope).toSet()
-            for ((key, value) in p.asMap().toMap()) {
-                if (key.name.startsWith(playlistGuidePrefix) && value is Set<*>)
-                    p[stringSetPreferencesKey(key.name)] = value.filterIsInstance<String>().filter { it in scopes }.toSet()
+    // Optional display names are independent of URLs, so renaming never changes
+    // the cache fingerprint or triggers a download. Existing URLs need no migration.
+    private val guideFeedNamesKey = stringPreferencesKey("guide_feed_names_v1")
+    private fun decodeFeedNames(p: Preferences): Map<String, String> {
+        val json = JSONObject(p[guideFeedNamesKey] ?: "{}")
+        return json.keys().asSequence().associateWith { json.getString(it) }
+    }
+    private fun writeFeedNames(p: MutablePreferences, names: Map<String, String>) {
+        p[guideFeedNamesKey] = JSONObject(names).toString()
+    }
+    private fun validateFeedName(name: String): String = name.trim().also {
+        require(it.length <= 120 && it.none(Char::isISOControl))
+    }
+    internal val guideFeedNames = store.data.map(::decodeFeedNames).distinctUntilChanged()
+
+    private fun writeGuideFeeds(p: MutablePreferences, urls: List<String>,
+                                replacement: Pair<String, String>? = null) {
+        p[guideFeedsKey] = JSONArray(urls).toString()
+        p.remove(oldGuideFeedsKey)
+        val scopes = urls.map(::epgFeedScope).toSet()
+        for ((key, value) in p.asMap().toMap()) {
+            if (key.name.startsWith(playlistGuidePrefix) && value is Set<*>) {
+                // An address edit retains explicit assignments to the edited feed.
+                val next = value.filterIsInstance<String>()
+                    .map { scope -> if (replacement != null && scope == replacement.first) replacement.second else scope }
+                    .filter { it in scopes }.toSet()
+                p[stringSetPreferencesKey(key.name)] = next
             }
         }
+        writeFeedNames(p, decodeFeedNames(p).filterKeys { it in scopes })
     }
+
+    internal suspend fun setGuideFeeds(urls: List<String>) {
+        val validated = GuideFeeds.validate(urls)
+        store.edit { p -> writeGuideFeeds(p, validated) }
+    }
+
+    /** Edit the ordered URL list and its label/assignments in one transaction. */
+    internal suspend fun saveGuideFeed(original: String?, url: String, name: String) {
+        val valid = GuideFeeds.validate(listOf(url)).single()
+        val title = validateFeedName(name)
+        store.edit { p ->
+            val urls = decodeFeeds(p).toMutableList()
+            if (original == null) urls.add(valid)
+            else {
+                val index = urls.indexOf(original)
+                require(index >= 0)
+                urls[index] = valid
+            }
+            val validated = GuideFeeds.validate(urls)
+            val scope = epgFeedScope(valid)
+            val replacement = original?.let { epgFeedScope(it) to scope }
+            // Avoid touching the ordered URL setting on a name-only edit.
+            if (original != valid) writeGuideFeeds(p, validated, replacement)
+            val names = decodeFeedNames(p).toMutableMap()
+            if (original != null && original != valid) names.remove(epgFeedScope(original))
+            if (title.isBlank()) names.remove(scope) else names[scope] = title
+            writeFeedNames(p, names)
+        }
+    }
+
+    internal suspend fun moveGuideFeed(url: String, position: Int) {
+        store.edit { p ->
+            val urls = decodeFeeds(p).toMutableList()
+            require(position in urls.indices && urls.remove(url))
+            urls.add(position, url)
+            writeGuideFeeds(p, GuideFeeds.validate(urls))
+        }
+    }
+
+    internal suspend fun removeGuideFeed(url: String) {
+        store.edit { p ->
+            val urls = decodeFeeds(p).toMutableList()
+            require(urls.remove(url))
+            writeGuideFeeds(p, urls)
+        }
+    }
+
     internal suspend fun addGuideFeed(url: String) {
         val valid = GuideFeeds.validate(listOf(url)).single()
         store.edit { p ->
             val next = GuideFeeds.validate((decodeFeeds(p) + valid).distinct())
-            p[guideFeedsKey] = JSONArray(next).toString()
-            p.remove(oldGuideFeedsKey)
+            writeGuideFeeds(p, next)
         }
     }
     private val guideMappingsKey = stringPreferencesKey("guide_channel_mappings_v1")
