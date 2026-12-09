@@ -456,7 +456,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 if (expanded || slide > 0f) {
                     VodActionButtons(selected, actionFocus, expanded && restoreFocusAllowed,
                         onWatch = onWatch, favoritesEnabled = repository is PlayableVodRepository,
-                        modifier = Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 40.dp, end = 16.dp)
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 52.dp, top = 56.dp, end = 16.dp)
                             .graphicsLayer { alpha = slide })
                 }
                 Column(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * slide }.clipToBounds()) {
