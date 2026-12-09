@@ -17,6 +17,8 @@ interface LanSettingsPanel {
     fun parentSection(section: String): String? =
         section.substringBeforeLast('/', "").ifEmpty { null }
     fun chrome(): LanPanelChrome = LanPanelChrome()
+    fun revision(section: String): String? = null
+    fun autoRefresh(section: String): Boolean = false
 
     companion object {
         fun validSection(value: String): Boolean =

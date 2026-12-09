@@ -631,4 +631,7 @@
     <string name="lan_web_connect">Verbinden</string>
     <string name="lan_web_pin">TV-PIN</string>
     <string name="lan_web_session">Sitzung: 30 Minuten</string>
+    <string name="lan_web_changed">Einstellungen am Fernseher geändert. Seite aktualisieren.</string>
+    <string name="lan_web_expired">Sitzung abgelaufen. Erneut verbinden.</string>
+    <string name="lan_web_unavailable">Status nicht verfügbar</string>
 </resources>

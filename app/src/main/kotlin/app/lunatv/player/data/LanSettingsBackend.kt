@@ -13,12 +13,26 @@ import app.lunatv.player.R
 import app.lunatv.player.playback.FfmpegAudioSupport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import java.util.concurrent.atomic.AtomicLong
 
 /** Browser adapter over the TV repositories. Connection secrets are write-only in
  * HTML; partial edits merge with the current stored values under the repository lock. */
 internal class LanSettingsBackend(private val context: Context, private val graph: AppGraph,
                                   private val scope: CoroutineScope, private val importer: M3uCatalogImporter) : LanSettingsPanel {
     private val settings get() = graph.settings
+    private val changes = AtomicLong()
+    init {
+        scope.launch { settings.lanChangeSignal.collect { changes.incrementAndGet() } }
+        scope.launch { graph.sources.sources.collect { changes.incrementAndGet() } }
+        scope.launch { graph.sources.summarySources.collect { changes.incrementAndGet() } }
+        scope.launch { graph.tmdb.preferences.collect { changes.incrementAndGet() } }
+        scope.launch { graph.tmdb.sourcePolicies.collect { changes.incrementAndGet() } }
+    }
+    override fun revision(section: String): String? = if (validRoute(section) && rootSection(section) in
+        setOf("playlists", "playback", "guide", "appearance", "tmdb", "remote")) changes.get().toString() else null
+    override fun autoRefresh(section: String): Boolean = section.startsWith("playback") || section == "appearance" ||
+        section.startsWith("remote") || section in setOf("playlists", "guide", "guide/bindings")
     private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
     @Volatile private var operation: Job? = null
     @Volatile private var operationStatus = ""
@@ -63,7 +77,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         back = label(R.string.lan_web_back), refresh = label(R.string.catalog_reload),
         disconnect = label(R.string.lan_web_disconnect), connected = label(R.string.lan_web_connected),
         warning = label(R.string.lan_web_credentials_tv), login = label(R.string.lan_web_connect),
-        pin = label(R.string.lan_web_pin), session = label(R.string.lan_web_session))
+        pin = label(R.string.lan_web_pin), session = label(R.string.lan_web_session),
+        changed = label(R.string.lan_web_changed), expired = label(R.string.lan_web_expired),
+        unavailable = label(R.string.lan_web_unavailable))
     override fun rootSection(section: String): String = when (section.substringBefore('/')) {
         "source", "policy", "connection", "add", "groups" -> "playlists"
         "feed", "bindings", "mapping" -> "guide"
@@ -79,7 +95,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "feed" -> "guide/feeds"
             "bindings" -> "guide/bindings"
             "mapping" -> "bindings/${p[1]}"
-            "logos" -> "diagnostics"
+            "logos" -> "diagnostics/logos"
+            "diagnostics" -> if (p.size > 1) "diagnostics" else null
             "remote" -> if (p.size == 3) "remote/${p[1]}" else if (p.size == 2) "remote" else null
             "playback" -> if (section == "playback/osd/actions") "playback/osd" else if (p.size > 1) "playback" else null
             "guide" -> if (p.size > 1) "guide" else null
@@ -95,6 +112,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         private val body = StringBuilder()
         fun heading(s: String) { body.append("<h2>${esc(s)}</h2>") }
         fun group(s: String) { body.append("<h3>${esc(s)}</h3>") }
+        fun metric(title: String, value: String) { body.append("<div class='metric'><span>${esc(title)}</span><span>${esc(value)}</span></div>") }
         fun info(s: String) { body.append("<p class='hint'>${esc(s)}</p>") }
         fun link(path: String, text: String, value: String? = null) {
             require(LanSettingsPanel.validSection(path))
@@ -154,7 +172,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             hidden("form_token", csrf)
             hidden("field", key)
             hidden("value", "confirm")
-            body.append("<button>${esc(label(R.string.ui_apply))}</button></form></details>")
+            body.append("<button>${esc(title)}</button></form></details>")
+        }
+        fun action(title: String, key: String) {
+            body.append("<form class='toggle-form' method='post' action='/panel/$section'>")
+            hidden("form_token", csrf); hidden("field", key); hidden("value", "confirm")
+            body.append("<button class='toggle'>${esc(title)}</button></form>")
         }
         fun connectionForm(kind: SourceKind, source: Source?, previous: Connection?) {
             heading(source?.name ?: label(R.string.add_source))
@@ -169,18 +192,28 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 "mac" to "MAC", "serial" to "Serial", "deviceId" to "Device ID 1",
                 "deviceId2" to "Device ID 2", "signature" to "Signature", "userAgent" to "User-Agent",
                 "epgUrl" to label(R.string.guide_feed_url))
-            titles.forEach { (key, title) ->
-                if (key in keys) {
+            val primary = when(kind) {
+                SourceKind.M3U -> setOf("endpoint")
+                SourceKind.XTREAM -> setOf("endpoint", "fullLink", "username", "password")
+                SourceKind.STALKER -> setOf("endpoint", "mac")
+                else -> emptySet()
+            }
+            fun renderFields(fields: Set<String>) = titles.forEach { (key, title) ->
+                if (key in keys && key in fields) {
                     input(title, key, password = key in setOf("password", "signature"))
                     if (source != null && LanSourceInput.canClear(kind, key))
                         check(label(R.string.lan_web_clear_field) + ": " + title, "clear_$key")
                 }
             }
+            renderFields(primary)
+            body.append("<details><summary>${esc(label(R.string.settings_group_advanced))}</summary>")
+            renderFields(keys - primary)
             if (kind == SourceKind.XTREAM) select(label(R.string.playlist_stream_format), "format",
                 previous?.liveFormat ?: "AUTO", listOf("AUTO", "TS", "HLS"))
             input(label(R.string.epg_shift), "shift", (previous?.epgShiftMinutes ?: 0).toString(), max = 5)
-            check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
-            if (kind != SourceKind.M3U) {
+            body.append("</details>")
+            if (kind == SourceKind.M3U) hidden("live", "1") else {
+                check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
                 check(label(R.string.nav_movies), "movies", source?.loadMovies ?: true)
                 check(label(R.string.nav_series), "series", source?.loadSeries ?: true)
             }
@@ -333,7 +366,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private fun validRoute(section: String): Boolean {
         val p = parts(section)
         return section in sections || section in setOf("add", "playback/preview", "playback/audio", "playback/subtitles",
-            "playback/osd", "playback/osd/actions", "guide/feeds", "guide/bindings", "remote/live", "remote/buttons") ||
+            "playback/osd", "playback/osd/actions", "guide/feeds", "guide/bindings", "remote/live", "remote/buttons",
+            "diagnostics/device", "diagnostics/memory", "diagnostics/playback", "diagnostics/playlists", "diagnostics/guide", "diagnostics/logos", "diagnostics/tmdb") ||
             p.size == 3 && p[0] == "remote" && p[1] in setOf("live", "buttons") &&
                 RemoteButton.entries.any { it.name == p[2] && it.liveOnly == (p[1] == "live") } ||
             p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings", "logos") ||
@@ -352,7 +386,16 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         heading(label(R.string.playlists))
                         link("add", label(R.string.add_source))
                         progress()
-                        val sources = graph.sources.sources.first()
+                        val sort = settings.playlistSort.first()
+                        field(label(R.string.playlist_sort), "sort", sort.name, listOf(
+                            "NAME" to label(R.string.playlist_sort_name), "NAME_DESC" to label(R.string.playlist_sort_desc), "TYPE" to label(R.string.playlist_sort_type)))
+                        val sources = graph.sources.sources.first().let { rows ->
+                            when(sort) {
+                                PlaylistSort.NAME -> rows.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+                                PlaylistSort.NAME_DESC -> rows.sortedByDescending { it.name.lowercase(java.util.Locale.ROOT) }
+                                PlaylistSort.TYPE -> rows.sortedWith(compareBy<Source> { it.kind.name }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
+                            }
+                        }
                         sources.take(200).forEach { s ->
                             link("source/${s.id}", s.name, s.kind.name + " · " +
                                 label(if (s.enabled) R.string.source_enabled else R.string.source_disabled))
@@ -456,7 +499,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         flag(label(R.string.guide_auto_refresh), "automaticRefresh", g.automaticRefresh)
                         if (g.automaticRefresh) numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
                         link("guide/bindings", label(R.string.epg_binding_manager))
-                        confirm(label(R.string.guide_refresh), "refresh")
+                        action(label(R.string.guide_refresh), "refresh")
                         progress()
                         confirm(label(R.string.guide_clear_cache), "clear")
                     }
@@ -510,40 +553,95 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     }
                     "diagnostics" -> {
                         heading(label(R.string.settings_diagnostics))
+                        listOf("device" to R.string.diag_device, "memory" to R.string.diag_memory,
+                            "playback" to R.string.diag_playback, "playlists" to R.string.diag_playlists,
+                            "guide" to R.string.epg_diagnostics, "logos" to R.string.diag_logos,
+                            "tmdb" to R.string.tmdb_stats_title).forEach { (id, name) ->
+                            link("diagnostics/$id", label(name))
+                        }
                         flag(label(R.string.diagnostics_logging), "logging", settings.diagnosticsEnabled.first())
-                        info("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
-                        val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
-                        info("PSS: ${memory.totalPss / 1024} MiB")
-                        val runtime = Runtime.getRuntime()
-                        info("Java Heap: ${(runtime.totalMemory() - runtime.freeMemory()) / 1048576} / ${runtime.maxMemory() / 1048576} MiB")
-                        val cache = graph.artwork.cacheUsage()
-                        info("${label(R.string.diag_artwork_cache)}: ${cache.bytes / 1048576} / ${cache.maxBytes / 1048576} MiB")
-                        graph.epg.globalCounts()?.let { info(context.getString(R.string.epg_cached_counts, it.first, it.second)) }
+                    }
+                    "diagnostics/device", "diagnostics/memory" -> {
+                        val device = section.endsWith("/device")
+                        heading(label(if (device) R.string.diag_device else R.string.diag_memory))
                         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                         val mem = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
-                        info("RAM: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MiB")
-                        info("ABI: " + Build.SUPPORTED_ABIS.joinToString(" · "))
+                        val runtime = Runtime.getRuntime()
+                        if (device) {
+                            metric(label(R.string.diag_model), "${Build.MANUFACTURER} ${Build.MODEL}")
+                            metric("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                            metric("ABI", Build.SUPPORTED_ABIS.joinToString(" · "))
+                            metric(label(R.string.diag_processors), runtime.availableProcessors().toString())
+                            metric(label(R.string.diag_ram_total), "${mem.totalMem / 1048576} MiB")
+                        } else {
+                            val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+                            metric(label(R.string.diag_pss), "${memory.totalPss / 1024} MiB")
+                            metric(label(R.string.diag_heap), "${(runtime.totalMemory() - runtime.freeMemory()) / 1048576} / ${runtime.maxMemory() / 1048576} MiB")
+                            metric(label(R.string.diag_ram_available), "${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MiB")
+                            val cache = graph.artwork.cacheUsage()
+                            metric(label(R.string.diag_artwork_cache), "${cache.bytes / 1048576} / ${cache.maxBytes / 1048576} MiB")
+                            metric(label(R.string.diag_memory_pressure), label(if (mem.lowMemory) R.string.diag_low else R.string.diag_normal))
+                        }
+                    }
+                    "diagnostics/playback" -> {
+                        heading(label(R.string.diag_playback))
+                        metric("Media3", androidx.media3.common.MediaLibraryInfo.VERSION)
+                        metric("FFmpeg", FfmpegAudioSupport.version() ?: "—")
+                        val p = settings.playback.first()
+                        metric(label(R.string.video_decoder), enumLabel(p.videoDecoder))
+                        metric(label(R.string.audio_decoder), enumLabel(p.audioDecoder))
+                        info(label(R.string.diag_decoders_hint))
+                        val codecs = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
+                        codecs.take(200).forEach { c ->
+                            metric(c.name, c.supportedTypes.joinToString(" · "))
+                        }
+                    }
+                    "diagnostics/playlists" -> {
+                        heading(label(R.string.diag_playlists))
+                        val summaries = importer.summaries.first().associateBy { it.sourceId }
+                        graph.sources.sources.first().take(200).forEach { source ->
+                            val summary = summaries[source.id]
+                            group(source.name)
+                            metric(label(R.string.diag_catalog_status), if (summary == null) "—" else
+                                label(if (summary.partial) R.string.playlist_partial_saved else R.string.source_import_done))
+                            if (summary != null) {
+                                metric(label(R.string.diag_import_entries), summary.entries.toString())
+                                metric(label(R.string.diag_skipped), summary.skipped.toString())
+                                metric(label(R.string.diag_unsupported), summary.unsupported.toString())
+                            }
+                        }
+                    }
+                    "diagnostics/guide" -> {
+                        heading(label(R.string.epg_diagnostics))
+                        graph.epg.globalCounts()?.let { info(context.getString(R.string.epg_cached_counts, it.first, it.second)) }
+                            ?: info(label(R.string.epg_no_published_cache))
+                        link("guide/bindings", label(R.string.epg_binding_manager))
+                    }
+                    "diagnostics/tmdb" -> {
                         heading(label(R.string.tmdb_stats_title))
                         val sources = graph.sources.sources.first().associateBy { it.id }
                         graph.tmdb.diagnostics.sources.value.forEach { (id, stat) ->
                             val source = sources[id] ?: return@forEach
-                            heading(source.name)
+                            group(source.name)
                             listOf(R.string.tmdb_stats_lookups to stat.lookups, R.string.tmdb_stats_found to stat.found,
                                 R.string.tmdb_stats_no_match to stat.noMatch, R.string.tmdb_stats_no_id to stat.noId,
                                 R.string.tmdb_stats_http to stat.http, R.string.tmdb_stats_cache to stat.cacheHits,
                                 R.string.tmdb_stats_errors to stat.errors, R.string.tmdb_stats_seasons to stat.seasonLookups,
                                 R.string.tmdb_stats_seasons_found to stat.seasonsFound, R.string.tmdb_stats_fields to stat.fieldsApplied,
                                 R.string.tmdb_stats_fallbacks to stat.artworkFallbacks).forEach { (key, value) ->
-                                info(label(key) + ": " + value)
+                                metric(label(key), value.toString())
                             }
                         }
-                        heading(label(R.string.settings_show_logos))
-                        sources.values.filter { it.loadLive }.take(200).forEach {
+                    }
+                    "diagnostics/logos" -> {
+                        heading(label(R.string.diag_logos))
+                        group(label(R.string.diag_logo_coverage))
+                        graph.sources.sources.first().filter { it.loadLive }.take(200).forEach {
                             link("logos/${it.id}", it.name)
                         }
                         LogoSource.entries.forEach { origin ->
-                            heading(origin.name)
-                            graph.artwork.diagnostics.snapshot(origin).forEach { (event, count) -> info(event.name + ": " + count) }
+                            group(label(if (origin == LogoSource.PLAYLIST) R.string.diag_logo_playlist_events else R.string.diag_logo_epg_events))
+                            graph.artwork.diagnostics.snapshot(origin).forEach { (event, count) -> metric(event.name, count.toString()) }
                         }
                     }
                     "about" -> {
@@ -650,7 +748,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 flag(label(R.string.playlist_enable), "enabled", s.enabled)
                                 if (s.kind in supportedKinds) {
                                     link("connection/${s.id}", label(R.string.lan_web_edit_connection))
-                                    if (s.enabled) confirm(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
+                                    if (s.enabled) action(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
                                 }
                                 progress()
                                 confirm(label(R.string.delete_source), "delete")
@@ -701,7 +799,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                         "hide" to label(R.string.playlist_hide_all_groups)))
                                 }
                                 val blocks = rows.mapNotNull { GroupPrefix.code(it.name) }.distinct().sorted()
-                                if (index == 0) blocks.forEach { code -> flag(code, "block:$code", p.prefixEnabled(code)) }
+                                if (index == 0 && blocks.isNotEmpty()) {
+                                    group(label(R.string.playlist_manage_groups))
+                                    blocks.forEach { code -> flag(code, "block:$code", p.prefixEnabled(code)) }
+                                }
                                 val sorted = if (p.alphabetical) rows.sortedBy { it.name.lowercase(java.util.Locale.ROOT) } else rows
                                 sorted.drop(index * 100).take(100).forEach { row ->
                                     val code = GroupPrefix.code(row.name)
@@ -743,6 +844,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 return@withTimeout true
             }
             if (route[0] in setOf("add", "connection")) {
+                require(route.size == 2)
                 require(operation?.isActive != true)
                 if (route[0] == "add") {
                     val kind = choice(route[1], supportedKinds)
@@ -790,6 +892,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         require(allowed)
                         updatePlayback(field, value)
                     }
+                "playlists" -> { require(field == "sort"); settings.setPlaylistSort(choice(value, PlaylistSort.entries)) }
                 "appearance" -> when(field) {
             "posterColumns" -> settings.updateAppearance { it.copy(posterColumns = number(value, (5..8).toList())) }
             "showYear" -> settings.updateAppearance { it.copy(showYear = boolean(value)) }

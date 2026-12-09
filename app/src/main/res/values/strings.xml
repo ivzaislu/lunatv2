@@ -632,4 +632,7 @@
     <string name="lan_web_connect">Connect</string>
     <string name="lan_web_pin">TV PIN</string>
     <string name="lan_web_session">Session: 30 minutes</string>
+    <string name="lan_web_changed">Settings changed on TV. Refresh to see the latest values.</string>
+    <string name="lan_web_expired">Session expired. Reconnect.</string>
+    <string name="lan_web_unavailable">Status unavailable</string>
 </resources>

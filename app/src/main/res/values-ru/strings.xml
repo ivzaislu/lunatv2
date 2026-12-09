@@ -633,4 +633,7 @@
     <string name="lan_web_connect">Подключиться</string>
     <string name="lan_web_pin">PIN телевизора</string>
     <string name="lan_web_session">Сессия: 30 минут</string>
+    <string name="lan_web_changed">Настройки изменились на телевизоре. Обновите страницу для получения новых значений.</string>
+    <string name="lan_web_expired">Сессия истекла. Подключитесь снова.</string>
+    <string name="lan_web_unavailable">Статус недоступен</string>
 </resources>

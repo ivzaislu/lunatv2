@@ -11,7 +11,10 @@ data class LanPanelChrome(
     val warning: String = "Local HTTP is not encrypted. Use a trusted network.",
     val login: String = "Connect",
     val pin: String = "TV PIN",
-    val session: String = "Session: 30 minutes"
+    val session: String = "Session: 30 minutes",
+    val changed: String = "Settings changed on TV. Refresh to see the latest values.",
+    val expired: String = "Session expired. Reconnect.",
+    val unavailable: String = "Status unavailable"
 )
 
 internal object LanPanelStyle {
@@ -49,7 +52,7 @@ label{display:block;margin:10px 0}input,select,button{font:inherit;border-radius
 input[type=checkbox]{width:auto;margin:0 6px 0 0;accent-color:var(--accent)}button{cursor:pointer;background:var(--focus);color:var(--text);padding:9px 14px;border:1px solid var(--divider);font-weight:600}
 a{color:var(--accent)}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 p[role=status]{border-left:3px solid var(--accent);background:var(--surface);padding:9px 12px}
-.confirm{background:var(--nav);border:1px solid var(--divider);margin:4px 0;padding:10px 12px;border-radius:4px}.confirm summary{cursor:pointer}.confirm form{padding:8px 0 0}.confirm button{margin-top:6px}
+.confirm{background:var(--nav);border:1px solid var(--divider);margin:4px 0;padding:10px 12px;border-radius:4px}.confirm summary{cursor:pointer}.confirm form{padding:8px 0 0}.notice{padding:10px 12px;border:1px solid var(--accent);background:var(--surface);margin:8px 0}.notice[hidden]{display:none}.metric{display:flex;justify-content:space-between;gap:14px;background:var(--surface);border-radius:4px;padding:10px 12px;margin:4px 0}.metric span:last-child{color:var(--secondary);text-align:right}.editor details{margin:12px 0;padding:10px;border:1px solid var(--divider);border-radius:4px}.editor summary{cursor:pointer;color:var(--secondary)}.confirm button{margin-top:6px}
 .footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid var(--divider);flex-wrap:wrap}
 .sidebar form button{width:100%;background:var(--nav);color:var(--secondary)}
 .login{max-width:420px;margin:26px auto;background:var(--nav);padding:18px;border:1px solid var(--divider);border-radius:4px}

@@ -165,6 +165,15 @@ class LanImportServer(
         val browser = authenticated(headers, socket)
         requireHttp(!target.contains('?') || request[0] == "GET" && panel != null &&
             (path.startsWith("/panel/bindings/") || path.startsWith("/panel/mapping/")))
+        if (panel != null && request[0] == "GET" && path.startsWith("/revision/")) {
+            requireHttp(browser != null, 403)
+            requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
+            val section = path.removePrefix("/revision/")
+            requireHttp(LanSettingsPanel.validSection(section), 404)
+            val value = panel.revision(section)
+            respondText(socket, if (value == null) 204 else 200, value.orEmpty().take(64))
+            return
+        }
         if (panel != null && request[0] == "GET" && path.startsWith("/status/")) {
             requireHttp(browser != null, 403)
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
@@ -252,7 +261,7 @@ class LanImportServer(
             val destination = when {
                 section.startsWith("add/") -> "/panel/playlists"
                 section.startsWith("connection/") -> "/panel/source/" + section.substringAfter('/')
-                section.startsWith("feed/") -> "/panel/guide"
+                section.startsWith("feed/") -> "/panel/guide/feeds"
                 section.startsWith("mapping/") -> "/panel/bindings/" + section.split('/')[1]
                 section.startsWith("source/") && fields["field"] == "delete" && fields["value"] == "confirm" -> "/panel/playlists"
                 else -> path
@@ -353,6 +362,8 @@ class LanImportServer(
     private fun panelPage(section: String, csrf: String, query: Map<String, String>): String {
         val backend = checkNotNull(panel)
         val chrome = backend.chrome()
+        val revision = backend.revision(section)
+        val content = try { backend.renderQuery(section, csrf, query) } catch (_: IllegalArgumentException) { throw Rejected(404) }
         val root = backend.rootSection(section)
         val nav = backend.sections.entries.joinToString("") { (id, name) ->
             require(LanSettingsPanel.validSection(id))
@@ -362,9 +373,11 @@ class LanImportServer(
         val back = parent?.let { "<a class='back-row' href='/panel/$it'>‹ ${LanSettingsPanel.escape(chrome.back)}</a>" }.orEmpty()
         val title = LanSettingsPanel.escape(backend.sections[root] ?: chrome.title)
         val refresh = LanSettingsPanel.escape(chrome.refresh)
+        val sync = revision?.let { " data-revision='${LanSettingsPanel.escape(it)}' data-revision-url='/revision/$section' data-auto-refresh='${backend.autoRefresh(section)}'" }.orEmpty()
         return """<div class="shell"><aside class="sidebar"><details id="menu" open><summary>$title</summary><nav>$nav</nav></details>
 <form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>${LanSettingsPanel.escape(chrome.disconnect)}</button></form></aside>
-<main>$back${backend.renderQuery(section, csrf, query)}
+<main$sync data-expired="${LanSettingsPanel.escape(chrome.expired)}" data-unavailable="${LanSettingsPanel.escape(chrome.unavailable)}">$back
+<p id="changed" class="notice" hidden>${LanSettingsPanel.escape(chrome.changed)} <a href="/panel/$section" id="changed-refresh">$refresh</a></p>$content
 <div class="footer"><small>${LanSettingsPanel.escape(chrome.connected)} · ${LanSettingsPanel.escape(chrome.session)}</small><a href="/panel/$section" id="refresh">$refresh</a></div></main></div>"""
     }
 
@@ -381,17 +394,34 @@ var f=document.getElementById("pair");if(f){f.elements.pin.value=m[1];f.submit()
 var errors=0;
 async function tick(){if(document.hidden){setTimeout(tick,4000);return;}
 try{var r=await fetch(el.dataset.status,{cache:"no-store",credentials:"same-origin"});
-if(r.status===403){el.textContent="Session expired. Reconnect.";return;}
+if(r.status===403){el.textContent=document.querySelector("main").dataset.expired;return;}
 if(r.status===204)return;if(!r.ok)throw Error();var t=await r.text();errors=0;el.textContent=t;
-if(!t.startsWith("RUNNING"))return;}catch(e){el.textContent="Status unavailable";if(++errors>=3)return;}
+if(!t.startsWith("RUNNING"))return;}catch(e){el.textContent=document.querySelector("main").dataset.unavailable;if(++errors>=3)return;}
 setTimeout(tick,2500);}setTimeout(tick,1000);})();
 (function(){document.documentElement.classList.add("js");
 var menu=document.getElementById("menu");if(menu&&matchMedia("(max-width:680px)").matches)menu.open=false;
-var refresh=document.getElementById("refresh");if(refresh)refresh.href=location.pathname+location.search;
+["refresh","changed-refresh"].forEach(function(id){var a=document.getElementById(id);if(a)a.href=location.pathname+location.search;});
 document.addEventListener("change",function(e){var f=e.target.closest("form[data-auto]");if(f&&e.target.tagName==="SELECT"){if(f.requestSubmit)f.requestSubmit();else f.submit();}});
 document.addEventListener("submit",function(e){var f=e.target;if(f.classList.contains("setting")||f.classList.contains("toggle-form")){
 try{sessionStorage.setItem("lunaScroll",JSON.stringify({path:location.pathname,y:scrollY}));}catch(e){}}});
 try{var raw=sessionStorage.getItem("lunaScroll");sessionStorage.removeItem("lunaScroll");if(raw){var pos=JSON.parse(raw);if(pos.path===location.pathname)scrollTo(0,pos.y);}}catch(e){}
+})();
+(function(){var main=document.querySelector("main[data-revision]");if(!main)return;
+var dirty=false,sending=false,errors=0;
+document.addEventListener("input",function(e){if(e.target.closest("form"))dirty=true;});
+document.addEventListener("change",function(e){if(e.target.closest("form"))dirty=true;});
+document.addEventListener("submit",function(){sending=true;});
+function notice(text){var n=document.getElementById("changed");if(text)n.textContent=text;n.hidden=false;}
+async function check(){if(sending)return;if(document.hidden){setTimeout(check,10000);return;}
+try{var r=await fetch(main.dataset.revisionUrl,{cache:"no-store",credentials:"same-origin"});
+if(r.status===403){notice(main.dataset.expired);return;}
+if(r.status===204)return;if(!r.ok)throw Error();var rev=await r.text();errors=0;
+if(rev!==main.dataset.revision){var a=document.activeElement;
+if(!dirty&&!sending&&main.dataset.autoRefresh==="true"&&!(a&&/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(a.tagName))&&!document.querySelector("details.confirm[open]")&&!document.querySelector("[data-status]")){
+try{sessionStorage.setItem("lunaScroll",JSON.stringify({path:location.pathname,y:scrollY}));}catch(e){}
+location.reload();return;}notice();return;}
+}catch(e){if(++errors>=3)return;}
+setTimeout(check,10000);}setTimeout(check,10000);
 })();
 </script>""" else ""
         val chrome = panel?.chrome() ?: LanPanelChrome()

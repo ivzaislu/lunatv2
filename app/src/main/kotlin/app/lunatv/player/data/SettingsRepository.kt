@@ -16,6 +16,8 @@ internal enum class PlaylistSort { NAME, NAME_DESC, TYPE }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    /** Local change signal only; never export the preferences themselves to LAN. */
+    internal val lanChangeSignal = store.data.map { Unit }
     private val lanServerEnabledKey = booleanPreferencesKey("lan_server_enabled_v1")
     internal val lanServerEnabled = store.data.map { it[lanServerEnabledKey] ?: false }.distinctUntilChanged()
     internal suspend fun setLanServerEnabled(enabled: Boolean) {
