@@ -460,4 +460,5 @@
     <string name="tmdb_field_runtime">Runtime</string>
     <string name="tmdb_field_directors">Directors</string>
     <string name="tmdb_reset_policy">Reset field rules</string>
+    <string name="tmdb_field_episode_still">Episode stills</string>
 </resources>

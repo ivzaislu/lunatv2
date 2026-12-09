@@ -23,6 +23,18 @@ enum class TmdbStatus {
 
 data class TmdbLookup(val status: TmdbStatus, val metadata: VodMetadata? = null)
 
+/** Descriptive data only. Neither this map nor season metadata defines availability. */
+data class TmdbSeasonMetadata(val seriesId: Long, val number: Int, val metadata: VodMetadata,
+                              val episodes: Map<Int, VodMetadata>) {
+    override fun toString() = "TmdbSeasonMetadata(redacted)"
+    fun forEpisode(series: VodKey, episode: VodItem): VodMetadata? {
+        if (series.kind != MediaKind.SERIES || episode.key.kind != MediaKind.EPISODE ||
+            series.sourceId != episode.key.sourceId || series.mediaId != episode.parentSeriesId ||
+            episode.season != number) return null
+        return episode.episode?.let(episodes::get)
+    }
+}
+
 private fun ProviderFailure.tmdbStatus() = when (this) {
     ProviderFailure.AUTHENTICATION -> TmdbStatus.AUTH_ERROR
     ProviderFailure.NETWORK -> TmdbStatus.NETWORK_ERROR
@@ -51,6 +63,9 @@ class TmdbMetadataRepository internal constructor(
     private data class Cached(val metadata: VodMetadata?, val expires: Long)
     private val lock = Mutex()
     private val cache = LinkedHashMap<Key, Cached>(128, .75f, true)
+    private data class SeasonKey(val seriesId: Long, val number: Int, val language: String)
+    private data class CachedSeason(val data: TmdbSeasonMetadata?, val expires: Long)
+    private val seasonCache = LinkedHashMap<SeasonKey, CachedSeason>(8, .75f, true)
     private var blockedUntil = Long.MIN_VALUE
     private var blockedStatus = TmdbStatus.NETWORK_ERROR
 
@@ -83,10 +98,7 @@ class TmdbMetadataRepository internal constructor(
         val search = if (tmdb == null && imdb == null && ids == null)
             TmdbTitleQuery.from(item) else null
         if (tmdb == null && imdb == null && search == null) return TmdbLookup(TmdbStatus.NO_ID)
-        val parsed = Locale.forLanguageTag(locale)
-        val language = parsed.language.takeIf { it.matches(Regex("[a-z]{2,3}")) }?.let {
-            if (parsed.country.matches(Regex("[A-Z]{2}"))) "$it-${parsed.country}" else it
-        } ?: "en-US"
+        val language = languageTag(locale)
         val key = Key(expected, tmdb, imdb, language, search)
         return lock.withLock {
             currentCoroutineContext().ensureActive()
@@ -120,6 +132,82 @@ class TmdbMetadataRepository internal constructor(
             while (cache.size > 128) cache.remove(cache.keys.first())
             TmdbLookup(if (result == null) TmdbStatus.NO_MATCH else TmdbStatus.FOUND, result)
         }
+    }
+
+    private fun languageTag(locale: String): String {
+        val parsed = Locale.forLanguageTag(locale)
+        return parsed.language.takeIf { it.matches(Regex("[a-z]{2,3}")) }?.let {
+            if (parsed.country.matches(Regex("[A-Z]{2}"))) "$it-${parsed.country}" else it
+        } ?: "en-US"
+    }
+
+    /** Fetch one active season with its episode descriptions in a single request.
+     * Resolve the parent through the existing strict matcher first; never guess a TV ID.
+     * Shared lock/backoff with movie/series lookups and bounded, ten-minute RAM cache.
+     */
+    suspend fun lookupSeason(series: VodItem, number: Int, locale: String): TmdbSeasonMetadata? {
+        if (series.key.kind != MediaKind.SERIES || number !in 0..10_000) return null
+        val ids = lookup(series, locale).metadata?.externalIds ?: return null
+        val id = ids.tmdbId?.takeIf { ids.kind == MetadataKind.TV } ?: return null
+        val language = languageTag(locale)
+        val key = SeasonKey(id, number, language)
+        return lock.withLock {
+            currentCoroutineContext().ensureActive()
+            val now = clock()
+            seasonCache.entries.removeAll { now >= it.value.expires }
+            seasonCache[key]?.let { return@withLock it.data }
+            if (now < blockedUntil) return@withLock null
+            val result = try {
+                seasonDetails(id, number, language)
+            } catch (e: ProviderException) {
+                blockedUntil = clock() + when (e.reason) {
+                    ProviderFailure.AUTHENTICATION -> 300_000L
+                    ProviderFailure.RATE_LIMIT -> 120_000L
+                    else -> 30_000L
+                }
+                blockedStatus = e.reason.tmdbStatus()
+                return@withLock null
+            }
+            currentCoroutineContext().ensureActive()
+            seasonCache[key] = CachedSeason(result, clock() + CACHE_TTL_MS)
+            while (seasonCache.size > 8 || seasonCache.values.sumOf { it.data?.episodes?.size ?: 0 } > 1024)
+                seasonCache.remove(seasonCache.keys.first())
+            result
+        }
+    }
+
+    private suspend fun seasonDetails(id: Long, number: Int, language: String): TmdbSeasonMetadata? {
+        val data = get(listOf("tv", id.toString(), "season", number.toString()), mapOf("language" to language))
+            ?: return null
+        if (data.long("season_number") != number.toLong()) invalid()
+        fun year(row: JsonObject) = row.text("air_date", 32)?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 }
+        fun rating(row: JsonObject) = row.number("vote_average")?.takeIf {
+            it.isFinite() && it > 0.0 && it <= 10.0 && (row.long("vote_count") ?: 1L) > 0L
+        }
+        val rows = data.array("episodes") ?: invalid()
+        if (rows.size() > 512) invalid()
+        val episodes = linkedMapOf<Int, VodMetadata>()
+        for (value in rows) {
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            if (row.long("season_number") != number.toLong() ||
+                row.long("show_id")?.let { it != id } == true) invalid()
+            val episode = row.long("episode_number")?.takeIf { it in 1..100_000 }?.toInt() ?: invalid()
+            if (episodes.containsKey(episode)) invalid()
+            episodes[episode] = VodMetadata(
+                title = row.text("name", 512), overview = row.text("overview", 8192),
+                year = year(row), runtimeMinutes = row.long("runtime")?.takeIf { it in 1..1440 }?.toInt(),
+                backdrop = image(row.text("still_path", 256), "w300"), rating = rating(row),
+                cast = row.array("guest_stars")?.asSequence()?.take(100)?.mapNotNull {
+                    it.takeIf { value -> value.isJsonObject }?.asJsonObject?.text("name", 128)
+                }?.distinct()?.take(30)?.toList().orEmpty(),
+                directors = row.array("crew")?.asSequence()?.take(500)?.mapNotNull {
+                    it.takeIf { value -> value.isJsonObject }?.asJsonObject
+                }?.filter { it.text("job", 80) == "Director" }?.mapNotNull { it.text("name", 128) }
+                    ?.distinct()?.take(10)?.toList().orEmpty())
+        }
+        return TmdbSeasonMetadata(id, number, VodMetadata(title = data.text("name", 512),
+            overview = data.text("overview", 8192), year = year(data),
+            poster = image(data.text("poster_path", 256), "w500"), rating = rating(data)), episodes)
     }
 
     private suspend fun lookup(imdb: String, kind: MetadataKind, language: String): Long? {

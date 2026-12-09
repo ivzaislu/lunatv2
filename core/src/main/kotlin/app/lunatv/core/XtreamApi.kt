@@ -433,6 +433,10 @@ class XtreamApi(connection: Connection) {
         var plot: String? = null
         var image: String? = null
         var runtime: Int? = null
+        var releaseYear: Int? = null
+        var rating: Double? = null
+        var cast: String? = null
+        var director: String? = null
         reader.beginObject()
         while (reader.hasNext()) when (reader.nextName()) {
             "id" -> id = scalar(reader)
@@ -452,6 +456,10 @@ class XtreamApi(connection: Connection) {
                     while (reader.hasNext()) when (reader.nextName()) {
                         "plot" -> plot = scalar(reader)
                         "movie_image" -> image = scalar(reader)
+                        "releasedate", "release_date", "air_date", "year" -> releaseYear = year(scalar(reader))
+                        "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
+                        "cast", "actors" -> cast = scalar(reader)
+                        "director" -> director = scalar(reader)
                         "duration_secs" -> runtime = scalar(reader)?.toIntOrNull()?.takeIf { it in 60..86400 }?.div(60)
                         else -> reader.skipValue()
                     }
@@ -466,7 +474,8 @@ class XtreamApi(connection: Connection) {
         val episode = number?.takeIf { it in 0..100_000 } ?: invalid()
         val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
         return Episode(seriesId, key, season, episode, title, ext,
-            VodMetadata(overview = clean(plot, 4096), backdrop = movieArtwork(image), runtimeMinutes = runtime))
+            VodMetadata(overview = clean(plot, 4096), backdrop = movieArtwork(image), runtimeMinutes = runtime,
+                year = releaseYear, rating = rating, cast = names(cast), directors = names(director)))
     }
 
     suspend fun seriesInfo(id: String): SeriesInfo {

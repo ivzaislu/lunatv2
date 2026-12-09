@@ -32,6 +32,7 @@ private fun TmdbField.label(): Int = when (this) {
     TmdbField.CAST -> R.string.ui_cast
     TmdbField.DIRECTORS -> R.string.tmdb_field_directors
     TmdbField.TRAILER -> R.string.vod_trailer
+    TmdbField.EPISODE_STILL -> R.string.tmdb_field_episode_still
 }
 
 private fun TmdbFieldMode.label(): Int = when (this) {

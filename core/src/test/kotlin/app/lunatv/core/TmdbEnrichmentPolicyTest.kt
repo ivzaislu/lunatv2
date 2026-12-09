@@ -40,9 +40,20 @@ class TmdbEnrichmentPolicyTest {
             .needsLookup(item))
     }
 
-    @Test fun invalidArtworkIsMissingAndEpisodeAvailabilityIsNeverEnriched() {
+    @Test fun invalidArtworkIsMissingAndEpisodeFieldsAreIndependent() {
         assertTrue(TmdbEnrichmentPolicy().needsLookup(item.copy(providerMetadata = VodMetadata(poster = "invalid")),
             setOf(TmdbField.POSTER)))
-        assertFalse(TmdbEnrichmentPolicy().needsLookup(item.copy(key = VodKey("a", MediaKind.EPISODE, "1"))))
+        val episode = item.copy(key = VodKey("a", MediaKind.EPISODE, "1"))
+        assertFalse(TmdbEnrichmentPolicy().needsLookup(episode, setOf(TmdbField.POSTER, TmdbField.BACKDROP)))
+        val policy = TmdbEnrichmentPolicy(modes = mapOf(TmdbField.EPISODE_STILL to TmdbFieldMode.PREFER,
+            TmdbField.TITLE to TmdbFieldMode.PREFER))
+        assertEquals(raw.backdrop, policy.select(episode, raw)?.backdrop)
+        assertEquals(raw.title, policy.select(episode, raw)?.title)
+        assertNull(policy.select(episode, raw)?.poster)
+        assertNull(policy.copy(enabled = false).select(episode, raw))
+        val season = VodSeason(2, "Provider season", VodMetadata(overview = "Provider plot"))
+        assertEquals(raw.title, policy.selectSeason(season, raw)?.title)
+        assertNull(policy.selectSeason(season, raw)?.overview)
+        assertFalse(policy.copy(enabled = false).needsSeasonLookup(season))
     }
 }

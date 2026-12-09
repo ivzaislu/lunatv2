@@ -13,6 +13,60 @@ class TmdbMetadataRepositoryTest {
 
     private fun response(json: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(json)
 
+    @Test fun seasonLookupUsesVerifiedParentAndMatchesOnlyProviderEpisodes() = runBlocking {
+        MockWebServer().use { server ->
+            var now = 0L
+            val api = TmdbMetadataRepository("test-token", server.url("/3/")) { now }
+            val series = item(MediaKind.SERIES, ExternalMediaIds(MetadataKind.TV, 42))
+            server.enqueue(response("""{"id":42,"name":"Show"}"""))
+            val body = """{"season_number":2,"name":"Season two","overview":"Season plot","poster_path":"/season.jpg",
+                "episodes":[{"season_number":2,"episode_number":3,"show_id":42,"name":"Episode three","overview":"Plot",
+                "still_path":"/still.jpg","runtime":44,"air_date":"2024-01-02","vote_average":8.2,"vote_count":10},
+                {"season_number":2,"episode_number":4,"show_id":42,"name":"Unavailable episode"}]}"""
+            server.enqueue(response(body))
+            val data = api.lookupSeason(series, 2, "de-DE")!!
+            assertEquals("Season two", data.metadata.title)
+            val episode = VodItem(VodKey(series.key.sourceId, MediaKind.EPISODE, "provider-episode"), "Provider episode",
+                parentSeriesId = series.key.mediaId, season = 2, episode = 3)
+            assertEquals("https://image.tmdb.org/t/p/w300/still.jpg", data.forEpisode(series.key, episode)?.backdrop)
+            assertEquals(44, data.forEpisode(series.key, episode)?.runtimeMinutes)
+            assertNull(data.forEpisode(series.key, episode.copy(season = 1)))
+            assertNull(data.forEpisode(series.key, episode.copy(episode = 99)))
+            assertNull(data.forEpisode(series.key, episode.copy(parentSeriesId = "other")))
+            assertNull(data.forEpisode(series.key, episode.copy(key = episode.key.copy(sourceId = "other"))))
+            assertEquals("/3/tv/42", server.takeRequest().requestUrl!!.encodedPath)
+            val request = server.takeRequest().requestUrl!!
+            assertEquals("/3/tv/42/season/2", request.encodedPath)
+            assertEquals("de-DE", request.queryParameter("language"))
+            assertFalse(request.toString().contains("private-source"))
+            assertEquals(data, api.lookupSeason(series, 2, "de-DE"))
+            assertEquals(2, server.requestCount)
+            now = 600_000L
+            server.enqueue(response("""{"id":42,"name":"Show"}"""))
+            server.enqueue(response(body.replace("Season two", "Updated")))
+            assertEquals("Updated", api.lookupSeason(series, 2, "de-DE")?.metadata?.title)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun seasonResponseRejectsWrongParentAndDuplicateEpisodeNumbers() = runBlocking {
+        MockWebServer().use { server ->
+            var now = 0L
+            val api = TmdbMetadataRepository("test-token", server.url("/3/")) { now }
+            val series = item(MediaKind.SERIES, ExternalMediaIds(MetadataKind.TV, 42))
+            server.enqueue(response("""{"id":42,"name":"Show"}"""))
+            server.enqueue(response("""{"season_number":2,"episodes":[{"season_number":2,"episode_number":1,"show_id":99}]}"""))
+            assertNull(api.lookupSeason(series, 2, "en-US"))
+            assertNull(api.lookupSeason(series, 2, "en-US"))
+            assertEquals(2, server.requestCount)
+            now = 30_001L
+            server.enqueue(response("""{"season_number":2,"episodes":[{"season_number":2,"episode_number":1},
+                {"season_number":2,"episode_number":1}]}"""))
+            assertNull(api.lookupSeason(series, 2, "en-US"))
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun connectionAndLookupExposeSafeStatusesAndApiKeyAuthentication() = runBlocking {
         MockWebServer().use { server ->
             val key = "a".repeat(32)

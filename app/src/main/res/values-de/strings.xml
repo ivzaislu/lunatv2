@@ -459,4 +459,5 @@
     <string name="tmdb_field_runtime">Laufzeit</string>
     <string name="tmdb_field_directors">Regie</string>
     <string name="tmdb_reset_policy">Feldregeln zurücksetzen</string>
+    <string name="tmdb_field_episode_still">Episodenbilder</string>
 </resources>

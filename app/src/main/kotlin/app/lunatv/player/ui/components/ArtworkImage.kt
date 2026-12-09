@@ -2,6 +2,10 @@ package app.lunatv.player.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,18 +27,46 @@ import kotlinx.coroutines.CancellationException
 internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
                           load: suspend () -> Bitmap?, retainKey: Any? = null,
                           initial: () -> Bitmap? = { null }, retainOnFailure: Boolean = true,
-                          placeholder: @Composable () -> Unit = {}) {
+                          fadeMillis: Int = 0, placeholder: @Composable () -> Unit = {}) {
     // Retention is opt-in and scoped to the same media identity and configuration.
     // Never leave an old item's bitmap on a different card.
-    var bitmap by remember(retainKey ?: requestKey) { mutableStateOf(initial()) }
-    LaunchedEffect(requestKey, retainKey) {
+    val visualKey = retainKey ?: requestKey
+    var bitmap by remember(visualKey) { mutableStateOf(initial()) }
+    var previous by remember(visualKey) { mutableStateOf<Bitmap?>(null) }
+    val progress = remember(visualKey) { Animatable(1f) }
+    LaunchedEffect(requestKey, retainKey, fadeMillis) {
         val loaded = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        if (loaded != null || retainKey == null || !retainOnFailure) bitmap = loaded
+        if (loaded == null && retainKey != null && retainOnFailure) return@LaunchedEffect
+        if (bitmap === loaded) {
+            if (progress.value < 1f || previous != null) {
+                progress.animateTo(1f, tween(fadeMillis.coerceAtLeast(0)))
+                previous = null
+            }
+            return@LaunchedEffect
+        }
+        if (fadeMillis > 0) {
+            // At most two decoded frames; a new request cancels the animation
+            // but leaves the current pair in place until its replacement is ready.
+            previous = bitmap
+            progress.snapTo(0f)
+            bitmap = loaded
+            progress.animateTo(1f, tween(fadeMillis))
+            previous = null
+        } else {
+            bitmap = loaded
+            previous = null
+        }
     }
-    Box(modifier.clip(RoundedCornerShape(4.dp)).background(C.Raised), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(4.dp)).background(if (fadeMillis > 0) Color.Transparent else C.Raised),
+        contentAlignment = Alignment.Center) {
+        val old = previous
         val current = bitmap
-        if (current == null) placeholder()
-        else Image(current.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(),
+        if (current == null && old == null) placeholder()
+        if (old != null) Image(old.asImageBitmap(), contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (current == null) 1f - progress.value else 1f },
+            contentScale = contentScale)
+        if (current != null) Image(current.asImageBitmap(), contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (fadeMillis > 0) progress.value else 1f },
             contentScale = contentScale)
     }
 }
@@ -42,11 +74,11 @@ internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: Con
 @Composable
 internal fun RemoteArtwork(scope: String, candidates: List<String?>, maxSide: Int, modifier: Modifier,
                            contentScale: ContentScale = ContentScale.Fit,
-                           retainKey: Any? = null, retainOnFailure: Boolean = true,
+                           retainKey: Any? = null, retainOnFailure: Boolean = true, fadeMillis: Int = 0,
                            placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     ArtworkImage(Triple(scope, candidates, maxSide), modifier, contentScale,
         load = { graph.artwork.load(scope, candidates, maxSide) }, retainKey = retainKey,
         initial = { graph.artwork.cachedCandidate(scope, candidates, maxSide) },
-        retainOnFailure = retainOnFailure, placeholder = placeholder)
+        retainOnFailure = retainOnFailure, fadeMillis = fadeMillis, placeholder = placeholder)
 }

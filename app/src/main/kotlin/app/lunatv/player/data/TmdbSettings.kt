@@ -162,6 +162,20 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
           catch (_: Exception) { TmdbStatus.STORAGE_ERROR }
     }
 
+    suspend fun lookupSeason(series: VodItem, number: Int, expected: TmdbPreferences,
+                             expectedPolicy: TmdbEnrichmentPolicy, systemLocale: String): TmdbSeasonMetadata? =
+        withContext(Dispatchers.IO) {
+            if (!expected.active || !expectedPolicy.enabled) return@withContext null
+            try {
+                fun policy(p: Map<String, TmdbEnrichmentPolicy>) = p[series.key.sourceId] ?: TmdbEnrichmentPolicy()
+                if (policy(sourcePolicies.first()) != expectedPolicy) return@withContext null
+                val api = clientFor(expected) ?: return@withContext null
+                val result = api.lookupSeason(series, number, expected.language.tag ?: systemLocale)
+                if (preferences.first() == expected && policy(sourcePolicies.first()) == expectedPolicy) result else null
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { null }
+        }
+
     suspend fun enrich(item: VodItem, expected: TmdbPreferences, systemLocale: String): VodMetadata? =
         lookup(item, expected, systemLocale).metadata
 

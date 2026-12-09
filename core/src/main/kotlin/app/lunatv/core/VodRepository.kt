@@ -3,7 +3,7 @@ package app.lunatv.core
 /** A source-scoped catalog. Consumers must not infer availability from metadata. */
 data class VodCategory(val id: String, val title: String, val parentId: String? = null)
 data class VodPage(val items: List<VodItem>, val next: PageCursor? = null, val total: Long? = null)
-data class VodSeason(val number: Int, val title: String? = null)
+data class VodSeason(val number: Int, val title: String? = null, val providerMetadata: VodMetadata = VodMetadata())
 
 interface VodCatalogRepository {
     val sourceId: String

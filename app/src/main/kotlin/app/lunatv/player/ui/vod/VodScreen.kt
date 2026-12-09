@@ -467,6 +467,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val actionFocus = remember { FocusRequester() }
     val seasonFocus = remember(target) { FocusRequester() }
     val showEpisodes = expanded && episodesOpen && target.kind == MediaKind.SERIES
+    var partInfo by remember(target, showEpisodes, artworkConfig) { mutableStateOf<VodPartInfo?>(null) }
     var seasonsReady by remember(target, showEpisodes) { mutableStateOf(false) }
     var seasonRevision by remember(repository, target) { mutableIntStateOf(0) }
     val seasonLoad = loadVod(repository, target, seasonRevision, restoreFocusAllowed, searchFocused) {
@@ -526,7 +527,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     LaunchedEffect(target, backdropUrls, preview, artworkConfig) {
         if (backdropUrls.isEmpty() && preview is VodLoad.Loading) return@LaunchedEffect
         delay(300)
-        backdropRequest = if (backdropUrls.isEmpty()) null else target to backdropUrls
+        backdropRequest = target to backdropUrls
     }
     val focusedRow = vodRowStart(rows.indexOfFirst { it.key == target })
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -539,13 +540,15 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             // The common backdrop slot deliberately retains the previous frame until the
             // next selected image decodes; a failed replacement clears it.
             RemoteArtwork("vod:${key.sourceId}", urls, 1024, Modifier.matchParentSize(),
-                ContentScale.Crop, retainKey = artworkConfig, retainOnFailure = false)
+                ContentScale.Crop, retainKey = artworkConfig, retainOnFailure = false, fadeMillis = 300)
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                 listOf(C.Background.copy(alpha = 0.91f), C.Background.copy(alpha = 0.75f),
                     C.Background.copy(alpha = 0.56f)))))
         }
         Column(Modifier.fillMaxSize()) {
-            VodSelectionInfo(selected, Modifier.fillMaxWidth().height(infoHeight), seasonCount = seasonCount)
+            val part = partInfo.takeIf { showEpisodes }
+            if (part != null) VodPartSelectionInfo(selected, part, Modifier.fillMaxWidth().height(infoHeight), artworkConfig)
+            else VodSelectionInfo(selected, Modifier.fillMaxWidth().height(infoHeight), seasonCount = seasonCount)
             // The focusable grid is exactly one row tall. The next-row preview
             // is a separate, non-focusable layer and cannot influence scroll offsets.
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -560,7 +563,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                             EpisodeBrowser(repository, target, onEpisodePlay, actionFocus, seasonFocus,
                                 inline = true, inlineEpisodeWidth = seriesLayout.episodeWidth.dp,
                                 sharedLoad = seasonLoad, onRetryShared = { seasonRevision++ },
-                                position = episodePosition, onPosition = onEpisodePosition) { seasonsReady = it }
+                                position = episodePosition, onPosition = onEpisodePosition,
+                                seriesItem = listed.copy(enrichment = null), onPartInfo = { partInfo = it }) { seasonsReady = it }
                         } else {
                             VodActionButtons(selected, actionFocus, expanded && restoreFocusAllowed,
                                 onWatch = onWatch, favoritesEnabled = repository is PlayableVodRepository)
@@ -786,7 +790,8 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                         }
                     }
                     if (key.kind == MediaKind.SERIES) item {
-                        EpisodeBrowser(repository, key, onPlay, first, seasonFocus) { seasonsReady = it }
+                        EpisodeBrowser(repository, key, onPlay, first, seasonFocus,
+                            seriesItem = load.data.copy(enrichment = null)) { seasonsReady = it }
                     }
                     val cast = item.enrichment?.cast?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.cast
                     if (cast.isNotEmpty()) item {
@@ -842,7 +847,9 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                            inline: Boolean = false, inlineEpisodeWidth: Dp = 150.dp,
                            sharedLoad: VodLoad<List<VodSeason>>? = null,
                            onRetryShared: (() -> Unit)? = null, position: VodEpisodePosition? = null,
-                           onPosition: ((VodEpisodePosition) -> Unit)? = null, onReady: (Boolean) -> Unit) {
+                           onPosition: ((VodEpisodePosition) -> Unit)? = null,
+                           seriesItem: VodItem? = null, onPartInfo: ((VodPartInfo) -> Unit)? = null,
+                           onReady: (Boolean) -> Unit) {
     var revision by remember(repository, series) { mutableIntStateOf(0) }
     val load = sharedLoad ?: loadVod(repository, series, revision) { repository.seasons(series) }
     val ready = load is VodLoad.Ready && load.data.isNotEmpty()
@@ -893,9 +900,10 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                                 }, selected = active == season.number)
                     }
                 }
-                key(active) { EpisodePage(repository, series, active, onPlay, seasonFocus, episodeFocus,
+                key(active) { EpisodePage(repository, series, seasons.first { it.number == active }, onPlay, seasonFocus, episodeFocus,
                     playOnSelect = inline, cardWidth = inlineEpisodeWidth,
-                    restoreEpisode = savedPosition?.takeIf { it.season == active }?.episode) { episodesReady = it } }
+                    restoreEpisode = savedPosition?.takeIf { it.season == active }?.episode,
+                    seriesItem = seriesItem, onPartInfo = onPartInfo) { episodesReady = it } }
             }
         }
     }
@@ -903,10 +911,12 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season: Int, onPlay: ((VodKey) -> Unit)?,
+private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, seasonRow: VodSeason, onPlay: ((VodKey) -> Unit)?,
                         seasonFocus: FocusRequester, episodeFocus: FocusRequester,
                         playOnSelect: Boolean = false, cardWidth: Dp = 150.dp,
-                        restoreEpisode: VodKey? = null, onReady: (Boolean) -> Unit) {
+                        restoreEpisode: VodKey? = null, seriesItem: VodItem? = null,
+                        onPartInfo: ((VodPartInfo) -> Unit)? = null, onReady: (Boolean) -> Unit) {
+    val season = seasonRow.number
     var feed by remember(repository, series, season) { mutableStateOf(VodFeed()) }
     var loading by remember(repository, series, season) { mutableStateOf(false) }
     var failed by remember(repository, series, season) { mutableStateOf(false) }
@@ -929,6 +939,66 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
     }
     SideEffect { onReady(feed.items.isNotEmpty()) }
     DisposableEffect(Unit) { onDispose { onReady(false) } }
+
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val prefs by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
+    val policies by graph.tmdb.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
+    val policy = policies?.get(series.sourceId) ?: TmdbEnrichmentPolicy()
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
+    val expected = prefs?.takeIf { it.active && policies != null && policy.enabled && repository.supportsTmdb }
+    // Key the fetch only by matching inputs, not by changes to description or artwork.
+    val parent = seriesItem?.takeIf { it.key == series }?.let {
+        it.copy(providerMetadata = VodMetadata(title = it.providerMetadata.title,
+            originalTitle = it.providerMetadata.originalTitle, year = it.providerMetadata.year,
+            externalIds = it.providerMetadata.externalIds), enrichment = null)
+    }
+    val needsSeason = policy.needsSeasonLookup(seasonRow)
+    val needed = expected != null && parent != null &&
+        (needsSeason || feed.items.any { policy.needsLookup(it) })
+    val metadataLoad = loadVod(parent, season, expected, policy, locale, needed) {
+        if (!needed || expected == null || parent == null) null
+        else {
+            delay(300)
+            graph.tmdb.lookupSeason(parent, season, expected, policy, locale)
+        }
+    }
+    val raw = (metadataLoad as? VodLoad.Ready)?.data?.takeIf { it.number == season }
+    val seasonExtra = policy.selectSeason(seasonRow, raw?.metadata)
+    val seasonMeta = seasonRow.providerMetadata.let { provider ->
+        VodMetadata(title = seasonExtra?.title ?: provider.title ?: seasonRow.title,
+            overview = seasonExtra?.overview ?: provider.overview,
+            year = seasonExtra?.year ?: provider.year, rating = seasonExtra?.rating ?: provider.rating,
+            poster = seasonExtra?.poster ?: provider.poster)
+    }
+    val seasonLabel = stringResource(R.string.ui_season, season)
+    val seasonInfo = VodPartInfo(seasonLabel, seasonMeta.title?.takeUnless { it.equals(seasonLabel, true) },
+        seasonMeta, seasonPoster = seasonMeta.poster, providerPoster = seasonRow.providerMetadata.poster)
+    val imageConfig = remember(expected, policy, locale) { Any() }
+    val displayRows = remember(feed.items, raw, policy) {
+        feed.items.map { episode ->
+            episode.copy(enrichment = policy.select(episode, raw?.forEpisode(series, episode)))
+        }
+    }
+    var selectedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
+    var focusedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
+    var episodeHasFocus by remember(series, season) { mutableStateOf<VodKey?>(null) }
+    val focusedItem = displayRows.firstOrNull { it.key == episodeHasFocus }
+    val focusedLabel = focusedItem?.episode?.let { stringResource(R.string.ui_episode, season, it) }
+    val currentPart = if (focusedItem != null) {
+        val provider = focusedItem.providerMetadata
+        val extra = focusedItem.enrichment
+        VodPartInfo(focusedLabel ?: seasonLabel, focusedItem.title,
+            VodMetadata(overview = focusedItem.overview, rating = focusedItem.rating, year = focusedItem.year,
+                runtimeMinutes = extra?.runtimeMinutes ?: provider.runtimeMinutes,
+                cast = extra?.cast?.takeIf { it.isNotEmpty() } ?: provider.cast,
+                directors = extra?.directors?.takeIf { it.isNotEmpty() } ?: provider.directors))
+    } else seasonInfo
+    SideEffect { onPartInfo?.invoke(currentPart) }
+    if (!playOnSelect) {
+        seasonInfo.title?.let { Text(it, color = C.Text, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        seasonMeta.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    }
+
     LaunchedEffect(restoreEpisode, feed.items.size, feed.started, feed.hasMore, loading, failed, pendingRestore) {
         if (!pendingRestore || loading) return@LaunchedEffect
         val index = feed.items.indexOfFirst { it.key == restoreEpisode }
@@ -955,12 +1025,10 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
             else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
         }
     } else {
-            var selectedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
-            var focusedEpisode by remember(series, season) { mutableStateOf<VodKey?>(null) }
             val target = restoreEpisode?.takeIf { pendingRestore && feed.items.any { row -> row.key == it } }
                 ?: focusedEpisode ?: feed.items.first().key
             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
-                items(feed.items, key = { it.key.mediaId }) { episode ->
+                items(displayRows, key = { it.key.mediaId }) { episode ->
                     Button(onClick = {
                         if (playOnSelect && onPlay != null) onPlay(episode.key)
                         else selectedEpisode = episode.key
@@ -975,15 +1043,27 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                                     if (episode.key == feed.items.last().key) right = FocusRequester.Cancel
                                 }
                             }
-                            .onFocusChanged { if (it.isFocused) focusedEpisode = episode.key }
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focusedEpisode = episode.key
+                                    episodeHasFocus = episode.key
+                                } else if (episodeHasFocus == episode.key) episodeHasFocus = null
+                            }
                             .lunaFocusFrame(D.PosterShape),
                         shape = ButtonDefaults.shape(shape = D.PosterShape),
                         colors = lunaButtonColors(selected = episode.key == selectedEpisode),
                         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            RemoteArtwork("vod:${episode.key.sourceId}", listOf(episode.enrichment?.backdrop, episode.providerMetadata.backdrop,
-                                episode.enrichment?.poster, episode.providerMetadata.poster), 256,
-                                Modifier.fillMaxWidth().aspectRatio(16f / 9f), ContentScale.Crop)
+                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                                RemoteArtwork("vod:${episode.key.sourceId}", listOfNotNull(episode.enrichment?.backdrop,
+                                    episode.providerMetadata.backdrop, episode.providerMetadata.poster).distinct(), 256,
+                                    Modifier.matchParentSize(), ContentScale.Crop, retainKey = episode.key to imageConfig)
+                                episode.rating?.takeIf { it.isFinite() && it > 0.0 && it <= 10.0 }?.let {
+                                    Text("★ " + formatVodRating(it), color = C.Text, fontSize = 11.sp,
+                                        modifier = Modifier.align(Alignment.BottomEnd)
+                                            .background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 4.dp, vertical = 2.dp))
+                                }
+                            }
                             Text(episode.title, color = C.Text, maxLines = if (playOnSelect) 1 else 2,
                                 modifier = if (playOnSelect) Modifier.height(20.dp) else Modifier,
                                 overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
@@ -991,7 +1071,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                     }
                 }
             }
-            feed.items.firstOrNull { it.key == selectedEpisode }?.let { episode ->
+            displayRows.firstOrNull { it.key == selectedEpisode }?.let { episode ->
                 Text(episode.title, color = C.Text)
                 episode.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp) }
                 TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) },

@@ -461,4 +461,5 @@
     <string name="tmdb_field_runtime">Продолжительность</string>
     <string name="tmdb_field_directors">Режиссёры</string>
     <string name="tmdb_reset_policy">Сбросить правила полей</string>
+    <string name="tmdb_field_episode_still">Кадры эпизодов</string>
 </resources>
