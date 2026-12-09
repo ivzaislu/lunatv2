@@ -80,15 +80,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.TMDB -> TmdbSettingsScreen()
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen(onPlayback, catalogs, progress)
-        SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-            Text("LunaTV", color = C.Text, style = T.Brand)
-            Text(stringResource(R.string.settings_build_info), color = C.Secondary, style = T.MenuValue)
-            Spacer(Modifier.height(8.dp))
-            Image(painterResource(R.drawable.tmdb_attribution), contentDescription = "TMDB",
-                modifier = Modifier.width(84.dp).aspectRatio(190.24f / 81.52f), contentScale = ContentScale.Fit)
-            Text(stringResource(R.string.tmdb_attribution_notice), color = C.Text, style = T.MenuLabel)
-            Text("https://www.themoviedb.org", color = C.Secondary, style = T.MenuValue)
-        }
+        SettingsPage.ABOUT -> AboutScreen()
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             Text(stringResource(page.label), color = C.Text, style = T.PanelTitle)
             Text(stringResource(R.string.settings_not_ready), color = C.Secondary, style = T.MenuValue)

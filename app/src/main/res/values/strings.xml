@@ -608,4 +608,11 @@
     <string name="diag_remote_action">Key event</string>
     <string name="diag_remote_repeats">Repeat count</string>
     <string name="diag_remote_duration">Press duration</string>
+    <string name="about_version">App version</string>
+    <string name="about_build">Build number</string>
+    <string name="about_development">Development build</string>
+    <string name="about_libraries">Third-party libraries and licenses</string>
+    <string name="about_thanks">Acknowledgements</string>
+    <string name="about_license_note">Main library license references. Complete third-party notices and corresponding source are required before public distribution.</string>
+    <string name="about_ffmpeg_license">FFmpeg: LGPL build; corresponding source and relinking materials are required.</string>
 </resources>

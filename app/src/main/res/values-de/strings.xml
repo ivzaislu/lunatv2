@@ -607,4 +607,11 @@
     <string name="diag_remote_action">Tastenereignis</string>
     <string name="diag_remote_repeats">Wiederholungen</string>
     <string name="diag_remote_duration">Tastendauer</string>
+    <string name="about_version">App-Version</string>
+    <string name="about_build">Build-Nummer</string>
+    <string name="about_development">Entwicklerversion</string>
+    <string name="about_libraries">Bibliotheken und Lizenzen</string>
+    <string name="about_thanks">Danksagung</string>
+    <string name="about_license_note">Lizenzhinweise zu den wichtigsten Bibliotheken. Vollständige Hinweise und entsprechender Quellcode sind vor öffentlicher Verbreitung erforderlich.</string>
+    <string name="about_ffmpeg_license">FFmpeg: LGPL-Build; entsprechender Quellcode und Relink-Material sind erforderlich.</string>
 </resources>

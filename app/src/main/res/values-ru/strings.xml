@@ -609,4 +609,11 @@
     <string name="diag_remote_action">Событие</string>
     <string name="diag_remote_repeats">Количество повторов</string>
     <string name="diag_remote_duration">Длительность нажатия</string>
+    <string name="about_version">Версия приложения</string>
+    <string name="about_build">Номер сборки</string>
+    <string name="about_development">Версия для разработки</string>
+    <string name="about_libraries">Сторонние библиотеки и лицензии</string>
+    <string name="about_thanks">Благодарности</string>
+    <string name="about_license_note">Справка о лицензиях основных библиотек. Полный комплект уведомлений и соответствующие исходники необходимы до публичного распространения.</string>
+    <string name="about_ffmpeg_license">FFmpeg: сборка LGPL; необходимы соответствующие исходники и материалы для перелинковки.</string>
 </resources>
