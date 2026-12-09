@@ -115,6 +115,7 @@ internal fun SourceKind.label() = when (this) {
     SourceKind.VPORTAL -> R.string.source_vportal
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
