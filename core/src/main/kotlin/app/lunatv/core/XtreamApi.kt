@@ -318,7 +318,6 @@ class XtreamApi(connection: Connection) {
             if (found != id) invalid()
             val name = clean(title, 512)?.takeIf { it.none(Char::isISOControl) }
                 ?: clean(infoTitle, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
-            fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
             Movie(id, name, validId(category), VodMetadata(
                 overview = clean(plot, 4096), year = releaseYear, runtimeMinutes = runtime,
                 poster = movieArtwork(poster), backdrop = backdrop, genres = names(genre),
@@ -403,7 +402,6 @@ class XtreamApi(connection: Connection) {
         if (id != null && expectedId != null && id != expectedId) invalid()
         val key = validId(id ?: expectedId) ?: invalid()
         val title = clean(name, 512)?.takeIf { it.none(Char::isISOControl) } ?: invalid()
-        fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
         return Series(key, title, validId(category), VodMetadata(overview = clean(plot, 4096),
             year = explicitYear ?: releaseYear, poster = movieArtwork(poster), backdrop = backdrop,
             rating = rating, genres = names(genre), cast = names(cast), directors = names(director),
@@ -423,6 +421,8 @@ class XtreamApi(connection: Connection) {
         reader.endArray()
         rows
     }
+
+    private fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
 
     private fun readEpisode(reader: JsonReader, seriesId: String, season: Int): Episode {
         var id: String? = null
