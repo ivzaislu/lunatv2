@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -423,13 +424,19 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
         Column(Modifier.fillMaxSize()) {
             VodSelectionInfo(selected, Modifier.fillMaxWidth().height(infoHeight))
-            LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
-                verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
+            // Exactly one complete poster row fits the viewport. No vertical padding
+            // that would expose a clipped neighbouring row at the end of the catalog.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                val rowHeight = maxHeight
+                LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
+                    verticalArrangement = Arrangement.spacedBy(D.CardGap),
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
                 items(rows, key = { vodGridKey(it.key) }) { item ->
                     val metadata = if (item.key == target) selected.enrichment else artwork[item.key]
                     PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
+                        .height(rowHeight)
                         .onFocusChanged { if (it.isFocused) onFocus(item.key) }
                         .onPreviewKeyEvent { event ->
                             val leftEdge = event.key == Key.DirectionLeft &&
@@ -438,14 +445,25 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                             leftEdge
                         }, appearance, onContext, posterOverride = if (item.key == target) selected.poster else metadata?.poster,
                         ratingOverride = if (item.key == target) selected.rating else metadata?.rating) { onSelect(item.key) }
+                    }
                 }
             }
         }
     }
+    val focusedRow = vodRowStart(rows.indexOfFirst { it.key == target })
+    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused) {
+        if (!restoreFocusAllowed || searchFocused || focusedRow < 0) return@LaunchedEffect
+        // Let Compose finish its normal focus relocation before snapping to a row.
+        withFrameNanos { }
+        snapshotFlow { grid.isScrollInProgress }.first { !it }
+        if (grid.firstVisibleItemIndex != focusedRow || grid.firstVisibleItemScrollOffset != 0)
+            grid.scrollToItem(focusedRow)
+    }
     LaunchedEffect(grid, restoreFocusAllowed) {
         if (!restoreFocusAllowed || editingSearch) return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == target }
-        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index })
+            grid.scrollToItem(vodRowStart(index))
         repeat(10) {
             withFrameNanos { }
             if (editingSearch || runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -463,8 +481,8 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
         shape = ButtonDefaults.shape(shape = D.PosterShape),
         colors = lunaButtonColors(),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 VodPoster(item, Modifier.matchParentSize(), posterOverride)
                 val rating = (ratingOverride ?: item.rating)?.takeIf { it.isFinite() && it in 0.0..10.0 }
                 if (appearance.showRating && rating != null) {

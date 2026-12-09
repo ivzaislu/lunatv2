@@ -6,6 +6,9 @@ import app.lunatv.core.MediaKind
 
 internal const val VOD_POSTER_COLUMNS = 7
 
+internal fun vodRowStart(index: Int): Int =
+    if (index < 0) -1 else index / VOD_POSTER_COLUMNS * VOD_POSTER_COLUMNS
+
 /** Only the selected row can trigger a detailed provider request. */
 internal fun needsVodPreviewDetails(item: VodItem): Boolean {
     val a = item.enrichment

@@ -15,6 +15,15 @@ class VodArtworkWindowTest {
         assertEquals(32, window.distinctBy { it.key }.size)
     }
 
+    @Test fun rowStartAlignsEveryColumnIncludingIncompleteLastRow() {
+        assertEquals(-1, vodRowStart(-1))
+        assertEquals(0, vodRowStart(0))
+        assertEquals(0, vodRowStart(6))
+        assertEquals(7, vodRowStart(7))
+        assertEquals(7, vodRowStart(13))
+        assertEquals(14, vodRowStart(15))
+    }
+
     @Test fun onlyIncompletePreviewRequiresProviderDetails() {
         val complete = rows[0].copy(providerMetadata = VodMetadata(overview = "Plot", year = 2023,
             runtimeMinutes = 100, rating = 8.0, genres = listOf("Drama"), cast = listOf("Actor"),

@@ -6,6 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,13 +46,23 @@ internal fun VodSelectionInfo(item: VodItem, modifier: Modifier = Modifier) {
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = C.Accent,
             fontSize = 15.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (cast.isNotEmpty()) Text(stringResource(R.string.vod_preview_cast, cast.take(6).joinToString(", ")),
-            color = C.Text, fontSize = 14.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (directors.isNotEmpty()) Text(stringResource(R.string.vod_preview_director, directors.joinToString(", ")),
-            color = C.Text, fontSize = 14.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (cast.isNotEmpty()) VodCreditLine(R.string.vod_preview_cast, cast.take(6).joinToString(", "))
+        if (directors.isNotEmpty()) VodCreditLine(R.string.vod_preview_director, directors.joinToString(", "))
         item.overview?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = C.Text, fontSize = 14.sp, lineHeight = 18.sp,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+@Composable
+private fun VodCreditLine(labelRes: Int, names: String) {
+    // Use the existing localized format, but color only the label, not the names.
+    val label = stringResource(labelRes, "")
+    val line = buildAnnotatedString {
+        withStyle(SpanStyle(color = C.Accent)) { append(label) }
+        withStyle(SpanStyle(color = C.Text)) { append(names) }
+    }
+    Text(line, color = C.Text, fontSize = 14.sp, lineHeight = 17.sp,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
