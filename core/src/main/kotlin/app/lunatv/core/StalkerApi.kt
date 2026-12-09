@@ -394,7 +394,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             if (data.size().toLong() != (total - offset).coerceIn(0L, size.toLong())) incomplete()
         } else if (page == 1 && data.size() == 0 && total != null && total > 0) incomplete()
 
-        val metadata = vodMetadataReader()
+        val metadata = vodMetadataReader(MetadataKind.MOVIE)
         val movies = ArrayList<Movie>(data.size())
         val ids = HashSet<String>()
         for (value in data) {
@@ -461,7 +461,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
-    private suspend fun vodMetadataReader(): (JsonObject) -> VodMetadata {
+    private suspend fun vodMetadataReader(kind: MetadataKind? = null): (JsonObject) -> VodMetadata {
         val endpoint = activeSession().endpoint
         val base = endpoint.toString().substringBeforeLast('/').removeSuffix("/server") + "/"
         val artworkBase = base.toHttpUrlOrNull() ?: invalid()
@@ -478,7 +478,19 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         }
         fun rating(raw: String?): Double? = raw?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it <= 10 }
         return { row ->
+            // Only explicit external identifiers from a movie or series root.
+            // Portal IDs and season/episode IDs are not TMDB series identifiers.
+            val externalIds = kind?.let { type ->
+                val tmdb = listOf("tmdb_id", "tmdb").mapNotNull { field ->
+                    row.scalar(field)?.trim()?.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                }.distinct().singleOrNull()
+                val imdb = listOf("imdb_id", "imdb").mapNotNull { field ->
+                    row.scalar(field)?.trim()?.takeIf { it.matches(Regex("tt[0-9]{7,12}")) }
+                }.distinct().singleOrNull()
+                if (tmdb == null && imdb == null) null else ExternalMediaIds(type, tmdb, imdb)
+            }
             VodMetadata(
+                externalIds = externalIds,
                 originalTitle = clean(row.scalar("o_name"), 512),
                 overview = text(row.scalar("description"), 4096),
                 year = row.scalar("year")?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
@@ -572,7 +584,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             val offset = (page - 1L) * size
             if (data.size().toLong() != (total - offset).coerceIn(0L, size.toLong())) incomplete()
         } else if (page == 1 && data.size() == 0 && total != null && total > 0) incomplete()
-        val metadata = vodMetadataReader()
+        val metadata = vodMetadataReader(
+            MetadataKind.TV.takeIf { seriesId == null || namespace == SeriesNamespace.LEGACY })
         val ids = HashSet<String>()
         val rows = ArrayList<SeriesRow>(data.size())
         fun number(raw: String?): Int? = raw?.toIntOrNull()?.takeIf { it in 1..100_000 }

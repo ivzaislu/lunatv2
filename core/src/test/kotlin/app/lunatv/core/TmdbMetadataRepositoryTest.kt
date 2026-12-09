@@ -132,6 +132,39 @@ class TmdbMetadataRepositoryTest {
         assertEquals(42L, listed.withCatalogIds(detail).providerMetadata.externalIds?.tmdbId)
     }
 
+    @Test fun decoratedStalkerTitleResolvesSeriesAndEpisodeMetadata() = runBlocking {
+        MockWebServer().use { server ->
+            val api = TmdbMetadataRepository("test-token", server.url("/3/"))
+            // Synthetic TMDB responses; only the provider title comes from the reported format.
+            val series = item(MediaKind.SERIES, null).copy(
+                providerTitle = "4K-DE - Blade Runner 2099 (2026) (US)",
+                providerMetadata = VodMetadata(year = 2026))
+            assertEquals(TmdbTitleQuery("Blade Runner 2099", 2026), TmdbTitleQuery.from(series))
+            assertEquals(TmdbTitleQuery("Blade Runner 2099", 2026),
+                TmdbTitleQuery.from(series.copy(providerMetadata = VodMetadata())))
+            assertNull(TmdbTitleQuery.from(series.copy(providerMetadata = VodMetadata(year = 2025))))
+            server.enqueue(response("""{"total_pages":1,"total_results":1,"results":[{"id":42,"name":"Blade Runner 2099","first_air_date":"2026-01-01"}]}"""))
+            server.enqueue(response("""{"id":42,"name":"Blade Runner 2099","first_air_date":"2026-01-01","backdrop_path":"/bg.jpg"}"""))
+            server.enqueue(response("""{"season_number":1,"name":"Season 1","episodes":[{"episode_number":1,"name":"Example episode","still_path":"/still.jpg","overview":"Example description"}]}"""))
+            val result = api.lookupSeason(series, 1, "de-DE")!!
+            val search = server.takeRequest().requestUrl!!
+            assertEquals("/3/search/tv", search.encodedPath)
+            assertEquals("Blade Runner 2099", search.queryParameter("query"))
+            assertEquals("2026", search.queryParameter("first_air_date_year"))
+            assertEquals("/3/tv/42", server.takeRequest().requestUrl!!.encodedPath)
+            assertEquals("/3/tv/42/season/1", server.takeRequest().requestUrl!!.encodedPath)
+            val episode = VodItem(VodKey(series.key.sourceId, MediaKind.EPISODE, "episode-1"),
+                "Episode 1", parentSeriesId = series.key.mediaId, season = 1, episode = 1)
+            val rule = TmdbEnrichmentPolicy(modes = mapOf(TmdbField.EPISODE_STILL to TmdbFieldMode.PREFER,
+                TmdbField.TITLE to TmdbFieldMode.PREFER))
+            val metadata = rule.select(episode, result.forEpisode(series.key, episode))
+            assertEquals("Example episode", metadata?.title)
+            assertEquals("Example description", metadata?.overview)
+            assertTrue(metadata?.backdrop?.endsWith("/still.jpg") == true)
+            assertEquals(series.providerTitle, "4K-DE - Blade Runner 2099 (2026) (US)")
+        }
+    }
+
     @Test fun titleYearFallbackRejectsAmbiguousAndIncompleteResults() = runBlocking {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))
