@@ -77,4 +77,57 @@ class StalkerMovieRepositoryTest {
             }
         }
     }
+    @Test fun verifiedQueryUsesServerParametersAndRejectsCrossQueryCursorAndUnsortedNextPage() = runBlocking {
+        MockWebServer().use { server ->
+            server.auth()
+            server.reply("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"z","name":"Zulu film","cmd":"z"}]}}""")
+            server.reply("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"a","name":"Alpha film","cmd":"a"}]}}""")
+            api(server).use { client ->
+                val repository = StalkerMovieRepository("source", "rev", { client },
+                    supportsSearch = true, verifiedTitleOrder = true)
+                val query = VodQuery("film", VodOrder.TITLE_ASC)
+                val first = repository.queryPage(MediaKind.MOVIE, "7", query, null)
+                assertEquals("z", first.items.single().key.mediaId)
+                try {
+                    repository.queryPage(MediaKind.MOVIE, "7", query.copy(text = "other"), first.next)
+                    fail("cross-query cursor accepted")
+                } catch (_: IllegalArgumentException) { }
+                val error = try {
+                    repository.queryPage(MediaKind.MOVIE, "7", query, first.next)
+                    error("Expected unordered page rejection")
+                } catch (e: ProviderException) { e }
+                assertEquals(ProviderFailure.UNSUPPORTED, error.reason)
+                repeat(2) { server.takeRequest() }
+                repeat(2) {
+                    val url = server.takeRequest().requestUrl!!
+                    assertEquals("film", url.queryParameter("search"))
+                    assertEquals("name", url.queryParameter("sortby"))
+                    assertEquals("7", url.queryParameter("category"))
+                    assertEquals((it + 1).toString(), url.queryParameter("p"))
+                }
+            }
+        }
+    }
+
+    @Test fun ignoredSearchIsNotSilentlyFilteredAndUnverifiedQueryDoesNotUseNetwork() = runBlocking {
+        MockWebServer().use { server ->
+            server.auth()
+            server.reply("""{"js":{"total_items":1,"max_page_items":1,"data":[{"id":"a","name":"Unrelated","cmd":"a"}]}}""")
+            api(server).use { client ->
+                val query = VodQuery("wanted")
+                val default = StalkerMovieRepository("source", "rev", { client })
+                val enabled = StalkerMovieRepository("source", "rev", { client }, supportsSearch = true)
+                for (repository in listOf(default, enabled)) {
+                    val error = try {
+                        repository.queryPage(MediaKind.MOVIE, null, query, null)
+                        error("Expected unsupported search")
+                    } catch (e: ProviderException) { e }
+                    assertEquals(ProviderFailure.UNSUPPORTED, error.reason)
+                    if (repository === default) assertEquals(0, server.requestCount)
+                }
+                assertEquals(3, server.requestCount)
+            }
+        }
+    }
+
 }

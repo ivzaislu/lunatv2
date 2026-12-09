@@ -298,18 +298,28 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     /** Read one page only. Never fetch the complete VOD catalogue into RAM.
      * The caller uses rawCount/total/pageSize to advance even if a page
      * contains only legacy series. No server-search capability is assumed. */
-    suspend fun moviePage(categoryId: String?, page: Int): MoviePage =
-        readMoviePage(categoryId, page)
+    suspend fun moviePage(categoryId: String?, page: Int, query: VodQuery = VodQuery()): MoviePage {
+        if (query.year != null || query.order !in setOf(VodOrder.SOURCE, VodOrder.TITLE_ASC))
+            throw ProviderException(ProviderFailure.UNSUPPORTED)
+        val result = readMoviePage(categoryId, page, searchHint = query.text.trim().takeIf { it.isNotEmpty() },
+            sortBy = if (query.order == VodOrder.TITLE_ASC) "name" else "added")
+        // A server ignoring search is an unsupported query, not a local page filter.
+        if (query.text.isNotBlank() && result.movies.any {
+                !CatalogQueryPolicy.matches(query.text, it.title, it.metadata.originalTitle)
+            }) throw ProviderException(ProviderFailure.UNSUPPORTED)
+        return result
+    }
 
     private suspend fun readMoviePage(categoryId: String?, page: Int,
-                                      movieId: String? = null, searchHint: String? = null): MoviePage {
+                                      movieId: String? = null, searchHint: String? = null,
+                                      sortBy: String = "added"): MoviePage {
         require(page in 1..12_000)
         require(categoryId == null || clean(categoryId, 128) == categoryId)
         val params = linkedMapOf("p" to page.toString())
         if (movieId != null) params["movie_id"] = movieId
         else {
             params.putAll(mapOf("category" to (categoryId ?: "*"), "genre" to "*", "fav" to "0",
-                "sortby" to "added"))
+                "sortby" to sortBy))
             if (searchHint != null) params["search"] = searchHint
         }
         val js = authorized("get_ordered_list", params, limit = 2L * 1024 * 1024, type = "vod")
