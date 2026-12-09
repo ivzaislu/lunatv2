@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.ui.settings.SettingsLocalBack
 import app.lunatv.player.ui.settings.SettingChoice
 import app.lunatv.player.ui.settings.SettingsPageLink
+import app.lunatv.player.ui.settings.SettingsConfirmLink
 import app.lunatv.player.ui.settings.LocalSettingsPages
 import app.lunatv.player.ui.settings.SettingsHeading
 import app.lunatv.player.data.ImportProgress
@@ -94,7 +95,6 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     var lastSelected by remember { mutableStateOf(selected) }
     var returnChild by remember(selected) { mutableStateOf<PlaylistSettingsChild?>(null) }
     LaunchedEffect(selected) { if (selected != null) lastSelected = selected }
-    var confirming by remember(selected) { mutableStateOf(false) }
     var settingsError by remember { mutableStateOf(false) }
     fun change(action: suspend () -> Unit) {
         scope.launch {
@@ -176,7 +176,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
 
     SettingsLocalBack(child == null || child == PlaylistSettingsChild.ADVANCED) {
         if (child == PlaylistSettingsChild.ADVANCED) { returnChild = child; onChild(null) }
-        else if (confirming) confirming = false else onSelect(null)
+        else onSelect(null)
     }
     if (child == PlaylistSettingsChild.GUIDE) {
         PlaylistGuideScreen(source, onShift = { onEdit(source, SourceEditSection.GUIDE) }) {
@@ -336,15 +336,12 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             }
             if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, style = T.MenuValue)
             ErrorLine(error)
-            SettingRow(stringResource(R.string.delete_source), { confirming = true }, enabled = !operationBusy)
-            if (confirming) {
-                Text(stringResource(R.string.confirm_delete, source.name), color = C.Text)
-                SettingRow(stringResource(R.string.delete_source), { onDelete(source) {
+            SettingsConfirmLink(stringResource(R.string.delete_source), stringResource(R.string.delete_source), {
+                onDelete(source) {
                     onSelect(null)
                     change { graph.tmdb.removeSourcePolicy(source.id); settings.removePlaylistGroups(source.id) }
-                } }, enabled = !operationBusy)
-                SettingRow(stringResource(R.string.cancel), { confirming = false })
-            }
+                }
+            }, enabled = !operationBusy, message = stringResource(R.string.confirm_delete, source.name))
         }
     }
     LaunchedEffect(source.id, child, returnSection) {

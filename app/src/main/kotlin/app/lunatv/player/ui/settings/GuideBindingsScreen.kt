@@ -96,13 +96,10 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         } else if (searching) {
             CatalogSearch(query, onApply = { query = it; searching = false }, onCancel = { searching = false })
         } else {
-            // Cycle sources and filters without expanding a second long list above results.
-            SettingRow(stringResource(R.string.guide_select_source), {
-                sourceId = sources[(sources.indexOf(source) + 1) % sources.size].sourceId
-            }, Modifier.focusRequester(controls), value = source.name)
-            SettingRow(stringResource(R.string.epg_binding_filter), {
-                filter = EpgIssueFilter.entries[(filter.ordinal + 1) % EpgIssueFilter.entries.size]
-            }, value = stringResource(filter.label()))
+            SettingChoice(stringResource(R.string.guide_select_source), sources, source,
+                { it.name }, Modifier.focusRequester(controls)) { sourceId = it.sourceId }
+            SettingChoice(stringResource(R.string.epg_binding_filter), EpgIssueFilter.entries, filter,
+                { stringResource(it.label()) }) { filter = it }
             Row(horizontalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                 TvButton(stringResource(R.string.ui_search), { searching = true }, Modifier.weight(1f))
                 if (query.isNotBlank()) app.lunatv.player.ui.components.CompactAction("−",

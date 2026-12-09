@@ -90,3 +90,22 @@ internal fun SettingsPageLink(label: String, modifier: Modifier = Modifier, valu
         }
     }
 }
+
+/** Destructive actions use the same next-page navigation as normal choices.
+ * Back or Cancel is safe; initial focus is always on Cancel. */
+@Composable
+internal fun SettingsConfirmLink(label: String, confirmLabel: String, onConfirm: () -> Unit,
+                                 modifier: Modifier = Modifier, enabled: Boolean = true,
+                                 message: String? = null,
+                                 cancelLabel: String = androidx.compose.ui.res.stringResource(app.lunatv.player.R.string.cancel)) {
+    val action by rememberUpdatedState(onConfirm)
+    SettingsPageLink(label, modifier = modifier, enabled = enabled) { first ->
+        val navigator = LocalSettingsPages.current
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            if (message != null) Text(message, color = C.Secondary, style = T.MenuValue)
+            SettingRow(confirmLabel, { navigator.pop(); action() })
+            SettingRow(cancelLabel, { navigator.pop() }, Modifier.focusRequester(first))
+        }
+        LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+    }
+}

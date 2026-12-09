@@ -67,10 +67,6 @@ internal fun GuideSettingsScreen() {
     val first = remember { FocusRequester() }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Int?>(null) }
-    var confirmClear by remember { mutableStateOf(false) }
-    val clearRow = remember { FocusRequester() }
-    val cancelRow = remember { FocusRequester() }
-    var restoreClear by remember { mutableStateOf(false) }
     var updated by remember(feeds) { mutableStateOf<Long?>(null) }
     LaunchedEffect(feeds, busy, publication) {
         while (true) {
@@ -97,12 +93,6 @@ internal fun GuideSettingsScreen() {
             catch (_: Exception) { result = R.string.ui_load_failed }
             finally { busy = false }
         }
-    }
-    fun closeConfirm() { confirmClear = false; restoreClear = true }
-    SettingsLocalBack(confirmClear, ::closeConfirm)
-    LaunchedEffect(confirmClear, restoreClear, busy) {
-        if (confirmClear) { withFrameNanos {}; runCatching { cancelRow.requestFocus() } }
-        else if (restoreClear && !busy) { withFrameNanos {}; runCatching { clearRow.requestFocus() }; restoreClear = false }
     }
     val p = prefs
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
@@ -182,16 +172,9 @@ internal fun GuideSettingsScreen() {
                     }
                 }
             }, enabled = !busy)
-            SettingRow(stringResource(R.string.guide_clear_cache), { confirmClear = true },
-                Modifier.focusRequester(clearRow), enabled = !busy && !confirmClear)
-            if (confirmClear) {
-                Text(stringResource(R.string.guide_clear_confirm), color = C.Secondary, style = T.MenuValue)
-                SettingRow(stringResource(R.string.guide_clear_yes), {
-                    closeConfirm()
-                    runAction { graph.epg.clearCache(); R.string.guide_cache_cleared }
-                }, enabled = !busy)
-                SettingRow(stringResource(R.string.guide_clear_no), ::closeConfirm, Modifier.focusRequester(cancelRow))
-            }
+            SettingsConfirmLink(stringResource(R.string.guide_clear_cache), stringResource(R.string.guide_clear_yes),
+                { runAction { graph.epg.clearCache(); R.string.guide_cache_cleared } }, enabled = !busy,
+                message = stringResource(R.string.guide_clear_confirm), cancelLabel = stringResource(R.string.guide_clear_no))
         }
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
         result?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }

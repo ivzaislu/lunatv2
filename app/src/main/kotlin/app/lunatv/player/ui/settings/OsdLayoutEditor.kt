@@ -45,8 +45,7 @@ private fun actionLabel(id: String): String = when (id) {
 internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayout) -> Unit, onClose: () -> Unit) {
     val safe = layout.normalized()
     val first = remember { FocusRequester() }
-    var confirm by remember { mutableStateOf(false) }
-    SettingsLocalBack(true) { if (confirm) confirm = false else onClose() }
+    SettingsLocalBack(true, onClose)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_osd_actions))
         Text(stringResource(R.string.settings_osd_actions_hint), color = C.Secondary, style = T.MenuValue)
@@ -65,11 +64,8 @@ internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayou
                 }
             }
         }
-        SettingRow(stringResource(R.string.settings_osd_reset), { confirm = !confirm })
-        if (confirm) {
-            SettingRow(stringResource(R.string.settings_confirm_reset), { update { OsdLayout() }; confirm = false })
-            SettingRow(stringResource(R.string.cancel), { confirm = false })
-        }
+        SettingsConfirmLink(stringResource(R.string.settings_osd_reset), stringResource(R.string.settings_confirm_reset),
+            { update { OsdLayout() } })
     }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
 }

@@ -43,4 +43,19 @@ class SettingsBackTest {
         assertEquals(0, restores)
     }
 
+    @Test fun activeInputConsumesBackBeforePageNavigation() {
+        val back = SettingsBack()
+        val pages = SettingsPages()
+        val events = mutableListOf<String>()
+        val input = Any()
+        pages.push(SettingsPages.Page("Choice", { events.add("page") }) {})
+        back.addInput(input) { events.add("input"); back.removeInput(input) }
+        fun dispatch() = back.dispatchInput() || pages.pop() || back.dispatch()
+        assertTrue(dispatch())
+        assertEquals(1, pages.stack.size)
+        assertTrue(dispatch())
+        assertFalse(dispatch())
+        assertEquals(listOf("input", "page"), events)
+    }
+
 }

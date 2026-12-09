@@ -118,12 +118,7 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
             checked = p.osdOnStart)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
         SettingRow(stringResource(R.string.test_playback), { test = true })
-        var confirm by remember { mutableStateOf(false) }
-        SettingsLocalBack(confirm) { confirm = false }
-        SettingRow(stringResource(R.string.reset_playback), { confirm = !confirm })
-        if (confirm) {
-            SettingRow(stringResource(R.string.settings_confirm_reset), { change { it.resetPlaybackOnly() }; confirm = false })
-            SettingRow(stringResource(R.string.cancel), { confirm = false })
-        }
+        SettingsConfirmLink(stringResource(R.string.reset_playback), stringResource(R.string.settings_confirm_reset),
+            { change { it.resetPlaybackOnly() } })
     }
 }

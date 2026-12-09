@@ -98,13 +98,8 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { firstGesture.requestFocus() } }
                 }
             }
-            var confirm by remember { mutableStateOf(false) }
-            SettingsLocalBack(confirm) { confirm = false }
-            SettingRow(stringResource(R.string.remote_reset), { confirm = !confirm })
-            if (confirm) {
-                SettingRow(stringResource(R.string.settings_confirm_reset), { change { it.resetRemoteActions() }; confirm = false })
-                SettingRow(stringResource(R.string.cancel), { confirm = false })
-            }
+            SettingsConfirmLink(stringResource(R.string.remote_reset), stringResource(R.string.settings_confirm_reset),
+                { change { it.resetRemoteActions() } })
         } else Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuLabel)
     }
