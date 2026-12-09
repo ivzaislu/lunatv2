@@ -20,7 +20,7 @@ import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private fun RemoteButton.label(): Int = when (this) {
+internal fun RemoteButton.label(): Int = when (this) {
     RemoteButton.MENU -> R.string.remote_menu
     RemoteButton.INFO -> R.string.remote_info
     RemoteButton.RED -> R.string.remote_red
@@ -40,7 +40,7 @@ private fun RemoteButton.label(): Int = when (this) {
     RemoteButton.RIGHT -> R.string.remote_right
 }
 
-private fun RemoteBindingAction?.label(): Int = when (this) {
+internal fun RemoteBindingAction?.label(): Int = when (this) {
     RemoteBindingAction.OPTIONS -> R.string.remote_options
     RemoteBindingAction.SETTINGS -> R.string.nav_settings
     RemoteBindingAction.CHANNEL_LIST -> R.string.osd_channels
@@ -56,7 +56,7 @@ private fun RemoteBindingAction?.label(): Int = when (this) {
     RemoteBindingAction.NONE, null -> R.string.remote_unassigned
 }
 
-private fun RemoteGesture.label(): Int = when (this) {
+internal fun RemoteGesture.label(): Int = when (this) {
     RemoteGesture.SINGLE -> R.string.remote_single
     RemoteGesture.DOUBLE -> R.string.remote_double
     RemoteGesture.HOLD -> R.string.remote_hold

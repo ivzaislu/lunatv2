@@ -627,4 +627,10 @@
     <string name="lan_web_keep_values">Пустые поля подключения сохраняют прежние значения. Сохранённые секреты не отображаются.</string>
     <string name="lan_web_clear_field">Очистить сохранённое значение</string>
     <string name="lan_web_edit_connection">Настройки подключения</string>
+    <string name="lan_web_back">Назад</string>
+    <string name="lan_web_disconnect">Отключиться</string>
+    <string name="lan_web_connected">Подключено · локальная сеть</string>
+    <string name="lan_web_connect">Подключиться</string>
+    <string name="lan_web_pin">PIN телевизора</string>
+    <string name="lan_web_session">Сессия: 30 минут</string>
 </resources>

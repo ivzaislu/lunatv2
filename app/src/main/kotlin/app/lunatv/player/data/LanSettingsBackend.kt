@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Debug
 import app.lunatv.player.data.artwork.LogoSource
 import java.net.URLEncoder
+import app.lunatv.player.ui.settings.label as remoteLabel
 import app.lunatv.core.*
 import app.lunatv.player.AppGraph
 import app.lunatv.player.R
@@ -52,10 +53,39 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     }
     private fun label(id: Int) = context.getString(id)
     override val sections: Map<String, String> get() = linkedMapOf(
-        "playlists" to label(R.string.playlists), "playback" to label(R.string.playback_settings),
+        "playlists" to label(R.string.playlists), "lan" to label(R.string.lan_import_title), "playback" to label(R.string.playback_settings),
         "guide" to label(R.string.settings_guide), "appearance" to label(R.string.settings_appearance),
         "tmdb" to label(R.string.settings_tmdb), "remote" to label(R.string.settings_remote),
         "diagnostics" to label(R.string.settings_diagnostics), "about" to label(R.string.settings_about))
+    override fun chrome(): LanPanelChrome = LanPanelChrome(
+        title = label(R.string.nav_settings),
+        language = context.resources.configuration.locales[0].language,
+        back = label(R.string.lan_web_back), refresh = label(R.string.catalog_reload),
+        disconnect = label(R.string.lan_web_disconnect), connected = label(R.string.lan_web_connected),
+        warning = label(R.string.lan_web_credentials_tv), login = label(R.string.lan_web_connect),
+        pin = label(R.string.lan_web_pin), session = label(R.string.lan_web_session))
+    override fun rootSection(section: String): String = when (section.substringBefore('/')) {
+        "source", "policy", "connection", "add", "groups" -> "playlists"
+        "feed", "bindings", "mapping" -> "guide"
+        "logos" -> "diagnostics"
+        else -> section.substringBefore('/')
+    }
+    override fun parentSection(section: String): String? {
+        val p = parts(section)
+        return when(p[0]) {
+            "add" -> if (p.size == 1) "playlists" else "add"
+            "source" -> "playlists"
+            "connection", "policy", "groups" -> "source/${p[1]}"
+            "feed" -> "guide/feeds"
+            "bindings" -> "guide/bindings"
+            "mapping" -> "bindings/${p[1]}"
+            "logos" -> "diagnostics"
+            "remote" -> if (p.size == 3) "remote/${p[1]}" else if (p.size == 2) "remote" else null
+            "playback" -> if (section == "playback/osd/actions") "playback/osd" else if (p.size > 1) "playback" else null
+            "guide" -> if (p.size > 1) "guide" else null
+            else -> null
+        }
+    }
     private fun esc(s: String) = LanSettingsPanel.escape(s)
     private fun encode(s: String) = URLEncoder.encode(s, "UTF-8")
     private val audioDecoders get() = if (FfmpegAudioSupport.available()) AudioDecoder.entries
@@ -64,22 +94,31 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private inner class Page(val section: String, val csrf: String) {
         private val body = StringBuilder()
         fun heading(s: String) { body.append("<h2>${esc(s)}</h2>") }
-        fun info(s: String) { body.append("<p>${esc(s)}</p>") }
-        fun link(path: String, text: String) {
+        fun group(s: String) { body.append("<h3>${esc(s)}</h3>") }
+        fun info(s: String) { body.append("<p class='hint'>${esc(s)}</p>") }
+        fun link(path: String, text: String, value: String? = null) {
             require(LanSettingsPanel.validSection(path))
-            body.append("<p><a href='/panel/$path'>${esc(text)}</a></p>")
+            body.append("<a class='link-row' href='/panel/$path'><span>${esc(text)}</span>")
+            value?.let { body.append("<span class='value'>${esc(it)}</span>") }
+            body.append("<span class='chevron' aria-hidden='true'>›</span></a>")
         }
-        fun field(title: String, key: String, current: String, options: List<Pair<String, String>>) {
-            body.append("<form class='setting' method='post' action='/panel/$section'>")
-            body.append("""<input type="hidden" name="form_token" value="$csrf"><input type="hidden" name="field" value="${esc(key)}">""")
-            body.append("<label>${esc(title)}<select name='value'>")
+        fun field(title: String, key: String, current: String, options: List<Pair<String, String>>, auto: Boolean = true) {
+            body.append("<form class='setting'${if (auto) " data-auto" else ""} method='post' action='/panel/$section'>")
+            hidden("form_token", csrf)
+            hidden("field", key)
+            body.append("<label><span>${esc(title)}</span><select name='value'>")
             options.forEach { (value, name) ->
                 body.append("<option value='${esc(value)}'${if (current == value) " selected" else ""}>${esc(name)}</option>")
             }
-            body.append("</select></label><button>${esc(label(R.string.ui_apply))}</button></form>")
+            body.append("</select></label><button class='apply'>${esc(label(R.string.ui_apply))}</button></form>")
         }
-        fun flag(title: String, key: String, current: Boolean) = field(title, key, current.toString(),
-            listOf("true" to label(R.string.source_enabled), "false" to label(R.string.source_disabled)))
+        fun flag(title: String, key: String, current: Boolean) {
+            body.append("<form class='toggle-form' method='post' action='/panel/$section'>")
+            hidden("form_token", csrf)
+            hidden("field", key)
+            hidden("value", (!current).toString())
+            body.append("<button class='toggle' aria-pressed='$current'><span>${esc(title)}</span><span class='switch' aria-hidden='true'></span></button></form>")
+        }
         fun numbers(title: String, key: String, current: Int, options: List<Int>) =
             field(title, key, current.toString(), options.map { it.toString() to it.toString() })
         fun <E : Enum<E>> enums(title: String, key: String, current: E, options: List<E>) =
@@ -87,10 +126,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         fun textField(title: String, key: String, current: String) {
             body.append("<form class='setting' method='post' action='/panel/$section'>")
             body.append("""<input type="hidden" name="form_token" value="$csrf"><input type="hidden" name="field" value="${esc(key)}">
-<label>${esc(title)}<input name="value" maxlength="120" required value="${esc(current)}"></label><button>${esc(label(R.string.ui_apply))}</button></form>""")
+<label><span>${esc(title)}</span><input name="value" maxlength="120" required value="${esc(current)}"></label><button class="apply">${esc(label(R.string.ui_apply))}</button></form>""")
         }
         fun beginForm() {
-            body.append("<form method='post' action='/panel/$section' autocomplete='off'><input type='hidden' name='form_token' value='$csrf'>")
+            body.append("<form class='editor' method='post' action='/panel/$section' autocomplete='off'><input type='hidden' name='form_token' value='$csrf'>")
         }
         fun input(title: String, key: String, current: String = "", password: Boolean = false,
                   required: Boolean = false, max: Int = 8192) {
@@ -111,7 +150,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             check(label(R.string.lan_web_credentials_tv), "ack", required = true)
         }
         fun confirm(title: String, key: String) {
-            field(title, key, "no", listOf("no" to "—", "confirm" to title))
+            body.append("<details class='confirm'><summary>${esc(title)}</summary><form method='post' action='/panel/$section'>")
+            hidden("form_token", csrf)
+            hidden("field", key)
+            hidden("value", "confirm")
+            body.append("<button>${esc(label(R.string.ui_apply))}</button></form></details>")
         }
         fun connectionForm(kind: SourceKind, source: Source?, previous: Connection?) {
             heading(source?.name ?: label(R.string.add_source))
@@ -151,10 +194,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         fun queryLink(path: String, query: Map<String, String>, title: String) {
             require(LanSettingsPanel.validSection(path))
             val params = query.entries.joinToString("&") { encode(it.key) + "=" + encode(it.value) }
-            body.append("<p><a href='/panel/$path?${esc(params)}'>${esc(title)}</a></p>")
+            body.append("<a class='link-row' href='/panel/$path?${esc(params)}'><span>${esc(title)}</span><span class='chevron'>›</span></a>")
         }
         fun searchForm(q: String, filter: EpgIssueFilter? = null) {
-            body.append("<form method='get' action='/panel/$section'>")
+            body.append("<form class='editor' method='get' action='/panel/$section'>")
             input(label(R.string.ui_search), "q", q, max = 120)
             if (filter != null) {
                 body.append("<label>${esc(label(R.string.epg_binding_filter))}<select name='filter'>")
@@ -204,7 +247,21 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         ChannelLogoSource.EPG_FIRST -> label(R.string.logo_epg_first)
         ChannelLogoSource.PLAYLIST_ONLY -> label(R.string.logo_playlist_only)
         ChannelLogoSource.EPG_ONLY -> label(R.string.logo_epg_only)
-        RemoteBindingAction.NONE -> label(R.string.remote_unassigned)
+        is RemoteBindingAction -> label(value.remoteLabel())
+        is RemoteButton -> label(value.remoteLabel())
+        VideoDecoder.AUTO, AudioDecoder.AUTO, AudioOutput.AUTO, AudioLanguage.AUTO, SubtitleLanguage.AUTO, PreviewMode.AUTOMATIC -> label(R.string.play_auto)
+        VideoDecoder.HARDWARE -> label(R.string.decoder_hardware)
+        VideoDecoder.SOFTWARE -> label(R.string.decoder_video_software)
+        AudioDecoder.SYSTEM -> label(R.string.decoder_system)
+        AudioDecoder.SOFTWARE -> label(R.string.decoder_audio_software)
+        AudioOutput.PCM -> label(R.string.audio_output_pcm)
+        AudioOutput.STEREO -> label(R.string.audio_output_stereo)
+        AudioLanguage.RUSSIAN, SubtitleLanguage.RUSSIAN -> label(R.string.lang_ru)
+        AudioLanguage.GERMAN, SubtitleLanguage.GERMAN -> label(R.string.lang_de)
+        AudioLanguage.ENGLISH, SubtitleLanguage.ENGLISH -> label(R.string.lang_en)
+        SubtitleLanguage.OFF, PreviewMode.OFF -> label(R.string.play_off)
+        PreviewMode.MANUAL -> label(R.string.preview_manual)
+        is SubtitleTextSize -> value.percent.toString() + "%"
         else -> value.name.replace('_', ' ')
     }
 
@@ -275,7 +332,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private fun parts(section: String) = section.split('/')
     private fun validRoute(section: String): Boolean {
         val p = parts(section)
-        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings", "logos") ||
+        return section in sections || section in setOf("add", "playback/preview", "playback/audio", "playback/subtitles",
+            "playback/osd", "playback/osd/actions", "guide/feeds", "guide/bindings", "remote/live", "remote/buttons") ||
+            p.size == 3 && p[0] == "remote" && p[1] in setOf("live", "buttons") &&
+                RemoteButton.entries.any { it.name == p[2] && it.liveOnly == (p[1] == "live") } ||
+            p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings", "logos") ||
             p.size == 3 && p[0] == "mapping" && p[2].matches(Regex("[a-f0-9]{64}")) ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true
     }
@@ -289,39 +350,85 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 when (section) {
                     "playlists" -> {
                         heading(label(R.string.playlists))
-                        supportedKinds.forEach { kind -> link("add/${kind.name}", label(R.string.add_source) + " · " + kind.name) }
+                        link("add", label(R.string.add_source))
                         progress()
                         val sources = graph.sources.sources.first()
                         sources.take(200).forEach { s ->
-                            link("source/${s.id}", "${s.name} · ${s.kind.name} · " +
+                            link("source/${s.id}", s.name, s.kind.name + " · " +
                                 label(if (s.enabled) R.string.source_enabled else R.string.source_disabled))
                         }
                         if (sources.isEmpty()) info(label(R.string.diag_no_playlists))
                         if (sources.size > 200) info("Only the first 200 playlists are shown.")
                     }
+                    "add" -> {
+                        heading(label(R.string.add_source))
+                        supportedKinds.forEach { kind ->
+                            val title = label(when(kind) {
+                                SourceKind.M3U -> R.string.source_m3u
+                                SourceKind.XTREAM -> R.string.source_xtream
+                                SourceKind.STALKER -> R.string.source_stalker
+                                else -> errorValue()
+                            })
+                            link("add/${kind.name}", title)
+                        }
+                    }
+                    "lan" -> {
+                        heading(label(R.string.lan_import_title))
+                        info(label(R.string.lan_web_connected))
+                        info(label(R.string.lan_server_open))
+                        info(label(R.string.lan_web_credentials_tv))
+                        info(label(R.string.lan_web_session))
+                    }
                     "playback" -> {
                         heading(label(R.string.playback_settings))
                         val p = settings.playback.first()
                         val a = settings.appearance.first()
-                enums(label(R.string.buffer_profile), "buffer", p.buffer, BufferProfile.entries)
-                enums(label(R.string.picture_mode), "picture", p.picture, PictureMode.entries)
-                enums(label(R.string.video_quality), "quality", p.quality, VideoQuality.entries)
-                enums(label(R.string.video_decoder), "videoDecoder", p.videoDecoder, VideoDecoder.entries)
-                enums(label(R.string.audio_decoder), "audioDecoder", p.audioDecoder, audioDecoders)
-                flag(label(R.string.decoder_fallback), "decoderFallback", p.decoderFallback)
-                flag(label(R.string.auto_frame_rate), "autoFrameRate", p.autoFrameRate)
-                enums(label(R.string.audio_output), "audioOutput", p.audioOutput, AudioOutput.entries)
-                enums(label(R.string.audio_language), "audioLanguage", p.audioLanguage, AudioLanguage.entries)
-                enums(label(R.string.subtitle_language), "subtitleLanguage", p.subtitleLanguage, SubtitleLanguage.entries)
-                enums(label(R.string.subtitle_text_size), "subtitleTextSize", p.subtitleTextSize, SubtitleTextSize.entries)
-                numbers(label(R.string.osd_timeout), "osdSeconds", p.osdSeconds, listOf(2, 3, 5, 7, 10, 15, 20))
-                numbers(label(R.string.osd_opacity), "osdOpacity", p.osdOpacity, listOf(50, 60, 70, 80, 90, 100))
-                flag(label(R.string.osd_on_start), "osdOnStart", p.osdOnStart)
+                        enums(label(R.string.buffer_profile), "buffer", p.buffer, BufferProfile.entries)
+                        enums(label(R.string.picture_mode), "picture", p.picture, PictureMode.entries)
+                        enums(label(R.string.video_quality), "quality", p.quality, VideoQuality.entries)
+                        enums(label(R.string.video_decoder), "videoDecoder", p.videoDecoder, VideoDecoder.entries)
+                        enums(label(R.string.audio_decoder), "audioDecoder", p.audioDecoder, audioDecoders)
+                        flag(label(R.string.decoder_fallback), "decoderFallback", p.decoderFallback)
+                        flag(label(R.string.auto_frame_rate), "autoFrameRate", p.autoFrameRate)
+                        link("playback/preview", label(R.string.settings_preview_enabled), enumLabel(a.previewMode))
+                        link("playback/audio", label(R.string.osd_audio))
+                        link("playback/subtitles", label(R.string.osd_subtitles))
+                        link("playback/osd", label(R.string.settings_group_osd))
+                        confirm(label(R.string.reset_playback), "reset")
+                    }
+                    "playback/preview" -> {
+                        heading(label(R.string.settings_preview_enabled))
+                        val a = settings.appearance.first()
                         enums(label(R.string.settings_preview_enabled), "previewMode", a.previewMode, PreviewMode.entries)
-                numbers(label(R.string.preview_delay), "previewDelay", a.previewDelayMs, listOf(1000, 1500, 2000))
-                flag(label(R.string.settings_osd_clock), "osdClock", a.showOsdClock)
-                flag(label(R.string.settings_osd_technical), "osdTechnical", a.showOsdTechnical)
+                        if (a.previewMode == PreviewMode.AUTOMATIC)
+                            numbers(label(R.string.preview_delay), "previewDelay", a.previewDelayMs, listOf(1000, 1500, 2000))
+                    }
+                    "playback/audio" -> {
+                        heading(label(R.string.osd_audio))
+                        val p = settings.playback.first()
+                        enums(label(R.string.audio_output), "audioOutput", p.audioOutput, AudioOutput.entries)
+                        enums(label(R.string.audio_language), "audioLanguage", p.audioLanguage, AudioLanguage.entries)
+                    }
+                    "playback/subtitles" -> {
+                        heading(label(R.string.osd_subtitles))
+                        val p = settings.playback.first()
+                        enums(label(R.string.subtitle_language), "subtitleLanguage", p.subtitleLanguage, SubtitleLanguage.entries)
+                        enums(label(R.string.subtitle_text_size), "subtitleTextSize", p.subtitleTextSize, SubtitleTextSize.entries)
+                    }
+                    "playback/osd" -> {
+                        heading(label(R.string.settings_group_osd))
+                        val p = settings.playback.first()
+                        val a = settings.appearance.first()
+                        numbers(label(R.string.osd_timeout), "osdSeconds", p.osdSeconds, listOf(2, 3, 5, 7, 10, 15, 20))
+                        numbers(label(R.string.osd_opacity), "osdOpacity", p.osdOpacity, listOf(50, 60, 70, 80, 90, 100))
+                        flag(label(R.string.osd_on_start), "osdOnStart", p.osdOnStart)
+                        flag(label(R.string.settings_osd_clock), "osdClock", a.showOsdClock)
+                        flag(label(R.string.settings_osd_technical), "osdTechnical", a.showOsdTechnical)
+                        link("playback/osd/actions", label(R.string.settings_osd_actions))
+                    }
+                    "playback/osd/actions" -> {
                         heading(label(R.string.settings_osd_actions))
+                        val a = settings.appearance.first()
                         a.osdLayout.order.forEach { id ->
                             if (id !in OsdLayout.REQUIRED) flag(id, "osd:$id", id !in a.osdLayout.hidden)
                             field(id, "move:$id", "0", listOf("0" to "—", "-1" to label(R.string.settings_move_up), "1" to label(R.string.settings_move_down)))
@@ -331,34 +438,43 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         heading(label(R.string.settings_appearance))
                         val a = settings.appearance.first()
                         val g = settings.guide.first()
+                        group(label(R.string.settings_group_vod))
                 numbers(label(R.string.ui_poster_columns), "posterColumns", a.posterColumns, (5..8).toList())
                 flag(label(R.string.settings_show_year), "showYear", a.showYear)
                 flag(label(R.string.settings_show_rating), "showRating", a.showRating)
+                        group(label(R.string.nav_tv))
                 flag(label(R.string.settings_show_logos), "showLogos", a.showChannelLogos)
-                enums(label(R.string.settings_logo_source), "logoSource", a.channelLogoSource, ChannelLogoSource.entries)
+                if (a.showChannelLogos) enums(label(R.string.settings_logo_source), "logoSource", a.channelLogoSource, ChannelLogoSource.entries)
                 flag(label(R.string.settings_show_numbers), "showNumbers", a.showChannelNumbers)
                 flag(label(R.string.guide_show_now_next), "showNowNext", g.showNowNext)
                 flag(label(R.string.guide_show_progress), "showProgress", g.showProgress)
                     }
                     "guide" -> {
                         heading(label(R.string.settings_guide))
-                        progress()
-                        field(label(R.string.guide_refresh), "refresh", "no", listOf("no" to "—", "confirm" to label(R.string.guide_refresh)))
                         val g = settings.guide.first()
-                flag(label(R.string.guide_auto_refresh), "automaticRefresh", g.automaticRefresh)
-                numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
-                        val feeds = settings.guideFeeds.first()
-                        val names = settings.guideFeedNames.first()
+                        link("guide/feeds", label(R.string.guide_manage_sources), settings.guideFeeds.first().size.toString())
+                        flag(label(R.string.guide_auto_refresh), "automaticRefresh", g.automaticRefresh)
+                        if (g.automaticRefresh) numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
+                        link("guide/bindings", label(R.string.epg_binding_manager))
+                        confirm(label(R.string.guide_refresh), "refresh")
+                        progress()
+                        confirm(label(R.string.guide_clear_cache), "clear")
+                    }
+                    "guide/bindings" -> {
                         heading(label(R.string.epg_binding_manager))
                         val eligible = bindingSources()
                         if (eligible.isEmpty()) info(label(R.string.guide_no_catalog))
                         eligible.forEach { link("bindings/${it.sourceId}", it.name) }
+                    }
+                    "guide/feeds" -> {
                         heading(label(R.string.guide_manage_sources))
+                        val feeds = settings.guideFeeds.first()
+                        val names = settings.guideFeedNames.first()
                         feeds.forEachIndexed { index, url ->
                             val id = epgFeedScope(url)
                             link("feed/$id", "${index + 1}. ${names[id] ?: label(R.string.guide_manage_sources)}")
                         }
-                        heading(label(R.string.guide_feed_add))
+                        group(label(R.string.guide_feed_add))
                         beginForm()
                         input(label(R.string.source_name), "name", max = 120)
                         input(label(R.string.guide_feed_url), "url", required = true)
@@ -380,19 +496,16 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     }
                     "remote" -> {
                         heading(label(R.string.settings_remote))
+                        link("remote/live", label(R.string.remote_live_controls))
+                        link("remote/buttons", label(R.string.remote_button_mapping))
+                        confirm(label(R.string.remote_reset), "reset")
+                    }
+                    "remote/live", "remote/buttons" -> {
+                        val live = section == "remote/live"
+                        heading(label(if (live) R.string.remote_live_controls else R.string.remote_button_mapping))
                         val p = settings.playback.first()
-                        RemoteButton.entries.forEach { button ->
-                            heading(button.name)
-                            val a = p.remoteActions(button)
-                            listOf(RemoteGesture.SINGLE to a.single, RemoteGesture.DOUBLE to a.double,
-                                RemoteGesture.HOLD to a.hold).forEach { (gesture, action) ->
-                                val title = label(when (gesture) {
-                                    RemoteGesture.SINGLE -> R.string.remote_single
-                                    RemoteGesture.DOUBLE -> R.string.remote_double
-                                    RemoteGesture.HOLD -> R.string.remote_hold
-                                })
-                                enums(title, "${button.name}:${gesture.name}", action ?: RemoteBindingAction.NONE, RemoteBindingAction.entries)
-                            }
+                        RemoteButton.entries.filter { it.liveOnly == live }.forEach { button ->
+                            link("$section/${button.name}", label(button.remoteLabel()), enumLabel(p.remoteActions(button).single))
                         }
                     }
                     "diagnostics" -> {
@@ -445,6 +558,16 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     else -> {
                         val parts = parts(section)
                         when (parts[0]) {
+                            "remote" -> {
+                                val button = choice(parts[2], RemoteButton.entries)
+                                heading(label(button.remoteLabel()))
+                                val a = settings.playback.first().remoteActions(button)
+                                listOf(RemoteGesture.SINGLE to a.single, RemoteGesture.DOUBLE to a.double,
+                                    RemoteGesture.HOLD to a.hold).forEach { (gesture, action) ->
+                                    enums(label(gesture.remoteLabel()), "${button.name}:${gesture.name}",
+                                        action ?: RemoteBindingAction.NONE, RemoteBindingAction.entries)
+                                }
+                            }
                             "logos" -> {
                                 val source = source(parts[1])
                                 require(source.loadLive)
@@ -641,7 +764,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 graph.tmdb.submitBrowserKey(fields.getValue("token"))
                 return@withTimeout true
             }
-            if (route[0] in setOf("guide", "feed") && fields.keys == setOf("name", "url", "ack")) {
+            if ((section == "guide/feeds" || route[0] == "feed") && fields.keys == setOf("name", "url", "ack")) {
                 require(fields["ack"] == "1")
                 val old = if (route[0] == "feed") settings.guideFeeds.first().firstOrNull { epgFeedScope(it) == route[1] } ?: errorValue() else null
                 val url = fields.getValue("url").ifBlank { old.orEmpty() }
@@ -652,8 +775,21 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             val field = fields.getValue("field")
             val value = fields.getValue("value")
             require(field.length <= 160 && value.length <= 160)
-            when (section) {
-                "playback" -> updatePlayback(field, value)
+            when (rootSection(section).takeIf { route[0] in setOf("playback", "remote", "guide") } ?: section) {
+                "playback" -> if (field == "reset") { require(section == "playback" && value == "confirm"); settings.resetPlaybackSettings() }
+                    else {
+                        val allowed = when(section) {
+                            "playback" -> field in setOf("buffer", "picture", "quality", "videoDecoder", "audioDecoder", "decoderFallback", "autoFrameRate")
+                            "playback/preview" -> field in setOf("previewMode", "previewDelay")
+                            "playback/audio" -> field in setOf("audioOutput", "audioLanguage")
+                            "playback/subtitles" -> field in setOf("subtitleLanguage", "subtitleTextSize")
+                            "playback/osd" -> field in setOf("osdSeconds", "osdOpacity", "osdOnStart", "osdClock", "osdTechnical")
+                            "playback/osd/actions" -> field.startsWith("osd:") || field.startsWith("move:")
+                            else -> false
+                        }
+                        require(allowed)
+                        updatePlayback(field, value)
+                    }
                 "appearance" -> when(field) {
             "posterColumns" -> settings.updateAppearance { it.copy(posterColumns = number(value, (5..8).toList())) }
             "showYear" -> settings.updateAppearance { it.copy(showYear = boolean(value)) }
@@ -669,6 +805,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
                     "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") startOperation(null) { "EPG · " + graph.epg.refreshAll().name } }
+                    "clear" -> { require(value == "confirm" && operation?.isActive != true); graph.epg.clearCache() }
                     else -> errorValue()
                 }
                 "tmdb" -> when(field) {
@@ -678,9 +815,15 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     else -> errorValue()
                 }
                 "remote" -> {
+                    if (field == "reset") {
+                        require(section == "remote" && value == "confirm")
+                        settings.updatePlayback { it.resetRemoteActions() }
+                        return@withTimeout true
+                    }
                     val parts = field.split(':')
                     require(parts.size == 2)
                     val button = choice(parts[0], RemoteButton.entries)
+                    require(route.size == 3 && route[2] == button.name)
                     val gesture = choice(parts[1], RemoteGesture.entries)
                     val action = choice(value, RemoteBindingAction.entries)
                     settings.updatePlayback { it.withRemoteAction(button, gesture,
@@ -801,7 +944,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "osdSeconds" -> settings.updatePlayback { it.copy(osdSeconds = number(value, listOf(2, 3, 5, 7, 10, 15, 20))) }
             "osdOpacity" -> settings.updatePlayback { it.copy(osdOpacity = number(value, listOf(50, 60, 70, 80, 90, 100))) }
             "osdOnStart" -> settings.updatePlayback { it.copy(osdOnStart = boolean(value)) }
-            "previewDelay" -> settings.updateAppearance { it.copy(previewDelayMs = number(value, listOf(1000, 1500, 2000))) }
+            "previewDelay" -> settings.updateAppearance { require(it.previewMode == PreviewMode.AUTOMATIC); it.copy(previewDelayMs = number(value, listOf(1000, 1500, 2000))) }
             "osdClock" -> settings.updateAppearance { it.copy(showOsdClock = boolean(value)) }
             "osdTechnical" -> settings.updateAppearance { it.copy(showOsdTechnical = boolean(value)) }
             "previewMode" -> settings.updateAppearance { it.withPreviewMode(choice(value, PreviewMode.entries)) }

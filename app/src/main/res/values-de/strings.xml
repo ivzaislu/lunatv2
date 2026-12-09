@@ -625,4 +625,10 @@
     <string name="lan_web_keep_values">Leere Verbindungsfelder behalten gespeicherte Werte. Gespeicherte Geheimnisse werden nicht angezeigt.</string>
     <string name="lan_web_clear_field">Gespeicherten Wert löschen</string>
     <string name="lan_web_edit_connection">Verbindungseinstellungen</string>
+    <string name="lan_web_back">Zurück</string>
+    <string name="lan_web_disconnect">Trennen</string>
+    <string name="lan_web_connected">Verbunden · lokales Netzwerk</string>
+    <string name="lan_web_connect">Verbinden</string>
+    <string name="lan_web_pin">TV-PIN</string>
+    <string name="lan_web_session">Sitzung: 30 Minuten</string>
 </resources>

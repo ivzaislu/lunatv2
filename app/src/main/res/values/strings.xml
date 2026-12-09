@@ -626,4 +626,10 @@
     <string name="lan_web_keep_values">Blank connection fields keep saved values. Saved secrets are never displayed.</string>
     <string name="lan_web_clear_field">Clear saved value</string>
     <string name="lan_web_edit_connection">Connection settings</string>
+    <string name="lan_web_back">Back</string>
+    <string name="lan_web_disconnect">Disconnect</string>
+    <string name="lan_web_connected">Connected · local network</string>
+    <string name="lan_web_connect">Connect</string>
+    <string name="lan_web_pin">TV PIN</string>
+    <string name="lan_web_session">Session: 30 minutes</string>
 </resources>
