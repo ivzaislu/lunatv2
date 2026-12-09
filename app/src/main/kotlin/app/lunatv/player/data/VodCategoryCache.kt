@@ -66,6 +66,15 @@ internal class VodCategoryCache(
         }
     }.flowOn(Dispatchers.IO)
 
+    /** Read counters for the settings list without network or extending the 30-day lifetime. */
+    suspend fun peek(sources: List<MovieSource>): Map<String, Pair<VodCategorySummary?, VodCategorySummary?>> =
+        withContext(Dispatchers.IO) {
+            sources.associate { source ->
+                source.id to (runCatching { store.read(source, MediaKind.MOVIE)?.summary }.getOrNull() to
+                    runCatching { store.read(source, MediaKind.SERIES)?.summary }.getOrNull())
+            }
+        }
+
     suspend fun prune() = withContext(Dispatchers.IO) { store.pruneIfDue(now()) }
     suspend fun pruneSources(keep: Set<String>) = withContext(Dispatchers.IO) { store.pruneSources(keep) }
 }

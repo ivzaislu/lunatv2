@@ -92,6 +92,8 @@ internal class SourceCheckController(
     private var job: Job? = null
     private var activeId: String? = null
 
+    suspend fun awaitCurrent() { job?.join() }
+
     fun cancel() {
         generation++
         job?.cancel(); job = null

@@ -101,6 +101,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         }
     }
 
+    internal val summarySources = dao.summarySources()
     internal val movieSources = dao.movieSources()
     internal val seriesSources = dao.seriesSources()
 

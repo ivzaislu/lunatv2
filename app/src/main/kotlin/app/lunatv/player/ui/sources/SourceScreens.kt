@@ -24,6 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.data.CatalogSummary
+import app.lunatv.player.data.PlaylistSort
+import app.lunatv.core.PlaylistGroupPolicy
+import app.lunatv.core.VodCategorySummary
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lunatv.player.ui.settings.SettingsLocalBack
+import app.lunatv.player.ui.settings.SettingChoice
+import app.lunatv.player.ui.settings.SettingsHeading
 import app.lunatv.player.data.ImportProgress
 import app.lunatv.player.data.ImportStage
 import app.lunatv.core.Connection
@@ -48,189 +55,262 @@ private fun ErrorLine(error: SourceError?) {
         color = C.Text, fontSize = 14.sp)
 }
 
+internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT }
+
 @Composable
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
-                        onAdd: () -> Unit, onEdit: (Source) -> Unit, onToggle: (Source) -> Unit,
+                        selected: String?, onSelect: (String?) -> Unit,
+                        onAdd: () -> Unit, onEdit: (Source, SourceEditSection) -> Unit, onToggle: (Source) -> Unit,
                         onDelete: (Source, () -> Unit) -> Unit,
                         checks: Map<String, SourceCheck>, onCheck: (Source) -> Unit, onCancelCheck: () -> Unit,
-                        catalogs: List<CatalogSummary>, onImport: (Source) -> Unit, progress: ImportProgress? = null) {
-    DisposableEffect(Unit) { onDispose { onCancelCheck() } }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var confirming by remember { mutableStateOf<String?>(null) }
-    val first = remember { FocusRequester() }
-    val tmdbEntry = remember { FocusRequester() }
-    val sourceList = rememberLazyListState()
-    var tmdbSource by remember { mutableStateOf<String?>(null) }
-    var restoreTmdb by remember { mutableStateOf(false) }
-    val tmdb = (LocalContext.current.applicationContext as LunaApplication).graph.tmdb
+                        catalogs: List<CatalogSummary>, onImport: (Source) -> Unit, progress: ImportProgress? = null,
+                        updatingAll: Boolean = false, onUpdateAll: () -> Unit) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val settings = graph.settings
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
-    val configuredSource = sources.firstOrNull { it.id == tmdbSource }
-    if (configuredSource != null) {
-        SourceTmdbPolicyScreen(configuredSource) { tmdbSource = null; restoreTmdb = true }
+    val sort by settings.playlistSort.collectAsStateWithLifecycle(initialValue = PlaylistSort.NAME)
+    val ordered = remember(sources, sort) {
+        when (sort) {
+            PlaylistSort.NAME -> sources
+            PlaylistSort.NAME_DESC -> sources.sortedByDescending { it.name.lowercase(java.util.Locale.ROOT) }
+            PlaylistSort.TYPE -> sources.sortedWith(compareBy({ it.kind.name }, { it.name.lowercase(java.util.Locale.ROOT) }))
+        }
+    }
+    val revisions by graph.sources.summarySources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val counts by produceState<Map<String, Pair<VodCategorySummary?, VodCategorySummary?>>>(emptyMap(), revisions, selected) {
+        value = graph.vodCategories.peek(revisions)
+    }
+    val first = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    var lastSelected by remember { mutableStateOf<String?>(null) }
+    var child by remember(selected) { mutableStateOf<String?>(null) }
+    var confirming by remember(selected) { mutableStateOf(false) }
+    var settingsError by remember { mutableStateOf(false) }
+    fun change(action: suspend () -> Unit) {
+        scope.launch {
+            try { action(); settingsError = false }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { settingsError = true }
+        }
+    }
+    fun status(source: Source, saved: CatalogSummary?): Int {
+        val check = checks[source.id]
+        return when (check?.phase) {
+            CheckPhase.CHECKING -> if (check.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
+            CheckPhase.ERROR -> if (check.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
+            CheckPhase.PARTIAL -> R.string.playlist_partial_saved
+            CheckPhase.VERIFIED -> if (saved?.partial == true) R.string.playlist_partial_saved
+                else if (check.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
+            null -> if (saved?.partial == true) R.string.playlist_partial_saved
+                else if (saved != null) R.string.source_import_done else R.string.unverified
+        }
+    }
+    @Composable fun summary(source: Source, saved: CatalogSummary?): String {
+        val parts = mutableListOf<String>()
+        if (source.loadLive) parts.add(stringResource(R.string.playlist_channels, saved?.entries?.toString() ?: "—"))
+        val pair = counts[source.id]
+        if (source.loadMovies && source.kind != SourceKind.M3U) {
+            // Stalker VOD includes legacy series; never mislabel the raw count as films.
+            val raw = pair?.first?.endpointCounts?.get("vod")
+            if (source.kind == SourceKind.STALKER) parts.add(stringResource(R.string.vod_summary_vod_rows, raw?.toString() ?: "—"))
+            else parts.add(stringResource(R.string.playlist_movies, raw?.toString() ?: "—"))
+        }
+        if (source.loadSeries && source.kind != SourceKind.M3U) {
+            val raw = pair?.second?.endpointCounts?.get("series")
+            if (source.kind == SourceKind.STALKER) parts.add(stringResource(R.string.vod_summary_series_rows, raw?.toString() ?: "—"))
+            else parts.add(stringResource(R.string.playlist_series, raw?.toString() ?: "—"))
+        }
+        return parts.joinToString(" · ")
+    }
+    val source = sources.firstOrNull { it.id == selected }
+    if (source == null) {
+        LaunchedEffect(selected) { if (selected != null) onSelect(null) }
+        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(ordered, key = { it.id }) { row ->
+                val saved = catalogs.firstOrNull { it.sourceId == row.id }
+                val check = checks[row.id]
+                val subtitle = summary(row, saved)
+                val state = if (check?.phase == CheckPhase.CHECKING || check?.phase == CheckPhase.ERROR ||
+                    check?.phase == CheckPhase.PARTIAL || saved?.partial == true) stringResource(status(row, saved)) else null
+                SettingRow(row.name, { lastSelected = row.id; onSelect(row.id) },
+                    Modifier.then(if (row.id == (lastSelected ?: ordered.firstOrNull()?.id)) Modifier.focusRequester(first) else Modifier),
+                    value = subtitle.ifBlank { stringResource(row.kind.label()) }, hint = state,
+                    symbol = if (row.enabled) "●" else "○", enabled = !busy)
+            }
+            item {
+                SettingsHeading(stringResource(R.string.playlists))
+                SettingChoice(stringResource(R.string.playlist_sort), PlaylistSort.entries, sort, title = {
+                    stringResource(when (it) {
+                        PlaylistSort.NAME -> R.string.playlist_sort_name
+                        PlaylistSort.NAME_DESC -> R.string.playlist_sort_desc
+                        PlaylistSort.TYPE -> R.string.playlist_sort_type
+                    })
+                }) { value -> change { settings.setPlaylistSort(value) } }
+                SettingRow(stringResource(R.string.add_source), onAdd,
+                    Modifier.then(if (ordered.isEmpty()) Modifier.focusRequester(first) else Modifier), symbol = "+", enabled = !busy)
+                SettingRow(stringResource(if (updatingAll) R.string.cancel else R.string.playlist_update_all),
+                    if (updatingAll) onCancelCheck else onUpdateAll,
+                    enabled = !busy && (updatingAll || (checks.values.none { it.phase == CheckPhase.CHECKING } &&
+                        ordered.any { it.enabled && it.loadLive && it.kind != SourceKind.VPORTAL })))
+                ErrorLine(error)
+                if (settingsError) ErrorLine(SourceError.STORAGE)
+            }
+        }
+        LaunchedEffect(selected, ordered.map { it.id }) {
+            val index = ordered.indexOfFirst { it.id == lastSelected }.coerceAtLeast(0)
+            if (ordered.isNotEmpty()) list.scrollToItem(index)
+            repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect }
+        }
         return
     }
-    LaunchedEffect(restoreTmdb, selected) {
-        if (restoreTmdb) {
-            val index = sources.indexOfFirst { it.id == selected }
-            if (index >= 0) sourceList.scrollToItem(index + 1)
-            repeat(10) {
-                withFrameNanos {}
-                if (runCatching { val result: Any? = tmdbEntry.requestFocus(); result != false }.getOrDefault(false)) {
-                    restoreTmdb = false
-                    return@LaunchedEffect
-                }
-            }
-            restoreTmdb = false
-        }
+
+    SettingsLocalBack(child == null) {
+        if (confirming) confirming = false else onSelect(null)
     }
-    LazyColumn(Modifier.fillMaxSize(), state = sourceList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (child == "groups") {
+        PlaylistGroupsScreen(source) { child = null }
+        return
+    }
+    if (child == "tmdb") {
+        SourceTmdbPolicyScreen(source) { child = null }
+        return
+    }
+    val saved = catalogs.firstOrNull { it.sourceId == source.id }
+    val check = checks[source.id]
+    val active = check?.phase == CheckPhase.CHECKING
+    val importing = active && check?.mode == CheckMode.IMPORT
+    val checking = active && !importing
+    val operationBusy = busy || updatingAll || checks.values.any { it.phase == CheckPhase.CHECKING }
+    val connection by produceState<Connection?>(null, source, revisions) {
+        value = try { graph.sources.open(source.id)?.second }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    }
+    val safeAddress = connection?.endpoint?.let { raw ->
+        runCatching { android.net.Uri.parse(raw).let { uri ->
+            // Only scheme/host/port, never a path or query containing credentials.
+            if (uri.host == null) "—" else uri.scheme + "://" + uri.host +
+                if (uri.port >= 0) ":" + uri.port else ""
+        } }.getOrNull()
+    }
+    val entry = remember(source.id) { FocusRequester() }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
-            Text(stringResource(R.string.source_check_hint), color = C.Secondary, fontSize = 14.sp)
-            Spacer(Modifier.height(12.dp))
-            SettingRow(stringResource(R.string.add_source), onAdd, Modifier.focusRequester(first), symbol = "+", enabled = !busy)
-            ErrorLine(error)
-        }
-        items(sources, key = { it.id }) { source ->
-            Column(Modifier.fillMaxWidth().background(C.Surface, RoundedCornerShape(10.dp)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingRow(source.name, { selected = if (selected == source.id) null else source.id; confirming = null },
-                    value = stringResource(source.kind.label()), symbol = if (selected == source.id) "⌃" else "›",
-                    selected = selected == source.id, enabled = !busy)
-                Text(stringResource(source.kind.label()) + " · " +
-                    stringResource(if (source.enabled) R.string.source_enabled else R.string.source_disabled) +
-                    " · " + stringResource(when (checks[source.id]?.phase) {
-                        CheckPhase.CHECKING -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
-                        CheckPhase.VERIFIED -> if (source.kind == SourceKind.XTREAM && checks[source.id]?.mode == CheckMode.CHECK) R.string.xtream_check_verified
-                            else if (source.kind == SourceKind.STALKER && checks[source.id]?.mode == CheckMode.CHECK) R.string.stalker_check_verified
-                            else if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
-                        CheckPhase.PARTIAL -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_partial else R.string.source_check_partial
-                        CheckPhase.ERROR -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
-                        null -> R.string.unverified
-                    }), color = C.Secondary, fontSize = 13.sp)
-                if (selected == source.id) {
-                    val check = checks[source.id]
-                    catalogs.firstOrNull { it.sourceId == source.id }?.let { saved ->
-                        Text(stringResource(R.string.source_import_saved, saved.entries, saved.skipped),
-                            color = C.Secondary, fontSize = 13.sp)
-                    }
-                    if (source.kind == SourceKind.M3U) {
-                        Text(stringResource(R.string.source_import_hint), color = C.Secondary, fontSize = 13.sp)
-                        val importing = check?.phase == CheckPhase.CHECKING && check.mode == CheckMode.IMPORT
-                        val checking = check?.phase == CheckPhase.CHECKING && !importing
-                        TvButton(stringResource(if (importing) R.string.cancel else R.string.source_import_action),
-                            { if (importing) onCancelCheck() else onImport(source) },
-                            enabled = !busy && !checking)
-                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
-                            { if (checking) onCancelCheck() else onCheck(source) },
-                            enabled = !busy && !importing)
-                        progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
-                            val stage = stringResource(when (p.stage) {
-                                ImportStage.CONNECTING -> R.string.import_connecting
-                                ImportStage.PROCESSING -> R.string.import_processing
-                                ImportStage.PUBLISHING -> R.string.import_publishing
-                                ImportStage.DONE -> R.string.source_import_done
-                                ImportStage.FAILED -> R.string.source_import_error
-                            })
-                            Text(stage, color = C.Accent, fontSize = 13.sp)
-                            Text(stringResource(R.string.import_progress, p.entries, p.bytes / 1048576.0),
-                                color = C.Text, fontSize = 13.sp)
-                            Text(stringResource(R.string.import_timings, p.elapsedMs / 1000.0,
-                                p.encryptionMs / 1000.0, p.storageMs / 1000.0),
-                                color = C.Secondary, fontSize = 12.sp)
-                        }
-                        check?.counts?.let { counts ->
-                            Text(stringResource(R.string.source_check_counts, counts.entries, counts.skipped, counts.unsupported),
-                                color = C.Secondary, fontSize = 13.sp)
-                        }
-                        check?.failure?.let { failure ->
-                            Text(stringResource(when (failure) {
-                                CheckFailure.STORAGE -> R.string.source_storage_error
-                                CheckFailure.ACCESS -> R.string.source_check_access_error
-                                CheckFailure.NETWORK -> R.string.source_check_network_error
-                                CheckFailure.PLAYLIST -> R.string.source_check_playlist_error
-                                CheckFailure.LIMIT -> R.string.source_check_limit_error
-                            }), color = C.Text, fontSize = 13.sp)
-                        }
-                        check?.httpCode?.let { Text("HTTP $it", color = C.Secondary, fontSize = 12.sp) }
-                        check?.detail?.let { detail ->
-                            Text(if (detail == "HLS_MANIFEST") stringResource(R.string.import_hls_manifest) else detail,
-                                color = C.Secondary, fontSize = 12.sp)
-                        }
-                    }
-                    if (source.kind == SourceKind.XTREAM) {
-                        Text(stringResource(R.string.xtream_check_hint), color = C.Secondary, fontSize = 13.sp)
-                        val importing = check?.phase == CheckPhase.CHECKING && check.mode == CheckMode.IMPORT
-                        val checking = check?.phase == CheckPhase.CHECKING && !importing
-                        if (source.loadLive) TvButton(stringResource(if (importing) R.string.cancel else R.string.source_import_action),
-                            { if (importing) onCancelCheck() else onImport(source) }, enabled = !busy && !checking)
-                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
-                            { if (checking) onCancelCheck() else onCheck(source) }, enabled = !busy && !importing)
-                        progress?.takeIf { it.sourceId == source.id && importing }?.let {
-                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
-                        }
-                        check?.counts?.let {
-                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
-                        }
-                        check?.failure?.let { failure ->
-                            Text(stringResource(when (failure) {
-                                CheckFailure.STORAGE -> R.string.source_storage_error
-                                CheckFailure.ACCESS -> R.string.source_check_access_error
-                                CheckFailure.NETWORK -> R.string.source_check_network_error
-                                else -> R.string.xtream_check_response_error
-                            }), color = C.Text, fontSize = 13.sp)
-                        }
-                    }
-                    if (source.kind == SourceKind.STALKER) {
-                        Text(stringResource(R.string.stalker_check_hint), color = C.Secondary, fontSize = 13.sp)
-                        val importing = check?.phase == CheckPhase.CHECKING && check.mode == CheckMode.IMPORT
-                        val checking = check?.phase == CheckPhase.CHECKING && !importing
-                        if (source.loadLive) TvButton(stringResource(if (importing) R.string.cancel else R.string.source_import_action),
-                            { if (importing) onCancelCheck() else onImport(source) },
-                            enabled = !busy && source.enabled && !checking)
-                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
-                            { if (checking) onCancelCheck() else onCheck(source) },
-                            enabled = !busy && source.enabled && !importing)
-                        progress?.takeIf { it.sourceId == source.id && importing }?.let {
-                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
-                        }
-                        check?.counts?.let {
-                            Text(stringResource(R.string.xtream_import_count, it.entries), color = C.Text, fontSize = 13.sp)
-                        }
-                        check?.failure?.let { failure ->
-                            Text(stringResource(when (failure) {
-                                CheckFailure.STORAGE -> R.string.source_storage_error
-                                CheckFailure.ACCESS -> R.string.source_check_access_error
-                                CheckFailure.NETWORK -> R.string.source_check_network_error
-                                else -> R.string.stalker_check_response_error
-                            }), color = C.Text, fontSize = 13.sp)
-                        }
-                    }
-                    if (source.loadMovies || source.loadSeries) {
-                        SettingRow(stringResource(R.string.tmdb_source_policy),
-                            { tmdbSource = source.id }, Modifier.focusRequester(tmdbEntry), enabled = !busy)
-                    }
-                    TvButton(stringResource(R.string.edit_source), { onEdit(source) }, enabled = !busy)
-                    TvButton(stringResource(if (source.enabled) R.string.disable_source else R.string.enable_source), { onToggle(source) }, enabled = !busy)
-                    TvButton(stringResource(R.string.delete_source), { confirming = source.id }, enabled = !busy)
-                    if (confirming == source.id) {
-                        Text(stringResource(R.string.confirm_delete, source.name), color = C.Text)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvButton(stringResource(R.string.delete_source), { onDelete(source) {
-                                confirming = null; selected = null
-                                scope.launch {
-                                    try { tmdb.removeSourcePolicy(source.id) }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { /* orphaned non-secret settings are harmless */ }
-                                }
-                            } }, enabled = !busy)
-                            TvButton(stringResource(R.string.cancel), { confirming = null }, enabled = !busy)
-                        }
-                    }
-                }
+            Text(source.name, color = C.Text, fontSize = 21.sp)
+            Text(stringResource(source.kind.label()) + " · " + summary(source, saved), color = C.Secondary, fontSize = 12.sp)
+            SettingRow(stringResource(R.string.playlist_enable), { onToggle(source) }, Modifier.focusRequester(entry),
+                symbol = if (source.enabled) "●" else "○", selected = source.enabled, enabled = !operationBusy)
+            SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
+                value = source.name, enabled = !operationBusy)
+            SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
+                value = safeAddress ?: "—", enabled = !operationBusy)
+            if (source.kind != SourceKind.VPORTAL) {
+                SettingRow(stringResource(R.string.playlist_epg_sources), { onEdit(source, SourceEditSection.GUIDE) },
+                    value = stringResource(if (connection?.epgUrl.isNullOrBlank()) R.string.playlist_epg_auto else R.string.playlist_epg_configured),
+                    enabled = !operationBusy)
+                SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
+                    value = if (connection?.userAgent.isNullOrBlank()) stringResource(R.string.playlist_not_set) else connection?.userAgent,
+                    enabled = !operationBusy)
+                SettingRow(stringResource(R.string.playlist_manage_groups), { child = "groups" },
+                    enabled = source.loadLive)
             }
+            SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
+                value = listOfNotNull(
+                    stringResource(R.string.nav_tv).takeIf { source.loadLive },
+                    stringResource(R.string.nav_movies).takeIf { source.loadMovies },
+                    stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), enabled = !operationBusy)
+            if (source.loadMovies || source.loadSeries)
+                SettingRow(stringResource(R.string.tmdb_source_policy), { child = "tmdb" })
+            SettingsHeading(stringResource(R.string.playlist_updates))
+            Text(stringResource(status(source, saved)), color = C.Secondary, fontSize = 13.sp)
+            if (source.kind != SourceKind.VPORTAL) {
+                if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
+                    { if (importing) onCancelCheck() else onImport(source) },
+                    enabled = importing || (!operationBusy && source.enabled))
+                SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
+                    { if (checking) onCancelCheck() else onCheck(source) },
+                    enabled = checking || (!operationBusy && source.enabled))
+            }
+            progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
+                Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, fontSize = 13.sp)
+                if (p.failedPage != null) Text(stringResource(R.string.playlist_failed_page, p.failedPage,
+                    p.failure?.name.orEmpty()), color = C.Secondary, fontSize = 12.sp)
+            }
+            check?.failure?.let { failure ->
+                Text(stringResource(when (failure) {
+                    CheckFailure.STORAGE -> R.string.source_storage_error
+                    CheckFailure.ACCESS -> R.string.source_check_access_error
+                    CheckFailure.NETWORK -> R.string.source_check_network_error
+                    CheckFailure.LIMIT -> R.string.source_check_limit_error
+                    CheckFailure.PLAYLIST -> when (source.kind) {
+                        SourceKind.STALKER -> R.string.stalker_check_response_error
+                        SourceKind.XTREAM -> R.string.xtream_check_response_error
+                        else -> R.string.source_check_playlist_error
+                    }
+                }), color = C.Text, fontSize = 13.sp)
+            }
+            if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, fontSize = 12.sp)
+            ErrorLine(error)
+            SettingRow(stringResource(R.string.delete_source), { confirming = true }, enabled = !operationBusy)
+            if (confirming) {
+                Text(stringResource(R.string.confirm_delete, source.name), color = C.Text)
+                SettingRow(stringResource(R.string.delete_source), { onDelete(source) {
+                    onSelect(null)
+                    change { graph.tmdb.removeSourcePolicy(source.id); settings.removePlaylistGroups(source.id) }
+                } }, enabled = !operationBusy)
+                SettingRow(stringResource(R.string.cancel), { confirming = false })
+            }
+            SettingRow(stringResource(R.string.back), { onSelect(null) })
         }
     }
+    LaunchedEffect(source.id, child) {
+        repeat(10) { withFrameNanos {}; if (runCatching { entry.requestFocus() }.getOrDefault(false)) return@LaunchedEffect }
+    }
+}
+
+@Composable
+private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val policies by graph.settings.playlistGroups.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val policy = policies[source.id] ?: PlaylistGroupPolicy()
+    val flow = remember(source.id) { graph.sources.liveGroups(source.id) }
+    val groups by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rows = remember(groups, policy.alphabetical) {
+        if (policy.alphabetical) groups.sortedBy { it.name.lowercase(java.util.Locale.ROOT) } else groups
+    }
+    val scope = rememberCoroutineScope()
+    var failed by remember { mutableStateOf(false) }
+    fun update(action: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
+        scope.launch {
+            try { graph.settings.updatePlaylistGroups(source.id, action); failed = false }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { failed = true }
+        }
+    }
+    val first = remember { FocusRequester() }
+    SettingsLocalBack(true, back)
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            Text(stringResource(R.string.playlist_manage_groups), color = C.Text, fontSize = 21.sp)
+            SettingChoice(stringResource(R.string.playlist_group_sort), listOf(false, true), policy.alphabetical,
+                title = { stringResource(if (it) R.string.playlist_sort_name else R.string.playlist_group_original) },
+                modifier = Modifier.focusRequester(first)) { value -> update { it.copy(alphabetical = value) } }
+            SettingRow(stringResource(R.string.playlist_show_all_groups), { update { it.setAll(groups.map { g -> g.id }, true) } })
+            SettingRow(stringResource(R.string.playlist_hide_all_groups), { update { it.setAll(groups.map { g -> g.id }, false) } })
+            SettingRow(stringResource(R.string.playlist_show_new_groups), {
+                update { it.setShowNew(groups.map { g -> g.id }, !it.showNew) }
+            }, symbol = if (policy.showNew) "●" else "○", selected = policy.showNew)
+            SettingsHeading(stringResource(R.string.ui_groups))
+            if (failed) ErrorLine(SourceError.STORAGE)
+        }
+        items(rows, key = { it.id }) { group ->
+            val visible = policy.visible(group.id)
+            SettingRow(group.name.ifBlank { stringResource(R.string.catalog_ungrouped) },
+                { update { it.setVisible(group.id, !it.visible(group.id)) } },
+                value = stringResource(R.string.playlist_channels, group.count.toString()),
+                symbol = if (visible) "●" else "○", selected = visible)
+        }
+        item { SettingRow(stringResource(R.string.back), back) }
+    }
+    LaunchedEffect(source.id) { withFrameNanos {}; runCatching { first.requestFocus() } }
 }
 
 @Composable
@@ -254,7 +334,8 @@ internal fun Field(label: String, value: String, onChange: (String) -> Unit, mod
 @Composable
 internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, error: SourceError?,
                         first: FocusRequester,
-                        onSave: (String, Connection, Boolean, Boolean, Boolean) -> Unit, onBack: () -> Unit) {
+                        onSave: (String, Connection, Boolean, Boolean, Boolean) -> Unit, onBack: () -> Unit,
+                        section: SourceEditSection = SourceEditSection.ALL) {
     val old = editing?.connection
     val source = editing?.source
     var name by remember(source?.id, kind) { mutableStateOf(source?.name.orEmpty()) }
@@ -280,9 +361,10 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(kind.label()), color = C.Text, fontSize = 24.sp)
-        Text(stringResource(R.string.sources_unverified), color = C.Secondary, fontSize = 13.sp)
-        Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first), enabled = !busy)
-        if (kind == SourceKind.VPORTAL || kind == SourceKind.XTREAM) {
+        if (section == SourceEditSection.ALL || section == SourceEditSection.NAME)
+            Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first), enabled = !busy)
+        if ((section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) &&
+            (kind == SourceKind.VPORTAL || kind == SourceKind.XTREAM)) {
             Field(stringResource(R.string.full_link), link, { link = it }, secret = true, enabled = !busy)
             TvButton(stringResource(R.string.import_link), {
                 try {
@@ -292,7 +374,10 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
                 } catch (_: IllegalArgumentException) { invalid = true }
             }, enabled = !busy && link.isNotBlank())
         }
-        Field(stringResource(R.string.source_address), endpoint, { endpoint = it }, secret = true, enabled = !busy)
+        if (section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) {
+        Field(stringResource(R.string.source_address), endpoint, { endpoint = it },
+            Modifier.then(if (section == SourceEditSection.CONNECTION) Modifier.focusRequester(first) else Modifier),
+            secret = true, enabled = !busy)
         if (kind == SourceKind.XTREAM) {
             Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
             Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)
@@ -320,11 +405,20 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
                 }
             }
         }
+        }
+        if (section == SourceEditSection.GUIDE) {
+            Field(stringResource(R.string.epg_address), epg, { epg = it }, Modifier.focusRequester(first), secret = true, enabled = !busy)
+            Field(stringResource(R.string.epg_shift), shift, { shift = it }, enabled = !busy)
+        }
+        if (section == SourceEditSection.AGENT)
+            Field("User-Agent", agent, { agent = it }, Modifier.focusRequester(first), enabled = !busy)
+        if (section == SourceEditSection.ALL || section == SourceEditSection.CONTENT) {
         Text(stringResource(R.string.content_selection), color = C.Secondary)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (kind != SourceKind.VPORTAL) TvButton(stringResource(R.string.nav_tv), { live = !live }, selected = live, enabled = !busy)
             TvButton(stringResource(R.string.nav_movies), { movies = !movies }, selected = movies, enabled = !busy)
             TvButton(stringResource(R.string.nav_series), { series = !series }, selected = series, enabled = !busy)
+        }
         }
         if (invalid) ErrorLine(SourceError.INVALID)
         ErrorLine(error)

@@ -31,6 +31,21 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     internal val importProgress = catalog.progress
     internal val catalogSummaries = catalog.summaries.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), emptyList())
+    private val mutableUpdatingAll = MutableStateFlow(false)
+    internal val updatingAll = mutableUpdatingAll.asStateFlow()
+    private var batchJob: kotlinx.coroutines.Job? = null
+    internal fun updateAll() {
+        if (_busy.value || batchJob?.isActive == true || checks.states.value.values.any { it.phase == CheckPhase.CHECKING }) return
+        batchJob = viewModelScope.launch {
+            mutableUpdatingAll.value = true
+            try {
+                for (source in sources.value.filter { it.enabled && it.loadLive && it.kind != SourceKind.VPORTAL }) {
+                    importCatalog(source)
+                    checks.awaitCurrent()
+                }
+            } finally { mutableUpdatingAll.value = false }
+        }
+    }
     internal fun importCatalog(source: Source) {
         if (!_busy.value && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)) checks.start(source, CheckMode.IMPORT) {
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
@@ -45,12 +60,18 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } })
     internal val checkStates = checks.states
     internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
-    fun cancelCheck() = checks.cancel()
+    fun cancelCheck() { batchJob?.cancel(); checks.cancel() }
 
-    fun clear() { checks.cancel(); if (!_busy.value) { _editing.value = null; _error.value = null } }
+    // Closing a settings page must not cancel an already requested import.
+    fun clear() { if (!_busy.value) { _editing.value = null; _error.value = null } }
+    internal fun rename(id: String, name: String, onSaved: () -> Unit) = perform {
+        repo.rename(id, name)
+        _editing.value = null
+        onSaved()
+    }
     private fun perform(action: suspend () -> Unit) {
         if (_busy.value) return
-        checks.cancel()
+        cancelCheck()
         _busy.value = true
         _error.value = null
         viewModelScope.launch {

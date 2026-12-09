@@ -46,6 +46,9 @@ data class MovieSource(val id: String, val name: String, val revision: String,
 @Dao
 interface SourceDao {
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.kind IN ('XTREAM', 'STALKER', 'VPORTAL') ORDER BY s.name COLLATE NOCASE, s.id""")
+    fun summarySources(): Flow<List<MovieSource>>
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER')
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun movieSources(): Flow<List<MovieSource>>
