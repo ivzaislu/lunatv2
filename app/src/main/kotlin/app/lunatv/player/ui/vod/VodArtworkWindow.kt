@@ -20,6 +20,15 @@ internal fun vodPosterRowHeight(width: Float, height: Float, gap: Float): Float 
     return ideal.coerceAtMost(available - metadataReserve)
 }
 
+/** Show at most 28 dp of the next row, only when metadata has room.
+ * The inter-row gap is additional and also reserved at the end of the list. */
+internal fun vodNextRowPeekHeight(height: Float, rowHeight: Float, gap: Float): Float {
+    val available = height.coerceAtLeast(0f)
+    val metadataReserve = minOf(210f, available * 0.48f)
+    val peek = (available - rowHeight - metadataReserve - gap).coerceIn(0f, 28f)
+    return if (peek >= 8f) peek else 0f
+}
+
 internal fun vodRightWrap(index: Int, count: Int, hasMore: Boolean): Int? =
     (index + 1).takeIf { index >= 0 && index < count &&
         index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1 && (it < count || hasMore) }

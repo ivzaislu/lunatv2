@@ -24,6 +24,14 @@ class VodArtworkWindowTest {
         assertEquals(0f, vodPosterRowHeight(width, 0f, 8f), 0.01f)
     }
 
+    @Test fun nextRowPeekIsSmallAndUsesOnlySurplusHeight() {
+        val row = vodPosterRowHeight(914f, 530f, 8f)
+        assertEquals(28f, vodNextRowPeekHeight(530f, row, 8f), 0.01f)
+        assertEquals(14f, vodNextRowPeekHeight(442f, 210f, 8f), 0.01f)
+        assertEquals(0f, vodNextRowPeekHeight(432f, 210f, 8f), 0.01f)
+        assertEquals(0f, vodNextRowPeekHeight(300f, 156f, 8f), 0.01f)
+    }
+
     @Test fun rightFromSeventhCardMovesToNextRowOrWaitsForNextPage() {
         assertNull(vodRightWrap(5, 14, false))
         assertEquals(7, vodRightWrap(6, 14, false))
