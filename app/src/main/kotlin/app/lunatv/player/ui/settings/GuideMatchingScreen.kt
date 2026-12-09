@@ -27,8 +27,9 @@ internal fun GuideMatchingScreen(first: FocusRequester, detailed: Boolean) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = null)
+    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = null)
+    val ready = overrides != null && selections != null && feeds.isNotEmpty() && catalogs.isNotEmpty()
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val visible = LocalSettingsPageVisible.current
     var report by remember(feeds, catalogs, overrides, selections, publication) { mutableStateOf<EpgMatchingReport?>(null) }
@@ -44,16 +45,17 @@ internal fun GuideMatchingScreen(first: FocusRequester, detailed: Boolean) {
     }
     // Selecting "Check channel matching" starts the first check. Diagnostics
     // only starts a scan when the user explicitly presses the check action.
-    LaunchedEffect(feeds, catalogs, visible) {
-        if (!detailed && !started && visible && feeds.isNotEmpty() && catalogs.isNotEmpty()) {
+    LaunchedEffect(ready, visible) {
+        if (!detailed && !started && visible && ready) {
             started = true
             request++
         }
     }
     LaunchedEffect(request, feeds, catalogs, overrides, selections, publication, visible) {
-        if (request == 0 || !visible || feeds.isEmpty() || catalogs.isEmpty()) return@LaunchedEffect
+        if (request == 0 || !visible || !ready) return@LaunchedEffect
         loading = true
         failed = false
+        report = null
         try { report = graph.epg.matchingStats() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
@@ -62,7 +64,7 @@ internal fun GuideMatchingScreen(first: FocusRequester, detailed: Boolean) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingRow(stringResource(R.string.epg_check_matching), { request++ },
-            Modifier.focusRequester(first), enabled = !loading && feeds.isNotEmpty() && catalogs.isNotEmpty())
+            Modifier.focusRequester(first), enabled = !loading && ready)
         if (detailed) {
             Text(stringResource(R.string.epg_source_count, feeds.size), color = C.Secondary, style = T.MenuValue)
             counts?.let { Text(stringResource(R.string.epg_cached_counts, it.first, it.second),
@@ -93,5 +95,10 @@ internal fun GuideMatchingScreen(first: FocusRequester, detailed: Boolean) {
             }
         }
     }
-    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+    LaunchedEffect(ready, loading) {
+        if (ready && !loading) {
+            withFrameNanos {}
+            runCatching { first.requestFocus() }
+        }
+    }
 }

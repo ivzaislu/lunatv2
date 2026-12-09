@@ -34,8 +34,10 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
     var updated by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Int?>(null) }
-    val addFocus = remember { FocusRequester() }
-    var restoreAdd by remember { mutableStateOf(false) }
+    val restoreFocus = remember { FocusRequester() }
+    // A changed URL has a different row key. Restore to that new row rather
+    // than to the removed entry; on deletion select a neighbour or Add.
+    var restoreTarget by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(saved, publication, visible, busy) {
         if (visible) updated = try { graph.epg.feedUpdates() }
         catch (e: CancellationException) { throw e }
@@ -51,34 +53,46 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
         withFrameNanos {}
         runCatching { first.requestFocus() }
     }
-    LaunchedEffect(visible, restoreAdd) {
-        if (visible && restoreAdd) {
-            repeat(6) {
-                withFrameNanos {}
-                if (runCatching { addFocus.requestFocus() }.isSuccess) {
-                    restoreAdd = false
-                    return@LaunchedEffect
-                }
+    LaunchedEffect(visible, restoreTarget, urls) {
+        val target = restoreTarget ?: return@LaunchedEffect
+        if (!visible || (target.isNotEmpty() && target !in urls)) return@LaunchedEffect
+        repeat(6) {
+            withFrameNanos {}
+            if (runCatching {
+                val result: Any? = restoreFocus.requestFocus()
+                result != false
+            }.getOrDefault(false)) {
+                restoreTarget = null
+                return@LaunchedEffect
             }
-            restoreAdd = false
         }
+        restoreTarget = null
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         urls.forEachIndexed { index, url ->
             key(url) {
                 val title = guideFeedDisplayName(url, titles)
-                SettingsPageLink(title, if (index == 0) Modifier.focusRequester(first) else Modifier,
+                val modifier = Modifier
+                    .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                    .then(if (restoreTarget == url || (restoreTarget == "" && index == 0))
+                        Modifier.focusRequester(restoreFocus) else Modifier)
+                SettingsPageLink(stringResource(R.string.guide_feed_item, index + 1, title), modifier,
                     value = updated[url]?.let { stringResource(R.string.guide_last_update, guideDate(it)) },
                     enabled = !busy) { input ->
-                    GuideFeedDetailsScreen(url, titles[epgFeedScope(url)].orEmpty(), input) { restoreAdd = true }
+                    GuideFeedDetailsScreen(url, titles[epgFeedScope(url)].orEmpty(), input) { target ->
+                        restoreTarget = target.orEmpty()
+                    }
                 }
             }
         }
         SettingsPageLink(stringResource(R.string.guide_feed_add),
-            (if (urls.isEmpty()) Modifier.focusRequester(first) else Modifier).focusRequester(addFocus),
+            Modifier.then(if (urls.isEmpty()) Modifier.focusRequester(first) else Modifier)
+                .then(if (urls.isEmpty() && restoreTarget == "") Modifier.focusRequester(restoreFocus) else Modifier),
             enabled = !busy && urls.size < GuideFeeds.MAX_URLS) { input ->
-            GuideFeedAddScreen(input) { url, name -> graph.settings.saveGuideFeed(null, url, name) }
+            GuideFeedAddScreen(input, onSaved = { restoreTarget = it }) { url, name ->
+                graph.settings.saveGuideFeed(null, url, name)
+            }
         }
         if (urls.isNotEmpty()) {
             SettingRow(stringResource(R.string.guide_refresh_saved), {
@@ -111,7 +125,8 @@ private fun GuideFeedFields(name: String, onName: (String) -> Unit, url: String,
 
 /** The same editor adds an EPG feed from the library or from a playlist. */
 @Composable
-internal fun GuideFeedAddScreen(first: FocusRequester, save: suspend (String, String) -> Unit) {
+internal fun GuideFeedAddScreen(first: FocusRequester, onSaved: (String) -> Unit = {},
+                                save: suspend (String, String) -> Unit) {
     val navigator = LocalSettingsPages.current
     val page = remember { navigator.stack.last() }
     val scope = rememberCoroutineScope()
@@ -127,7 +142,11 @@ internal fun GuideFeedAddScreen(first: FocusRequester, save: suspend (String, St
                 busy = true
                 error = null
                 scope.launch {
-                    try { save(url, name); navigator.popIfCurrent(page) }
+                    try {
+                        save(url, name)
+                        onSaved(url.trim())
+                        navigator.popIfCurrent(page)
+                    }
                     catch (e: CancellationException) { throw e }
                     catch (_: IllegalArgumentException) { error = R.string.guide_feed_invalid }
                     catch (_: Exception) { error = R.string.source_storage_error }
@@ -142,7 +161,7 @@ internal fun GuideFeedAddScreen(first: FocusRequester, save: suspend (String, St
 
 @Composable
 private fun GuideFeedDetailsScreen(original: String, originalName: String, first: FocusRequester,
-                                   onRemovedOrReplaced: () -> Unit) {
+                                   onRemovedOrReplaced: (String?) -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val navigator = LocalSettingsPages.current
     val page = remember { navigator.stack.last() }
@@ -171,13 +190,13 @@ private fun GuideFeedDetailsScreen(original: String, originalName: String, first
         if (dirty) SettingRow(stringResource(R.string.guide_feed_save), {
             runAction {
                 graph.settings.saveGuideFeed(original, url, name)
-                if (url.trim() != original) onRemovedOrReplaced()
+                if (url.trim() != original) onRemovedOrReplaced(url.trim())
                 navigator.popIfCurrent(page)
                 null
             }
         }, enabled = !busy && url.isNotBlank())
         val index = urls.indexOf(original)
-        if (!dirty && !busy && urls.size > 1 && index >= 0) {
+        if (!dirty && urls.size > 1 && index >= 0) {
             SettingChoice(stringResource(R.string.guide_feed_order), urls.indices.toList(), index,
                 { (it + 1).toString() }) { target ->
                 if (target != index) runAction { graph.settings.moveGuideFeed(original, target); null }
@@ -188,8 +207,9 @@ private fun GuideFeedDetailsScreen(original: String, originalName: String, first
         }, enabled = !dirty && !busy)
         SettingsConfirmLink(stringResource(R.string.guide_feed_remove), stringResource(R.string.guide_feed_remove),
             { runAction {
+                val neighbour = urls.getOrNull(index + 1) ?: urls.getOrNull(index - 1)
                 graph.settings.removeGuideFeed(original)
-                onRemovedOrReplaced()
+                onRemovedOrReplaced(neighbour)
                 navigator.popIfCurrent(page)
                 null
             } }, enabled = !dirty && !busy, message = stringResource(R.string.guide_feed_delete_confirm))

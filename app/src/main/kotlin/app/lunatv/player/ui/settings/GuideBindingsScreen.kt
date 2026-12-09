@@ -48,25 +48,31 @@ private fun EpgBindingIssue.label() = when (match.kind) {
 @Composable
 internal fun GuideBindingsScreen(first: FocusRequester) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val sources by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
+    // Manual XMLTV binding is only supported for playlists using shared feeds.
+    // Provider-only playlists must not report a misleading missing global cache.
+    val sources = if (feeds.isEmpty()) emptyList() else catalogs.filter {
+        selections[it.sourceId]?.isEmpty() != true
+    }
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     var sourceId by remember { mutableStateOf<String?>(null) }
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: sources.firstOrNull()
     var filter by remember { mutableStateOf(EpgIssueFilter.ALL) }
     var query by remember { mutableStateOf("") }
-    var pages by remember(source, filter, query, feeds, publication) { mutableStateOf(listOf(0)) }
+    var pages by remember(source, filter, query, feeds, publication, selections) { mutableStateOf(listOf(0)) }
     var retry by remember { mutableIntStateOf(0) }
     var returnIndex by remember { mutableStateOf<Int?>(null) }
     val controls = first
     val itemFocus = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val list = rememberLazyListState()
-    var result by remember(source, filter, query, pages, feeds, publication, overrides, retry) { mutableStateOf<EpgIssuePage?>(null) }
-    var loading by remember(source, filter, query, pages, feeds, publication, overrides, retry) { mutableStateOf(true) }
-    var failed by remember(source, filter, query, pages, feeds, publication, overrides, retry) { mutableStateOf(false) }
-    LaunchedEffect(source, filter, query, pages, feeds, publication, overrides, retry) {
+    var result by remember(source, filter, query, pages, feeds, publication, overrides, selections, retry) { mutableStateOf<EpgIssuePage?>(null) }
+    var loading by remember(source, filter, query, pages, feeds, publication, overrides, selections, retry) { mutableStateOf(true) }
+    var failed by remember(source, filter, query, pages, feeds, publication, overrides, selections, retry) { mutableStateOf(false) }
+    LaunchedEffect(source, filter, query, pages, feeds, publication, overrides, selections, retry) {
         try {
             result = source?.let { graph.epg.bindingIssues(it, filter, query, pages.last()) }
         } catch (e: CancellationException) { throw e }

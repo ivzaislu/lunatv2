@@ -67,6 +67,7 @@ internal fun GuideSettingsScreen() {
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val visible = LocalSettingsPageVisible.current
     val scope = rememberCoroutineScope()
@@ -75,7 +76,7 @@ internal fun GuideSettingsScreen() {
     var result by remember { mutableStateOf<Int?>(null) }
     var updated by remember { mutableStateOf<Long?>(null) }
     // Cache publication / configuration / completion events replace the 10s poll.
-    LaunchedEffect(feeds, catalogs, publication, busy, visible) {
+    LaunchedEffect(feeds, catalogs, selections, publication, busy, visible) {
         if (visible) updated = try { graph.epg.lastUpdated() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
@@ -113,7 +114,7 @@ internal fun GuideSettingsScreen() {
             SettingChoice(stringResource(R.string.guide_interval), GuidePreferences.HOURS, p.refreshHours,
                 { stringResource(R.string.guide_interval_hours, it) }) { hours -> change { it.copy(refreshHours = hours) } }
         SettingsPageLink(stringResource(R.string.epg_binding_manager),
-            enabled = feeds.isNotEmpty() && catalogs.isNotEmpty()) { input ->
+            enabled = feeds.isNotEmpty() && catalogs.any { selections[it.sourceId]?.isEmpty() != true }) { input ->
             GuideBindingsScreen(input)
         }
         SettingRow(stringResource(R.string.guide_refresh), {
