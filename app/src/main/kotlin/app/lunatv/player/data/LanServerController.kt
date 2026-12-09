@@ -77,7 +77,7 @@ internal class LanServerController(
                         val job = SupervisorJob(currentCoroutineContext()[Job])
                         session = job
                         val importer = graph.catalog(CoroutineScope(job + Dispatchers.IO))
-                        val backend = LanSettingsBackend(app, graph, CoroutineScope(job + Dispatchers.IO))
+                        val backend = LanSettingsBackend(app, graph, CoroutineScope(job + Dispatchers.IO), importer)
                         val instance = LanImportServer(binding.first, binding.second, accessPin = pin, panel = backend) { request ->
                             runBlocking(job + Dispatchers.IO) {
                                 when (request) {

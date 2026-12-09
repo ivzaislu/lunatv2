@@ -152,34 +152,47 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         pair.first to cipher.open(pair.second)
     }
     suspend fun edit(id: String, kind: SourceKind, name: String, connection: Connection,
-                     live: Boolean, movies: Boolean, series: Boolean) = withContext(Dispatchers.IO) {
-        val validated = SourceInput.validate(kind, connection)
-        val label = SourceInput.name(name)
-        val encrypted = cipher.seal(id, validated)
-        stalkerLock.withLock {
-            stalkerSessions.remove(id)?.close()
-            xtreamSessions.remove(id)
-            xtreamVodSnapshots.invalidate(id)
-            db.withTransaction {
-                val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
-                require(current.kind == kind)
-                val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
-                val previous = cipher.open(dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE))
-                // Changing guide, agent, name or content visibility does not
-                // delete the saved channel catalogue. Identity/format changes
-                // must invalidate locators belonging to a different account.
-                val sameProvider = previous.endpoint == validated.endpoint &&
-                    previous.username == validated.username && previous.password == validated.password &&
-                    previous.mac == validated.mac && previous.portalKey == validated.portalKey &&
-                    previous.serial == validated.serial && previous.deviceId == validated.deviceId &&
-                    previous.deviceId2 == validated.deviceId2 && previous.signature == validated.signature &&
-                    previous.liveFormat == validated.liveFormat
-                check(dao.update(SourceRow.from(updated)) == 1)
-                check(dao.updateConnection(encrypted) == 1)
-                if (!sameProvider) CatalogStore(db).invalidate(id)
+                     live: Boolean, movies: Boolean, series: Boolean) =
+        patch(id) { current, _ ->
+            require(current.kind == kind)
+            SourceInput.selection(current.copy(name = name), live, movies, series) to connection
+        }
+
+    /** Browser patches resolve omitted credentials against the latest saved connection
+     * under the same mutation lock and Room transaction as TV edits. */
+    internal suspend fun patch(id: String, change: (Source, Connection) -> Pair<Source, Connection>) =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                db.withTransaction {
+                    val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
+                    val previous = cipher.open(dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE))
+                    val (next, connection) = change(current, previous)
+                    require(next.id == current.id && next.kind == current.kind && next.enabled == current.enabled)
+                    val updated = SourceInput.selection(next.copy(name = SourceInput.name(next.name)),
+                        next.loadLive, next.loadMovies, next.loadSeries)
+                    val validated = SourceInput.validate(current.kind, connection)
+                    val sameProvider = previous.endpoint == validated.endpoint &&
+                        previous.username == validated.username && previous.password == validated.password &&
+                        previous.mac == validated.mac && previous.portalKey == validated.portalKey &&
+                        previous.serial == validated.serial && previous.deviceId == validated.deviceId &&
+                        previous.deviceId2 == validated.deviceId2 && previous.signature == validated.signature &&
+                        previous.liveFormat == validated.liveFormat
+                    val sameConnection = sameProvider && previous.userAgent == validated.userAgent &&
+                        previous.epgUrl == validated.epgUrl && previous.epgShiftMinutes == validated.epgShiftMinutes
+                    if (updated != current) check(dao.update(SourceRow.from(updated)) == 1)
+                    if (!sameConnection || updated.loadLive != current.loadLive ||
+                        updated.loadMovies != current.loadMovies || updated.loadSeries != current.loadSeries) {
+                        stalkerSessions.remove(id)?.close()
+                        xtreamSessions.remove(id)
+                        xtreamVodSnapshots.invalidate(id)
+                    }
+                    if (!sameConnection) {
+                        check(dao.updateConnection(cipher.seal(id, validated)) == 1)
+                        if (!sameProvider) CatalogStore(db).invalidate(id)
+                    }
+                }
             }
         }
-    }
     suspend fun setEnabled(id: String, enabled: Boolean) {
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()

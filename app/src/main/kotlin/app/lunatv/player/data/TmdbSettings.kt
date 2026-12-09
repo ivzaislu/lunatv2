@@ -69,6 +69,11 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
         }
     }
 
+    internal suspend fun submitBrowserKey(value: String) = withContext(Dispatchers.Main.immediate) {
+        require(TmdbMetadataRepository.isCompleteCredential(value.trim()))
+        submitKey(value)
+    }
+
     /** Opening settings must not enable a disabled service or make a request. */
     fun ensureConnection() {
         if (keyJob?.isActive == true) return
