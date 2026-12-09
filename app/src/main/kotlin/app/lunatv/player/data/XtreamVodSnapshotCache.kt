@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.withLock
  * is immutable and local pages are bound to its ordered query result. */
 internal class XtreamVodSnapshotCache {
     data class Key(val sourceId: String, val revision: String, val kind: MediaKind, val category: String?)
-    private class Snapshot(val key: Key, val rows: List<VodItem>) {
+    private class Snapshot(val key: Key, val rows: List<VodItem>, val at: Long = System.nanoTime()) {
         var query: VodQuery? = null
         var result: List<VodItem> = emptyList()
         var fingerprint: String = ""
@@ -35,7 +35,9 @@ internal class XtreamVodSnapshotCache {
         return lock.withLock {
             validate()
             val (epoch, cached) = synchronized(stateLock) {
-                generation to snapshots[key.kind]?.takeIf { it.key == key }
+                generation to snapshots[key.kind]?.takeIf {
+                    it.key == key && (cursor != null || System.nanoTime() - it.at in 0L until 600_000_000_000L)
+                }
             }
             val snapshot = cached ?: run {
                 // Release the previous full array before receiving a new one.
@@ -53,6 +55,8 @@ internal class XtreamVodSnapshotCache {
                     }
                 }
             }
+            if (synchronized(stateLock) { generation != epoch })
+                throw ProviderException(ProviderFailure.INCOMPLETE)
             if (snapshot.query != query) {
                 val rows = if (query == VodQuery()) snapshot.rows else CatalogQueryPolicy.vod(snapshot.rows, query)
                 snapshot.result = rows
@@ -73,6 +77,8 @@ internal class XtreamVodSnapshotCache {
             val end = minOf(rows.size, offset + 50)
             currentCoroutineContext().ensureActive()
             validate()
+            if (synchronized(stateLock) { generation != epoch })
+                throw ProviderException(ProviderFailure.INCOMPLETE)
             VodPage(rows.subList(offset, end).toList(),
                 if (end < rows.size) PageCursor("$scope:$end") else null, rows.size.toLong())
         }

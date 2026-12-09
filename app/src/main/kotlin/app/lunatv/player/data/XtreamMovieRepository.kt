@@ -1,11 +1,7 @@
 package app.lunatv.player.data
 
 import app.lunatv.core.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-
-/** One bounded, source revision-scoped catalogue. Fetch the complete provider list once
- * before local filtering and pagination. Never substitute demo results on error. */
+/** Category-scoped array response, shared bounded snapshot, local UI pages. */
 internal class XtreamMovieRepository(
     private val source: MovieSource,
     private val sources: SourceRepository
@@ -14,12 +10,9 @@ internal class XtreamMovieRepository(
     override val supportedOrders = VodOrder.entries.toSet()
     override val supportsSearch = true
     override val supportsYearFilter = true
-    private val mutex = Mutex()
-    private var snapshot: List<VodItem>? = null
-    private val pageCache = VodQueryCache()
 
     private suspend fun <T> request(block: suspend (XtreamApi) -> T): T {
-        val api = XtreamApi(sources.openMovieSource(source))
+        val api = sources.xtreamVodSession(source, MediaKind.MOVIE)
         val value = block(api)
         sources.checkMovieSource(source)
         return value
@@ -38,34 +31,21 @@ internal class XtreamMovieRepository(
         return request { api -> api.categories(kind).map { VodCategory(it.id, it.name, it.parentId) } }
     }
 
-    private suspend fun rows(): List<VodItem> = mutex.withLock {
-        sources.checkMovieSource(source)
-        snapshot ?: request { api -> api.movies().map { it.item(sourceId) } }.also { snapshot = it }
-    }
-
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage =
         queryPage(kind, categoryId, VodQuery(), cursor)
 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
         movie(kind)
-        val rows = pageCache.rows(rows(), categoryId, query)
-        val scope = PlaylistIdentity.digest("xc.vod.page.v1", sourceId, source.revision,
-            categoryId.orEmpty(), query.text, query.order.name, query.year?.toString().orEmpty())
-        val offset = if (cursor == null) 0 else {
-            require(cursor.opaque.substringBefore(':') == scope)
-            cursor.opaque.substringAfter(':').toIntOrNull() ?: error("Invalid cursor")
-        }
-        require(offset in 0..rows.size)
-        val end = minOf(rows.size, offset + 50)
-        sources.checkMovieSource(source)
-        return VodPage(rows.subList(offset, end).toList(),
-            if (end < rows.size) PageCursor("$scope:$end") else null, rows.size.toLong())
+        return sources.xtreamVodSnapshots.page(
+            XtreamVodSnapshotCache.Key(sourceId, source.revision, kind, categoryId), query, cursor,
+            validate = { sources.checkMovieSource(source) },
+            load = { request { api -> api.movies(categoryId).map { it.item(sourceId) } } })
     }
 
     override suspend fun details(key: VodKey): VodItem {
         key(key)
         val detail = request { it.movieInfo(key.mediaId).item(sourceId) }
-        val listed = mutex.withLock { snapshot?.firstOrNull { it.key == key } }
+        val listed = sources.xtreamVodSnapshots.listed(key, source.revision)
         return detail.withCatalogIds(listed)
     }
 

@@ -14,14 +14,12 @@ internal class XtreamSeriesRepository(
     override val supportedOrders = VodOrder.entries.toSet()
     override val supportsSearch = true
     override val supportsYearFilter = true
-    private val catalogMutex = Mutex()
     private val detailMutex = Mutex()
-    private var snapshot: List<VodItem>? = null
-    private val pageCache = VodQueryCache()
-    private var currentInfo: Pair<String, XtreamApi.SeriesInfo>? = null
+    private data class CachedInfo(val id: String, val info: XtreamApi.SeriesInfo, val at: Long)
+    private var currentInfo: CachedInfo? = null
 
     private suspend fun <T> request(block: suspend (XtreamApi) -> T): T {
-        val api = XtreamApi(sources.openSeriesSource(source))
+        val api = sources.xtreamVodSession(source, MediaKind.SERIES)
         val value = block(api)
         sources.checkSeriesSource(source)
         return value
@@ -45,15 +43,11 @@ internal class XtreamSeriesRepository(
         series(kind)
         return request { api -> api.categories(kind).map { VodCategory(it.id, it.name, it.parentId) } }
     }
-    private suspend fun rows() = catalogMutex.withLock {
-        sources.checkSeriesSource(source)
-        snapshot ?: request { api -> api.series().map { it.item(sourceId) } }.also { snapshot = it }
-    }
-
     private suspend fun info(id: String) = detailMutex.withLock {
         sources.checkSeriesSource(source)
-        currentInfo?.takeIf { it.first == id }?.second ?: request { it.seriesInfo(id) }
-            .also { currentInfo = id to it }
+        val now = System.nanoTime()
+        currentInfo?.takeIf { it.id == id && now - it.at in 0L until 600_000_000_000L }?.info
+            ?: request { it.seriesInfo(id) }.also { currentInfo = CachedInfo(id, it, System.nanoTime()) }
     }
 
     private suspend fun pageOf(rows: List<VodItem>, scope: String, cursor: PageCursor?): VodPage {
@@ -73,17 +67,17 @@ internal class XtreamSeriesRepository(
 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
         series(kind)
-        val rows = pageCache.rows(rows(), categoryId, query)
-        val scope = PlaylistIdentity.digest("xc.series.page.v1", sourceId, source.revision,
-            categoryId.orEmpty(), query.text, query.order.name, query.year?.toString().orEmpty())
-        return pageOf(rows, scope, cursor)
+        return sources.xtreamVodSnapshots.page(
+            XtreamVodSnapshotCache.Key(sourceId, source.revision, kind, categoryId), query, cursor,
+            validate = { sources.checkSeriesSource(source) },
+            load = { request { api -> api.series(categoryId).map { it.item(sourceId) } } })
     }
 
     override suspend fun details(key: VodKey): VodItem {
         if (key.kind == MediaKind.SERIES) {
             requireSeries(key)
             val detail = info(key.mediaId).series.item(sourceId)
-            val listed = catalogMutex.withLock { snapshot?.firstOrNull { it.key == key } }
+            val listed = sources.xtreamVodSnapshots.listed(key, source.revision)
             return detail.withCatalogIds(listed)
         }
         val (seriesId, episodeId) = episodeIds(key)
@@ -106,10 +100,11 @@ internal class XtreamSeriesRepository(
 
     override suspend fun resolve(key: VodKey): PlayableStream {
         val (seriesId, episodeId) = episodeIds(key)
-        return request { api ->
-            val episode = api.seriesInfo(seriesId).episodes.firstOrNull { it.id == episodeId }
-                ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-            api.episodeStream(episode)
-        }
+        // Xtream playback is an ID/container route, not a short-lived portal token.
+        // Reuse the validated, recent info instead of downloading all episodes on
+        // every play/retry; build the playback URL anew from the current client.
+        val episode = info(seriesId).episodes.firstOrNull { it.id == episodeId }
+            ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+        return request { api -> api.episodeStream(episode) }
     }
 }

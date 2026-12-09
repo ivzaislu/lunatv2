@@ -32,6 +32,9 @@ internal class VodViewport {
 internal class VodBrowseSession {
     var selected by mutableStateOf<VodKey?>(null)
     var category by mutableStateOf<String?>(null)
+    // A null category is also an explicit All selection. Do not confuse it
+    // with an uninitialized screen that has never selected a group.
+    var categoryInitialized by mutableStateOf(false)
     var query by mutableStateOf(VodQuery())
     private val views = LinkedHashMap<Pair<String?, VodQuery>, VodViewport>(4, 0.75f, true)
     fun view(category: String?, query: VodQuery): VodViewport {

@@ -141,6 +141,9 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 VodCatalog(repository, kind, onExit = { drawer?.main() },
                     browseRevision = browseRevision,
+                    preferInitialCategory = if (selectedSource != null)
+                        selectedSource.kind == SourceKind.XTREAM.name
+                    else sources.any { it.kind == SourceKind.XTREAM.name },
                     categoryUpdates = { force ->
                         graph.vodCategories.observe(
                             selectedSource?.let { listOf(it) } ?: sources, kind, force)
@@ -220,7 +223,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         onPlay: ((VodKey) -> Unit)? = null, browseRevision: String = "",
                         playlistLabel: String = "", sourceRows: List<DrawerCategory> = emptyList(),
                         selectedSourceId: String? = null, onSourceSelect: ((String?) -> Unit)? = null,
-                        categoryUpdates: ((Boolean) -> Flow<VodCategoryCache.State>)? = null) {
+                        categoryUpdates: ((Boolean) -> Flow<VodCategoryCache.State>)? = null,
+                        preferInitialCategory: Boolean = false) {
     val drawer = LocalLeftDrawer.current
     val categoriesOpen = drawer?.level != null
     fun openCategories() { drawer?.groups() }
@@ -284,6 +288,15 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
     val categoryLoad = if (categoryUpdates == null)
         loadVod(repository, kind, revision) { repository.categories(kind) } else cachedCategoryState
+    LaunchedEffect(session, preferInitialCategory, categoryLoad) {
+        if (!session.categoryInitialized) {
+            if (!preferInitialCategory) session.categoryInitialized = true
+            else if (categoryLoad is VodLoad.Ready && categoryLoad.data.isNotEmpty()) {
+                category = categoryLoad.data.first().id
+                session.categoryInitialized = true
+            }
+        }
+    }
     fun applySearch() {
         val text = searchDraft.trim()
         if (query.text != text) { query = query.copy(text = text); restore = null }
@@ -292,7 +305,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         delay(350)
         applySearch()
     }
-    LaunchedEffect(repository, kind, category, query, request) {
+    LaunchedEffect(repository, kind, category, query, request, session.categoryInitialized) {
+        if (preferInitialCategory && !session.categoryInitialized) return@LaunchedEffect
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
         failed = false
@@ -333,7 +347,10 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     RegisterDrawerCategories(if (key == null && !yearPicker) DrawerCategories(
         stringResource(R.string.ui_categories),
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
-        category, { id -> if (category != id) { category = id; restore = null } },
+        category, { id ->
+            session.categoryInitialized = true
+            if (category != id) { category = id; restore = null }
+        },
         loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed || cachedCategoryFailed,
         retry = { revision++ },
         sources = sourceRows, selectedSource = selectedSourceId, onSourceSelect = onSourceSelect,
@@ -365,6 +382,10 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             if (feed.items.isEmpty()) {
                 when {
                     failed -> RetryVod { request++ }
+                    preferInitialCategory && !session.categoryInitialized && categoryLoad == VodLoad.Failed ->
+                        RetryVod { revision++ }
+                    preferInitialCategory && !session.categoryInitialized && categoryLoad is VodLoad.Ready &&
+                        categoryLoad.data.isEmpty() -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                     fetching || !feed.started -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
                     else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                 }
