@@ -763,11 +763,11 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                                 401, 403 -> denied()
                                 429 -> throw ProviderException(ProviderFailure.RATE_LIMIT)
                                 408, in 500..599 -> if (r.code == 501 && action == "handshake") throw WrongEndpoint()
-                                    else if (r.code == 501 && action == "get_ordered_list")
+                                    else if (r.code == 501 && (action == "get_ordered_list" || action == "get_categories"))
                                         throw ProviderException(ProviderFailure.UNSUPPORTED)
                                     else throw ProviderException(ProviderFailure.NETWORK)
                                 404, 405 -> if (action == "handshake") throw WrongEndpoint()
-                                    else if (action == "get_ordered_list") throw ProviderException(ProviderFailure.UNSUPPORTED)
+                                    else if (action == "get_ordered_list" || action == "get_categories") throw ProviderException(ProviderFailure.UNSUPPORTED)
                                     else invalid()
                                 200 -> Unit
                                 else -> invalid()
