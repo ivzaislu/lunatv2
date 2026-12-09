@@ -183,16 +183,24 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
     suspend fun enrich(item: VodItem, expected: TmdbPreferences, systemLocale: String): VodMetadata? =
         lookup(item, expected, systemLocale).metadata
 
-    /** Fetch only for an open detail screen; configuration changes invalidate the result. */
-    suspend fun lookup(item: VodItem, expected: TmdbPreferences, systemLocale: String): TmdbLookup =
+    /** Reject a disabled or changed policy before decrypting the key or publishing a result. */
+    suspend fun lookup(item: VodItem, expected: TmdbPreferences, systemLocale: String,
+                       expectedPolicy: TmdbEnrichmentPolicy? = null): TmdbLookup =
         withContext(Dispatchers.IO) {
             if (!expected.active) return@withContext TmdbLookup(TmdbStatus.DISABLED)
             try {
+                fun policy(p: Map<String, TmdbEnrichmentPolicy>) =
+                    p[item.key.sourceId] ?: TmdbEnrichmentPolicy()
+                val rule = policy(sourcePolicies.first())
+                if (!rule.enabled) return@withContext TmdbLookup(TmdbStatus.DISABLED)
+                if (expectedPolicy != null && rule != expectedPolicy)
+                    return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
                 val api = clientFor(expected) ?: return@withContext TmdbLookup(TmdbStatus.NOT_CHECKED)
                 val result = api.lookup(item, expected.language.tag ?: systemLocale) {
                     diagnostics.event(item.key.sourceId, it)
                 }
-                if (preferences.first() == expected) result else TmdbLookup(TmdbStatus.NOT_CHECKED)
+                if (preferences.first() == expected && policy(sourcePolicies.first()) == rule) result
+                else TmdbLookup(TmdbStatus.NOT_CHECKED)
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { TmdbLookup(TmdbStatus.STORAGE_ERROR) }
         }

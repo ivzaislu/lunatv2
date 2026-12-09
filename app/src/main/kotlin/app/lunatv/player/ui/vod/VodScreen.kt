@@ -464,7 +464,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             val row = rows[index]
             completed.add(row.key)
             val rule = policy(row.key)
-            val mayEnrich = active != null && repository.supportsTmdb && policyMap != null && rule.enabled
+            val mayEnrich = active != null && repository.supportsTmdb(row.key) && policyMap != null && rule.enabled
             // Do not fetch a large series-info response for every off-screen
             // series. Movies can prepare their bounded detail response ahead.
             val near = index == current || kotlin.math.abs(index - current) == 1 ||
@@ -484,7 +484,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 graph.artwork.failedProviderArtwork(merged, rule, probeBackdrop = near)
             else emptySet()
             val lookup = if (mayEnrich && active != null && rule.needsLookup(merged, unavailable = unavailable))
-                withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale) }
+                withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale, rule) }
             else null
             val item = merged.copy(enrichment = if (mayEnrich)
                 rule.select(merged, lookup?.metadata, unavailable) else null)
@@ -538,13 +538,13 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         } ?: return@LaunchedEffect
         val merged = targetItem.withPreviewDetails(detail).copy(enrichment = null)
         val rule = policy(target)
-        val unavailable = if (active != null && allowTmdbArtwork && policyMap != null && rule.enabled)
+        val unavailable = if (active != null && allowTmdbArtwork && repository.supportsTmdb(target) && policyMap != null && rule.enabled)
             graph.artwork.failedProviderArtwork(merged, rule) else emptySet()
-        val result = if (active != null && allowTmdbArtwork && policyMap != null &&
+        val result = if (active != null && allowTmdbArtwork && repository.supportsTmdb(target) && policyMap != null &&
             rule.needsLookup(merged, unavailable = unavailable))
-            withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale) }?.metadata else null
+            withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale, rule) }?.metadata else null
         ensureActive()
-        val enrichment = if (active != null && policyMap != null && repository.supportsTmdb)
+        val enrichment = if (active != null && policyMap != null && repository.supportsTmdb(target))
             rule.select(merged, result, unavailable) else null
         extraInfo[target] = android.os.SystemClock.elapsedRealtime() to merged.copy(enrichment = enrichment)
         graph.tmdb.diagnostics.applied(target.sourceId, enrichment.appliedFields(), enrichment.fallbackFields(unavailable))
@@ -555,7 +555,13 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     }
     val selected = extraInfo[target]?.takeIf {
         android.os.SystemClock.elapsedRealtime() - it.first in 0L until 600_000L
-    }?.second ?: card?.item ?: targetItem.copy(enrichment = null)
+    }?.second?.let { detail ->
+        // Late series-info improves text, but prepared image decisions stay authoritative.
+        val images = card?.item?.enrichment
+        detail.copy(enrichment = detail.enrichment?.copy(
+            poster = images?.poster, backdrop = images?.backdrop)
+            ?: images)
+    } ?: card?.item ?: targetItem.copy(enrichment = null)
     val listed = selected.copy(enrichment = null)
     val seasonLoad = loadVod(repository, target, seasonRevision, restoreFocusAllowed, searchFocused) {
         if (target.kind != MediaKind.SERIES || !restoreFocusAllowed || searchFocused) emptyList()
@@ -573,7 +579,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     LaunchedEffect(target, card, active, policyMap, locale, restoreFocusAllowed, searchFocused, expanded) {
         val current = card ?: return@LaunchedEffect
         val expected = active ?: return@LaunchedEffect
-        if (!allowTmdbArtwork || policyMap == null || !restoreFocusAllowed || searchFocused || expanded) return@LaunchedEffect
+        if (!allowTmdbArtwork || !repository.supportsTmdb(target) || policyMap == null || !restoreFocusAllowed || searchFocused || expanded) return@LaunchedEffect
         val rule = policy(target)
         if (!rule.enabled) return@LaunchedEffect
         delay(300)
@@ -587,13 +593,17 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 }
             }
         if (unavailable.isEmpty()) return@LaunchedEffect
-        val raw = withTimeoutOrNull(1800L) { graph.tmdb.lookup(provider, expected, locale) }?.metadata
+        val raw = withTimeoutOrNull(1800L) { graph.tmdb.lookup(provider, expected, locale, rule) }?.metadata
         val replacement = rule.select(provider, raw, unavailable)
-        val poster = replacement?.poster?.takeIf { TmdbField.POSTER in unavailable }
-        val backdrop = replacement?.backdrop?.takeIf { TmdbField.BACKDROP in unavailable }
+        val posterCandidate = replacement?.poster?.takeIf { TmdbField.POSTER in unavailable }
+        val backdropCandidate = replacement?.backdrop?.takeIf { TmdbField.BACKDROP in unavailable }
+        val poster = posterCandidate?.takeIf { url ->
+            withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(url), 512) } != null
+        }
+        val backdrop = backdropCandidate?.takeIf { url ->
+            withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(url), 1024) } != null
+        }
         if (poster == null && backdrop == null) return@LaunchedEffect
-        if (poster != null) withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(poster), 512) }
-        if (backdrop != null) withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(backdrop), 1024) }
         ensureActive()
         if (prepared[target] == current) {
             val old = current.item.enrichment ?: VodMetadata()
@@ -863,11 +873,11 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
     val policy = policyMap?.get(key.sourceId) ?: TmdbEnrichmentPolicy()
     val metadata = loadVod(providerItem, tmdb, locale, policyMap) {
         val prefs = tmdb
-        if (providerItem != null && prefs != null && prefs.active && repository.supportsTmdb &&
+        if (providerItem != null && prefs != null && prefs.active && repository.supportsTmdb(key) &&
             policyMap != null && policy.enabled) {
             val unavailable = graph.artwork.failedProviderArtwork(providerItem, policy)
             val result = if (policy.needsLookup(providerItem, unavailable = unavailable))
-                graph.tmdb.lookup(providerItem, prefs, locale) else null
+                graph.tmdb.lookup(providerItem, prefs, locale, policy) else null
             val selected = policy.select(providerItem, result?.metadata, unavailable)
             graph.tmdb.diagnostics.applied(key.sourceId, selected.appliedFields(), selected.fallbackFields(unavailable))
             result to selected
@@ -888,7 +898,7 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
                             down = if (seasonsReady) seasonFocus else FocusRequester.Default
                         })
-                        if (tmdb?.active == true && repository.supportsTmdb) {
+                        if (tmdb?.active == true && repository.supportsTmdb(key) && policy.enabled) {
                             val label = when (metadata) {
                                 VodLoad.Loading -> R.string.tmdb_checking
                                 VodLoad.Failed -> R.string.tmdb_invalid_response
@@ -1056,7 +1066,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
     val policies by graph.tmdb.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
     val policy = policies?.get(series.sourceId) ?: TmdbEnrichmentPolicy()
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
-    val expected = prefs?.takeIf { it.active && policies != null && policy.enabled && repository.supportsTmdb }
+    val expected = prefs?.takeIf { it.active && policies != null && policy.enabled && repository.supportsTmdb(series) }
     // Key the fetch only by matching inputs, not by changes to description or artwork.
     val parent = seriesItem?.takeIf { it.key == series }?.let {
         it.copy(providerMetadata = VodMetadata(title = it.providerMetadata.title,

@@ -9,6 +9,8 @@ interface VodCatalogRepository {
     val sourceId: String
     val sourceIds: Set<String> get() = setOf(sourceId)
     val supportsTmdb: Boolean get() = true
+    /** Metadata capability belongs to the actual provider, including combined catalogs. */
+    fun supportsTmdb(key: VodKey): Boolean = key.sourceId in sourceIds && supportsTmdb
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
     val supportsYearFilter: Boolean get() = false

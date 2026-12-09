@@ -39,6 +39,28 @@ class TmdbSettingsTest {
         }
     }
 
+    @Test fun disabledOrChangedPlaylistPolicyPreventsCredentialAccess() = runBlocking {
+        val settings = TmdbSettings(RuntimeEnvironment.getApplication(), ConnectionCipher(
+            encryptPayload = { _, data -> EncryptedPayload(byteArrayOf(1, 2, 3), data.copyOf()) },
+            decryptPayload = { _, _, _ -> error("Policy must be checked before decryption") }))
+        val source = "audit-source"
+        val item = VodItem(VodKey(source, MediaKind.MOVIE, "42"), "Film",
+            VodMetadata(externalIds = ExternalMediaIds(MetadataKind.MOVIE, 42)))
+        try {
+            settings.saveToken("test-token", activate = true)
+            val prefs = settings.preferences.first()
+            settings.updateSourcePolicy(source) { it.copy(enabled = false) }
+            assertEquals(TmdbStatus.DISABLED, settings.lookup(item, prefs, "en-US").status)
+            settings.updateSourcePolicy(source) { TmdbEnrichmentPolicy(modes = mapOf(TmdbField.POSTER to TmdbFieldMode.PROVIDER)) }
+            assertEquals(TmdbStatus.NOT_CHECKED,
+                settings.lookup(item, prefs, "en-US", TmdbEnrichmentPolicy()).status)
+            assertEquals(0L, settings.diagnostics.sources.value[source]?.http ?: 0L)
+        } finally {
+            settings.removeSourcePolicy(source)
+            settings.clearToken()
+        }
+    }
+
     @Test fun tokenIsWriteOnlyAndActivationRequiresExplicitOptIn() = runBlocking {
         var encryptedCalls = 0
         val cipher = ConnectionCipher(

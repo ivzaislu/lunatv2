@@ -14,7 +14,9 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     override val sourceIds = parts.mapTo(linkedSetOf()) { it.sourceId }
     override val supportsSearch = parts.all { it.supportsSearch }
     override val supportsYearFilter = parts.all { it.supportsYearFilter }
-    override val supportsTmdb = parts.all { it.supportsTmdb }
+    override val supportsTmdb = parts.any { it.supportsTmdb }
+    override fun supportsTmdb(key: VodKey): Boolean =
+        parts.firstOrNull { it.sourceId == key.sourceId }?.supportsTmdb(key) == true
 
     private data class Segment(val repository: PlayableVodRepository, val category: String?)
     private data class Groups(val rows: List<VodCategory>, val segments: Map<String, List<Segment>>)

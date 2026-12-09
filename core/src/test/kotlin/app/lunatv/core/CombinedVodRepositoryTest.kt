@@ -6,7 +6,7 @@ import org.junit.Test
 
 class CombinedVodRepositoryTest {
     private class Part(override val sourceId: String, private val category: String,
-                       private val count: Int) : PlayableVodRepository {
+                       private val count: Int, override val supportsTmdb: Boolean = true) : PlayableVodRepository {
         override val supportsSearch = true
         override val supportsYearFilter = true
         var pages = 0
@@ -26,6 +26,17 @@ class CombinedVodRepositoryTest {
         override suspend fun seasons(series: VodKey) = listOf(VodSeason(1))
         override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?) = VodPage(emptyList())
         override suspend fun resolve(key: VodKey) = PlayableStream("https://example.test/$sourceId/${key.mediaId}")
+    }
+
+    @Test fun mixedCapabilitiesAreScopedToTheActualSource() {
+        val a = Part("a", "1", 1)
+        val b = Part("b", "2", 1, supportsTmdb = false)
+        val combined = CombinedVodRepository(listOf(a, b), "revision")
+        assertTrue(combined.supportsTmdb)
+        assertTrue(combined.supportsTmdb(VodKey("a", MediaKind.MOVIE, "0")))
+        assertFalse(combined.supportsTmdb(VodKey("b", MediaKind.MOVIE, "0")))
+        assertFalse(combined.supportsTmdb(VodKey("unknown", MediaKind.MOVIE, "0")))
+        assertFalse(CombinedVodRepository(listOf(b), "revision").supportsTmdb)
     }
 
     @Test fun mergesNamesButRetainsSourceIdentityAndPagesLazily() = runBlocking {
