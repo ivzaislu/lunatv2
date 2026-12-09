@@ -91,8 +91,8 @@ internal class EpgService(
      * No downloads or modifications are performed here.
      */
     suspend fun bindingIssues(source: CatalogSource, filter: EpgIssueFilter, query: String,
-                              startPage: Int = 0): EpgIssuePage? = withContext(Dispatchers.IO) {
-        require(startPage >= 0)
+                              startPage: Int = 0, maxPages: Int = Int.MAX_VALUE): EpgIssuePage? = withContext(Dispatchers.IO) {
+        require(startPage >= 0 && maxPages > 0)
         val global = reader.globalGuideInput() ?: return@withContext null
         val fingerprint = global.fingerprint(null)
         val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
@@ -105,7 +105,7 @@ internal class EpgService(
         var page = startPage
         var checked = 0
         val now = System.currentTimeMillis()
-        while (found.size < 200) {
+        while (found.size < 200 && page - startPage < maxPages) {
             currentCoroutineContext().ensureActive()
             val rows = index.page(null, page)
             if (rows.isEmpty()) break
@@ -125,6 +125,13 @@ internal class EpgService(
             reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
             mappings.first() != overrides) throw CatalogChanged()
         EpgIssuePage(found, page.takeIf { index.page(null, it).isNotEmpty() }, checked)
+    }
+
+    /** Metadata-only lookup of a current, shared-guide channel. */
+    suspend fun bindingRow(source: CatalogSource, stableId: String): PlaylistListing? = withContext(Dispatchers.IO) {
+        if (source !in sources.first()) return@withContext null
+        val row = reader.index(source).find(stableId) ?: return@withContext null
+        row.takeIf { reader.guideInput(listOf(row.ref))?.shared == true }
     }
 
     suspend fun channelIcon(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {

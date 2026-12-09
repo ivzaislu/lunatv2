@@ -8,6 +8,11 @@ interface LanSettingsPanel {
     val sections: Map<String, String>
     fun render(section: String, csrf: String): String
     fun update(section: String, fields: Map<String, String>): Boolean
+    fun renderQuery(section: String, csrf: String, query: Map<String, String>): String {
+        require(query.isEmpty()); return render(section, csrf)
+    }
+    /** Small status snapshot; null means there is no active operation. */
+    fun status(section: String): String? = null
 
     companion object {
         fun validSection(value: String): Boolean =

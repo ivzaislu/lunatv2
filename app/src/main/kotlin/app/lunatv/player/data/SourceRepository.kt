@@ -153,14 +153,15 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     }
     suspend fun edit(id: String, kind: SourceKind, name: String, connection: Connection,
                      live: Boolean, movies: Boolean, series: Boolean): Unit =
-        patch(id) { current, _ ->
+        patch(id, forceRevision = true) { current, _ ->
             require(current.kind == kind)
             SourceInput.selection(current.copy(name = name), live, movies, series) to connection
         }
 
     /** Browser patches resolve omitted credentials against the latest saved connection
      * under the same mutation lock and Room transaction as TV edits. */
-    internal suspend fun patch(id: String, change: (Source, Connection) -> Pair<Source, Connection>): Unit =
+    internal suspend fun patch(id: String, forceRevision: Boolean = false,
+                               change: (Source, Connection) -> Pair<Source, Connection>): Unit =
         withContext(Dispatchers.IO) {
             stalkerLock.withLock {
                 db.withTransaction {
@@ -180,13 +181,13 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                     val sameConnection = sameProvider && previous.userAgent == validated.userAgent &&
                         previous.epgUrl == validated.epgUrl && previous.epgShiftMinutes == validated.epgShiftMinutes
                     if (updated != current) check(dao.update(SourceRow.from(updated)) == 1)
-                    if (!sameConnection || updated.loadLive != current.loadLive ||
+                    if (forceRevision || !sameConnection || updated.loadLive != current.loadLive ||
                         updated.loadMovies != current.loadMovies || updated.loadSeries != current.loadSeries) {
                         stalkerSessions.remove(id)?.close()
                         xtreamSessions.remove(id)
                         xtreamVodSnapshots.invalidate(id)
                     }
-                    if (!sameConnection) {
+                    if (forceRevision || !sameConnection) {
                         check(dao.updateConnection(cipher.seal(id, validated)) == 1)
                         if (!sameProvider) CatalogStore(db).invalidate(id)
                     }

@@ -160,8 +160,20 @@ class LanImportServer(
         }
         requireHttp(headers["host"] == authority, 403, "Open the IP address shown on your TV.")
         requireHttp("transfer-encoding" !in headers && "expect" !in headers)
-        val path = request[1]
+        val target = request[1]
+        val path = target.substringBefore('?')
         val browser = authenticated(headers, socket)
+        requireHttp(!target.contains('?') || request[0] == "GET" && panel != null &&
+            (path.startsWith("/panel/bindings/") || path.startsWith("/panel/mapping/")))
+        if (panel != null && request[0] == "GET" && path.startsWith("/status/")) {
+            requireHttp(browser != null, 403)
+            requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
+            val section = path.removePrefix("/status/")
+            requireHttp(LanSettingsPanel.validSection(section), 404)
+            val value = panel.status(section)
+            respondText(socket, if (value == null) 204 else 200, value.orEmpty().take(512))
+            return
+        }
         if (panel != null && request[0] == "GET" && (path == "/" || path.startsWith("/panel/"))) {
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
             if (browser == null) {
@@ -169,7 +181,8 @@ class LanImportServer(
             } else {
                 val section = if (path == "/") "playlists" else path.removePrefix("/panel/")
                 requireHttp(LanSettingsPanel.validSection(section), 404)
-                respond(socket, 200, panelPage(section, browser.csrf))
+                val query = if ('?' in target) parseQuery(target.substringAfter('?')) else emptyMap()
+                respond(socket, 200, panelPage(section, browser.csrf, query))
             }
             return
         }
@@ -306,12 +319,39 @@ class LanImportServer(
 <label>TV PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" required maxlength="4" autocomplete="off"></label>
 <button type="submit">Connect</button></form>"""
 
-    private fun panelPage(section: String, csrf: String): String {
+    private fun parseQuery(raw: String): Map<String, String> {
+        requireHttp(raw.length <= 2048)
+        val query = linkedMapOf<String, String>()
+        if (raw.isEmpty()) return query
+        try {
+            for (part in raw.split('&')) {
+                requireHttp('=' in part)
+                val key = URLDecoder.decode(part.substringBefore('='), "UTF-8")
+                val value = URLDecoder.decode(part.substringAfter('='), "UTF-8")
+                requireHttp(key in setOf("q", "filter", "page") && key !in query &&
+                    value.length <= 512 && value.none(Char::isISOControl))
+                query[key] = value
+            }
+        } catch (_: IllegalArgumentException) { throw Rejected() }
+        return query
+    }
+
+    private fun respondText(socket: Socket, status: Int, text: String) {
+        val body = text.toByteArray(Charsets.UTF_8)
+        val reason = if (status == 204) "No Content" else "OK"
+        socket.getOutputStream().apply {
+            write(("HTTP/1.1 $status $reason\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
+                "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            write(body); flush()
+        }
+    }
+
+    private fun panelPage(section: String, csrf: String, query: Map<String, String>): String {
         val backend = checkNotNull(panel)
         val nav = backend.sections.entries.joinToString("") { (id, name) ->
             "<a href='/panel/$id' class='${if (section == id) "active" else ""}'>${LanSettingsPanel.escape(name)}</a>"
         }
-        return "<nav>$nav</nav><main><small>Local HTTP · trusted network only. Session expires after 30 minutes.</small>" + backend.render(section, csrf) +
+        return "<nav>$nav</nav><main><small>Local HTTP · trusted network only. Session expires after 30 minutes.</small>" + backend.renderQuery(section, csrf, query) +
             """<p><a href="/panel/$section">Refresh</a></p>
 <form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>Disconnect</button></form></main>"""
     }
@@ -325,6 +365,13 @@ class LanImportServer(
 (function(){var m=/^#pin=([0-9]{4})$/.exec(location.hash);if(!m)return;
 history.replaceState(null,"",location.pathname+location.search);
 var f=document.getElementById("pair");if(f){f.elements.pin.value=m[1];f.submit();}})();
+(function(){var el=document.querySelector("[data-status]");if(!el)return;
+async function tick(){if(document.hidden){setTimeout(tick,4000);return;}
+try{var r=await fetch(el.dataset.status,{cache:"no-store",credentials:"same-origin"});
+if(r.status===403){el.textContent="Session expired. Reconnect.";return;}
+if(r.status===204)return;if(!r.ok)throw Error();var t=await r.text();el.textContent=t;
+if(!t.startsWith("RUNNING"))return;}catch(e){el.textContent="Status unavailable";}
+setTimeout(tick,2500);}setTimeout(tick,1000);})();
 </script>""" else ""
         val body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
             "<title>LunaTV settings</title><style>body{font:16px system-ui;background:#151b23;color:#f1f4f8;max-width:64rem;margin:1.5rem auto;padding:0 1rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a{padding:.65rem;background:#273442;border-radius:4px;text-decoration:none}nav a.active{outline:2px solid #529bcb;color:white}main{max-width:54rem}form.setting{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap;border-bottom:1px solid #394c60;padding:.3rem 0}form.setting label{flex:1;min-width:12rem}select{width:100%;padding:.55rem;background:#273442;color:#f1f4f8;border:1px solid #62758a;border-radius:4px}small{color:#aebcc9}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input[type=checkbox]{width:auto;margin-right:.4rem}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
@@ -335,7 +382,7 @@ var f=document.getElementById("pair");if(f){f.elements.pin.value=m[1];f.submit()
             "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             (location?.let { "Location: $it\r\n" } ?: "") +
             (cookie?.let { "Set-Cookie: $it\r\n" } ?: "") +
-            "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$nonce'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         out.write(body); out.flush()
     }
 
