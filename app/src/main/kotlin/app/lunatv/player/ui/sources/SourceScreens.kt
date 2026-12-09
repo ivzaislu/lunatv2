@@ -194,13 +194,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         value = try { graph.sources.open(source.id)?.second }
         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
-    val safeAddress = connection?.endpoint?.let { raw ->
-        runCatching { android.net.Uri.parse(raw).let { uri ->
-            // Only scheme/host/port, never a path or query containing credentials.
-            if (uri.host == null) "—" else uri.scheme + "://" + uri.host +
-                if (uri.port >= 0) ":" + uri.port else ""
-        } }.getOrNull()
-    }
+    val address = connection?.endpoint
     if (child == PlaylistSettingsChild.ADVANCED) {
         val firstAdvanced = remember(source.id) { FocusRequester() }
         val advancedTarget = when (returnSection) {
@@ -276,7 +270,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
                     focusFor(SourceEditSection.NAME.name), value = source.name, symbol = "›", enabled = !operationBusy)
                 SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
-                    focusFor(SourceEditSection.CONNECTION.name), value = safeAddress ?: "—", symbol = "›", enabled = !operationBusy)
+                    focusFor(SourceEditSection.CONNECTION.name), value = address ?: "—", symbol = "›", enabled = !operationBusy)
                 if (source.loadLive && source.kind != SourceKind.VPORTAL) {
                     val guideChoice = guideSelections[source.id]
                     SettingRow(stringResource(R.string.playlist_epg_sources), { onChild(PlaylistSettingsChild.GUIDE) },
@@ -386,7 +380,7 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
                     val next = selection.orEmpty().filter { candidate -> urls.any { epgFeedScope(it) == candidate } }.toSet()
                     settings.setPlaylistGuide(source.id, if (active) next - id else next + id)
                 }
-            }, playlistEnabled = active, enabled = ready && !saving)
+            }, value = url, playlistEnabled = active, enabled = ready && !saving)
         }
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
@@ -527,12 +521,12 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
                     endpoint = parsed.endpoint; username = parsed.username; password = parsed.password
                     portalKey = parsed.portalKey; link = ""; invalid = false
                 } catch (_: IllegalArgumentException) { invalid = true }
-            }, secret = true, enabled = !busy)
+            }, enabled = !busy)
         }
         if (section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) {
         Field(stringResource(R.string.source_address), endpoint, { endpoint = it },
             Modifier.then(if (section == SourceEditSection.CONNECTION) Modifier.focusRequester(first) else Modifier),
-            secret = true, enabled = !busy)
+            enabled = !busy)
         if (kind == SourceKind.XTREAM) {
             Field(stringResource(R.string.source_username), username, { username = it }, enabled = !busy)
             Field(stringResource(R.string.source_password), password, { password = it }, secret = true, enabled = !busy)

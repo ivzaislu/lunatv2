@@ -78,7 +78,8 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
                     .then(if (restoreTarget == url || (restoreTarget == "" && index == 0))
                         Modifier.focusRequester(restoreFocus) else Modifier)
                 SettingsPageLink(stringResource(R.string.guide_feed_item, index + 1, title), modifier,
-                    value = updated[url]?.let { stringResource(R.string.guide_last_update, guideDate(it)) },
+                    value = url,
+                    hint = updated[url]?.let { stringResource(R.string.guide_last_update, guideDate(it)) },
                     enabled = !busy) { input ->
                     GuideFeedDetailsScreen(url, titles[epgFeedScope(url)].orEmpty(), input) { target ->
                         restoreTarget = target.orEmpty()
@@ -118,9 +119,8 @@ private fun GuideFeedFields(name: String, onName: (String) -> Unit, url: String,
                             onUrl: (String) -> Unit, first: FocusRequester, enabled: Boolean) {
     TvEditableField(stringResource(R.string.source_name), name, { onName(it.take(120)) },
         Modifier.focusRequester(first), enabled = enabled, placeholder = stringResource(R.string.playlist_auto))
-    // URLs may contain provider credentials. Do not expose them in the list.
     TvEditableField(stringResource(R.string.guide_feed_url), url, onUrl,
-        enabled = enabled, secret = true)
+        enabled = enabled)
 }
 
 /** The same editor adds an EPG feed from the library or from a playlist. */

@@ -36,7 +36,7 @@ internal fun PlaybackTestScreen(prefs: PlaybackPreferences, onPlayback: (Playbac
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         Text(stringResource(R.string.test_stream_hint), color = C.Secondary, style = T.MenuValue)
         app.lunatv.player.ui.components.TvEditableField(stringResource(R.string.source_address),
-            url, { url = it }, androidx.compose.ui.Modifier.focusRequester(first), secret = true)
+            url, { url = it }, androidx.compose.ui.Modifier.focusRequester(first))
         SettingChoice(stringResource(R.string.settings_test_stream_type), listOf(true, false), live,
             { stringResource(if (it) R.string.test_kind_live else R.string.test_kind_video) }) { live = it }
         Text(stringResource(R.string.test_kind_hint), color = C.Secondary, style = T.MenuValue)
