@@ -139,7 +139,8 @@ internal fun DeviceDiagnosticsScreen(first: FocusRequester) {
 
 private data class MemorySnapshot(val pss: Long, val heapUsed: Long, val heapMax: Long,
                                   val total: Long, val available: Long, val cache: Int, val cacheMax: Int,
-                                  val lowMemory: Boolean)
+                                  val lowMemory: Boolean, val index: CatalogIndexCache.Stats,
+                                  val epg: EpgWindowCache.Stats)
 
 @Composable
 internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
@@ -154,7 +155,7 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
             val cache = graph.artwork.cacheUsage()
             MemorySnapshot(process.totalPss.toLong() * 1024L,
                 runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(), mem.totalMem, mem.availMem,
-                cache.bytes, cache.maxBytes, mem.lowMemory)
+                cache.bytes, cache.maxBytes, mem.lowMemory, graph.catalogReader.indexStats(), graph.epgCache.windowStats())
         }
     }) { info ->
         Metric(R.string.diag_pss, bytesLabel(info.pss))
@@ -162,6 +163,12 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
         Metric(R.string.diag_ram_available, bytesLabel(info.available) + " / " + bytesLabel(info.total))
         Metric(R.string.diag_artwork_cache, bytesLabel(info.cache.toLong()) + " / " + bytesLabel(info.cacheMax.toLong()))
         Metric(R.string.diag_memory_pressure, stringResource(if (info.lowMemory) R.string.diag_low else R.string.diag_normal))
+        Metric(R.string.diag_index_ram_hits, info.index.ramHits.toString())
+        Metric(R.string.diag_index_disk_hits, info.index.diskHits.toString())
+        Metric(R.string.diag_index_builds, info.index.builds.toString())
+        Metric(R.string.diag_index_last_ms, info.index.lastMs.toString())
+        Metric(R.string.diag_epg_window_hits, info.epg.hits.toString())
+        Metric(R.string.diag_epg_window_ram, bytesLabel(info.epg.bytes))
         Text(stringResource(R.string.diag_memory_hint), color = C.Secondary, style = T.MenuValue)
     }
 }

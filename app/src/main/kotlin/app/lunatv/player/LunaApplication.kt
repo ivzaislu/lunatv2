@@ -18,7 +18,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 
 class LunaApplication : Application() {
-    val graph: AppGraph by lazy { AppGraph(this) }
+    private val graphDelegate = lazy { AppGraph(this) }
+    val graph: AppGraph by graphDelegate
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (graphDelegate.isInitialized() && (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)) {
+            graph.historyScope.launch { graph.catalogReader.trimIndexes(); graph.epgCache.trimWindows() }
+        }
+    }
 }
 class AppGraph(app: Application) {
     private val database by lazy { Room.databaseBuilder(app, LunaDatabase::class.java, "luna.db").addMigrations(CredentialsMigration.fromV4()).fallbackToDestructiveMigrationFrom(1, 2, 3).build() }

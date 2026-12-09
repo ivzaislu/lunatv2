@@ -21,11 +21,11 @@ internal class NativeGuideDisk(private val directory: File, private val now: () 
         if (!file.exists() && !File(file.path + ".bak").exists()) return null
         return try {
             atomic.openRead().use { raw ->
-                require(raw.channel.size() in 1..MAX_BYTES)
+                require(raw.channel.size() in 1L..MAX_BYTES)
                 DataInputStream(BufferedInputStream(raw)).use { input ->
                     require(input.readInt() == 1)
                     val stamp = input.readLong()
-                    require(now() - stamp in 0 until 24L * 3600000L)
+                    require(now() - stamp in 0L until 24L * 3600000L)
                     val count = input.readInt()
                     require(count in 1..512)
                     List(count) {
@@ -42,8 +42,9 @@ internal class NativeGuideDisk(private val directory: File, private val now: () 
         } catch (_: Exception) { atomic.delete(); null }
     }
 
-    @Synchronized fun write(ref: PlaylistRef, channel: String, sourceRows: List<StalkerApi.EpgEntry>) {
+    @Synchronized fun write(ref: PlaylistRef, channel: String, sourceRows: List<StalkerApi.EpgEntry>, skipRecent: Boolean = false) {
         val file = path(ref, channel)
+        if (skipRecent && file.exists() && now() - file.lastModified() in 0L until 600_000L) return
         val rows = sourceRows.distinctBy { Triple(it.id, it.startMs, it.endMs) }
             .filter { it.endMs > now() - 3L * 3600000L && it.startMs < now() + 24L * 3600000L }
             .sortedBy { it.startMs }

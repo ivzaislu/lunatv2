@@ -634,4 +634,10 @@
     <string name="lan_web_changed">Einstellungen am Fernseher geändert. Seite aktualisieren.</string>
     <string name="lan_web_expired">Sitzung abgelaufen. Erneut verbinden.</string>
     <string name="lan_web_unavailable">Status nicht verfügbar</string>
+    <string name="diag_index_ram_hits">Kanalindex · RAM-Treffer</string>
+    <string name="diag_index_disk_hits">Kanalindex · Datenträger-Treffer</string>
+    <string name="diag_index_builds">Kanalindex · Neuaufbau</string>
+    <string name="diag_index_last_ms">Letztes Laden des Index, ms</string>
+    <string name="diag_epg_window_hits">EPG-Fenster · RAM-Treffer</string>
+    <string name="diag_epg_window_ram">EPG-Fenster · geschätzter RAM</string>
 </resources>

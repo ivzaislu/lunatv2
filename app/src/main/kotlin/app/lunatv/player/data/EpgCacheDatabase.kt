@@ -450,8 +450,16 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         else if (aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null) aliasOwners[id]
         else dao.owner(snapshot.generation, id)?.let { it.sourceId to it.generation }
 
+    private val visibleWindows = EpgWindowCache()
+    fun windowStats() = visibleWindows.stats()
+    fun trimWindows() = visibleWindows.clear()
+    private fun windowRows(scope: String, generation: String, id: String, from: Long, to: Long): List<EpgProgrammeRow> {
+        val key = EpgWindowCache.Key(scope, generation, id, from, to)
+        return visibleWindows.get(key) ?: dao.programmes(scope, generation, id, from, to)
+            .also { visibleWindows.put(key, it) }
+    }
     private fun rowsFor(snapshot: EpgSnapshot, id: String, from: Long, to: Long): List<EpgProgrammeRow> =
-        location(snapshot, id)?.let { (scope, generation) -> dao.programmes(scope, generation, id, from, to) }.orEmpty()
+        location(snapshot, id)?.let { (scope, generation) -> windowRows(scope, generation, id, from, to) }.orEmpty()
 
     // All selection reads use the same published manifest and feed generations.
     // No second import or copy of XMLTV. Exact ID wins across selected members;
@@ -492,7 +500,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
     private fun selectedRows(snapshot: EpgSnapshot, id: String, from: Long, to: Long, scopes: Set<String>?) =
         selectedLocation(snapshot, id, scopes)?.let { (scope, generation) ->
-            dao.programmes(scope, generation, id, from, to)
+            windowRows(scope, generation, id, from, to)
         }.orEmpty()
 
     private fun existsFor(snapshot: EpgSnapshot, id: String): Boolean =
@@ -688,12 +696,22 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
             // Preserve the original per-channel cap even for malformed/dense guide data.
-            channels.chunked(12).forEach { batch ->
+            val missing = channels.map { EpgWindowCache.Key(owner.first, owner.second, it.key, from, to) }
+                .filter { key ->
+                    val found = visibleWindows.get(key)
+                    if (found != null) loaded[key.channel] = found
+                    found == null
+                }
+            missing.chunked(12).forEach { batch ->
                 val limit = batch.size * 512
-                val result = dao.programmeBatch(owner.first, owner.second, batch.map { it.key }, from, to, limit + 1)
-                if (result.size > limit) batch.forEach { entry ->
-                    loaded[entry.key] = dao.programmes(owner.first, owner.second, entry.key, from, to)
-                } else result.groupBy { it.channelId }.forEach { (id, rows) -> loaded[id] = rows.take(512) }
+                val result = dao.programmeBatch(owner.first, owner.second, batch.map { it.channel }, from, to, limit + 1)
+                val grouped = if (result.size <= limit) result.groupBy { it.channelId } else emptyMap()
+                batch.forEach { key ->
+                    val rows = if (result.size > limit) dao.programmes(owner.first, owner.second, key.channel, from, to)
+                        else grouped[key.channel].orEmpty().take(512)
+                    loaded[key.channel] = rows
+                    visibleWindows.put(key, rows)
+                }
             }
         }
         val schedules = keys.map { key ->
@@ -708,6 +726,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     private fun retirePublished(source: String) {
         bindings.clear()
+        visibleWindows.clear()
         dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
         dao.deleteSnapshot(source)
         if (source == GLOBAL_EPG_SCOPE) dao.deleteMembers()

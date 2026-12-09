@@ -12,8 +12,8 @@ import java.util.TimeZone
 /** Small shared native schedule cache. No credentials, URLs or player links.
  * Day requests are serialized to avoid a burst of simultaneous portal calls.
  * The catalogue generation prevents reuse after re-import or source edit. */
-internal class StalkerGuideCache(private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
-                                 private val disk: NativeGuideDisk? = null) {
+internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
+                                 private val clock: () -> Long = android.os.SystemClock::elapsedRealtime) {
     private data class Key(val source: String, val generation: String, val channel: String, val day: Long)
     private data class Entry(val loaded: Long, val rows: List<StalkerApi.EpgEntry>)
     private val lock = Any()
@@ -156,7 +156,10 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
     suspend fun load(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
                      api: StalkerApi, force: Boolean, preferBulk: Boolean = false): GuideSchedule {
         if (!force) {
-            cached(ref, channel, window, shift, allowDisk = false)?.let { return it }
+            cached(ref, channel, window, shift, allowDisk = false)?.let { schedule ->
+                synchronized(lock) { bulkEntry(ref)?.rows?.get(channel)?.let { disk?.write(ref, channel, it, skipRecent = true) } }
+                return schedule
+            }
             if (preferBulk) {
                 warmBulk(ref, api)
                 bulkSchedule(ref, channel, window, shift)?.let { schedule ->

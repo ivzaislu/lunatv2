@@ -77,7 +77,7 @@ internal class CatalogIndexCache(private val directory: File?, private val ramLi
         if (!path.exists() && !File(path.path + ".bak").exists()) return null
         return try {
             atomic.openRead().use { raw ->
-                require(raw.channel.size() in 1..MAX_FILE)
+                require(raw.channel.size() in 1L..MAX_FILE)
                 val crc = CRC32()
                 DataInputStream(CheckedInputStream(BufferedInputStream(raw), crc)).use { input ->
                     require(input.readInt() == MAGIC && input.readInt() == VERSION)

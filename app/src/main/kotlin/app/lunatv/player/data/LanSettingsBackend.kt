@@ -654,6 +654,14 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             val cache = graph.artwork.cacheUsage()
                             metric(label(R.string.diag_artwork_cache), "${cache.bytes / 1048576} / ${cache.maxBytes / 1048576} MiB")
                             metric(label(R.string.diag_memory_pressure), label(if (mem.lowMemory) R.string.diag_low else R.string.diag_normal))
+                            val index = graph.catalogReader.indexStats()
+                            val guide = graph.epgCache.windowStats()
+                            metric(label(R.string.diag_index_ram_hits), index.ramHits.toString())
+                            metric(label(R.string.diag_index_disk_hits), index.diskHits.toString())
+                            metric(label(R.string.diag_index_builds), index.builds.toString())
+                            metric(label(R.string.diag_index_last_ms), index.lastMs.toString())
+                            metric(label(R.string.diag_epg_window_hits), guide.hits.toString())
+                            metric(label(R.string.diag_epg_window_ram), "${guide.bytes / 1024} KiB")
                         }
                     }
                     "diagnostics/playback" -> {

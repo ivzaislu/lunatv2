@@ -636,4 +636,10 @@
     <string name="lan_web_changed">Настройки изменились на телевизоре. Обновите страницу для получения новых значений.</string>
     <string name="lan_web_expired">Сессия истекла. Подключитесь снова.</string>
     <string name="lan_web_unavailable">Статус недоступен</string>
+    <string name="diag_index_ram_hits">Индекс каналов · попадания в RAM</string>
+    <string name="diag_index_disk_hits">Индекс каналов · попадания на диске</string>
+    <string name="diag_index_builds">Индекс каналов · перестроения</string>
+    <string name="diag_index_last_ms">Последняя загрузка индекса, мс</string>
+    <string name="diag_epg_window_hits">Окно EPG · попадания в RAM</string>
+    <string name="diag_epg_window_ram">Окно EPG · оценка RAM</string>
 </resources>
