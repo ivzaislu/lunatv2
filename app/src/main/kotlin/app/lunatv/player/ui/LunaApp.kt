@@ -292,7 +292,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 vm.select(section)
             }
         })
-    if (settingsOpen) SidePanel(right = true, onClosed = ::closeSettings,
+    if (settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
@@ -324,7 +324,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             }
             Text(title,
                 modifier = Modifier.fillMaxWidth(),
-                color = C.Text, style = T.PanelTitle)
+                color = C.Text, style = T.PanelTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val picker = sourcePicker
                 val kind = picker?.source

@@ -148,22 +148,23 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     playlistEnabled = row.enabled, enabled = !busy)
             }
             item {
-                SettingsHeading(stringResource(R.string.playlists))
-                SettingChoice(stringResource(R.string.playlist_sort), PlaylistSort.entries, sort, title = {
-                    stringResource(when (it) {
-                        PlaylistSort.NAME -> R.string.playlist_sort_name
-                        PlaylistSort.NAME_DESC -> R.string.playlist_sort_desc
-                        PlaylistSort.TYPE -> R.string.playlist_sort_type
-                    })
-                }) { value -> change { settings.setPlaylistSort(value) } }
-                SettingRow(stringResource(R.string.add_source), onAdd,
-                    Modifier.then(if (ordered.isEmpty()) Modifier.focusRequester(first) else Modifier), symbol = "+", enabled = !busy)
-                SettingRow(stringResource(if (updatingAll) R.string.cancel else R.string.playlist_update_all),
-                    if (updatingAll) onCancelCheck else onUpdateAll,
-                    enabled = !busy && (updatingAll || (checks.values.none { it.phase == CheckPhase.CHECKING } &&
-                        ordered.any { it.enabled && it.loadLive && it.kind != SourceKind.VPORTAL })))
-                ErrorLine(error)
-                if (settingsError) ErrorLine(SourceError.STORAGE)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                    SettingChoice(stringResource(R.string.playlist_sort), PlaylistSort.entries, sort, title = {
+                        stringResource(when (it) {
+                            PlaylistSort.NAME -> R.string.playlist_sort_name
+                            PlaylistSort.NAME_DESC -> R.string.playlist_sort_desc
+                            PlaylistSort.TYPE -> R.string.playlist_sort_type
+                        })
+                    }) { value -> change { settings.setPlaylistSort(value) } }
+                    SettingRow(stringResource(R.string.add_source), onAdd,
+                        Modifier.then(if (ordered.isEmpty()) Modifier.focusRequester(first) else Modifier), symbol = "+", enabled = !busy)
+                    SettingRow(stringResource(if (updatingAll) R.string.cancel else R.string.playlist_update_all),
+                        if (updatingAll) onCancelCheck else onUpdateAll,
+                        enabled = !busy && (updatingAll || (checks.values.none { it.phase == CheckPhase.CHECKING } &&
+                            ordered.any { it.enabled && it.loadLive && it.kind != SourceKind.VPORTAL })))
+                    ErrorLine(error)
+                    if (settingsError) ErrorLine(SourceError.STORAGE)
+                }
             }
         }
         LaunchedEffect(selected, ordered.map { it.id }) {
@@ -223,38 +224,40 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         fun advancedFocus(id: String) = if (advancedTarget == id) Modifier.focusRequester(firstAdvanced) else Modifier
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             item {
-                if (source.loadLive && source.kind != SourceKind.VPORTAL) {
-                SettingChoice<ChannelLogoSource?>(stringResource(R.string.settings_logo_source),
-                    listOf(null) + ChannelLogoSource.entries, logoOverrides[source.id], modifier = advancedFocus("logo"), title = { value ->
-                        stringResource(when (value) {
-                            null -> R.string.playlist_logo_global
-                            ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
-                            ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
-                            ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
-                            ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
-                        })
-                    }) { value -> change { settings.setPlaylistLogo(source.id, value) } }
-                val archiveEnabled = source.id !in archiveDisabled
-                SettingRow(stringResource(R.string.library_archive),
-                    { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
-                    value = if (archiveEnabled) stringResource(R.string.playlist_archive_provider) else null,
-                    checked = archiveEnabled)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                    if (source.loadLive && source.kind != SourceKind.VPORTAL) {
+                    SettingChoice<ChannelLogoSource?>(stringResource(R.string.settings_logo_source),
+                        listOf(null) + ChannelLogoSource.entries, logoOverrides[source.id], modifier = advancedFocus("logo"), title = { value ->
+                            stringResource(when (value) {
+                                null -> R.string.playlist_logo_global
+                                ChannelLogoSource.PLAYLIST_FIRST -> R.string.logo_playlist_first
+                                ChannelLogoSource.EPG_FIRST -> R.string.logo_epg_first
+                                ChannelLogoSource.PLAYLIST_ONLY -> R.string.logo_playlist_only
+                                ChannelLogoSource.EPG_ONLY -> R.string.logo_epg_only
+                            })
+                        }) { value -> change { settings.setPlaylistLogo(source.id, value) } }
+                    val archiveEnabled = source.id !in archiveDisabled
+                    SettingRow(stringResource(R.string.library_archive),
+                        { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
+                        value = if (archiveEnabled) stringResource(R.string.playlist_archive_provider) else null,
+                        checked = archiveEnabled)
 
+                    }
+                    if (source.kind != SourceKind.VPORTAL) {
+                        SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) }, advancedFocus("agent"),
+                            value = agentLabel(connection?.userAgent.orEmpty()), symbol = "›", enabled = !operationBusy)
+                    }
+                    if (source.kind == SourceKind.XTREAM)
+                        SettingRow(stringResource(R.string.playlist_stream_format), { onEdit(source, SourceEditSection.FORMAT) },
+                            advancedFocus("format"), value = connection?.liveFormat ?: "AUTO", symbol = "›", enabled = !operationBusy)
+                    if (source.kind == SourceKind.STALKER)
+                        SettingRow(stringResource(R.string.playlist_device_auth), { onEdit(source, SourceEditSection.AUTH) },
+                            advancedFocus("auth"), symbol = "›", enabled = !operationBusy)
+                    if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries))
+                        SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) },
+                            advancedFocus("tmdb"), symbol = "›")
+                    ErrorLine(error)
                 }
-                if (source.kind != SourceKind.VPORTAL) {
-                    SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) }, advancedFocus("agent"),
-                        value = agentLabel(connection?.userAgent.orEmpty()), enabled = !operationBusy)
-                }
-                if (source.kind == SourceKind.XTREAM)
-                    SettingRow(stringResource(R.string.playlist_stream_format), { onEdit(source, SourceEditSection.FORMAT) },
-                        advancedFocus("format"), value = connection?.liveFormat ?: "AUTO", enabled = !operationBusy)
-                if (source.kind == SourceKind.STALKER)
-                    SettingRow(stringResource(R.string.playlist_device_auth), { onEdit(source, SourceEditSection.AUTH) },
-                        advancedFocus("auth"), enabled = !operationBusy)
-                if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries))
-                    SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) },
-                        advancedFocus("tmdb"))
-                ErrorLine(error)
             }
         }
         LaunchedEffect(source.id, returnSection) { withFrameNanos {}; runCatching { firstAdvanced.requestFocus() } }
@@ -276,72 +279,74 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     fun focusFor(id: String) = if (target == id) Modifier.focusRequester(entry) else Modifier
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
-            Text(stringResource(source.kind.label()) + " · " + summary(source, saved),
-                modifier = Modifier.padding(horizontal = D.PanelPadding), color = C.Secondary, style = T.MenuValue)
-            SettingRow(stringResource(R.string.playlist_enable), { onToggle(source) }, focusFor("enable"),
-                checked = source.enabled, enabled = !operationBusy)
-            SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
-                focusFor(SourceEditSection.NAME.name), value = source.name, enabled = !operationBusy)
-            SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
-                focusFor(SourceEditSection.CONNECTION.name), value = safeAddress ?: "—", enabled = !operationBusy)
-            if (source.loadLive && source.kind != SourceKind.VPORTAL) {
-                val guideChoice = guideSelections[source.id]
-                SettingRow(stringResource(R.string.playlist_epg_sources), { onChild(PlaylistSettingsChild.GUIDE) },
-                    focusFor(SourceEditSection.GUIDE.name), value = when {
-                        guideChoice == null -> stringResource(R.string.playlist_auto)
-                        guideChoice.isEmpty() -> stringResource(R.string.playlist_epg_provider)
-                        else -> stringResource(R.string.epg_source_count, guideChoice.size)
-                    },
-                    enabled = !operationBusy)
-                SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
-                    focusFor("groups"), enabled = source.loadLive)
-            }
-            if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
-            SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
-                focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
-                    stringResource(R.string.nav_tv).takeIf { source.loadLive },
-                    stringResource(R.string.nav_movies).takeIf { source.loadMovies },
-                    stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), enabled = !operationBusy)
-            if (source.kind != SourceKind.VPORTAL)
-                SettingRow(stringResource(R.string.advanced_options), { onChild(PlaylistSettingsChild.ADVANCED) }, focusFor("advanced"))
-            SettingsHeading(stringResource(R.string.playlist_updates))
-            if (source.kind != SourceKind.VPORTAL) {
-                if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
-                    { if (importing) onCancelCheck() else onImport(source) },
-                    focusFor("import"), enabled = importing || (!operationBusy && source.enabled))
-                if (!source.loadLive || checking)
-                    SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
-                        { if (checking) onCancelCheck() else onCheck(source) },
-                        focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
-            }
-            if (active || check?.phase == CheckPhase.ERROR || saved?.partial == true)
-                Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
-            progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
-                Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, style = T.MenuLabel)
-                if (p.failedPage != null) Text(stringResource(R.string.playlist_failed_page, p.failedPage,
-                    p.failure?.name.orEmpty()), color = C.Secondary, style = T.MenuValue)
-            }
-            check?.failure?.let { failure ->
-                Text(stringResource(when (failure) {
-                    CheckFailure.STORAGE -> R.string.source_storage_error
-                    CheckFailure.ACCESS -> R.string.source_check_access_error
-                    CheckFailure.NETWORK -> R.string.source_check_network_error
-                    CheckFailure.LIMIT -> R.string.source_check_limit_error
-                    CheckFailure.PLAYLIST -> when (source.kind) {
-                        SourceKind.STALKER -> R.string.stalker_check_response_error
-                        SourceKind.XTREAM -> R.string.xtream_check_response_error
-                        else -> R.string.source_check_playlist_error
-                    }
-                }), color = C.Text, style = T.MenuLabel)
-            }
-            if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, style = T.MenuValue)
-            ErrorLine(error)
-            SettingsConfirmLink(stringResource(R.string.delete_source), stringResource(R.string.delete_source), {
-                onDelete(source) {
-                    onSelect(null)
-                    change { graph.tmdb.removeSourcePolicy(source.id); settings.removePlaylistGroups(source.id) }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                Text(stringResource(source.kind.label()), color = C.Secondary, style = T.MenuValue)
+                val summaryText = summary(source, saved)
+                if (summaryText.isNotBlank()) Text(summaryText, color = C.Secondary, style = T.MenuValue)
+                SettingRow(stringResource(R.string.playlist_enable), { onToggle(source) }, focusFor("enable"),
+                    checked = source.enabled, enabled = !operationBusy)
+                SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
+                    focusFor(SourceEditSection.NAME.name), value = source.name, symbol = "›", enabled = !operationBusy)
+                SettingRow(stringResource(R.string.source_address), { onEdit(source, SourceEditSection.CONNECTION) },
+                    focusFor(SourceEditSection.CONNECTION.name), value = safeAddress ?: "—", symbol = "›", enabled = !operationBusy)
+                if (source.loadLive && source.kind != SourceKind.VPORTAL) {
+                    val guideChoice = guideSelections[source.id]
+                    SettingRow(stringResource(R.string.playlist_epg_sources), { onChild(PlaylistSettingsChild.GUIDE) },
+                        focusFor(SourceEditSection.GUIDE.name), value = when {
+                            guideChoice == null -> stringResource(R.string.playlist_auto)
+                            guideChoice.isEmpty() -> stringResource(R.string.playlist_epg_provider)
+                            else -> stringResource(R.string.epg_source_count, guideChoice.size)
+                        },
+                        symbol = "›", enabled = !operationBusy)
+                    SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
+                        focusFor("groups"), symbol = "›", enabled = source.loadLive)
                 }
-            }, enabled = !operationBusy, message = stringResource(R.string.confirm_delete, source.name))
+                if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
+                SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
+                    focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
+                        stringResource(R.string.nav_tv).takeIf { source.loadLive },
+                        stringResource(R.string.nav_movies).takeIf { source.loadMovies },
+                        stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), symbol = "›", enabled = !operationBusy)
+                if (source.kind != SourceKind.VPORTAL)
+                    SettingRow(stringResource(R.string.advanced_options), { onChild(PlaylistSettingsChild.ADVANCED) }, focusFor("advanced"), symbol = "›")
+                if (source.kind != SourceKind.VPORTAL) {
+                    if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
+                        { if (importing) onCancelCheck() else onImport(source) },
+                        focusFor("import"), enabled = importing || (!operationBusy && source.enabled))
+                    if (!source.loadLive || checking)
+                        SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
+                            { if (checking) onCancelCheck() else onCheck(source) },
+                            focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
+                }
+                if (active || check?.phase == CheckPhase.ERROR || saved?.partial == true)
+                    Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
+                progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
+                    Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, style = T.MenuLabel)
+                    if (p.failedPage != null) Text(stringResource(R.string.playlist_failed_page, p.failedPage,
+                        p.failure?.name.orEmpty()), color = C.Secondary, style = T.MenuValue)
+                }
+                check?.failure?.let { failure ->
+                    Text(stringResource(when (failure) {
+                        CheckFailure.STORAGE -> R.string.source_storage_error
+                        CheckFailure.ACCESS -> R.string.source_check_access_error
+                        CheckFailure.NETWORK -> R.string.source_check_network_error
+                        CheckFailure.LIMIT -> R.string.source_check_limit_error
+                        CheckFailure.PLAYLIST -> when (source.kind) {
+                            SourceKind.STALKER -> R.string.stalker_check_response_error
+                            SourceKind.XTREAM -> R.string.xtream_check_response_error
+                            else -> R.string.source_check_playlist_error
+                        }
+                    }), color = C.Text, style = T.MenuLabel)
+                }
+                if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, style = T.MenuValue)
+                ErrorLine(error)
+                SettingsConfirmLink(stringResource(R.string.delete_source), stringResource(R.string.delete_source), {
+                    onDelete(source) {
+                        onSelect(null)
+                        change { graph.tmdb.removeSourcePolicy(source.id); settings.removePlaylistGroups(source.id) }
+                    }
+                }, enabled = !operationBusy, message = stringResource(R.string.confirm_delete, source.name))
+            }
         }
     }
     LaunchedEffect(source.id, child, returnSection) {
@@ -375,11 +380,13 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
     SettingsLocalBack(true) { if (!saving) back() }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
-            SettingRow(stringResource(R.string.playlist_auto), { change { settings.setPlaylistGuide(source.id, null) } },
-                Modifier.focusRequester(first), playlistEnabled = selection == null, enabled = ready && !saving)
-            SettingRow(stringResource(R.string.playlist_epg_provider), { change { settings.setPlaylistGuide(source.id, emptySet()) } },
-                playlistEnabled = selection?.isEmpty() == true, enabled = ready && !saving)
-            SettingsHeading(stringResource(R.string.playlist_saved_epg))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                SettingRow(stringResource(R.string.playlist_auto), { change { settings.setPlaylistGuide(source.id, null) } },
+                    Modifier.focusRequester(first), playlistEnabled = selection == null, enabled = ready && !saving)
+                SettingRow(stringResource(R.string.playlist_epg_provider), { change { settings.setPlaylistGuide(source.id, emptySet()) } },
+                    playlistEnabled = selection?.isEmpty() == true, enabled = ready && !saving)
+                SettingsHeading(stringResource(R.string.playlist_saved_epg))
+            }
         }
         items(urls, key = { epgFeedScope(it) }) { url ->
             val id = epgFeedScope(url)
@@ -394,29 +401,31 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
             }, playlistEnabled = active, enabled = ready && !saving)
         }
         item {
-            SettingsPageLink(stringResource(R.string.guide_feed_add), enabled = ready && !saving && urls.size < 32) { input ->
-                val navigator = LocalSettingsPages.current
-                val page = remember { navigator.stack.last() }
-                var draft by remember { mutableStateOf("") }
-                var error by remember { mutableStateOf(false) }
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                    Field(stringResource(R.string.epg_address), draft, { draft = it },
-                        Modifier.focusRequester(input), secret = true, enabled = !saving)
-                    SettingRow(stringResource(R.string.guide_feed_save), {
-                        change {
-                            try {
-                                settings.addPlaylistGuide(source.id, draft)
-                                navigator.popIfCurrent(page)
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { error = true }
-                        }
-                    }, enabled = !saving && draft.isNotBlank())
-                    if (error) ErrorLine(SourceError.INVALID)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                SettingsPageLink(stringResource(R.string.guide_feed_add), enabled = ready && !saving && urls.size < 32) { input ->
+                    val navigator = LocalSettingsPages.current
+                    val page = remember { navigator.stack.last() }
+                    var draft by remember { mutableStateOf("") }
+                    var error by remember { mutableStateOf(false) }
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                        Field(stringResource(R.string.epg_address), draft, { draft = it },
+                            Modifier.focusRequester(input), secret = true, enabled = !saving)
+                        SettingRow(stringResource(R.string.guide_feed_save), {
+                            change {
+                                try {
+                                    settings.addPlaylistGuide(source.id, draft)
+                                    navigator.popIfCurrent(page)
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = true }
+                            }
+                        }, enabled = !saving && draft.isNotBlank())
+                        if (error) ErrorLine(SourceError.INVALID)
+                    }
+                    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
                 }
-                LaunchedEffect(Unit) { withFrameNanos {}; runCatching { input.requestFocus() } }
+                SettingRow(stringResource(R.string.epg_shift), onShift, symbol = "›", enabled = ready && !saving)
+                if (failed) ErrorLine(SourceError.INVALID)
             }
-            SettingRow(stringResource(R.string.epg_shift), onShift, enabled = ready && !saving)
-            if (failed) ErrorLine(SourceError.INVALID)
         }
     }
     LaunchedEffect(ready) { if (ready) { withFrameNanos {}; runCatching { first.requestFocus() } } }
@@ -444,16 +453,18 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
     SettingsLocalBack(true, back)
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
-            SettingChoice(stringResource(R.string.playlist_group_sort), listOf(false, true), policy.alphabetical,
-                title = { stringResource(if (it) R.string.playlist_sort_name else R.string.playlist_group_original) },
-                modifier = Modifier.focusRequester(first)) { value -> update { it.copy(alphabetical = value) } }
-            SettingRow(stringResource(R.string.playlist_show_all_groups), { update { it.setAll(groups.map { g -> g.id }, true) } })
-            SettingRow(stringResource(R.string.playlist_hide_all_groups), { update { it.setAll(groups.map { g -> g.id }, false) } })
-            SettingRow(stringResource(R.string.playlist_show_new_groups), {
-                update { it.setShowNew(groups.map { g -> g.id }, !it.showNew) }
-            }, checked = policy.showNew)
-            SettingsHeading(stringResource(R.string.ui_groups))
-            if (failed) ErrorLine(SourceError.STORAGE)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                SettingChoice(stringResource(R.string.playlist_group_sort), listOf(false, true), policy.alphabetical,
+                    title = { stringResource(if (it) R.string.playlist_sort_name else R.string.playlist_group_original) },
+                    modifier = Modifier.focusRequester(first)) { value -> update { it.copy(alphabetical = value) } }
+                SettingRow(stringResource(R.string.playlist_show_all_groups), { update { it.setAll(groups.map { g -> g.id }, true) } })
+                SettingRow(stringResource(R.string.playlist_hide_all_groups), { update { it.setAll(groups.map { g -> g.id }, false) } })
+                SettingRow(stringResource(R.string.playlist_show_new_groups), {
+                    update { it.setShowNew(groups.map { g -> g.id }, !it.showNew) }
+                }, checked = policy.showNew)
+                SettingsHeading(stringResource(R.string.ui_groups))
+                if (failed) ErrorLine(SourceError.STORAGE)
+            }
         }
         items(rows, key = { it.id }) { group ->
             val visible = policy.visible(group.id)

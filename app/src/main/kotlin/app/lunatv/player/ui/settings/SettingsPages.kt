@@ -47,7 +47,8 @@ internal fun SettingsPageHost(navigator: SettingsPages, content: @Composable () 
             pages.forEach { page ->
                 key(page) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                        Text(page.title, modifier = Modifier.fillMaxWidth(), color = C.Text, style = T.PanelTitle)
+                        Text(page.title, modifier = Modifier.fillMaxWidth(), color = C.Text, style = T.PanelTitle,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(LocalSettingsPageVisible provides (page === pages.lastOrNull())) {
                                 page.content()
