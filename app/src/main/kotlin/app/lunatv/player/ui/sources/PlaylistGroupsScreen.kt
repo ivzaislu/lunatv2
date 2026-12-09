@@ -7,6 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -18,12 +22,15 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.MovieSource
 import app.lunatv.player.ui.settings.*
+import app.lunatv.player.ui.components.TvActionSurface
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.theme.LunaTypography as T
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 
 private data class GroupRow(val id: String, val name: String, val channels: Int? = null)
@@ -62,25 +69,11 @@ internal fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
 private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusRequester) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val live = kind == MediaKind.LIVE
-    val livePolicies by graph.settings.playlistGroups.collectAsStateWithLifecycle(initialValue = null)
-    val vodPolicies by graph.settings.vodGroupPolicies.collectAsStateWithLifecycle(initialValue = null)
-    val policy = if (live) livePolicies?.get(source.id) ?: PlaylistGroupPolicy()
-        else vodPolicies?.get(kind to source.id) ?: PlaylistGroupPolicy()
-    val policyReady = if (live) livePolicies != null else vodPolicies != null
+    val editor = rememberGroupEditor(source.id, kind)
+    val policy = editor.policy ?: PlaylistGroupPolicy()
+    val policyReady = editor.policy != null
     val visible = LocalSettingsPageVisible.current
-    val scope = rememberCoroutineScope()
-    var failed by remember { mutableStateOf(false) }
-    fun update(action: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) {
-        if (!policyReady) return
-        scope.launch {
-            try {
-                if (live) graph.settings.updatePlaylistGroups(source.id, action)
-                else graph.settings.updateVodGroups(source.id, kind, action)
-                failed = false
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-        }
-    }
+    fun update(action: (PlaylistGroupPolicy) -> PlaylistGroupPolicy) = editor.update(action)
 
     var request by remember(source.id, kind) { mutableIntStateOf(0) }
     var loading by remember(source.id, kind) { mutableStateOf(true) }
@@ -135,7 +128,7 @@ private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusReq
                 if (!live) SettingRow(stringResource(R.string.diag_refresh), { if (!loading) request++ },
                     Modifier.then(if (source.enabled) Modifier.focusRequester(first) else Modifier), enabled = source.enabled)
                 if (loading || !policyReady) Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
-                if (loadFailed || failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
+                if (loadFailed || editor.failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
                 if (!live && !source.enabled && categories == null && !loading)
                     Text(stringResource(R.string.groups_enable_source), color = C.Secondary, style = T.MenuValue)
                 if (ready) {
@@ -158,16 +151,13 @@ private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusReq
                 val children = blocks[prefix].orEmpty()
                 val active = policy.prefixEnabled(prefix)
                 val count = children.count { policy.visible(it.id, it.name) }
-                SettingsPageLink(prefix, value = stringResource(R.string.groups_visible_count, count, children.size),
-                    hint = if (active) null else stringResource(R.string.source_disabled)) { input ->
-                    GroupBlockScreen(prefix, children, policy, input, ::update)
-                }
+                PrefixBlockRow(prefix, children, source.id, kind, active, count, ::update)
             }
             val other = blocks[null].orEmpty()
             if (other.isNotEmpty()) item(key = "other") {
                 SettingsPageLink(stringResource(R.string.groups_other),
                     value = stringResource(R.string.groups_visible_count, other.count { policy.visible(it.id, it.name) }, other.size)) { input ->
-                    GroupBlockScreen(null, other, policy, input, ::update)
+                    GroupBlockScreen(null, other, source.id, kind, input)
                 }
             }
         } else if (ready) {
@@ -184,28 +174,108 @@ private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusReq
     }
 }
 
+/** The page that displays a toggle observes DataStore itself. Writes belong
+ * to the application, not to a lazy row that can disappear during Back/scroll. */
+private data class GroupEditor(val policy: PlaylistGroupPolicy?, val failed: Boolean,
+                               val update: ((PlaylistGroupPolicy) -> PlaylistGroupPolicy) -> Unit)
+
 @Composable
-private fun GroupToggle(row: GroupRow, policy: PlaylistGroupPolicy,
-                        update: ((PlaylistGroupPolicy) -> PlaylistGroupPolicy) -> Unit, modifier: Modifier = Modifier) {
-    SettingRow(row.name.ifBlank { stringResource(R.string.catalog_ungrouped) },
-        { update { it.setVisible(row.id, !it.visible(row.id)) } }, modifier,
-        value = row.channels?.let { stringResource(R.string.playlist_channels, it.toString()) },
-        checked = policy.visible(row.id))
+private fun rememberGroupEditor(sourceId: String, kind: MediaKind): GroupEditor {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val live = kind == MediaKind.LIVE
+    val policy = if (live) {
+        val values by graph.settings.playlistGroups.collectAsStateWithLifecycle(initialValue = null)
+        values?.let { it[sourceId] ?: PlaylistGroupPolicy() }
+    } else {
+        val values by graph.settings.vodGroupPolicies.collectAsStateWithLifecycle(initialValue = null)
+        values?.let { it[kind to sourceId] ?: PlaylistGroupPolicy() }
+    }
+    var failed by remember(sourceId, kind) { mutableStateOf(false) }
+    return GroupEditor(policy, failed) { action ->
+        if (policy != null) graph.historyScope.launch {
+            try {
+                if (live) graph.settings.updatePlaylistGroups(sourceId, action)
+                else graph.settings.updateVodGroups(sourceId, kind, action)
+                withContext(Dispatchers.Main.immediate) { failed = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { withContext(Dispatchers.Main.immediate) { failed = true } }
+        }
+    }
 }
 
 @Composable
-private fun GroupBlockScreen(prefix: String?, rows: List<GroupRow>, policy: PlaylistGroupPolicy,
-                             first: FocusRequester, update: ((PlaylistGroupPolicy) -> PlaylistGroupPolicy) -> Unit) {
+private fun PrefixBlockRow(prefix: String, children: List<GroupRow>, sourceId: String, kind: MediaKind,
+                           active: Boolean, count: Int, update: ((PlaylistGroupPolicy) -> PlaylistGroupPolicy) -> Unit) {
+    val navigator = LocalSettingsPages.current
+    val visible = LocalSettingsPageVisible.current
+    val row = remember { FocusRequester() }
+    val detail = remember { FocusRequester() }
+    var restore by remember { mutableStateOf(false) }
+    // A normal OK on the large row immediately toggles the entire block.
+    // The separate arrow opens individual groups using the same page host.
+    val label = stringResource(R.string.groups_open_block, prefix)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        SettingRow(prefix, { update { it.setPrefix(prefix, !it.prefixEnabled(prefix)) } },
+            Modifier.weight(1f).focusRequester(row),
+            value = stringResource(R.string.groups_visible_count, count, children.size), checked = active)
+        TvActionSurface(onClick = {
+            val first = FocusRequester()
+            navigator.push(SettingsPages.Page(prefix, restore = { restore = true }) {
+                GroupBlockScreen(prefix, children, sourceId, kind, first)
+            })
+        }, modifier = Modifier.width(40.dp).focusRequester(detail).semantics { contentDescription = label },
+            enabled = visible) {
+            Text("›", style = T.MenuLabel)
+        }
+    }
+    LaunchedEffect(restore, visible) {
+        if (restore && visible) {
+            repeat(6) {
+                withFrameNanos {}
+                if (runCatching { val result: Any? = detail.requestFocus(); result != false }.getOrDefault(false)) {
+                    restore = false
+                    return@LaunchedEffect
+                }
+            }
+            restore = false
+        }
+    }
+}
+
+@Composable
+private fun GroupToggle(row: GroupRow, policy: PlaylistGroupPolicy,
+                        update: ((PlaylistGroupPolicy) -> PlaylistGroupPolicy) -> Unit, modifier: Modifier = Modifier,
+                        enabled: Boolean = true) {
+    SettingRow(row.name.ifBlank { stringResource(R.string.catalog_ungrouped) },
+        { update { it.setVisible(row.id, !it.visible(row.id)) } }, modifier,
+        value = row.channels?.let { stringResource(R.string.playlist_channels, it.toString()) },
+        checked = policy.visible(row.id, row.name), enabled = enabled)
+}
+
+@Composable
+private fun GroupBlockScreen(prefix: String?, rows: List<GroupRow>, sourceId: String, kind: MediaKind,
+                             first: FocusRequester) {
+    val editor = rememberGroupEditor(sourceId, kind)
+    val policy = editor.policy
+    if (policy == null) {
+        Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
+        return
+    }
+    val enabledBlock = prefix == null || policy.prefixEnabled(prefix)
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         if (prefix != null) item(key = "master") {
             val enabled = policy.prefixEnabled(prefix)
-            SettingRow(stringResource(R.string.groups_enable_block), { update { it.setPrefix(prefix, !it.prefixEnabled(prefix)) } },
+            SettingRow(stringResource(R.string.groups_enable_block), { editor.update { it.setPrefix(prefix, !it.prefixEnabled(prefix)) } },
                 Modifier.focusRequester(first), checked = enabled)
             if (!enabled) Text(stringResource(R.string.groups_block_disabled_hint), color = C.Secondary, style = T.MenuValue)
         }
+        if (editor.failed) item(key = "error") {
+            Text(stringResource(R.string.source_storage_error), color = C.Secondary, style = T.MenuValue)
+        }
         items(rows, key = { it.id }) { row ->
-            GroupToggle(row, policy, update, Modifier.then(if (prefix == null && row == rows.firstOrNull())
-                Modifier.focusRequester(first) else Modifier))
+            GroupToggle(row, policy, editor.update, Modifier.then(if (prefix == null && row == rows.firstOrNull())
+                Modifier.focusRequester(first) else Modifier), enabled = enabledBlock)
         }
     }
     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }

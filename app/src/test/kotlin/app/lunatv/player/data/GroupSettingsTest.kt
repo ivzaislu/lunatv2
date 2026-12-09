@@ -1,0 +1,42 @@
+package app.lunatv.player.data
+
+import android.app.Application
+import app.lunatv.core.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = Application::class)
+class GroupSettingsTest {
+    @Test fun prefixTogglesPersistIndependentlyAndRetainChildChoices() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = SettingsRepository(context)
+        val id = "prefix-regression-test"
+        val movie = vodGroupId(id, MediaKind.MOVIE, "1")
+        try {
+            settings.removePlaylistGroups(id)
+            settings.updatePlaylistGroups(id) { it.setPrefix("US", false) }
+            settings.updateVodGroups(id, MediaKind.MOVIE) { it.setVisible(movie, false).setPrefix("DE", false) }
+            settings.updateVodGroups(id, MediaKind.SERIES) { it.setPrefix("RU", false) }
+            val reopened = SettingsRepository(context)
+            val tv = reopened.playlistGroups.first().getValue(id)
+            val vod = reopened.vodGroupPolicies.first()
+            assertFalse(tv.visible("future", "|US| News"))
+            assertTrue(tv.visible("future", "DE: News"))
+            assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "[DE] Film"))
+            assertTrue(vod.getValue(MediaKind.MOVIE to id).visible("future", "RU: Film"))
+            assertFalse(vod.getValue(MediaKind.SERIES to id).visible("future", "RU - Series"))
+            reopened.updateVodGroups(id, MediaKind.MOVIE) { it.setPrefix("DE", true) }
+            val moviePolicy = settings.vodGroupPolicies.first().getValue(MediaKind.MOVIE to id)
+            assertFalse(moviePolicy.visible(movie, "DE: Film"))
+            assertTrue(moviePolicy.visible("future", "DE: Film"))
+            assertFalse(settings.vodGroupPolicies.first().getValue(MediaKind.SERIES to id).prefixEnabled("RU"))
+        } finally { settings.removePlaylistGroups(id) }
+    }
+}

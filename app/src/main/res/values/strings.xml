@@ -620,4 +620,5 @@
     <string name="groups_enable_block">Enable this block</string>
     <string name="groups_block_disabled_hint">Block is hidden. Individual group choices are retained.</string>
     <string name="groups_enable_source">Enable the playlist to load its categories.</string>
+    <string name="groups_open_block">Open groups in %1$s</string>
 </resources>

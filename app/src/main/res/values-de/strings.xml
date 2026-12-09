@@ -619,4 +619,5 @@
     <string name="groups_enable_block">Block aktivieren</string>
     <string name="groups_block_disabled_hint">Block ausgeblendet. Einzelne Gruppeneinstellungen bleiben erhalten.</string>
     <string name="groups_enable_source">Playlist aktivieren, um Kategorien zu laden.</string>
+    <string name="groups_open_block">Gruppen in %1$s öffnen</string>
 </resources>

@@ -621,4 +621,5 @@
     <string name="groups_enable_block">Включить весь блок</string>
     <string name="groups_block_disabled_hint">Блок скрыт. Настройки отдельных групп сохранены.</string>
     <string name="groups_enable_source">Включите плейлист, чтобы загрузить категории.</string>
+    <string name="groups_open_block">Открыть группы %1$s</string>
 </resources>

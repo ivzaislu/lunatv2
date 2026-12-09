@@ -8,6 +8,14 @@ class GroupVisibilityTest {
     @Test fun explicitPrefixDisablesExistingAndFutureGroupsWithoutLosingTheirChoices() {
         assertEquals("US", GroupPrefix.code("US| NETFLIX"))
         assertEquals("DE", GroupPrefix.code(" de | Filme"))
+        assertEquals("US", GroupPrefix.code("|US| Movies"))
+        assertEquals("DE", GroupPrefix.code("[DE] Serien"))
+        assertEquals("RU", GroupPrefix.code("RU: Фильмы"))
+        assertEquals("FR", GroupPrefix.code("FR - Films"))
+        assertEquals("UK", GroupPrefix.code("UK / Series"))
+        assertEquals("TR", GroupPrefix.code("TR｜Dizi"))
+        assertNull(GroupPrefix.code("US story"))
+        assertNull(GroupPrefix.code("US-made"))
         assertNull(GroupPrefix.code("USA movies"))
         assertNull(GroupPrefix.code("Sports | HD"))
         val a = "a"

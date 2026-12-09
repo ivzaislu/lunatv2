@@ -151,8 +151,16 @@ class PlaylistIndex private constructor(
  * Explicit overrides survive refresh; previously unknown groups follow showNew. */
 /** Only explicit short pipe-delimited provider prefixes are grouped; no language guessing. */
 object GroupPrefix {
-    private val pattern = Regex("^\\s*([A-Za-z]{2,3})\\s*\\|")
-    fun code(name: String): String? = pattern.find(name)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+    // Match explicit provider delimiters only; a bare word or title is not a language.
+    private val patterns = listOf(
+        Regex("^\uFEFF?\\s*\\|?\\s*([A-Za-z]{2,3})\\s*\\|"),
+        Regex("^\uFEFF?\\s*\\[\\s*([A-Za-z]{2,3})\\s*\\]"),
+        Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s*[:：｜]"),
+        Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s+[-–—/]\\s+")
+    )
+    fun code(name: String): String? = patterns.firstNotNullOfOrNull {
+        it.find(name)?.groupValues?.get(1)
+    }?.uppercase(Locale.ROOT)
     fun valid(value: String): Boolean = value.length in 2..3 && value.all { it in 'A'..'Z' }
 }
 
