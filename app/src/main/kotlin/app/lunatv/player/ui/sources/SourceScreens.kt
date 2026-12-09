@@ -49,11 +49,13 @@ import kotlinx.coroutines.CancellationException
 import app.lunatv.player.ui.label
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 
 @Composable
 private fun ErrorLine(error: SourceError?) {
     if (error != null) Text(stringResource(if (error == SourceError.INVALID) R.string.source_invalid else R.string.source_storage_error),
-        color = C.Text, fontSize = 14.sp)
+        color = C.Text, style = T.MenuLabel)
 }
 
 internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT }
@@ -130,7 +132,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     val source = sources.firstOrNull { it.id == selected }
     if (source == null) {
         LaunchedEffect(selected) { if (selected != null) onSelect(null) }
-        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             items(ordered, key = { it.id }) { row ->
                 val saved = catalogs.firstOrNull { it.sourceId == row.id }
                 val check = checks[row.id]
@@ -210,10 +212,10 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         else -> "enable"
     }
     fun focusFor(id: String) = if (target == id) Modifier.focusRequester(entry) else Modifier
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
             Text(stringResource(source.kind.label()) + " · " + summary(source, saved),
-                modifier = Modifier.padding(horizontal = 12.dp), color = C.Secondary, fontSize = 12.sp)
+                modifier = Modifier.padding(horizontal = D.PanelPadding), color = C.Secondary, style = T.MenuValue)
             SettingRow(stringResource(R.string.playlist_enable), { onToggle(source) }, focusFor("enable"),
                 checked = source.enabled, enabled = !operationBusy)
             SettingRow(stringResource(R.string.source_name), { onEdit(source, SourceEditSection.NAME) },
@@ -237,7 +239,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                 val archiveEnabled = source.id !in archiveDisabled
                 SettingRow(stringResource(R.string.library_archive),
                     { change { settings.setArchiveEnabled(source.id, !archiveEnabled) } },
-                    value = stringResource(if (archiveEnabled) R.string.playlist_archive_provider else R.string.source_disabled),
+                    value = if (archiveEnabled) stringResource(R.string.playlist_archive_provider) else null,
                     checked = archiveEnabled)
                 SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
                     focusFor(SourceEditSection.AGENT.name), value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_configured),
@@ -253,7 +255,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             if (source.loadMovies || source.loadSeries)
                 SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) }, focusFor("tmdb"))
             SettingsHeading(stringResource(R.string.playlist_updates))
-            Text(stringResource(status(source, saved)), color = C.Secondary, fontSize = 13.sp)
+            Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
             if (source.kind != SourceKind.VPORTAL) {
                 if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
                     { if (importing) onCancelCheck() else onImport(source) },
@@ -263,9 +265,9 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
             }
             progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->
-                Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, fontSize = 13.sp)
+                Text(stringResource(R.string.xtream_import_count, p.entries), color = C.Text, style = T.MenuLabel)
                 if (p.failedPage != null) Text(stringResource(R.string.playlist_failed_page, p.failedPage,
-                    p.failure?.name.orEmpty()), color = C.Secondary, fontSize = 12.sp)
+                    p.failure?.name.orEmpty()), color = C.Secondary, style = T.MenuValue)
             }
             check?.failure?.let { failure ->
                 Text(stringResource(when (failure) {
@@ -278,9 +280,9 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         SourceKind.XTREAM -> R.string.xtream_check_response_error
                         else -> R.string.source_check_playlist_error
                     }
-                }), color = C.Text, fontSize = 13.sp)
+                }), color = C.Text, style = T.MenuLabel)
             }
-            if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, fontSize = 12.sp)
+            if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, style = T.MenuValue)
             ErrorLine(error)
             SettingRow(stringResource(R.string.delete_source), { confirming = true }, enabled = !operationBusy)
             if (confirming) {
@@ -318,7 +320,7 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
     }
     val first = remember { FocusRequester() }
     SettingsLocalBack(true, back)
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
             SettingChoice(stringResource(R.string.playlist_group_sort), listOf(false, true), policy.alphabetical,
                 title = { stringResource(if (it) R.string.playlist_sort_name else R.string.playlist_group_original) },
@@ -345,17 +347,17 @@ private fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
 @Composable
 internal fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
                   secret: Boolean = false, enabled: Boolean = true) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, color = C.Secondary, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.ListLabelGap)) {
+        Text(label, color = C.Secondary, style = T.MenuValue)
         BasicTextField(
             value = value, onValueChange = { if (it.length <= 8192) onChange(it) },
             enabled = enabled, singleLine = true,
-            textStyle = TextStyle(color = C.Text, fontSize = 16.sp),
+            textStyle = T.FieldValue.copy(color = C.Text),
             cursorBrush = SolidColor(C.Accent),
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = modifier.fillMaxWidth().lunaFocusFrame(RoundedCornerShape(7.dp), enabled = enabled, idleColor = C.Divider)
-                .background(C.Surface, RoundedCornerShape(7.dp)).padding(12.dp),
+                .background(C.Surface, D.ButtonShape).padding(D.PanelPadding),
         )
     }
 }
@@ -388,7 +390,7 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
     var link by remember(source?.id, kind) { mutableStateOf("") }
     var invalid by remember(source?.id, kind) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
         if (section == SourceEditSection.ALL || section == SourceEditSection.NAME)
             Field(stringResource(R.string.source_name), name, { name = it }, Modifier.focusRequester(first), enabled = !busy)
         if ((section == SourceEditSection.ALL || section == SourceEditSection.CONNECTION) &&
@@ -440,7 +442,7 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
             Field("User-Agent", agent, { agent = it }, Modifier.focusRequester(first), enabled = !busy)
         if (section == SourceEditSection.ALL || section == SourceEditSection.CONTENT) {
         Text(stringResource(R.string.content_selection), color = C.Secondary)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             if (kind != SourceKind.VPORTAL) SettingRow(stringResource(R.string.nav_tv), { live = !live },
                 Modifier.then(if (section == SourceEditSection.CONTENT) Modifier.focusRequester(first) else Modifier),
                 checked = live, enabled = !busy)

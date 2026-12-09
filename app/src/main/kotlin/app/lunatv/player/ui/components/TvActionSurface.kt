@@ -25,7 +25,7 @@ internal fun TvActionSurface(
     enabled: Boolean = true,
     base: Color = C.Surface,
     normalText: Color = C.Secondary,
-    contentPadding: PaddingValues = PaddingValues(horizontal = D.PanelPadding, vertical = 5.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding),
     content: @Composable RowScope.() -> Unit
 ) {
     Button(onClick = onClick, enabled = enabled,

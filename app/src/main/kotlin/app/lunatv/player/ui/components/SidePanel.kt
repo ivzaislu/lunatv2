@@ -17,10 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaDimensions as D
 
 /** Modal focus boundary. Underlying screen remains composed and retains its state. */
 @Composable
-internal fun SidePanel(right: Boolean, width: Dp, onClosed: () -> Unit,
+internal fun SidePanel(right: Boolean, width: Dp = D.NavigationPanelWidth, onClosed: () -> Unit,
                        onBack: (() -> Unit)? = null, dismissEnabled: Boolean = true, dismissOnRightKey: Boolean = false,
                        content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -46,7 +47,7 @@ internal fun SidePanel(right: Boolean, width: Dp, onClosed: () -> Unit,
                 modifier = Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart),
                 enter = slideInHorizontally(tween(160)) { if (right) it else -it },
                 exit = slideOutHorizontally(tween(140)) { if (right) it else -it }) {
-                Column(Modifier.width(panelWidth).fillMaxHeight().background(C.Navigation).padding(14.dp)) {
+                Column(Modifier.width(panelWidth).fillMaxHeight().background(C.Navigation).padding(D.DrawerPadding)) {
                     content(::close)
                 }
             }

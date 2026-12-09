@@ -17,7 +17,12 @@ object LunaDimensions {
     val ListLabelSize = 14.sp
     val ListValueSize = 12.sp
     val ListHintSize = 11.sp
-    val ListRowVerticalPadding = 7.dp
+    val ListRowVerticalPadding = 5.dp
+    val NavigationPanelWidth = 236.dp
+    val DetailPanelWidth = 280.dp
+    val DrawerPadding = 14.dp
+    val MenuRowGap = 3.dp
+    val HeadingTopPadding = 4.dp
     val ListLabelGap = 2.dp
     val IndicatorSize = 24.dp
     val SwitchWidth = 36.dp

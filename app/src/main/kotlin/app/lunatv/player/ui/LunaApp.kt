@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import app.lunatv.player.ui.library.LibraryScreen
 import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.LunaTypography as T
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.lunaButtonColors
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -90,8 +91,8 @@ internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = M
         onClick = onClick, enabled = enabled, selected = selected,
         modifier = modifier.returnFocus()
     ) {
-        Text(if (selected) "✓ $label" else label, fontSize = D.ListLabelSize, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        Text(if (selected) "✓ $label" else label, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = if (selected) T.MenuSelected else T.MenuLabel)
     }
 }
 
@@ -285,10 +286,15 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 vm.select(section)
             }
         })
-    if (settingsOpen) SidePanel(right = true, width = 380.dp, onClosed = ::closeSettings,
+    // Navigation uses the same width as the left drawer. More detailed
+    // editors use the shared detail width, never the old 380dp panel.
+    val settingsWidth = if (sourcePicker == null && (settingsPage == SettingsPage.ROOT ||
+        (settingsPage == SettingsPage.PLAYLISTS && selectedPlaylist == null)))
+        D.NavigationPanelWidth else D.DetailPanelWidth
+    if (settingsOpen) SidePanel(right = true, width = settingsWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null) ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
-        Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             val title = when {
                 sourcePicker?.source != null && editing != null -> stringResource(when (sourceEditSection) {
                     SourceEditSection.NAME -> R.string.source_name
@@ -308,8 +314,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 else -> stringResource(settingsPage.label)
             }
             Text(title,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                modifier = Modifier.fillMaxWidth(),
+                color = C.Text, style = T.PanelTitle)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val picker = sourcePicker
                 val kind = picker?.source
@@ -354,18 +360,17 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
 @Composable
 private fun SourcePicker(nav: Navigation, first: FocusRequester, choose: (SourceKind) -> Unit, back: () -> Unit) {
     val source = nav.source
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         if (source == null) {
-            Text(stringResource(R.string.choose_source_body), color = C.Secondary, fontSize = 15.sp)
-            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.choose_source_body), color = C.Secondary, style = T.MenuValue)
             SourceKind.entries.forEachIndexed { index, kind ->
                 app.lunatv.player.ui.settings.SettingRow(stringResource(kind.label()), { choose(kind) },
                     Modifier.then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                         .testTag("source_" + kind.name.lowercase()))
             }
         } else {
-            Text(stringResource(source.label()), color = C.Accent, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.source_pending), color = C.Secondary, fontSize = 16.sp)
+            Text(stringResource(source.label()), color = C.Accent, style = T.PanelTitle)
+            Text(stringResource(R.string.source_pending), color = C.Secondary, style = T.MenuValue)
             Spacer(Modifier.weight(1f))
         }
     }

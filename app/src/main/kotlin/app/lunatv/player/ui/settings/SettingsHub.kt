@@ -24,6 +24,8 @@ import app.lunatv.player.R
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.LunaTypography as T
 
 internal enum class SettingsPage(val label: Int, val implemented: Boolean = false) {
     ROOT(R.string.nav_settings, true),
@@ -52,7 +54,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.ROOT -> {
             val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.LAN_IMPORT, SettingsPage.PLAYBACK, SettingsPage.GUIDE, SettingsPage.APPEARANCE, SettingsPage.TMDB, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
             val planned = SettingsPage.entries.filter { !it.implemented }
-            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                 item { SettingsHeading(stringResource(R.string.settings_group_general)) }
                 items(pages, key = { it.name }) { item ->
                     SettingRow(stringResource(item.label), { last = item; onPage(item) },
@@ -71,7 +73,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
                 }
             }
         }
-        SettingsPage.PLAYLISTS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsPage.PLAYLISTS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
         SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
@@ -83,16 +85,16 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("LunaTV", color = C.Text, fontSize = 32.sp)
-            Text(stringResource(R.string.settings_build_info), color = C.Secondary, fontSize = 15.sp)
+            Text(stringResource(R.string.settings_build_info), color = C.Secondary, style = T.MenuValue)
             Spacer(Modifier.height(8.dp))
             Image(painterResource(R.drawable.tmdb_attribution), contentDescription = "TMDB",
                 modifier = Modifier.width(84.dp).aspectRatio(190.24f / 81.52f), contentScale = ContentScale.Fit)
-            Text(stringResource(R.string.tmdb_attribution_notice), color = C.Text, fontSize = 14.sp)
-            Text("https://www.themoviedb.org", color = C.Secondary, fontSize = 13.sp)
+            Text(stringResource(R.string.tmdb_attribution_notice), color = C.Text, style = T.MenuLabel)
+            Text("https://www.themoviedb.org", color = C.Secondary, style = T.MenuValue)
         }
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(page.label), color = C.Text, fontSize = 23.sp)
-            Text(stringResource(R.string.settings_not_ready), color = C.Secondary, fontSize = 15.sp)
+            Text(stringResource(page.label), color = C.Text, style = T.PanelTitle)
+            Text(stringResource(R.string.settings_not_ready), color = C.Secondary, style = T.MenuValue)
         }
     }
 }

@@ -20,6 +20,8 @@ import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.LunaTypography as T
 
 internal val LocalOpenMainMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalLeftDrawer = staticCompositionLocalOf<LeftDrawerState?> { null }
@@ -76,7 +78,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
     val main = drawer.level == LeftLevel.MAIN || model == null
     var pending by remember { mutableStateOf<Section?>(null) }
     var closing by remember { mutableStateOf(false) }
-    SidePanel(right = false, width = 236.dp, onClosed = {
+    SidePanel(right = false, onClosed = {
         val selection = pending
         drawer.close()
         if (selection != null) onSelect(selection)
@@ -107,9 +109,9 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
             // Only the active level exists in the focus tree.
             if (main) {
                 val focus = remember { FocusRequester() }
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.brand), color = C.Accent, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+                    Text(stringResource(R.string.brand), color = C.Accent, style = T.Brand)
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                         items(Section.entries, key = { it.name }) { item ->
                             TvButton(label(item), { dismiss(item) },
                                 Modifier.fillMaxWidth().then(if (item == section) Modifier.focusRequester(focus) else Modifier)
@@ -117,7 +119,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
                         }
                     }
                     Text(if (sourceCount == 0) stringResource(R.string.no_source) else stringResource(R.string.saved_count, sourceCount),
-                        color = C.Secondary, fontSize = 12.sp)
+                        color = C.Secondary, style = T.MenuValue)
                 }
                 LaunchedEffect(section) {
                     repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
@@ -130,16 +132,16 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
                 val displayed = if (showSources) model.sources else model.rows
                 val selected = if (showSources) model.selectedSource else model.selected
                 val active = displayed.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(model.title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+                    Text(model.title, color = C.Text, style = T.PanelTitle)
                     if (model.sources.isNotEmpty()) {
                         val sourceTitle = model.sources.firstOrNull { it.id == model.selectedSource }?.title.orEmpty()
                         TvButton(sourceTitle.take(60) + if (showSources) "  ⌃" else "  ⌄", { choosingSource = !choosingSource },
                             Modifier.fillMaxWidth().testTag("catalog_playlist_selector"))
                     }
-                    if (!showSources) model.summary?.let { Text(it, color = C.Secondary, fontSize = 11.sp) }
+                    if (!showSources) model.summary?.let { Text(it, color = C.Secondary, style = T.MenuHint) }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                         items(displayed, key = { (if (showSources) "source:" else "group:") + (it.id?.let { id -> "id:$id" } ?: "all") }) { row ->
                             TvButton(row.title.take(100), { if (!closing) { if (showSources) { model.onSourceSelect?.invoke(row.id); choosingSource = false } else { model.onSelect(row.id); dismiss() } } },
                                 Modifier.fillMaxWidth().then(if (row.id == displayed.getOrNull(active)?.id)

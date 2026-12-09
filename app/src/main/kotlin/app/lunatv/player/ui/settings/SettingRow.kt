@@ -22,6 +22,7 @@ import app.lunatv.player.ui.components.TvCheckIndicator
 import app.lunatv.player.ui.components.TvSwitchIndicator
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
+import app.lunatv.player.ui.theme.LunaTypography as T
 
 /** Settings composes shared Luna controls; no local theme or focus treatment. */
 @Composable
@@ -42,23 +43,22 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
     TvActionSurface(onClick = onClick, enabled = enabled,
         modifier = modifier.fillMaxWidth().then(semantic),
         base = Color.Transparent, normalText = C.Text,
-        contentPadding = PaddingValues(horizontal = D.ScreenPadding, vertical = D.ListRowVerticalPadding)) {
+        contentPadding = PaddingValues(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(D.PanelPadding)) {
             if (playlistEnabled != null) TvCheckIndicator(playlistEnabled, enabled)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(D.ListLabelGap)) {
-                Text(label, color = primary, fontSize = D.ListLabelSize,
-                    fontWeight = if (channelTitle) FontWeight.SemiBold else FontWeight.Medium,
+                Text(label, color = primary, style = if (channelTitle) T.MenuSelected else T.MenuLabel,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (value != null) Text(value, color = C.Secondary, fontSize = D.ListValueSize,
+                if (value != null) Text(value, color = C.Secondary, style = T.MenuValue,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (hint != null) Text(hint, color = C.Secondary, fontSize = D.ListHintSize)
+                if (hint != null) Text(hint, color = C.Secondary, style = T.MenuHint)
             }
             when {
                 toggle != null && playlistEnabled == null -> TvSwitchIndicator(toggle, enabled)
                 playlistEnabled != null -> Unit
                 symbol == "✓" || selected -> TvCheckIndicator(true, enabled)
-                symbol.isNotEmpty() -> Text(symbol, color = primary, fontSize = D.ListLabelSize)
+                symbol.isNotEmpty() -> Text(symbol, color = primary, style = T.MenuLabel)
             }
         }
     }
@@ -66,7 +66,8 @@ internal fun SettingRow(label: String, onClick: () -> Unit, modifier: Modifier =
 
 @Composable
 internal fun SettingsHeading(label: String) {
-    Text(label, color = C.Accent, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+    Text(label, color = C.Accent, style = T.SectionHeading,
+        modifier = Modifier.padding(start = D.PanelPadding, top = D.HeadingTopPadding, bottom = D.ListLabelGap))
 }
 
 /** Explicit in-place selection. Back closes choices before leaving the settings page. */
@@ -79,14 +80,14 @@ internal fun <T> SettingChoice(label: String, values: List<T>, selected: T, titl
     val choice = remember { FocusRequester() }
     fun close() { expanded = false; restore = true }
     SettingsLocalBack(expanded, ::close)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingRow(label, { if (expanded) close() else expanded = true },
             modifier.focusRequester(row), value = title(selected), symbol = if (expanded) "⌃" else "›")
         if (expanded) {
             val target = values.indexOf(selected).coerceAtLeast(0)
             values.forEachIndexed { index, value ->
                 SettingRow(title(value), { onChange(value); close() },
-                    Modifier.padding(start = 12.dp).then(if (index == target) Modifier.focusRequester(choice) else Modifier),
+                    Modifier.padding(start = D.PanelPadding).then(if (index == target) Modifier.focusRequester(choice) else Modifier),
                     symbol = if (value == selected) "✓" else "", selected = value == selected)
             }
             LaunchedEffect(Unit) { withFrameNanos {}; runCatching { choice.requestFocus() } }
