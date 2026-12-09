@@ -7,6 +7,10 @@ import android.os.Debug
 import app.lunatv.player.data.artwork.LogoSource
 import java.net.URLEncoder
 import app.lunatv.player.ui.settings.label as remoteLabel
+import app.lunatv.player.ui.sources.CheckPhase
+import app.lunatv.player.ui.sources.CheckMode
+import app.lunatv.player.ui.sources.CheckFailure
+import app.lunatv.player.ui.settings.messageRes
 import app.lunatv.core.*
 import app.lunatv.player.AppGraph
 import app.lunatv.player.R
@@ -21,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class LanSettingsBackend(private val context: Context, private val graph: AppGraph,
                                   private val scope: CoroutineScope, private val importer: M3uCatalogImporter) : LanSettingsPanel {
     private val settings get() = graph.settings
+    private val operations get() = graph.sourceOperations
     private val changes = AtomicLong()
     init {
         scope.launch { settings.lanChangeSignal.collect { changes.incrementAndGet() } }
@@ -28,42 +33,29 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         scope.launch { graph.sources.summarySources.collect { changes.incrementAndGet() } }
         scope.launch { graph.tmdb.preferences.collect { changes.incrementAndGet() } }
         scope.launch { graph.tmdb.sourcePolicies.collect { changes.incrementAndGet() } }
+        scope.launch { operations.states.collect { changes.incrementAndGet() } }
+        scope.launch { operations.busy.collect { changes.incrementAndGet() } }
+        scope.launch { operations.updatingAll.collect { changes.incrementAndGet() } }
     }
     override fun revision(section: String): String? = if (validRoute(section) && rootSection(section) in
         setOf("playlists", "playback", "guide", "appearance", "tmdb", "remote")) changes.get().toString() else null
     override fun autoRefresh(section: String): Boolean = section.startsWith("playback") || section == "appearance" ||
         section.startsWith("remote") || section in setOf("playlists", "guide", "guide/bindings")
     private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
-    @Volatile private var operation: Job? = null
-    @Volatile private var operationStatus = ""
-    @Volatile private var operationSource: String? = null
-    private fun startOperation(id: String?, work: suspend () -> String) {
-        require(operation?.isActive != true)
-        operationSource = id
-        operationStatus = "RUNNING"
-        operation = scope.launch {
-            try { operationStatus = work() }
-            catch (e: CancellationException) { operationStatus = "CANCELLED"; throw e }
-            catch (_: Exception) { operationStatus = "FAILED" }
+    // EPG already has its own cache import mutex. Playlist operations are app-owned.
+    @Volatile private var guideJob: Job? = null
+    @Volatile private var guideStatus: String? = null
+    private fun refreshGuide() {
+        require(guideJob?.isActive != true)
+        guideStatus = "RUNNING · " + label(R.string.guide_refresh)
+        guideJob = scope.launch {
+            try { guideStatus = label(graph.epg.refreshAll().messageRes()) }
+            catch (e: CancellationException) { guideStatus = label(R.string.epg_stage_cancel); throw e }
+            catch (_: Exception) { guideStatus = label(R.string.ui_load_failed) }
         }
     }
-    private fun startSource(source: Source) = startOperation(source.id) {
-        if (source.loadLive) {
-            val result = when (source.kind) {
-                SourceKind.M3U -> importer.import(source.id)
-                SourceKind.XTREAM -> importer.importXtream(source.id)
-                SourceKind.STALKER -> importer.importStalker(source.id)
-                else -> errorValue()
-            }
-            if (result.partial) "PARTIAL · ${result.entries}" else "DONE · ${result.entries}"
-        } else {
-            when (source.kind) {
-                SourceKind.XTREAM -> XtreamApi(checkNotNull(graph.sources.open(source.id)).second).validateAccess()
-                SourceKind.STALKER -> graph.sources.stalkerSession(source.id).validateAccess(refresh = true)
-                else -> errorValue()
-            }
-            "VERIFIED"
-        }
+    private suspend fun startSource(source: Source) = withContext(Dispatchers.Main.immediate) {
+        require(operations.start(source))
     }
     private fun label(id: Int) = context.getString(id)
     override val sections: Map<String, String> get() = linkedMapOf(
@@ -263,6 +255,40 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         override fun toString() = body.toString()
     }
 
+    private fun osdLabel(id: String): String = when (id) {
+        "backward" -> "−10 s"
+        "forward" -> "+10 s"
+        else -> label(when (id) {
+            "transport" -> R.string.remote_play_pause
+            "channels" -> R.string.osd_channels
+            "guide" -> R.string.guide_title
+            "last" -> R.string.osd_last_channel
+            "audio" -> R.string.osd_audio
+            "subtitles" -> R.string.osd_subtitles
+            "picture" -> R.string.picture_mode
+            "quality" -> R.string.osd_quality
+            "speed" -> R.string.vod_speed
+            "stats" -> R.string.osd_stats
+            "favorite" -> R.string.ui_add_favorite
+            "reconnect" -> R.string.osd_reconnect
+            "settings" -> R.string.nav_settings
+            else -> R.string.test_stop
+        })
+    }
+    private fun tmdbFieldLabel(field: TmdbField): String = label(when(field) {
+        TmdbField.TITLE -> R.string.tmdb_field_title
+        TmdbField.POSTER -> R.string.tmdb_field_poster
+        TmdbField.BACKDROP -> R.string.tmdb_field_backdrop
+        TmdbField.OVERVIEW -> R.string.tmdb_field_overview
+        TmdbField.RATING -> R.string.tmdb_field_rating
+        TmdbField.YEAR -> R.string.ui_year
+        TmdbField.GENRES -> R.string.tmdb_field_genres
+        TmdbField.RUNTIME -> R.string.tmdb_field_runtime
+        TmdbField.CAST -> R.string.ui_cast
+        TmdbField.DIRECTORS -> R.string.tmdb_field_directors
+        TmdbField.TRAILER -> R.string.vod_trailer
+        TmdbField.EPISODE_STILL -> R.string.tmdb_field_episode_still
+    })
     private fun enumLabel(value: Enum<*>): String = when (value) {
         BufferProfile.FAST -> label(R.string.buffer_fast)
         BufferProfile.BALANCED -> label(R.string.buffer_balanced)
@@ -337,18 +363,43 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             val status = graph.tmdb.connectionStatus.value
             return if (status == TmdbStatus.CHECKING) "RUNNING · TMDB" else "TMDB · ${status.name}"
         }
+        if (section == "guide") {
+            val p = graph.epg.progress.value
+            if (p != null && p.stage in setOf(EpgImportStage.CONNECTING, EpgImportStage.DOWNLOADING,
+                    EpgImportStage.PARSING, EpgImportStage.PUBLISHING)) {
+                val title = label(when (p.stage) {
+                    EpgImportStage.CONNECTING -> R.string.epg_stage_connect
+                    EpgImportStage.DOWNLOADING -> R.string.epg_stage_download
+                    EpgImportStage.PARSING -> R.string.epg_stage_parse
+                    else -> R.string.epg_stage_publish
+                })
+                return "RUNNING · $title · ${p.feed}/${p.feeds} · ${p.entries}"
+            }
+            return guideStatus
+        }
         val id = section.takeIf { it.startsWith("source/") }?.substringAfter('/')
-        if (section != "playlists" && section != "guide" && id == null) return null
-        if (operationStatus.isEmpty() || id != null && id != operationSource ||
-            section == "guide" && operationSource != null) return null
-        if (operationStatus != "RUNNING") return operationStatus
-        val source = operationSource
-        return if (source != null) {
-            importer.progress.value?.takeIf { it.sourceId == source && it.stage !in setOf(ImportStage.DONE, ImportStage.FAILED) }
-                ?.let { "RUNNING · ${it.stage.name} · ${it.entries}" } ?: "RUNNING"
-        } else graph.epg.progress.value?.let {
-            "RUNNING · ${it.stage.name} · ${it.feed}/${it.feeds} · ${it.entries}"
-        } ?: "RUNNING · EPG"
+        if (section != "playlists" && id == null) return null
+        val last = operations.lastSource.value
+        if (operations.busy.value && !operations.mutating.value && (id == null || id == last)) {
+            val p = importer.progress.value?.takeIf { it.sourceId == last && it.stage !in setOf(ImportStage.DONE, ImportStage.FAILED) }
+            val title = label(if (operations.updatingAll.value) R.string.playlist_update_all else R.string.source_import_running)
+            return "RUNNING · $title" + (p?.let { " · ${it.entries}" } ?: "")
+        }
+        val key = id ?: last ?: return null
+        val state = operations.states.value[key] ?: return if (key == last) label(R.string.epg_stage_cancel) else null
+        val title = when (state.phase) {
+            CheckPhase.CHECKING -> return "RUNNING · " + label(if (state.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running)
+            CheckPhase.PARTIAL -> R.string.playlist_partial_saved
+            CheckPhase.VERIFIED -> if (state.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
+            CheckPhase.ERROR -> when (state.failure) {
+                CheckFailure.STORAGE -> R.string.source_storage_error
+                CheckFailure.ACCESS -> R.string.source_check_access_error
+                CheckFailure.NETWORK -> R.string.source_check_network_error
+                CheckFailure.LIMIT -> R.string.source_check_limit_error
+                else -> if (state.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
+            }
+        }
+        return label(title) + (state.counts?.let { " · ${it.entries}" } ?: "")
     }
     private fun issueLabel(filter: EpgIssueFilter) = label(when (filter) {
         EpgIssueFilter.ALL -> R.string.epg_binding_all
@@ -389,7 +440,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 when (section) {
                     "playlists" -> {
                         heading(label(R.string.playlists))
-                        link("add", label(R.string.add_source))
+                        if (!operations.busy.value) {
+                            link("add", label(R.string.add_source))
+                            action(label(R.string.playlist_update_all), "updateAll")
+                        } else if (!operations.mutating.value) action(label(R.string.cancel), "cancel")
                         progress()
                         val sort = settings.playlistSort.first()
                         field(label(R.string.playlist_sort), "sort", sort.name, listOf(
@@ -478,9 +532,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         heading(label(R.string.settings_osd_actions))
                         val a = settings.appearance.first()
                         a.osdLayout.order.forEach { id ->
-                            if (id !in OsdLayout.REQUIRED) flag(id, "osd:$id", id !in a.osdLayout.hidden)
-                            field(id, "move:$id", "0", listOf("0" to "—", "-1" to label(R.string.settings_move_up), "1" to label(R.string.settings_move_down)))
+                            if (id !in OsdLayout.REQUIRED) flag(osdLabel(id), "osd:$id", id !in a.osdLayout.hidden)
+                            else metric(osdLabel(id), label(R.string.settings_osd_required))
+                            field(osdLabel(id), "move:$id", "0", listOf("0" to "—", "-1" to label(R.string.settings_move_up), "1" to label(R.string.settings_move_down)))
                         }
+                        confirm(label(R.string.settings_osd_reset), "resetOsd")
                     }
                     "appearance" -> {
                         heading(label(R.string.settings_appearance))
@@ -767,10 +823,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                         link(if (kinds.size == 1) "groups/${s.id}/${kinds.single().name}/0" else "group-types/${s.id}",
                                             label(R.string.playlist_manage_groups))
                                     link("advanced/${s.id}", label(R.string.advanced_options))
-                                    if (s.enabled) action(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
+                                    if (s.enabled && !operations.busy.value) action(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
+                                    else if (operations.busy.value && !operations.mutating.value && operations.lastSource.value == s.id)
+                                        action(label(R.string.cancel), "cancel")
                                 }
                                 progress()
-                                confirm(label(R.string.delete_source), "delete")
+                                if (!operations.busy.value) confirm(label(R.string.delete_source), "delete")
                             }
                             "sourceguide" -> {
                                 require(s.loadLive && s.kind in supportedKinds)
@@ -813,8 +871,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 val p = graph.tmdb.sourcePolicies.first()[s.id] ?: TmdbEnrichmentPolicy()
                                 flag(label(R.string.tmdb_enable), "enabled", p.enabled)
                                 TmdbField.entries.filter { it != TmdbField.EPISODE_STILL || s.loadSeries }.forEach { field ->
-                                    enums(field.name, field.name, p.configuredMode(field), TmdbFieldMode.entries)
+                                    enums(tmdbFieldLabel(field), field.name, p.configuredMode(field), TmdbFieldMode.entries)
                                 }
+                                confirm(label(R.string.tmdb_reset_policy), "resetPolicy")
                             }
                             "groups", "groupblock" -> {
                                 val kind = choice(parts[2], MediaKind.entries)
@@ -895,19 +954,22 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             }
             if (route[0] in setOf("add", "connection")) {
                 require(route.size == 2)
-                require(operation?.isActive != true)
                 if (route[0] == "add") {
                     val kind = choice(route[1], supportedKinds)
                     val connection = LanSourceInput.parse(kind, fields)
                     val name = LanSourceInput.name(fields["name"], connection)
                     val selection = LanSourceInput.selection(Source.create(name, kind), fields)
-                    val added = graph.sources.add(name, kind, connection, selection.loadLive, selection.loadMovies, selection.loadSeries)
-                    startSource(added)
-                } else graph.sources.patch(route[1]) { current, previous ->
-                    require(current.kind in supportedKinds)
-                    val connection = LanSourceInput.parse(current.kind, fields, previous)
-                    val name = fields["name"].orEmpty().ifBlank { current.name }
-                    LanSourceInput.selection(current.copy(name = name), fields) to connection
+                    operations.mutate(startAfter = { it }) {
+                        graph.sources.add(name, kind, connection, selection.loadLive, selection.loadMovies, selection.loadSeries)
+                    }
+                } else operations.mutate {
+                    graph.sources.patch(route[1]) { current, previous ->
+                        require(current.kind in supportedKinds)
+                        val connection = LanSourceInput.parse(current.kind, fields, previous)
+                        val name = fields["name"].orEmpty().ifBlank { current.name }
+                        LanSourceInput.selection(current.copy(name = name), fields) to connection
+                    }
+                    operations.invalidate(route[1])
                 }
                 return@withTimeout true
             }
@@ -936,13 +998,19 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "playback/audio" -> field in setOf("audioOutput", "audioLanguage")
                             "playback/subtitles" -> field in setOf("subtitleLanguage", "subtitleTextSize")
                             "playback/osd" -> field in setOf("osdSeconds", "osdOpacity", "osdOnStart", "osdClock", "osdTechnical")
-                            "playback/osd/actions" -> field.startsWith("osd:") || field.startsWith("move:")
+                            "playback/osd/actions" -> field == "resetOsd" || field.startsWith("osd:") || field.startsWith("move:")
                             else -> false
                         }
                         require(allowed)
-                        updatePlayback(field, value)
+                        if (field == "resetOsd") { require(value == "confirm"); settings.updateAppearance { it.copy(osdLayout = OsdLayout()) } }
+                        else updatePlayback(field, value)
                     }
-                "playlists" -> { require(field == "sort"); settings.setPlaylistSort(choice(value, PlaylistSort.entries)) }
+                "playlists" -> when(field) {
+                    "sort" -> settings.setPlaylistSort(choice(value, PlaylistSort.entries))
+                    "updateAll" -> { require(value == "confirm"); withContext(Dispatchers.Main.immediate) { require(operations.updateAll()) } }
+                    "cancel" -> { require(value == "confirm"); withContext(Dispatchers.Main.immediate) { require(operations.cancel()) } }
+                    else -> errorValue()
+                }
                 "appearance" -> when(field) {
             "posterColumns" -> settings.updateAppearance { it.copy(posterColumns = number(value, (5..8).toList())) }
             "showYear" -> settings.updateAppearance { it.copy(showYear = boolean(value)) }
@@ -957,8 +1025,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 "guide" -> when(field) {
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
-                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") startOperation(null) { "EPG · " + graph.epg.refreshAll().name } }
-                    "clear" -> { require(value == "confirm" && operation?.isActive != true); graph.epg.clearCache() }
+                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") refreshGuide() }
+                    "clear" -> { require(value == "confirm" && guideJob?.isActive != true); graph.epg.clearCache() }
                     else -> errorValue()
                 }
                 "tmdb" -> when(field) {
@@ -999,16 +1067,24 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     val s = source(parts[1])
                     when(parts[0]) {
                         "source", "sourceguide", "advanced" -> when(field) {
-                            "name" -> { require(parts[0] == "source"); graph.sources.rename(s.id, SourceInput.name(value)) }
-                            "enabled" -> { require(parts[0] == "source" && (operation?.isActive != true || operationSource != s.id)); graph.sources.setEnabled(s.id, boolean(value)) }
+                            "name" -> { require(parts[0] == "source"); operations.mutate { graph.sources.rename(s.id, SourceInput.name(value)) } }
+                            "enabled" -> { require(parts[0] == "source"); operations.mutate { graph.sources.setEnabled(s.id, boolean(value)); operations.invalidate(s.id) } }
                             "refresh" -> {
                                 require(parts[0] == "source" && value in setOf("no", "confirm") && s.enabled && s.kind in supportedKinds)
                                 if (value == "confirm") startSource(s)
                             }
+                            "cancel" -> {
+                                require(parts[0] == "source" && value == "confirm")
+                                withContext(Dispatchers.Main.immediate) {
+                                    require(operations.lastSource.value == s.id)
+                                    require(operations.cancel(if (operations.updatingAll.value) null else s.id))
+                                }
+                            }
                             "delete" -> {
-                                require(parts[0] == "source" && value in setOf("no", "confirm") && operation?.isActive != true)
-                                if (value == "confirm") {
+                                require(parts[0] == "source" && value in setOf("no", "confirm"))
+                                if (value == "confirm") operations.mutate {
                                     graph.sources.delete(s.id)
+                                    operations.invalidate(s.id)
                                     graph.tmdb.removeSourcePolicy(s.id)
                                     settings.removePlaylistGroups(s.id)
                                 }
@@ -1042,6 +1118,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         "policy" -> {
                             require(s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
                             if (field == "enabled") graph.tmdb.updateSourcePolicy(s.id) { it.copy(enabled = boolean(value)) }
+                            else if (field == "resetPolicy") { require(value == "confirm"); graph.tmdb.updateSourcePolicy(s.id) { TmdbEnrichmentPolicy() } }
                             else {
                                 val key = choice(field, TmdbField.entries)
                                 require(key != TmdbField.EPISODE_STILL || s.loadSeries)

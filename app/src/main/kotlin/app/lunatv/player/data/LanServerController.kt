@@ -76,8 +76,7 @@ internal class LanServerController(
                         val pin = String.format(Locale.ROOT, "%04d", SecureRandom().nextInt(10_000))
                         val job = SupervisorJob(currentCoroutineContext()[Job])
                         session = job
-                        val importer = graph.catalog(CoroutineScope(job + Dispatchers.IO))
-                        val backend = LanSettingsBackend(app, graph, CoroutineScope(job + Dispatchers.IO), importer)
+                        val backend = LanSettingsBackend(app, graph, CoroutineScope(job + Dispatchers.IO), graph.catalog)
                         val instance = LanImportServer(binding.first, binding.second, accessPin = pin, panel = backend) { request ->
                             runBlocking(job + Dispatchers.IO) {
                                 when (request) {
@@ -86,11 +85,11 @@ internal class LanServerController(
                                         LanImportResult.SAVED
                                     }
                                     is LanImportRequest.Playlist -> {
-                                        val source = graph.sources.add(request.name, SourceKind.M3U, Connection(request.url),
-                                            live = true, movies = false, series = false)
-                                        try { importer.import(source.id); LanImportResult.IMPORTED }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { LanImportResult.SAVED_IMPORT_FAILED }
+                                        graph.sourceOperations.mutate(startAfter = { it }) {
+                                            graph.sources.add(request.name, SourceKind.M3U, Connection(request.url),
+                                                live = true, movies = false, series = false)
+                                        }
+                                        LanImportResult.SAVED
                                     }
                                 }
                             }
