@@ -53,4 +53,25 @@ class ArtworkLoaderTest {
             assertEquals(2, server.requestCount)
         }
     }
+
+    @Test fun liveLogoFailuresAndNegativeCacheAreCountedWithoutCountingVod() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setResponseCode(404))
+            val loader = ArtworkLoader(nowMs = { 1000L })
+            val url = server.url("/logo.png").toString()
+            assertNull(loader.load("epg-live", listOf(url), 128, channelLogo = true))
+            assertNull(loader.load("epg-live", listOf(url), 128, channelLogo = true))
+            assertNull(loader.load("live:source:generation", listOf(null), 128, channelLogo = true))
+            assertNull(loader.load("vod:source", listOf(url), 128))
+            val epg = loader.diagnostics.snapshot(LogoSource.EPG)
+            val playlist = loader.diagnostics.snapshot(LogoSource.PLAYLIST)
+            assertEquals(1L, epg.getValue(LogoEvent.HTTP))
+            assertEquals(1L, epg.getValue(LogoEvent.NEGATIVE_HIT))
+            assertEquals(1L, playlist.getValue(LogoEvent.NO_URL))
+            assertEquals(0L, playlist.getValue(LogoEvent.HTTP))
+            assertEquals(2, server.requestCount)
+        }
+    }
+
 }

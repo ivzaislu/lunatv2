@@ -37,14 +37,19 @@ import app.lunatv.player.playback.FfmpegAudioSupport
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 
 @Composable
-private fun Metric(label: String, value: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = D.PanelPadding),
+internal fun DiagnosticMetric(label: String, value: String) {
+    // Read-only focus targets let a D-pad scroll long diagnostic pages.
+    // No action/checkbox semantics and no focus in a hidden settings page.
+    val visible = LocalSettingsPageVisible.current
+    Column(Modifier.fillMaxWidth().lunaFocusFrame(enabled = visible).focusable(enabled = visible)
+        .padding(horizontal = D.PanelPadding, vertical = D.ListRowVerticalPadding),
         verticalArrangement = Arrangement.spacedBy(D.ListLabelGap)) {
         Text(label, color = C.Secondary, style = T.MenuValue)
         Text(value, color = C.Text, style = T.MenuLabel)
@@ -52,18 +57,26 @@ private fun Metric(label: String, value: String) {
 }
 
 @Composable
-private fun Metric(label: Int, value: String) = Metric(stringResource(label), value)
+private fun Metric(label: String, value: String) = DiagnosticMetric(label, value)
+
+@Composable
+private fun Metric(label: Int, value: String) = DiagnosticMetric(stringResource(label), value)
 
 @Composable
 private fun bytesLabel(bytes: Long): String = stringResource(R.string.diag_mib, bytes.coerceAtLeast(0) / 1_048_576L)
 
 @Composable
 private fun FirstFocus(first: FocusRequester) {
-    LaunchedEffect(first) {
+    val visible = LocalSettingsPageVisible.current
+    var requested by remember(first) { mutableStateOf(false) }
+    LaunchedEffect(first, visible) {
+        if (!visible || requested) return@LaunchedEffect
         repeat(10) {
             withFrameNanos {}
-            if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false))
+            if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false)) {
+                requested = true
                 return@LaunchedEffect
+            }
         }
     }
 }
@@ -168,9 +181,10 @@ internal fun PlaybackDiagnosticsScreen(prefs: PlaybackPreferences, onPlayback: (
         SettingsPageLink(stringResource(R.string.diag_decoders)) { input -> DecoderDiagnosticsScreen(input) }
         Metric("Media3", androidx.media3.common.MediaLibraryInfo.VERSION)
         Metric("FFmpeg", remember { FfmpegAudioSupport.version() } ?: stringResource(R.string.decoder_unavailable))
-        Metric(R.string.diag_display_modes, display?.supportedModes?.joinToString("\n") {
-            "${it.physicalWidth} × ${it.physicalHeight} · ${it.refreshRate} Hz"
-        } ?: "—")
+        SettingsHeading(stringResource(R.string.diag_display_modes))
+        val modes = display?.supportedModes.orEmpty()
+        if (modes.isEmpty()) Text("—", color = C.Secondary, style = T.MenuValue)
+        modes.forEach { mode -> Metric("${mode.physicalWidth} × ${mode.physicalHeight}", "${mode.refreshRate} Hz") }
     }
     FirstFocus(first)
 }
@@ -194,7 +208,8 @@ private fun DecoderDiagnosticsScreen(first: FocusRequester) {
     }) { rows ->
         Text(stringResource(R.string.diag_decoders_hint), color = C.Secondary, style = T.MenuValue)
         rows.forEach { row ->
-            Metric(row.mime, row.names.joinToString("\n").ifBlank { stringResource(R.string.decoder_unavailable) })
+            if (row.names.isEmpty()) Metric(row.mime, stringResource(R.string.decoder_unavailable))
+            else row.names.forEach { name -> Metric(row.mime, name) }
         }
     }
 }
@@ -249,12 +264,12 @@ private fun PlaylistDiagnosticDetail(source: Source, catalog: CatalogSummary?, p
         PlaylistDiagnosticSnapshot(pair?.first?.endpointCounts?.get("vod"),
             pair?.second?.endpointCounts?.get("series"))
     }) { counts ->
-        Metric(R.string.diag_catalog_status, stringResource(when {
-            catalog?.partial == true -> R.string.playlist_partial_saved
-            catalog != null -> R.string.source_import_done
-            else -> R.string.unverified
-        }))
         if (source.loadLive) {
+            Metric(R.string.diag_catalog_status, stringResource(when {
+                catalog?.partial == true -> R.string.playlist_partial_saved
+                catalog != null -> R.string.source_import_done
+                else -> R.string.unverified
+            }))
             Text(stringResource(R.string.playlist_channels, catalog?.entries?.toString() ?: "—"),
                 color = C.Text, style = T.MenuLabel)
             catalog?.let {
@@ -339,6 +354,17 @@ private fun LogoEventsScreen(origin: LogoSource, first: FocusRequester) {
     }
 }
 
+@Composable
+private fun PassiveMetric(label: String, value: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = D.PanelPadding)) {
+        Text(label, color = C.Secondary, style = T.MenuValue)
+        Text(value, color = C.Text, style = T.MenuLabel)
+    }
+}
+
+@Composable
+private fun PassiveMetric(label: Int, value: String) = PassiveMetric(stringResource(label), value)
+
 private data class RemoteSample(val code: Int, val action: Int, val repeats: Int,
                                 val duration: Long, val canceled: Boolean)
 
@@ -360,15 +386,15 @@ internal fun RemoteDiagnosticsScreen(first: FocusRequester) {
             Text(stringResource(R.string.diag_remote_press), color = C.Text, style = T.MenuLabel)
             Text(stringResource(R.string.diag_remote_hint), color = C.Secondary, style = T.MenuValue)
             sample?.let { s ->
-                Metric(R.string.diag_remote_key, NativeKey.keyCodeToString(s.code))
-                Metric("KeyCode", s.code.toString())
-                Metric(R.string.diag_remote_action, when (s.action) {
+                PassiveMetric(R.string.diag_remote_key, NativeKey.keyCodeToString(s.code))
+                PassiveMetric("KeyCode", s.code.toString())
+                PassiveMetric(R.string.diag_remote_action, when (s.action) {
                     NativeKey.ACTION_DOWN -> "DOWN"
                     NativeKey.ACTION_UP -> if (s.canceled) "UP / CANCELED" else "UP"
                     else -> s.action.toString()
                 })
-                Metric(R.string.diag_remote_repeats, s.repeats.toString())
-                Metric(R.string.diag_remote_duration, stringResource(R.string.diag_millis, s.duration))
+                PassiveMetric(R.string.diag_remote_repeats, s.repeats.toString())
+                PassiveMetric(R.string.diag_remote_duration, stringResource(R.string.diag_millis, s.duration))
             }
         }
     }

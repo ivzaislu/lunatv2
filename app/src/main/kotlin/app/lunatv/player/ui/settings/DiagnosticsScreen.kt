@@ -71,6 +71,8 @@ internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackL
                     }
                 }
             }, enabled = !busy, checked = current)
+            if (current) Text("adb logcat -s LunaDiagnostics:I LunaEPG:I",
+                color = C.Secondary, style = T.MenuValue)
         }
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary, style = T.MenuValue)
     }

@@ -75,11 +75,7 @@ private fun TmdbSourceDiagnostics(sourceId: String, first: FocusRequester) {
         SettingRow(stringResource(R.string.tmdb_stats_reset), { diagnostics.reset(sourceId) },
             Modifier.focusRequester(first))
         rows.forEach { (label, count) ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = D.PanelPadding),
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(label), Modifier.weight(1f), color = C.Secondary, style = T.MenuValue)
-                Text(count.toString(), color = C.Text, style = T.MenuLabel)
-            }
+            DiagnosticMetric(stringResource(label), count.toString())
         }
         Text(stringResource(R.string.tmdb_stats_hint), color = C.Secondary, style = T.MenuValue)
     }
