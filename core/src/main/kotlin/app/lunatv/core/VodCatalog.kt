@@ -28,6 +28,7 @@ data class VodMetadata(
     val cast: List<String> = emptyList(),
     val externalIds: ExternalMediaIds? = null,
     val directors: List<String> = emptyList(),
+    val trailerYoutubeId: String? = null,
 ) {
     override fun toString() = "VodMetadata(redacted)"
 }
@@ -72,7 +73,8 @@ fun VodItem.withPreviewDetails(detail: VodItem?): VodItem {
         runtimeMinutes = a.runtimeMinutes ?: b.runtimeMinutes, poster = a.poster ?: b.poster,
         backdrop = a.backdrop ?: b.backdrop, genres = a.genres.ifEmpty { b.genres },
         rating = a.rating ?: b.rating, cast = a.cast.ifEmpty { b.cast },
-        externalIds = a.externalIds ?: b.externalIds, directors = a.directors.ifEmpty { b.directors }
+        externalIds = a.externalIds ?: b.externalIds, directors = a.directors.ifEmpty { b.directors },
+        trailerYoutubeId = a.trailerYoutubeId ?: b.trailerYoutubeId
     ), enrichment = detail.enrichment ?: enrichment)
 }
 

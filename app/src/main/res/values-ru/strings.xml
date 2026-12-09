@@ -439,4 +439,5 @@
     <string name="tmdb_incomplete_key">Введите полный API Key или Read Access Token</string>
     <string name="vod_preview_cast">В ролях: %1$s</string>
     <string name="vod_preview_director">Режиссёр: %1$s</string>
+    <string name="vod_trailer">Трейлер</string>
 </resources>

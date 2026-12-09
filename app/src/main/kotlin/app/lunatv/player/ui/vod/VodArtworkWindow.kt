@@ -6,6 +6,10 @@ import app.lunatv.core.MediaKind
 
 internal const val VOD_POSTER_COLUMNS = 7
 
+internal fun vodRightWrap(index: Int, count: Int, hasMore: Boolean): Int? =
+    (index + 1).takeIf { index >= 0 && index < count &&
+        index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1 && (it < count || hasMore) }
+
 internal fun vodRowStart(index: Int): Int =
     if (index < 0) -1 else index / VOD_POSTER_COLUMNS * VOD_POSTER_COLUMNS
 

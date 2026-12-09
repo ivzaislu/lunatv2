@@ -155,7 +155,7 @@ class TmdbMetadataRepository internal constructor(
     private suspend fun details(id: Long, kind: MetadataKind, language: String): VodMetadata? {
         val movie = kind == MetadataKind.MOVIE
         val data = get(listOf(if (movie) "movie" else "tv", id.toString()),
-            mapOf("language" to language, "append_to_response" to "credits")) ?: return null
+            mapOf("language" to language, "append_to_response" to "credits,videos")) ?: return null
         if (data.long("id") != id) throw ProviderException(ProviderFailure.INVALID_RESPONSE)
         fun names(owner: JsonObject?, field: String, count: Int): List<String> =
             owner?.array(field)?.asSequence()?.take(100)?.mapNotNull { row ->
@@ -179,6 +179,15 @@ class TmdbMetadataRepository internal constructor(
                 ?.mapNotNull { it.takeIf { row -> row.isJsonObject }?.asJsonObject }
                 ?.filter { it.text("job", 80) == "Director" }
                 ?.mapNotNull { it.text("name", 128) }?.distinct()?.take(10)?.toList().orEmpty(),
+            trailerYoutubeId = data.obj("videos")?.array("results")?.asSequence()?.take(100)
+                ?.mapNotNull { it.takeIf { row -> row.isJsonObject }?.asJsonObject }
+                ?.filter { it.text("site", 32) == "YouTube" && it.text("type", 32) == "Trailer" }
+                ?.mapNotNull { row ->
+                    val key = row.text("key", 32)?.takeIf(::isYoutubeTrailerId) ?: return@mapNotNull null
+                    val official = row.get("official")?.let { it.isJsonPrimitive &&
+                        it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+                    key to official
+                }?.sortedByDescending { it.second }?.firstOrNull()?.first,
             externalIds = ExternalMediaIds(kind, id)
         )
     }
@@ -249,6 +258,7 @@ class TmdbMetadataRepository internal constructor(
     override fun toString() = "TmdbMetadataRepository(redacted)"
 
     companion object {
+        fun isYoutubeTrailerId(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{11}"))
         private const val CACHE_TTL_MS = 600_000L
         private val API_KEY = Regex("[0-9a-fA-F]{32}")
         private val READ_TOKEN = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")

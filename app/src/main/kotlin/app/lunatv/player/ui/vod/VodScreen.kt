@@ -2,6 +2,9 @@ package app.lunatv.player.ui.vod
 
 import android.content.pm.ApplicationInfo
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -205,6 +208,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var request by remember(repository, kind, category, query) { mutableIntStateOf(0) }
     val grid = viewport.grid
     var focused by viewport::focused
+    var actionsKey by remember(viewport) { mutableStateOf<VodKey?>(null) }
+    LaunchedEffect(categoriesOpen) { if (categoriesOpen) actionsKey = null }
     DisposableEffect(session) { onDispose { session.trim() } }
     var revision by remember(repository, kind) { mutableIntStateOf(0) }
     var selected by session::selected
@@ -235,7 +240,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     fun back() {
-        if (selected != null) { restore = selected; selected = null }
+        if (actionsKey != null) { actionsKey = null }
+        else if (selected != null) { restore = selected; selected = null }
         else if (yearPicker) yearPicker = false
         else if (query != VodQuery() || searchDraft.isNotBlank()) { searchDraft = ""; query = VodQuery(); restore = null }
         else if (category != null) { category = null; restore = null }
@@ -284,8 +290,13 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                 }
             } else Column(Modifier.fillMaxSize()) {
-                VodGrid(repository, feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
-                    onFocus = { focused = it }, onSelect = { selected = it; restore = it },
+                VodGrid(repository, feed.items, actionsKey ?: focused ?: restore, grid, appearance, Modifier.weight(1f),
+                    onFocus = { focused = it }, onSelect = { focused = it; actionsKey = it },
+                    expanded = actionsKey != null, hasMore = feed.hasMore && !failed,
+                    onWatch = onPlay?.let { play -> { key ->
+                        if (key.kind == MediaKind.SERIES) { actionsKey = null; selected = key; restore = key }
+                        else play(key)
+                    } },
                     onCategories = { openCategories() }, onContext = { contextTarget = it },
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
                     restoreFocusAllowed = !categoriesOpen && contextTarget == null,
@@ -351,7 +362,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                     grid: androidx.compose.foundation.lazy.grid.LazyGridState,
                     appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
                     onSelect: (VodKey) -> Unit, onCategories: () -> Unit, onContext: (ContextTarget<VodItem>) -> Unit,
-                    allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean, searchFocused: Boolean) {
+                    allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean, searchFocused: Boolean,
+                    expanded: Boolean, hasMore: Boolean, onWatch: ((VodKey) -> Unit)?) {
     val editingSearch by rememberUpdatedState(searchFocused)
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
@@ -362,7 +374,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
 
     // Read only layout-visible rows. One request at a time; a new viewport cancels
     // pending work and drops non-visible results, independently of the 10 min API cache.
-    LaunchedEffect(grid, rows, active, locale) {
+    LaunchedEffect(grid, rows, active, locale, expanded) {
+        if (expanded) return@LaunchedEffect
         val expected = active ?: return@LaunchedEffect
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.map { it.index to it.key } to latestFocus }
             .collectLatest { (visible, focusedKey) ->
@@ -382,6 +395,11 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val focus = remember { FocusRequester() }
     val targetItem = remember(rows, restore) { rows.firstOrNull { it.key == restore } ?: rows.first() }
     val target = targetItem.key
+    var pendingIndex by remember(grid) { mutableStateOf<Int?>(null) }
+    val pendingTarget = pendingIndex?.let { rows.getOrNull(it)?.key }
+    val focusTarget = pendingTarget ?: target
+    val slide by animateFloatAsState(if (expanded) 1f else 0f, tween(280), label = "vod_actions_slide")
+    val actionFocus = remember { FocusRequester() }
     // A selected item alone may need richer provider details (e.g. IDs only supplied
     // by get_vod_info). The request is cancelled when focus changes or a menu opens.
     val preview = loadVod(repository, targetItem, active, locale, restoreFocusAllowed, searchFocused) {
@@ -428,21 +446,38 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             // that would expose a clipped neighbouring row at the end of the catalog.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 val rowHeight = maxHeight
+                if (expanded || slide > 0f) {
+                    VodActionButtons(selected, actionFocus, expanded && restoreFocusAllowed,
+                        onWatch = onWatch, favoritesEnabled = repository is PlayableVodRepository,
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                            .graphicsLayer { alpha = slide })
+                }
                 LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    modifier = Modifier.fillMaxSize().clipToBounds()
+                        .graphicsLayer { translationY = size.height * slide },
                     state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
                     verticalArrangement = Arrangement.spacedBy(D.CardGap),
                     contentPadding = PaddingValues(horizontal = 4.dp)) {
                 items(rows, key = { vodGridKey(it.key) }) { item ->
                     val metadata = if (item.key == target) selected.enrichment else artwork[item.key]
-                    PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
-                        .height(rowHeight)
-                        .onFocusChanged { if (it.isFocused) onFocus(item.key) }
+                    PosterCard(item, (if (item.key == focusTarget) Modifier.focusRequester(focus) else Modifier)
+                        .height(rowHeight).focusProperties { canFocus = !expanded && slide == 0f }
+                        .onFocusChanged { if (it.isFocused && !expanded) {
+                            if (pendingTarget == item.key) pendingIndex = null
+                            onFocus(item.key)
+                        } }
                         .onPreviewKeyEvent { event ->
-                            val leftEdge = event.key == Key.DirectionLeft &&
-                                grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == vodGridKey(item.key) }?.column == 0
-                            if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
-                            leftEdge
+                            val index = grid.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == vodGridKey(item.key) }?.index ?: -1
+                            val leftEdge = event.key == Key.DirectionLeft && index >= 0 && index % VOD_POSTER_COLUMNS == 0
+                            val rightEdge = event.key == Key.DirectionRight && index >= 0 &&
+                                index % VOD_POSTER_COLUMNS == VOD_POSTER_COLUMNS - 1
+                            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                                if (leftEdge) { pendingIndex = null; onCategories() }
+                                if (rightEdge) pendingIndex = vodRightWrap(index, rows.size, hasMore)
+                            }
+                            if (event.type == KeyEventType.KeyDown && !rightEdge) pendingIndex = null
+                            leftEdge || rightEdge
                         }, appearance, onContext, posterOverride = if (item.key == target) selected.poster else metadata?.poster,
                         ratingOverride = if (item.key == target) selected.rating else metadata?.rating) { onSelect(item.key) }
                     }
@@ -451,16 +486,39 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
     }
     val focusedRow = vodRowStart(rows.indexOfFirst { it.key == target })
-    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused) {
-        if (!restoreFocusAllowed || searchFocused || focusedRow < 0) return@LaunchedEffect
+    LaunchedEffect(grid, pendingIndex, rows.size, hasMore, expanded, restoreFocusAllowed, searchFocused) {
+        val index = pendingIndex ?: return@LaunchedEffect
+        if (expanded || !restoreFocusAllowed || searchFocused || (index >= rows.size && !hasMore)) {
+            pendingIndex = null
+            return@LaunchedEffect
+        }
+        if (index >= rows.size) return@LaunchedEffect
+        grid.scrollToItem(vodRowStart(index))
+        repeat(10) {
+            withFrameNanos { }
+            if (runCatching { val result: Any? = focus.requestFocus(); result != false }.getOrDefault(false)) return@LaunchedEffect
+        }
+        pendingIndex = null
+    }
+    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused, expanded) {
+        if (!restoreFocusAllowed || searchFocused || expanded || pendingIndex != null || focusedRow < 0) return@LaunchedEffect
         // Let Compose finish its normal focus relocation before snapping to a row.
         withFrameNanos { }
         snapshotFlow { grid.isScrollInProgress }.first { !it }
         if (grid.firstVisibleItemIndex != focusedRow || grid.firstVisibleItemScrollOffset != 0)
             grid.scrollToItem(focusedRow)
     }
-    LaunchedEffect(grid, restoreFocusAllowed) {
+    LaunchedEffect(grid, restoreFocusAllowed, expanded) {
         if (!restoreFocusAllowed || editingSearch) return@LaunchedEffect
+        if (expanded) {
+            repeat(10) {
+                withFrameNanos { }
+                if (runCatching { val result: Any? = actionFocus.requestFocus(); result != false }.getOrDefault(false)) return@LaunchedEffect
+            }
+            return@LaunchedEffect
+        }
+        snapshotFlow { slide }.first { it == 0f }
+        if (editingSearch) return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == target }
         if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index })
             grid.scrollToItem(vodRowStart(index))

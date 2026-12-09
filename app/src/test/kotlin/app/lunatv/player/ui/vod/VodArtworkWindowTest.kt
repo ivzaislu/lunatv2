@@ -15,6 +15,16 @@ class VodArtworkWindowTest {
         assertEquals(32, window.distinctBy { it.key }.size)
     }
 
+    @Test fun rightFromSeventhCardMovesToNextRowOrWaitsForNextPage() {
+        assertNull(vodRightWrap(5, 14, false))
+        assertEquals(7, vodRightWrap(6, 14, false))
+        assertEquals(14, vodRightWrap(13, 15, false))
+        assertNull(vodRightWrap(13, 14, false))
+        assertEquals(14, vodRightWrap(13, 14, true))
+        assertNull(vodRightWrap(14, 15, true))
+        assertNull(vodRightWrap(-1, 15, true))
+    }
+
     @Test fun rowStartAlignsEveryColumnIncludingIncompleteLastRow() {
         assertEquals(-1, vodRowStart(-1))
         assertEquals(0, vodRowStart(0))

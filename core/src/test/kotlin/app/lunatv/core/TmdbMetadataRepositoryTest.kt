@@ -119,7 +119,7 @@ class TmdbMetadataRepositoryTest {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))
             val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
-            server.enqueue(response("""{"id":42,"title":"Film DE","original_title":"Original","overview":"Beschreibung","release_date":"2024-01-02","runtime":100,"poster_path":"/poster.jpg","backdrop_path":"/background.jpg","vote_count":100,"vote_average":7.5,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor"}],"crew":[{"job":"Producer","name":"Producer"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director B"}]}}"""))
+            server.enqueue(response("""{"id":42,"title":"Film DE","original_title":"Original","overview":"Beschreibung","release_date":"2024-01-02","runtime":100,"poster_path":"/poster.jpg","backdrop_path":"/background.jpg","vote_count":100,"vote_average":7.5,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor"}],"crew":[{"job":"Producer","name":"Producer"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director B"}]},"videos":{"results":[{"site":"Vimeo","type":"Trailer","key":"abcdefghijk"},{"site":"YouTube","type":"Teaser","key":"abcdefghijk"},{"site":"YouTube","type":"Trailer","key":"bad/url"},{"site":"YouTube","type":"Trailer","key":"abcdefghijk","official":false},{"site":"YouTube","type":"Trailer","key":"ABCDEFGHIJK","official":true}]}}"""))
             val metadata = api.find(movie, "de-DE")!!
             assertEquals("Film DE", metadata.title)
             assertEquals("Original", metadata.originalTitle)
@@ -131,11 +131,12 @@ class TmdbMetadataRepositoryTest {
             assertEquals(listOf("Drama"), metadata.genres)
             assertEquals(listOf("Actor"), metadata.cast)
             assertEquals(listOf("Director A", "Director B"), metadata.directors)
+            assertEquals("ABCDEFGHIJK", metadata.trailerYoutubeId)
             assertEquals(7.5, metadata.rating!!, 0.001)
             val request = server.takeRequest()
             assertEquals("/3/movie/42", request.requestUrl!!.encodedPath)
             assertEquals("de-DE", request.requestUrl!!.queryParameter("language"))
-            assertEquals("credits", request.requestUrl!!.queryParameter("append_to_response"))
+            assertEquals("credits,videos", request.requestUrl!!.queryParameter("append_to_response"))
             assertEquals("Bearer test-token", request.getHeader("Authorization"))
             assertFalse(request.path!!.contains("private"))
             assertFalse(request.path!!.contains("test-token"))
