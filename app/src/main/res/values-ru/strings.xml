@@ -479,4 +479,7 @@
     <string name="stalker_check_verified">Доступ к порталу подтверждён</string>
     <string name="stalker_check_hint">Проверка зарегистрированного устройства и профиля. Импорт загружает категории и телеканалы.</string>
     <string name="stalker_check_response_error">Некорректный или неподдерживаемый ответ портала</string>
+    <string name="vod_summary_categories">Категорий: %1$d</string>
+    <string name="vod_summary_vod_rows">Записей VOD: %1$s</string>
+    <string name="vod_summary_series_rows">Записей Series: %1$s</string>
 </resources>

@@ -130,4 +130,38 @@ class StalkerMovieRepositoryTest {
         }
     }
 
+    @Test fun summaryReadsOnlyCategoriesAndFirstRawPage() = runBlocking {
+        MockWebServer().use { server ->
+            server.auth()
+            server.reply("""{"js":[{"id":"7","title":"Drama"}]}""")
+            server.reply("""{"js":{"total_items":100,"max_page_items":2,"data":[{"id":"movie","name":"Movie","cmd":"opaque"},{"id":"series","is_series":1,"series":[1,2]}]}}""")
+            api(server).use { client ->
+                val repository = StalkerMovieRepository("source", "rev", { client })
+                val summary = repository.categorySummary(MediaKind.MOVIE)
+                assertEquals(listOf(VodCategory("7", "Drama")), summary.categories)
+                assertEquals(100L, summary.endpointCounts["vod"])
+                assertEquals(4, server.requestCount)
+                repeat(2) { server.takeRequest() }
+                assertEquals("get_categories", server.takeRequest().requestUrl!!.queryParameter("action"))
+                val request = server.takeRequest().requestUrl!!
+                assertEquals("1", request.queryParameter("p"))
+                assertEquals("get_ordered_list", request.queryParameter("action"))
+            }
+        }
+    }
+
+    @Test fun summaryKeepsUnknownCountInsteadOfScanningOrInventingZero() = runBlocking {
+        MockWebServer().use { server ->
+            server.auth()
+            server.reply("""{"js":[{"id":"7","title":"Drama"}]}""")
+            server.reply("""{"js":{"total_items":99,"max_page_items":10,"data":[]}}""")
+            api(server).use { client ->
+                val summary = StalkerMovieRepository("source", "rev", { client }).categorySummary(MediaKind.MOVIE)
+                assertTrue(summary.endpointCounts.containsKey("vod"))
+                assertNull(summary.endpointCounts["vod"])
+                assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
 }

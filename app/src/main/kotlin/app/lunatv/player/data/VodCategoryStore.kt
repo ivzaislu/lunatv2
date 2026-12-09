@@ -119,7 +119,8 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
         const val RETENTION = 30 * DAY
         const val RETRY = 5 * 60_000L
         private const val EXACT = "source_id = ? AND kind = ? AND revision = ?"
-        private const val MAX_PAYLOAD = 2_000_000
+        // Keep a single TEXT row safely below a typical Android CursorWindow limit.
+        private const val MAX_PAYLOAD = 1_000_000
 
         private fun encode(summary: VodCategorySummary): String {
             val rows = JSONArray()
@@ -128,7 +129,7 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
             val counts = JSONObject()
             for ((endpoint, count) in summary.endpointCounts) counts.put(endpoint, count ?: JSONObject.NULL)
             return JSONObject().put("categories", rows).put("counts", counts).toString()
-                .also { require(it.length <= MAX_PAYLOAD) }
+                .also { require(it.length <= MAX_PAYLOAD && it.toByteArray(Charsets.UTF_8).size <= MAX_PAYLOAD) }
         }
 
         private fun decode(payload: String): VodCategorySummary? = try {

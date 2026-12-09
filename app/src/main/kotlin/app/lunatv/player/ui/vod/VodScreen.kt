@@ -255,6 +255,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         mutableStateOf<VodLoad<List<VodCategory>>>(VodLoad.Loading)
     }
     var cachedCategoryFailed by remember(repository, kind) { mutableStateOf(false) }
+    var cachedSummaries by remember(repository, kind) { mutableStateOf<Map<String, VodCategorySummary>>(emptyMap()) }
     if (categoryUpdates != null) {
         val updates by rememberUpdatedState(categoryUpdates)
         LaunchedEffect(repository, kind, revision) {
@@ -267,6 +268,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                                 repository.replaceCategories(kind, result.summaries.mapValues { it.value.categories })
                             else result.summaries[repository.sourceId]?.categories.orEmpty()
                         }
+                        cachedSummaries = result.summaries
                         cachedCategoryState = VodLoad.Ready(rows)
                     } else if (cachedCategoryState !is VodLoad.Ready) {
                         cachedCategoryState = if (result.loading) VodLoad.Loading else VodLoad.Failed
@@ -319,13 +321,23 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
         else -> emptyList()
     }
+    val summaryText = if (categoryUpdates != null && categoryLoad is VodLoad.Ready) {
+        val parts = mutableListOf(stringResource(R.string.vod_summary_categories, categoryRows.size))
+        // Raw endpoint counts may include legacy series; never label them "movies".
+        // For All Playlists, do not add overlapping/unknown provider totals.
+        val counts = cachedSummaries[repository.sourceId]?.endpointCounts.orEmpty()
+        if ("vod" in counts) parts.add(stringResource(R.string.vod_summary_vod_rows, counts["vod"]?.toString() ?: "—"))
+        if ("series" in counts) parts.add(stringResource(R.string.vod_summary_series_rows, counts["series"]?.toString() ?: "—"))
+        parts.joinToString(" · ")
+    } else null
     RegisterDrawerCategories(if (key == null && !yearPicker) DrawerCategories(
         stringResource(R.string.ui_categories),
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
         category, { id -> if (category != id) { category = id; restore = null } },
         loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed || cachedCategoryFailed,
         retry = { revision++ },
-        sources = sourceRows, selectedSource = selectedSourceId, onSourceSelect = onSourceSelect)
+        sources = sourceRows, selectedSource = selectedSourceId, onSourceSelect = onSourceSelect,
+        summary = summaryText)
         else null)
     if (key != null) {
         VodDetails(repository, key, onPlay)

@@ -29,7 +29,7 @@ internal data class DrawerCategories(val title: String, val rows: List<DrawerCat
     val selected: String?, val onSelect: (String?) -> Unit,
     val loading: Boolean = false, val failed: Boolean = false, val retry: () -> Unit = {},
     val sources: List<DrawerCategory> = emptyList(), val selectedSource: String? = null,
-    val onSourceSelect: ((String?) -> Unit)? = null)
+    val onSourceSelect: ((String?) -> Unit)? = null, val summary: String? = null)
 
 internal class LeftDrawerState {
     var level by mutableStateOf<LeftLevel?>(null)
@@ -137,6 +137,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, sourceCount: In
                         TvButton(sourceTitle.take(60) + if (showSources) "  ⌃" else "  ⌄", { choosingSource = !choosingSource },
                             Modifier.fillMaxWidth().testTag("catalog_playlist_selector"))
                     }
+                    if (!showSources) model.summary?.let { Text(it, color = C.Secondary, fontSize = 11.sp) }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(displayed, key = { (if (showSources) "source:" else "group:") + (it.id?.let { id -> "id:$id" } ?: "all") }) { row ->
