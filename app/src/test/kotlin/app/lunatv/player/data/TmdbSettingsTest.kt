@@ -3,6 +3,11 @@ package app.lunatv.player.data
 import android.app.Application
 import app.lunatv.core.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -71,7 +76,12 @@ class TmdbSettingsTest {
             },
             decryptPayload = { _, _, _ -> error("Inactive service must not decrypt") })
         val context = RuntimeEnvironment.getApplication()
-        val settings = TmdbSettings(context, cipher)
+        // The global Context delegate survives Robolectric test sandboxes.
+        // This disk assertion must use a store owned by this test's context.
+        val persisted = java.io.File(context.filesDir, "datastore/tmdb-write-only-test.preferences_pb")
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = PreferenceDataStoreFactory.create(scope = storeScope, produceFile = { persisted })
+        val settings = TmdbSettings(context, cipher, store)
         try {
             settings.clearToken()
             assertFalse(settings.preferences.first().hasToken)
@@ -81,7 +91,6 @@ class TmdbSettingsTest {
             assertFalse(first.active)
             assertFalse(first.enabled)
             assertFalse(first.toString().contains("private-test-token"))
-            val persisted = java.io.File(context.filesDir, "datastore/luna_tmdb.preferences_pb")
             assertTrue(persisted.exists())
             assertFalse(persisted.readBytes().toString(Charsets.UTF_8).contains("private-test-token"))
             settings.setLanguage(TmdbLanguage.DE)
@@ -107,7 +116,7 @@ class TmdbSettingsTest {
             settings.clearToken()
             assertFalse(settings.preferences.first().hasToken)
             assertFalse(settings.preferences.first().active)
-        } finally { settings.clearToken() }
+        } finally { settings.clearToken(); storeScope.cancel() }
     }
 
     @Test fun openingDisabledSettingsDoesNotActivateOrDecryptAndClearKeepsPolicies() = runBlocking {

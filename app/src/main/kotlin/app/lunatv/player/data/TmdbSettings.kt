@@ -24,8 +24,8 @@ internal object TmdbAttribution {
     const val ready = true
 }
 
-internal class TmdbSettings(context: Context, private val cipher: ConnectionCipher) {
-    private val store = context.applicationContext.tmdbStore
+internal class TmdbSettings(context: Context, private val cipher: ConnectionCipher,
+    private val store: androidx.datastore.core.DataStore<Preferences> = context.applicationContext.tmdbStore) {
     private val nonce = stringPreferencesKey("token_nonce")
     private val encrypted = stringPreferencesKey("token_ciphertext")
     private val revision = stringPreferencesKey("revision")
