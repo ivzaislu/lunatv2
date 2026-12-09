@@ -42,7 +42,9 @@ class AppGraph(app: Application) {
     internal val catalogReader by lazy {
         CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,
             archiveAllowed = { id -> id !in settings.archiveDisabled.first() },
-            playlistGuide = { id -> settings.playlistGuideSelections.first()[id] }) { settings.guideFeeds.first() }
+            playlistGuide = { id -> settings.playlistGuideSelections.first()[id] },
+            indexCache = CatalogIndexCache(java.io.File(app.cacheDir, "channel-index"),
+                if ((app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) 4L * 1024 * 1024 else 12L * 1024 * 1024)) { settings.guideFeeds.first() }
     }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
@@ -72,6 +74,23 @@ class AppGraph(app: Application) {
     init {
         // App-owned, not tied to the settings drawer's composition/lifecycle.
         lanServer
+        // Warm exactly the default source using local data, never start a network import.
+        historyScope.launch {
+            try {
+                val available = catalogReader.sources.first()
+                val sort = settings.playlistSort.first()
+                val first = if (sort == PlaylistSort.NAME_DESC) available.maxByOrNull { it.name.lowercase(java.util.Locale.ROOT) } else available.firstOrNull()
+                first?.let { catalogReader.index(it) }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { /* UI can retry normally. */ }
+        }
+        historyScope.launch {
+            catalogReader.sources.collect { current ->
+                try { catalogReader.trimIndexes(current.map { it.sourceId to it.generation }.toSet()) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Cache is disposable. */ }
+            }
+        }
         historyScope.launch {
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }

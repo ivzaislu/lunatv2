@@ -147,16 +147,27 @@ internal class XmltvGuideRepository(
      * source-wide and independent of the visible row/window. */
     suspend fun refreshXmltv(channels: List<GuideChannelKey>, window: GuideWindow) {
         val requested = channels.map { refs[it] ?: throw CatalogChanged() }
-        val xmltv = requested.groupBy { it.sourceId to it.generation }.values.flatMap { part ->
-            if (reader.guideInput(part) != null) part.map { GuideChannelKey(it.sourceId, it.stableId) }
-            else emptyList()
+        val force = refresh.getAndSet(false)
+        var hasXmltv = false
+        val refreshed = HashSet<String>()
+        for (part in requested.groupBy { it.sourceId to it.generation }.values) {
+            val input = reader.guideInput(part) ?: continue
+            hasXmltv = true
+            val first = part.first()
+            val raw = input.rawWindow(window)
+            val fingerprint = input.fingerprint(first)
+            val scope = input.scope(first)
+            val old = cache.snapshot(scope)
+            val convert = input.selectedScopes != null && old?.let { !cache.isManifest(it) } == true
+            // A compatible snapshot is displayed by cachedSchedules. No duplicate
+            // programme read and no wait for the import mutex on the normal fast path.
+            if (!force && !convert && old?.covers(fingerprint, raw.startMs, raw.endMs) == true &&
+                old.fresh(clock(), preferences().normalized().refreshMs)) continue
+            if (refreshed.add(fingerprint + ":" + raw.startMs + ":" + raw.endMs))
+                obtainSnapshot(first, part, input, raw, force || convert)
         }
-        if (xmltv.isNotEmpty()) schedules(xmltv, window)
-        else {
-            refresh.set(false)
-            mutableStatus.value = if (requested.any { reader.hasNativeGuide(it) }) GuideCacheStatus.READY
-                else GuideCacheStatus.NO_SOURCE
-        }
+        if (!hasXmltv) mutableStatus.value = if (requested.any { reader.hasNativeGuide(it) }) GuideCacheStatus.READY
+            else GuideCacheStatus.NO_SOURCE
     }
 
     /** Null denotes a row governed by XMLTV or a source with no native guide. */

@@ -22,6 +22,7 @@ internal class CatalogReader(
     private val stalkerSession: (suspend (String) -> StalkerApi)? = null,
     private val archiveAllowed: suspend (String) -> Boolean = { true },
     private val playlistGuide: suspend (String) -> Set<String>? = { null },
+    private val indexCache: CatalogIndexCache = CatalogIndexCache(null),
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -103,7 +104,17 @@ internal class CatalogReader(
     }
 
     /** Metadata-only SQL projection; no URL reads, JSON decoding or crypto on the index path. */
+    fun indexStats() = indexCache.stats()
+    suspend fun trimIndexes(keep: Set<Pair<String, String>>? = null) = withContext(Dispatchers.IO) { indexCache.trim(keep) }
     suspend fun index(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {
+        val total = transaction { validate(source.sourceId, source.generation).entries }
+        if (total != source.entries) throw CatalogChanged()
+        val result = indexCache.get(source) { buildIndex(source) }
+        transaction { validate(source.sourceId, source.generation) }
+        result
+    }
+
+    private suspend fun buildIndex(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         Diagnostics.event(DiagnosticEvent.INDEX_START, DiagnosticField.ENTRIES to source.entries.toLong())
         try {

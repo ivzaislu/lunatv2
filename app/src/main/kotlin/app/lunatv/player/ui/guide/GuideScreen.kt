@@ -125,7 +125,18 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var handledReset by remember(repository) { mutableIntStateOf(returnToNow) }
 
     LaunchedEffect(repository, keys, baseWindow, feeds, mappings, cacheRevision) {
-        try { cached = repository.cachedSchedules(keys, baseWindow) }
+        try {
+            // Publish a small first batch before reading the rest of the 50-row window.
+            // This also avoids waiting for off-screen rows on slower TV storage.
+            if (keys.size > 12) {
+                val first = (list.firstVisibleItemIndex - batchStart).coerceIn(0, keys.lastIndex)
+                val visible = keys.subList(first, minOf(keys.size, first + 12))
+                repository.cachedSchedules(visible, baseWindow)?.let { quick ->
+                    cached = (cached.orEmpty().filter { it.channel in keys && it.channel !in visible } + quick)
+                }
+            }
+            cached = repository.cachedSchedules(keys, baseWindow)
+        }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { cached = null }
         finally { cacheReadComplete = true }

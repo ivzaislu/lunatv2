@@ -164,6 +164,8 @@ internal interface EpgCacheDao {
         AND channelId = :channel AND startMs < :to AND endMs > :from
         ORDER BY startMs, endMs, programmeId LIMIT 512""")
     fun programmes(source: String, generation: String, channel: String, from: Long, to: Long): List<EpgProgrammeRow>
+    @Query("SELECT * FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId IN (:channels) AND startMs < :to AND endMs > :from ORDER BY channelId, startMs, endMs, programmeId")
+    fun programmeBatch(source: String, generation: String, channels: List<String>, from: Long, to: Long): List<EpgProgrammeRow>
     @Query("DELETE FROM epg_programmes WHERE sourceId = :source AND generation != :keep")
     fun deleteOthers(source: String, keep: String)
     @Query("DELETE FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
@@ -674,14 +676,22 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val snapshot = dao.snapshot(scope)?.takeIf { it.covers(fingerprint, from, to) }
             ?: return@transaction null
         if (input.selectedScopes != null && members(snapshot).isEmpty()) return@transaction null
-        // HD/SD variants mapped to the same XMLTV ID share one read in this batch.
-        val loaded = HashMap<String, List<EpgProgrammeRow>>()
-        val schedules = keys.map { key ->
-            val id = if (input.shared) selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
+        // Resolve once using the existing ownership/priority rules, then read all
+        // visible channels in one SQL query per feed rather than one query per row.
+        val ids = keys.associateWith { key ->
+            if (input.shared) selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
                 overrides[key.mediaId], input.selectedScopes).id else input.ids[key]
-            val rows = if (id == null) emptyList() else loaded.getOrPut(id) {
-                selectedRows(snapshot, id, from, to, input.selectedScopes)
-            }
+        }
+        val locations = ids.values.filterNotNull().distinct().associateWith { id ->
+            selectedLocation(snapshot, id, input.selectedScopes)
+        }
+        val loaded = HashMap<String, List<EpgProgrammeRow>>()
+        locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
+            dao.programmeBatch(owner.first, owner.second, channels.map { it.key }, from, to)
+                .groupBy { it.channelId }.forEach { (id, rows) -> loaded[id] = rows }
+        }
+        val schedules = keys.map { key ->
+            val rows = loaded[ids[key]].orEmpty()
             app.lunatv.core.GuideSchedule(key, rows.map {
                 app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
                     it.endMs + input.offsetMs, it.title, it.description, it.catchupId)

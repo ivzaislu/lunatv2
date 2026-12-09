@@ -63,6 +63,10 @@ class PlaylistIndex private constructor(
     private val all: List<PlaylistListing>, private val grouped: Map<String, List<PlaylistListing>>
 ) {
     val count get() = all.size
+    /** Approximate retained weight, including row/ref and collection overhead. */
+    fun estimatedBytes(): Long = all.sumOf { 256L + 2L * (it.title.length + (it.number?.length ?: 0) + it.ref.stableId.length) } +
+        groups.sumOf { 256L + 2L * (it.name.length + it.id.length) }
+    fun snapshotRows(): List<PlaylistListing> = all
     fun find(stableId: String): PlaylistListing? = all.firstOrNull { it.ref.stableId == stableId }
     fun filtered(groupId: String?, query: CatalogQuery): List<PlaylistListing> =
         CatalogQueryPolicy.channels(if (groupId == null) all else grouped[groupId].orEmpty(), query)
@@ -113,6 +117,25 @@ class PlaylistIndex private constructor(
             return PlaylistIndex("", PlaylistIdentity.digest("catalog.all.v1",
                 *indexes.flatMap { listOf(it.sourceId, it.generation) }.toTypedArray()),
                 buckets.map { (id, rows) -> PlaylistGroup(id, labels.getValue(id), rows.size) }, all, buckets)
+        }
+
+        /** Restore an immutable, complete source index (never an aggregate or filtered index).
+         * Persisted IDs retain exactly the same identity as the original builder. */
+        fun restore(sourceId: String, generation: String, groups: List<PlaylistGroup>,
+                    rows: List<PlaylistListing>): PlaylistIndex {
+            require(rows.size in 1..100_000 && groups.size in 1..rows.size)
+            val groupById = groups.associateBy { it.id }
+            require(groupById.size == groups.size)
+            require(groups.all { it.id == PlaylistIdentity.digest("group.v1", sourceId, it.name) && it.count > 0 })
+            val buckets = linkedMapOf<String, MutableList<PlaylistListing>>()
+            rows.forEachIndexed { ordinal, row ->
+                require(row.ref.sourceId == sourceId && row.ref.generation == generation &&
+                    row.ref.ordinal == ordinal && row.groupId in groupById &&
+                    row.ref.stableId.length == 64 && row.ref.stableId.all { it in '0'..'9' || it in 'a'..'f' })
+                buckets.getOrPut(row.groupId) { arrayListOf() }.add(row)
+            }
+            require(groups.all { buckets[it.id]?.size == it.count })
+            return PlaylistIndex(sourceId, generation, groups.toList(), rows.toList(), buckets)
         }
 
         fun build(sourceId: String, generation: String, seeds: List<PlaylistSeed>, checkCanceled: () -> Unit = {}): PlaylistIndex {
