@@ -73,6 +73,7 @@ internal fun GuideSettingsScreen() {
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var busy by remember { mutableStateOf(false) }
+    val sharedBusy by graph.epg.manualBusy.collectAsStateWithLifecycle()
     var result by remember { mutableStateOf<Int?>(null) }
     var updated by remember { mutableStateOf<Long?>(null) }
     // Cache publication / configuration / completion events replace the 10s poll.
@@ -89,7 +90,7 @@ internal fun GuideSettingsScreen() {
         }
     }
     fun runAction(action: suspend () -> Int) {
-        if (busy) return
+        if (busy || sharedBusy) return
         busy = true
         result = null
         scope.launch {
@@ -119,12 +120,12 @@ internal fun GuideSettingsScreen() {
         }
         SettingRow(stringResource(R.string.guide_refresh), {
             runAction { graph.epg.refreshAll().messageRes() }
-        }, value = updated?.let { stringResource(R.string.guide_last_update, guideDate(it)) }, enabled = !busy)
+        }, value = updated?.let { stringResource(R.string.guide_last_update, guideDate(it)) }, enabled = !busy && !sharedBusy)
         GuideImportStatus()
-        if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
+        if (busy || sharedBusy) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
         result?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
         SettingsConfirmLink(stringResource(R.string.guide_clear_cache), stringResource(R.string.guide_clear_yes),
-            { runAction { graph.epg.clearCache(); R.string.guide_cache_cleared } }, enabled = !busy,
+            { runAction { graph.epg.clearCache(); R.string.guide_cache_cleared } }, enabled = !busy && !sharedBusy,
             message = stringResource(R.string.guide_clear_confirm), cancelLabel = stringResource(R.string.guide_clear_no))
     }
 }

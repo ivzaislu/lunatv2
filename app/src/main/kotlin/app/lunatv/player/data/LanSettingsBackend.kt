@@ -36,17 +36,19 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         scope.launch { operations.states.collect { changes.incrementAndGet() } }
         scope.launch { operations.busy.collect { changes.incrementAndGet() } }
         scope.launch { operations.updatingAll.collect { changes.incrementAndGet() } }
+        scope.launch { graph.epg.manualBusy.collect { changes.incrementAndGet() } }
+        scope.launch { graph.epg.revision.collect { changes.incrementAndGet() } }
     }
     override fun revision(section: String): String? = if (validRoute(section) && rootSection(section) in
         setOf("playlists", "playback", "guide", "appearance", "tmdb", "remote")) changes.get().toString() else null
     override fun autoRefresh(section: String): Boolean = section.startsWith("playback") || section == "appearance" ||
-        section.startsWith("remote") || section in setOf("playlists", "guide", "guide/bindings")
+        section.startsWith("remote") || section.startsWith("source/") || section in setOf("playlists", "guide", "guide/bindings")
     private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
     // EPG already has its own cache import mutex. Playlist operations are app-owned.
     @Volatile private var guideJob: Job? = null
     @Volatile private var guideStatus: String? = null
     private fun refreshGuide() {
-        require(guideJob?.isActive != true)
+        require(guideJob?.isActive != true && !graph.epg.manualBusy.value)
         guideStatus = "RUNNING · " + label(R.string.guide_refresh)
         guideJob = scope.launch {
             try { guideStatus = label(graph.epg.refreshAll().messageRes()) }
@@ -217,7 +219,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         }
         fun progress() {
             val value = status(section) ?: return
-            body.append("<p role='status'${if (value.startsWith("RUNNING")) " data-status='/status/$section'" else ""}>${esc(value)}</p>")
+            body.append("<p role='status'${if (value.startsWith("RUNNING")) " data-status='/status/$section'" else ""}>${esc(value.removePrefix("RUNNING · "))}</p>")
         }
         fun queryLink(path: String, query: Map<String, String>, title: String) {
             require(LanSettingsPanel.validSection(path))
@@ -375,14 +377,19 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 })
                 return "RUNNING · $title · ${p.feed}/${p.feeds} · ${p.entries}"
             }
-            return guideStatus
+            if (graph.epg.manualBusy.value) return "RUNNING · " + label(R.string.ui_loading)
+            return graph.epg.manualResult.value?.let { label(it.messageRes()) } ?: guideStatus
         }
         val id = section.takeIf { it.startsWith("source/") }?.substringAfter('/')
         if (section != "playlists" && id == null) return null
         val last = operations.lastSource.value
         if (operations.busy.value && !operations.mutating.value && (id == null || id == last)) {
             val p = importer.progress.value?.takeIf { it.sourceId == last && it.stage !in setOf(ImportStage.DONE, ImportStage.FAILED) }
-            val title = label(if (operations.updatingAll.value) R.string.playlist_update_all else R.string.source_import_running)
+            val title = label(when {
+                operations.updatingAll.value -> R.string.playlist_update_all
+                operations.states.value[last]?.mode == CheckMode.CHECK -> R.string.source_check_running
+                else -> R.string.source_import_running
+            })
             return "RUNNING · $title" + (p?.let { " · ${it.entries}" } ?: "")
         }
         val key = id ?: last ?: return null
@@ -560,9 +567,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         flag(label(R.string.guide_auto_refresh), "automaticRefresh", g.automaticRefresh)
                         if (g.automaticRefresh) numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
                         link("guide/bindings", label(R.string.epg_binding_manager))
-                        action(label(R.string.guide_refresh), "refresh")
+                        graph.epg.lastUpdated()?.let { metric(label(R.string.guide_refresh), app.lunatv.player.ui.settings.guideDate(it)) }
+                        if (!graph.epg.manualBusy.value && guideJob?.isActive != true) {
+                            action(label(R.string.guide_refresh), "refresh")
+                            confirm(label(R.string.guide_clear_cache), "clear")
+                        }
                         progress()
-                        confirm(label(R.string.guide_clear_cache), "clear")
                     }
                     "guide/bindings" -> {
                         heading(label(R.string.epg_binding_manager))
@@ -660,6 +670,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     "diagnostics/playlists" -> {
                         heading(label(R.string.diag_playlists))
                         val summaries = importer.summaries.first().associateBy { it.sourceId }
+                        val revisions = graph.sources.summarySources.first().take(200)
+                        val vod = graph.vodCategories.peek(revisions)
                         graph.sources.sources.first().take(200).forEach { source ->
                             val summary = summaries[source.id]
                             group(source.name)
@@ -670,12 +682,29 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 metric(label(R.string.diag_skipped), summary.skipped.toString())
                                 metric(label(R.string.diag_unsupported), summary.unsupported.toString())
                             }
+                            val pair = vod[source.id]
+                            if (source.kind != SourceKind.M3U && source.loadMovies) info(context.getString(
+                                if (source.kind == SourceKind.STALKER) R.string.vod_summary_vod_rows else R.string.playlist_movies,
+                                pair?.first?.endpointCounts?.get("vod")?.toString() ?: "—"))
+                            if (source.kind != SourceKind.M3U && source.loadSeries) info(context.getString(
+                                if (source.kind == SourceKind.STALKER) R.string.vod_summary_series_rows else R.string.playlist_series,
+                                pair?.second?.endpointCounts?.get("series")?.toString() ?: "—"))
+                            importer.progress.value?.takeIf { it.sourceId == source.id }?.let { progress ->
+                                metric(label(R.string.diag_import_duration), context.getString(R.string.diag_seconds, progress.elapsedMs / 1000L))
+                                progress.failedPage?.let { page -> info(context.getString(R.string.playlist_failed_page, page, progress.failure?.name.orEmpty())) }
+                            }
+                            operations.states.value[source.id]?.let { status("source/${source.id}")?.let(::info) }
                         }
                     }
                     "diagnostics/guide" -> {
                         heading(label(R.string.epg_diagnostics))
                         graph.epg.globalCounts()?.let { info(context.getString(R.string.epg_cached_counts, it.first, it.second)) }
                             ?: info(label(R.string.epg_no_published_cache))
+                        graph.epg.lastUpdated()?.let { metric(label(R.string.guide_refresh), app.lunatv.player.ui.settings.guideDate(it)) }
+                        graph.epg.progress.value?.let { p ->
+                            info(context.getString(R.string.epg_feed_progress, p.feed, p.feeds, p.bytes / 1024, p.entries, p.channels))
+                            if (p.stage == EpgImportStage.FAILED) info(context.getString(R.string.epg_error_code, p.errorCode, p.httpCode))
+                        }
                         link("guide/bindings", label(R.string.epg_binding_manager))
                     }
                     "diagnostics/tmdb" -> {
@@ -1026,7 +1055,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
                     "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") refreshGuide() }
-                    "clear" -> { require(value == "confirm" && guideJob?.isActive != true); graph.epg.clearCache() }
+                    "clear" -> { require(value == "confirm" && guideJob?.isActive != true); graph.epg.clearCache(); guideStatus = label(R.string.guide_cache_cleared) }
                     else -> errorValue()
                 }
                 "tmdb" -> when(field) {

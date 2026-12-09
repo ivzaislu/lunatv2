@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 
@@ -34,6 +37,11 @@ internal class EpgService(
     val sources = reader.sources
     val progress = cache.progress
     val revision = cache.revision
+    private val manualMutex = Mutex()
+    private val mutableManualBusy = MutableStateFlow(false)
+    val manualBusy = mutableManualBusy.asStateFlow()
+    private val mutableManualResult = MutableStateFlow<GuideCacheStatus?>(null)
+    val manualResult = mutableManualResult.asStateFlow()
     suspend fun globalCounts(): Pair<Long, Int>? = withContext(Dispatchers.IO) {
         val input = reader.globalGuideInput() ?: return@withContext null
         cache.counts(GLOBAL_EPG_SCOPE, input.fingerprint(null))
@@ -173,17 +181,26 @@ internal class EpgService(
             .refreshGlobal(force = true)
 
     suspend fun refreshAll(): GuideCacheStatus {
-        EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST)
-        val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
-        var result = if (reader.globalGuideInput() != null) repo.refreshGlobal(force = true) else GuideCacheStatus.NO_SOURCE
-        for (source in sources.first()) {
-            val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
-            if (input?.shared != false) continue
-            val status = repo.refreshSource(source, force = true)
-            if (status == GuideCacheStatus.STALE || result != GuideCacheStatus.STALE && status == GuideCacheStatus.READY)
-                result = status
+        if (!manualMutex.tryLock()) return GuideCacheStatus.UPDATING
+        mutableManualBusy.value = true
+        mutableManualResult.value = null
+        try {
+            EpgDiagnostics.event(DiagnosticEvent.EPG_MANUAL_REQUEST)
+            val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
+            var result = if (reader.globalGuideInput() != null) repo.refreshGlobal(force = true) else GuideCacheStatus.NO_SOURCE
+            for (source in sources.first()) {
+                val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+                if (input?.shared != false) continue
+                val status = repo.refreshSource(source, force = true)
+                if (status == GuideCacheStatus.STALE || result != GuideCacheStatus.STALE && status == GuideCacheStatus.READY)
+                    result = status
+            }
+            mutableManualResult.value = result
+            return result
+        } finally {
+            mutableManualBusy.value = false
+            manualMutex.unlock()
         }
-        return result
     }
 
     suspend fun lastUpdated(): Long? = withContext(Dispatchers.IO) {
@@ -193,9 +210,17 @@ internal class EpgService(
     }
 
     suspend fun clearCache(source: String? = null) = withContext(Dispatchers.IO) {
-        reader.clearNativeGuide(source)
-        cache.mutex.withLock { cache.clear(source) }
-        EpgDiagnostics.event(DiagnosticEvent.EPG_CACHE_CLEAR)
+        require(manualMutex.tryLock()) { "Guide refresh in progress" }
+        mutableManualBusy.value = true
+        try {
+            reader.clearNativeGuide(source)
+            cache.mutex.withLock { cache.clear(source) }
+            mutableManualResult.value = null
+            EpgDiagnostics.event(DiagnosticEvent.EPG_CACHE_CLEAR)
+        } finally {
+            mutableManualBusy.value = false
+            manualMutex.unlock()
+        }
     }
 
     suspend fun lastUpdated(source: CatalogSource): Long? = withContext(Dispatchers.IO) {

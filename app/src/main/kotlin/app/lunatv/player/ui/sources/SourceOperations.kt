@@ -35,10 +35,11 @@ internal class SourceOperations(
         source.enabled && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER) &&
             (mode != CheckMode.IMPORT || source.loadLive)
 
-    private fun begin(batch: Boolean, work: suspend () -> Unit): Boolean {
+    private fun begin(batch: Boolean, sourceId: String? = null, work: suspend () -> Unit): Boolean {
         if (mutableBusy.value) return false
         mutableBusy.value = true
         mutableBatch.value = batch
+        mutableLastSource.value = sourceId
         val job = scope.launch(start = CoroutineStart.LAZY) { work() }
         active = job
         job.invokeOnCompletion {
@@ -55,8 +56,10 @@ internal class SourceOperations(
     }
 
     private suspend fun runOne(source: Source, mode: CheckMode) {
-        mutableLastSource.value = source.id
-        val job = checks.start(source, mode) { connection -> import(source, connection) } ?: return
+        val current = sources().firstOrNull { it.id == source.id && it.kind == source.kind && supported(it, mode) }
+            ?: return
+        mutableLastSource.value = current.id
+        val job = checks.start(current, mode) { connection -> import(current, connection) } ?: return
         try { job.join() }
         finally {
             if (!currentCoroutineContext().isActive) {
@@ -68,7 +71,7 @@ internal class SourceOperations(
 
     fun start(source: Source, mode: CheckMode = if (source.loadLive) CheckMode.IMPORT else CheckMode.CHECK): Boolean {
         if (!supported(source, mode)) return false
-        return begin(false) { runOne(source, mode) }
+        return begin(false, source.id) { runOne(source, mode) }
     }
 
     fun updateAll(): Boolean = begin(true) {
@@ -80,7 +83,7 @@ internal class SourceOperations(
     }
 
     fun cancel(sourceId: String? = null): Boolean {
-        val job = active ?: return false
+        val job = active?.takeIf { it.isActive } ?: return false
         if (sourceId != null && (updatingAll.value || lastSource.value != sourceId)) return false
         job.cancel()
         return true
