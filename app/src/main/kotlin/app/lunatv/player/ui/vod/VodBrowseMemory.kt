@@ -39,12 +39,29 @@ internal class VodBrowseSession {
     private val views = LinkedHashMap<Pair<String?, VodQuery>, VodViewport>(4, 0.75f, true)
     fun view(category: String?, query: VodQuery): VodViewport {
         val key = category to query
-        views.entries.removeAll { it.key != key && it.value.feed.items.size > 2000 }
         val value = views.getOrPut(key) { VodViewport() }
-        while (views.size > 3) views.remove(views.keys.first())
+        trim(key)
         return value
     }
-    fun trim() { views.entries.removeAll { it.value.feed.items.size > 2000 && !it.value.episodesOpen } }
+    // Preserve the active viewport (including large feeds) across player entry,
+    // disposal and restoration. Only inactive category/query views are evicted.
+    fun trim(active: Pair<String?, VodQuery> = category to query) {
+        var entries = 0L
+        var weight = 0L
+        var count = 0
+        val inactive = views.entries.filter { it.key != active }.asReversed()
+        for ((key, viewport) in inactive) {
+            val rows = viewport.feed.items
+            val size = rows.sumOf(VodMemoryWeight::item)
+            if (count >= 2 || entries + rows.size > 1200L || weight + size > 1_000_000L)
+                views.remove(key)
+            else {
+                count++
+                entries += rows.size
+                weight += size
+            }
+        }
+    }
 }
 
 internal class VodBrowseMemory {

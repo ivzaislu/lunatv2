@@ -26,7 +26,10 @@ class StalkerSeriesRepository(
         fun fresh() = System.nanoTime() - at in 0L..600_000_000_000L
     }
     private val lock = Mutex()
-    private val roots = LinkedHashMap<Root, Saved<Row>>(128, .75f, true)
+    private fun rowWeight(row: Row): Long = 128L + row.id.length + (row.title?.length ?: 0) +
+        (row.categoryId?.length ?: 0) + (row.command?.length ?: 0) +
+        8L * row.episodeNumbers.size + VodMemoryWeight.metadata(row.metadata)
+    private val roots = WeightedVodCache<Root, Row>(256, 1_000_000L, 600_000_000_000L, ::rowWeight)
     private var seasonsCache: Pair<Root, Saved<List<Season>>>? = null
     private var episodeCache: Pair<Pair<Root, Int>, Saved<List<Episode>>>? = null
     private var namespaces: List<Namespace>? = null
@@ -71,10 +74,9 @@ class StalkerSeriesRepository(
         }
     }
     private fun remember(root: Root, row: Row) {
-        roots[root] = Saved(row)
-        while (roots.size > 256) roots.remove(roots.keys.first())
+        roots.put(root, row)
     }
-    private fun cached(root: Root) = roots[root]?.takeIf { it.fresh() }?.value
+    private fun cached(root: Root) = roots.get(root)
 
     /** Only explicit endpoint unsupported is optional. Auth/network errors propagate. */
     private suspend fun available(api: StalkerApi): Pair<List<Namespace>, List<VodCategory>> {
@@ -167,6 +169,7 @@ class StalkerSeriesRepository(
         val rows = ArrayList<Row>()
         val ids = HashSet<String>()
         var raw = 0L
+        var weight = 0L
         var total: Long? = null
         var stride: Int? = null
         for (p in 1..64) {
@@ -180,6 +183,9 @@ class StalkerSeriesRepository(
             if (raw > limit || total?.let { raw > it || it > limit } == true) failure()
             for (row in part.rows) {
                 if (!ids.add(row.id)) failure()
+                weight += rowWeight(row)
+                // Detail routes are bounded in aggregate as well as per response.
+                if (weight > 4_000_000L) failure()
                 rows.add(row)
             }
             if (part.rawCount == 0) {
@@ -259,6 +265,10 @@ class StalkerSeriesRepository(
             }.sortedWith(compareBy({ it.item.episode }, { it.item.key.mediaId }))
         }
         if (value.size > 1024 || value.map { it.item.key }.distinct().size != value.size) failure()
+        // Numbered episodes can share one command object; count its size only once.
+        val weight = value.sumOf { VodMemoryWeight.item(it.item) } +
+            value.map { it.command }.distinct().sumOf { it.length.toLong() }
+        if (weight > 4_000_000L) failure()
         episodeCache = cacheKey to Saved(value)
         return value
     }

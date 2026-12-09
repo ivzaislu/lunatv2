@@ -257,20 +257,15 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     }
 
     private val movieLock = Any()
-    private class CachedMovie(val movie: Movie, val loaded: Long)
-    private val movieCache = LinkedHashMap<String, CachedMovie>(128, .75f, true)
+    private val movieCache = WeightedVodCache<String, Movie>(1_000, 1_000_000L, 600_000_000_000L,
+        weigh = { 128L + it.id.length + it.title.length + (it.categoryId?.length ?: 0) +
+            it.command.length + VodMemoryWeight.metadata(it.metadata) })
 
-    private fun cachedMovie(id: String): Movie? = synchronized(movieLock) {
-        movieCache[id]?.takeIf {
-            System.nanoTime() - it.loaded in 0L..600_000_000_000L
-        }?.movie
-    }
+    private fun cachedMovie(id: String): Movie? = synchronized(movieLock) { movieCache.get(id) }
 
     private fun rememberMovies(rows: List<Movie>) = synchronized(movieLock) {
         checkOpen()
-        val now = System.nanoTime()
-        for (row in rows) movieCache[row.id] = CachedMovie(row, now)
-        while (movieCache.size > 1_000) movieCache.remove(movieCache.keys.first())
+        for (row in rows) movieCache.put(row.id, row)
     }
 
     private fun vodRows(js: JsonElement, maxRows: Int): com.google.gson.JsonArray {
@@ -362,6 +357,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             val title = clean(row.scalar("name"), 512) ?: original ?: invalid()
             val category = clean(row.scalar("category_id"), 128)?.takeUnless { it == "*" || it == "0" }
                 ?: categoryId?.takeUnless { it == "*" || it == "0" }
+            if (categoryId != null && categoryId != "*" && categoryId != "0" && category != categoryId)
+                incomplete()
             movies.add(Movie(id, title, category, metadata(row), command))
         }
         currentCoroutineContext().ensureActive()

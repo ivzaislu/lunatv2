@@ -122,4 +122,35 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun xtreamMovieAndSeriesShareOneDecryptedClientUntilRevisionOrDisable() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            var decryptions = 0
+            val cipher = ConnectionCipher(
+                encryptPayload = { _, bytes -> EncryptedPayload(byteArrayOf(1), bytes.copyOf()) },
+                decryptPayload = { _, _, bytes -> decryptions++; bytes.copyOf() })
+            val repository = SourceRepository(db, cipher)
+            val connection = Connection("https://example.test/", username = "u", password = "p")
+            val source = repository.add("Xtream", SourceKind.XTREAM, connection)
+            val movie = repository.movieSources.first().single()
+            val series = repository.seriesSources.first().single()
+            val a = repository.xtreamVodSession(movie, MediaKind.MOVIE)
+            assertSame(a, repository.xtreamVodSession(series, MediaKind.SERIES))
+            assertEquals(1, decryptions)
+            repository.edit(source.id, SourceKind.XTREAM, "Xtream", connection, true, true, true)
+            val next = repository.movieSources.first().single()
+            assertNotEquals(movie.revision, next.revision)
+            assertNotSame(a, repository.xtreamVodSession(next, MediaKind.MOVIE))
+            assertEquals(2, decryptions)
+            repository.setEnabled(source.id, false)
+            try {
+                repository.xtreamVodSession(next, MediaKind.MOVIE)
+                fail("Disabled source must not resolve")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+            repository.setEnabled(source.id, true)
+            repository.xtreamVodSession(repository.movieSources.first().single(), MediaKind.MOVIE)
+            assertEquals(3, decryptions)
+        } finally { db.close() }
+    }
+
 }

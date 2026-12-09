@@ -243,6 +243,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
     var failed by remember(repository, kind, category, query) { mutableStateOf(false) }
     var request by remember(repository, kind, category, query) { mutableIntStateOf(0) }
+    var restartRequired by remember(repository, kind, category, query) { mutableStateOf(false) }
     val grid = viewport.grid
     var focused by viewport::focused
     var actionsKey by viewport::actionsKey
@@ -310,6 +311,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         if (!feed.hasMore || (feed.started && request == 0)) return@LaunchedEffect
         fetching = true
         failed = false
+        restartRequired = false
         try {
             val cursor = feed.next
             val page = withContext(Dispatchers.IO) {
@@ -317,8 +319,22 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             }
             feed = feed.append(cursor, page)
         } catch (e: CancellationException) { throw e }
+          catch (e: ProviderException) {
+              failed = true
+              restartRequired = e.reason == ProviderFailure.INCOMPLETE && feed.next != null
+          }
           catch (_: Exception) { failed = true }
         finally { fetching = false }
+    }
+
+    fun retryPage() {
+        // A refreshed provider order invalidates old offsets. Keep the existing
+        // grid until the user explicitly retries, then restart from a clean feed.
+        if (restartRequired) {
+            restore = focused
+            feed = VodFeed()
+        }
+        request++
     }
 
     fun back() {
@@ -326,7 +342,10 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         else if (selected != null) { restore = selected; selected = null }
         else if (yearPicker) yearPicker = false
         else if (query != VodQuery() || searchDraft.isNotBlank()) { searchDraft = ""; query = VodQuery(); restore = null }
-        else if (category != null) { category = null; restore = null }
+        else if (category != null) {
+            if (preferInitialCategory) openCategories()
+            else { category = null; restore = null }
+        }
         else onExit()
     }
     BackHandler { back() }
@@ -381,7 +400,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         if (!yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
             if (feed.items.isEmpty()) {
                 when {
-                    failed -> RetryVod { request++ }
+                    failed -> RetryVod(::retryPage)
                     preferInitialCategory && !session.categoryInitialized && categoryLoad == VodLoad.Failed ->
                         RetryVod { revision++ }
                     preferInitialCategory && !session.categoryInitialized && categoryLoad is VodLoad.Ready &&
@@ -405,7 +424,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
                     restoreFocusAllowed = !categoriesOpen && contextTarget == null,
                     searchFocused = searchFocused)
-                if (failed) RetryVod { request++ }
+                if (failed) RetryVod(::retryPage)
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
                 LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen, contextTarget != null) {
                     if (feed.hasMore && !fetching && !failed && !categoriesOpen && contextTarget == null) {
