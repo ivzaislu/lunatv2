@@ -459,4 +459,24 @@ class CatalogStoreTest {
         assertEquals("One", db.catalog().publishedPage(stalker.id, 0, 1).single().title)
     }
 
+    @Test fun changingGuideOrNameRetainsLiveCatalogueButChangingAccountInvalidatesIt() = runBlocking {
+        val sources = SourceRepository(db, ConnectionCipher(
+            encryptPayload = { _, data -> EncryptedPayload(byteArrayOf(1), data.copyOf()) },
+            decryptPayload = { _, _, data -> data.copyOf() }))
+        val source = sources.add("Live", SourceKind.XTREAM, Connection("https://panel.test/", "user", "password"))
+        val ticket = store.begin(source.id, SourceKind.XTREAM)
+        store.append(ticket, listOf(CatalogPayload.xtreamLive(ticket, 0,
+            XtreamApi.LiveChannel("1", "One", null, null, null, null, null), "Group", "ts")))
+        store.publish(ticket, 1, 0, 0)
+        sources.rename(source.id, "Renamed")
+        assertEquals(ticket.generation, db.catalog().publishedPage(source.id, 0, 1).single().generation)
+        sources.edit(source.id, SourceKind.XTREAM, "Renamed",
+            Connection("https://panel.test/", "user", "password", epgUrl = "https://epg.test/guide.xml"),
+            true, true, true)
+        assertEquals(ticket.generation, db.catalog().publishedPage(source.id, 0, 1).single().generation)
+        sources.edit(source.id, SourceKind.XTREAM, "Renamed",
+            Connection("https://panel.test/", "other", "password"), true, true, true)
+        assertNull(db.catalog().summary(source.id))
+    }
+
 }

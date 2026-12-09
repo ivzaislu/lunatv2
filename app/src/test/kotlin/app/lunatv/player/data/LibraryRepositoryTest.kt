@@ -141,7 +141,8 @@ class LibraryRepositoryTest {
             val next = repository.movieSources.first().single()
             assertNotEquals(movie.revision, next.revision)
             assertNotSame(a, repository.xtreamVodSession(next, MediaKind.MOVIE))
-            assertEquals(2, decryptions)
+            // One comparison at explicit settings save, plus the new revision's client.
+            assertEquals(3, decryptions)
             repository.setEnabled(source.id, false)
             try {
                 repository.xtreamVodSession(next, MediaKind.MOVIE)
@@ -149,7 +150,7 @@ class LibraryRepositoryTest {
             } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
             repository.setEnabled(source.id, true)
             repository.xtreamVodSession(repository.movieSources.first().single(), MediaKind.MOVIE)
-            assertEquals(3, decryptions)
+            assertEquals(4, decryptions)
         } finally { db.close() }
     }
 

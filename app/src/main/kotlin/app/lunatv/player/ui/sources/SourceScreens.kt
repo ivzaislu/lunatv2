@@ -226,7 +226,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     value = stringResource(if (archiveEnabled) R.string.playlist_archive_provider else R.string.source_disabled),
                     symbol = if (archiveEnabled) "●" else "○", selected = archiveEnabled)
                 SettingRow("User-Agent", { onEdit(source, SourceEditSection.AGENT) },
-                    value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_epg_configured),
+                    value = stringResource(if (connection?.userAgent.isNullOrBlank()) R.string.playlist_not_set else R.string.playlist_configured),
                     enabled = !operationBusy)
                 SettingRow(stringResource(R.string.playlist_manage_groups), { child = "groups" },
                     enabled = source.loadLive)

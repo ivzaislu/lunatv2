@@ -507,4 +507,7 @@
     <string name="playlist_show_all_groups">Показать все группы</string>
     <string name="playlist_hide_all_groups">Скрыть все группы</string>
     <string name="playlist_show_new_groups">Показывать новые группы</string>
+    <string name="playlist_logo_global">По общим настройкам</string>
+    <string name="playlist_archive_provider">Если поддерживается провайдером</string>
+    <string name="playlist_configured">Настроено</string>
 </resources>

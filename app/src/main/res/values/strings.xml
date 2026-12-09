@@ -506,4 +506,7 @@
     <string name="playlist_show_all_groups">Show all groups</string>
     <string name="playlist_hide_all_groups">Hide all groups</string>
     <string name="playlist_show_new_groups">Show newly added groups</string>
+    <string name="playlist_logo_global">Use global setting</string>
+    <string name="playlist_archive_provider">If supported by provider</string>
+    <string name="playlist_configured">Configured</string>
 </resources>
