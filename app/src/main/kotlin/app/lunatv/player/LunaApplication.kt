@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import app.lunatv.core.PlaylistListing
+import app.lunatv.core.MediaKind
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 
@@ -33,10 +35,35 @@ class AppGraph(app: Application) {
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
     internal val artwork by lazy { ArtworkLoader() }
     internal val library by lazy { LibraryRepository(database) }
+    internal val vodCategories by lazy {
+        VodCategoryCache(VodCategoryStore(app), load = { source, kind ->
+            val repository = if (kind == MediaKind.SERIES) seriesRepository(source, sources)
+                else movieRepository(source, sources)
+            repository.categorySummary(kind)
+        }, verify = { source, kind ->
+            if (kind == MediaKind.SERIES) sources.checkSeriesSource(source)
+            else sources.checkMovieSource(source)
+        })
+    }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     init {
+        historyScope.launch {
+            while (true) {
+                try { vodCategories.prune() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Disposable cache; retry on the next daily pass. */ }
+                delay(VodCategoryStore.DAY)
+            }
+        }
+        historyScope.launch {
+            sources.sources.collect { current ->
+                try { vodCategories.pruneSources(current.map { it.id }.toSet()) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Revision validation still protects stale rows. */ }
+            }
+        }
         historyScope.launch {
             settings.guideFeeds.collect { urls ->
                 if (urls.isEmpty()) {
