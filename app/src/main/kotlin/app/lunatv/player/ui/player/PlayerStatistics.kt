@@ -45,6 +45,8 @@ internal fun PlayerStatistics(state: PlaybackState, attempt: Int, afr: Boolean, 
         state.audioDecoder?.let { StatLine(stringResource(R.string.stats_audio_decoder, it)) }
         if (state.audioSampleRate != null && state.audioChannels != null)
             StatLine(stringResource(R.string.stats_audio_format, state.audioSampleRate, state.audioChannels))
+        state.configuredPcmChannels?.let { StatLine(stringResource(R.string.stats_pcm_output, it)) }
+        if (state.configuredEncodedAudio) StatLine(stringResource(R.string.stats_encoded_output))
         Text(stringResource(R.string.stats_display), color = C.Accent, fontSize = 12.sp)
         hz?.let { StatLine(stringResource(R.string.stats_refresh_rate, it)) }
         StatLine(stringResource(R.string.auto_frame_rate) + ": " + stringResource(if (afr) R.string.source_enabled else R.string.source_disabled))

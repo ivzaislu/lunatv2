@@ -531,4 +531,6 @@
     <string name="decoder_audio_software">FFmpeg в приоритете</string>
     <string name="audio_output_stereo">Стерео (PCM 2.0)</string>
     <string name="decoder_unavailable">Недоступен</string>
+    <string name="stats_pcm_output">Выход PCM (настройка): %1$d кан.</string>
+    <string name="stats_encoded_output">Выход кодированного звука</string>
 </resources>

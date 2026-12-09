@@ -36,5 +36,4 @@ channel zapping, seek and A/V sync. Media3 1.5.1 decoder fallback covers codec
 initialization, not guaranteed cross-renderer runtime recovery. FFmpeg codec
 presence does not guarantee every profile or every device works. Diagnostics
 reports the native version; actual selected decoder already comes from
-Media3 decoder events. Output channel telemetry and runtime recovery remain
-to be tested/implemented.
+Media3 decoder events. A confirmed audio-renderer or AudioTrack error in automatic mode permits one session-local retry with FFmpeg preferred (AUTO output becomes PCM stereo; explicit PCM/stereo preserved). Manual/system modes and disabled fallback are not overridden. Retry re-resolves the stream and keeps the last confirmed VOD/segment position. Statistics now report the configured sink format, not measured physical HDMI/speaker channels. Device validation remains required.

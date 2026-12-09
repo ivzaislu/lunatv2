@@ -530,4 +530,6 @@
     <string name="decoder_audio_software">Prefer FFmpeg</string>
     <string name="audio_output_stereo">Stereo (PCM 2.0)</string>
     <string name="decoder_unavailable">Unavailable</string>
+    <string name="stats_pcm_output">Configured PCM output: %1$d ch</string>
+    <string name="stats_encoded_output">Encoded audio output</string>
 </resources>

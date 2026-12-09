@@ -647,4 +647,37 @@ class PlaybackSessionTest {
             assertEquals(0L, engine.state.value.positionMs)
         } finally { session.release() }
     }
+    @Test fun audioFailureRetriesOnceWithFfmpegAndStereoAndKeepsPosition() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        var resolves = 0
+        try {
+            session.start(launch(start = 10_000) { resolves++ })
+            runCurrent()
+            engine.state.value = engine.state.value.copy(positionMs = 22_000)
+            advanceTimeBy(300); runCurrent()
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.DECODER,
+                audioFailure = true)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(2, resolves)
+            assertEquals(listOf(10_000L, 22_000L), engine.starts)
+            assertEquals(AudioDecoder.AUTO, engine.preferencesUsed.first().audioDecoder)
+            assertEquals(AudioDecoder.SOFTWARE, engine.preferencesUsed.last().audioDecoder)
+            assertEquals(AudioOutput.STEREO, engine.preferencesUsed.last().audioOutput)
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.DECODER,
+                audioFailure = true)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            advanceTimeBy(30_000); runCurrent()
+            assertEquals(2, resolves)
+        } finally { session.release() }
+    }
+
+    @Test fun audioRecoveryDoesNotOverrideExplicitSystemDecoderOrDisabledFallback() {
+        assertNull(AudioRecovery.next(PlaybackPreferences(audioDecoder = AudioDecoder.SYSTEM)))
+        assertNull(AudioRecovery.next(PlaybackPreferences(decoderFallback = false)))
+        assertEquals(AudioOutput.PCM, AudioRecovery.next(PlaybackPreferences(audioOutput = AudioOutput.PCM))!!.audioOutput)
+    }
+
 }

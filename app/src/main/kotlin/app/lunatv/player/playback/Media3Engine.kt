@@ -8,6 +8,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.ExoPlaybackException
+import java.util.concurrent.atomic.AtomicReference
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -45,6 +48,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var audioPreference = AudioLanguage.AUTO
     private var subtitlePreference = SubtitleLanguage.OFF
     private var failure: PlayError? = null
+    private var audioFailure = false
+    private var configuredAudio: AtomicReference<ConfiguredAudioOutput?>? = null
     private var trackEpoch = 0L
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
@@ -79,6 +84,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         audioPreference = preferences.audioLanguage
         subtitlePreference = preferences.subtitleLanguage
         failure = null
+        audioFailure = false
         val uri = Uri.parse(stream.url)
         if (uri.scheme !in listOf("https", "http") || uri.host.isNullOrBlank()) {
             mutable.value = PlaybackState(PlayPhase.ERROR, kind, PlayError.INVALID_STREAM)
@@ -119,7 +125,9 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(buffer.minMs, buffer.maxMs, buffer.startMs, buffer.rebufferMs)
                 .setPrioritizeTimeOverSizeThresholds(true).build()
-            val renderers = AudioRenderers(app, preferences)
+            val output = AtomicReference<ConfiguredAudioOutput?>(null)
+            configuredAudio = output
+            val renderers = AudioRenderers(app, preferences) { output.set(it) }
             val p = ExoPlayer.Builder(app, renderers)
                 .setLoadControl(load)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
@@ -166,12 +174,17 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
                     if (this@Media3Engine.player !== p) return
                     val httpStatus = generateSequence<Throwable>(error) { it.cause }
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                    val renderer = error as? ExoPlaybackException
+                    audioFailure = error.errorCode in 5001..5004 ||
+                        (renderer?.type == ExoPlaybackException.TYPE_RENDERER &&
+                            (renderer.rendererFormat?.sampleMimeType?.let { MimeTypes.isAudio(it) } == true ||
+                                renderer.rendererName?.contains("Audio", ignoreCase = true) == true))
                     failure = when {
                         httpStatus == 401 || httpStatus == 403 -> PlayError.AUTHENTICATION
                         httpStatus != null -> if (PlaybackRecovery.retryHttp(httpStatus)) PlayError.NETWORK else PlayError.OTHER
                         error.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) -> PlayError.NETWORK
-                        error.errorCode in 4000..4999 -> PlayError.DECODER
+                        audioFailure || error.errorCode in 4000..4999 -> PlayError.DECODER
                         else -> PlayError.OTHER
                     }
                     refreshState()
@@ -306,6 +319,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         val download = downloadRate.sample(now, received)
         val rendered = renderRate.sample(now, counters?.renderedOutputBufferCount?.toLong()
             ?.takeIf { phase == PlayPhase.PLAYING && surface != null })
+        val output = configuredAudio?.get()
         mutable.value = PlaybackState(phase, kind, failure, p.currentPosition.coerceAtLeast(0),
             p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
             size.width, size.height, size.pixelWidthHeightRatio,
@@ -330,6 +344,9 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             downloadedBytes = received,
             estimatedBandwidthBitsPerSecond = estimatedBandwidth,
             dynamicWindow = p.isCurrentMediaItemDynamic,
+            audioFailure = audioFailure,
+            configuredPcmChannels = output?.pcmChannels,
+            configuredEncodedAudio = output?.encoded == true,
             canSetSpeed = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
                 p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
     }
@@ -338,6 +355,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         player = null
         videoDecoder = null
         audioDecoder = null
+        configuredAudio = null
+        audioFailure = false
         receivedBytes = null
         estimatedBandwidth = null
         previousCounters = null

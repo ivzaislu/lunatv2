@@ -34,7 +34,7 @@ val buildFfmpegAudio = tasks.register<Exec>("buildFfmpegAudio") {
     // The script checks the exact build fingerprint and all ABI outputs.
     outputs.upToDateWhen { false }
 }
-tasks.named("preBuild").configure { dependsOn(buildFfmpegAudio) }
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildFfmpegAudio) }
 
 android {
     namespace = "app.lunatv.player"

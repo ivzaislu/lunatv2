@@ -44,6 +44,9 @@ data class PlaybackState(
     val downloadedBytes: Long? = null,
     val estimatedBandwidthBitsPerSecond: Long? = null,
     val dynamicWindow: Boolean = false,
+    val audioFailure: Boolean = false,
+    val configuredPcmChannels: Int? = null,
+    val configuredEncodedAudio: Boolean = false,
 )
 
 /** Main-thread interface, one instance per playback session/pane.

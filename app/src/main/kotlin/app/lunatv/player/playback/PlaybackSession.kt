@@ -45,11 +45,13 @@ class PlaybackSession(
     private var pendingAudio = false
     private var pendingSubtitles = false
     private var requestedSpeed = 1f
+    private var recoveredAudioPreferences: PlaybackPreferences? = null
     private var watchdog: StreamWatchdog? = null
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
         rememberedTracks.clear()
+        recoveredAudioPreferences = null
         this.launch = launch
         lastPosition = null
         archiveOffsetMs = launch.archiveInitialOffsetMs
@@ -89,7 +91,8 @@ class PlaybackSession(
                     val archive = launch.archiveProgramme
                     if (archive != null && resume > 0L)
                         pendingArchiveResumeMs = resume.coerceIn(0L, ArchiveSeekPolicy.duration(archive) - offset)
-                    engine.play(stream, request.kind, launch.preferences.copy(quality = quality ?: launch.preferences.quality,
+                    val effective = recoveredAudioPreferences ?: launch.preferences
+                    engine.play(stream, request.kind, effective.copy(quality = quality ?: launch.preferences.quality,
                         audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
                         if (archive != null) 0L else resume)
                     val monitor = StreamWatchdog(maxOf(30_000L, launch.preferences.buffer.maxMs.toLong() + 15_000L))
@@ -162,6 +165,19 @@ class PlaybackSession(
                 }
                 ensureActive()
                 if (ticket != generation) return@launch
+                if (result.phase == PlayPhase.ERROR && result.error == PlayError.DECODER &&
+                    result.audioFailure && recoveredAudioPreferences == null) {
+                    val retry = AudioRecovery.next(launch.preferences)
+                    if (retry != null) {
+                        // Only one retry for this request, also across archive seeks and
+                        // network reconnects. Re-resolve the locator; keep VOD position
+                        // and requested tracks; do not persist the emergency settings.
+                        recoveredAudioPreferences = retry
+                        engine.stop()
+                        mutable.value = snapshot(ConnectionStage.RESOLVING, result, attempts)
+                        continue
+                    }
+                }
                 val liveEnded = request.kind == PlaybackKind.LIVE && result.phase == PlayPhase.ENDED
                 val delayMs = SessionPolicy.retryDelay(attempts, result.error == PlayError.NETWORK, liveEnded)
                 if (delayMs == null) {
@@ -293,6 +309,7 @@ class PlaybackSession(
         job?.cancel()
         job = null
         launch = null
+        recoveredAudioPreferences = null
         rememberedTracks.clear()
         lastPosition = null
         archiveOffsetMs = 0L

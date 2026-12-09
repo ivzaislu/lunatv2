@@ -45,6 +45,16 @@ data class PlaybackPreferences(
     fun normalized() = copy(vodSpeed = PlaybackSpeedPolicy.normalize(vodSpeed), osdSeconds = osdSeconds.coerceIn(2, 20), osdOpacity = osdOpacity.coerceIn(50, 100))
 }
 
+/** Single session-local recovery; never overwrite a user's decoder choice.
+ * Explicit PCM or stereo output remains explicit. AUTO may fall back to stereo. */
+object AudioRecovery {
+    fun next(preferences: PlaybackPreferences): PlaybackPreferences? {
+        if (!preferences.decoderFallback || preferences.audioDecoder != AudioDecoder.AUTO) return null
+        return preferences.copy(audioDecoder = AudioDecoder.SOFTWARE,
+            audioOutput = if (preferences.audioOutput == AudioOutput.AUTO) AudioOutput.STEREO else preferences.audioOutput)
+    }
+}
+
 /** Pure recovery policy. The controller must re-resolve provider locators before retries. */
 object PlaybackRecovery {
     private val delays = listOf(1000L, 2000L, 4000L, 8000L, 15000L)

@@ -29,7 +29,8 @@ import app.lunatv.core.StereoDownmix
  * SOFTWARE prefers FFmpeg; the system renderer remains for raw PCM or
  * formats not supported by this audio-only build. No video transcoding. */
 @OptIn(UnstableApi::class)
-internal class AudioRenderers(context: Context, private val prefs: PlaybackPreferences) : DefaultRenderersFactory(context) {
+internal class AudioRenderers(context: Context, private val prefs: PlaybackPreferences,
+                              private val reportOutput: (ConfiguredAudioOutput?) -> Unit = {}) : DefaultRenderersFactory(context) {
     init {
         setEnableDecoderFallback(prefs.decoderFallback)
         setMediaCodecSelector(MediaCodecSelector { mime, secure, tunnel ->
@@ -72,18 +73,33 @@ internal class AudioRenderers(context: Context, private val prefs: PlaybackPrefe
             builder.setAudioProcessors(arrayOf(mixer))
         }
         val sink = builder.build()
-        if (prefs.audioOutput == AudioOutput.AUTO && prefs.audioDecoder != AudioDecoder.SOFTWARE) return sink
+        val encodedAllowed = prefs.audioOutput == AudioOutput.AUTO && prefs.audioDecoder != AudioDecoder.SOFTWARE
         return object : ForwardingAudioSink(sink) {
+            override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+                super.configure(inputFormat, specifiedBufferSize, outputChannels)
+                val raw = inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW
+                reportOutput(ConfiguredAudioOutput(
+                    if (!raw) null else if (stereo) 2 else (outputChannels?.size ?: inputFormat.channelCount).takeIf { it > 0 },
+                    !raw))
+            }
+            override fun reset() {
+                super.reset()
+                reportOutput(null)
+            }
             override fun getFormatSupport(format: Format): Int {
-                if (format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioSink.SINK_FORMAT_UNSUPPORTED
+                if (!encodedAllowed && format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioSink.SINK_FORMAT_UNSUPPORTED
                 if (stereo && format.channelCount > 8) return AudioSink.SINK_FORMAT_UNSUPPORTED
                 return super.getFormatSupport(format)
             }
             override fun supportsFormat(format: Format): Boolean = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
-            override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport = AudioOffloadSupport.DEFAULT_UNSUPPORTED
+            override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
+                if (encodedAllowed) super.getFormatOffloadSupport(format) else AudioOffloadSupport.DEFAULT_UNSUPPORTED
         }
     }
 }
+
+/** Configured sink format, not a claim about physical HDMI/speaker channels. */
+internal data class ConfiguredAudioOutput(val pcmChannels: Int?, val encoded: Boolean)
 
 @OptIn(UnstableApi::class)
 internal object FfmpegAudioSupport {
