@@ -176,8 +176,8 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                             val season = episode.season
                                             if (parent != null && season != null) {
                                                 val series = VodKey(episode.key.sourceId, MediaKind.SERIES, parent)
-                                                if (playingViewport != null && playingViewport.actionsKey == series &&
-                                                    playingViewport.episodesOpen) {
+                                                if (playingViewport != null && ((playingViewport.actionsKey == series &&
+                                                    playingViewport.episodesOpen) || browseSession.selected == series)) {
                                                     playingViewport.episodePosition = VodEpisodePosition(series, season, episode.key)
                                                 }
                                             }
@@ -185,7 +185,10 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                     } else PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, resume) {
                                         repository.resolve(key)
                                     }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(LibraryKey.vod(key), item.title))
-                                    if (key.kind == MediaKind.MOVIE) playingViewport?.closeActions()
+                                    if (key.kind == MediaKind.MOVIE) {
+                                        playingViewport?.closeActions()
+                                        browseSession?.selected = null
+                                    }
                                     onPlayback(launch)
                                 } catch (e: CancellationException) { throw e }
                                   catch (_: Exception) { failed = true }
@@ -500,7 +503,10 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
     val active = prefs?.takeIf { it.active }
     val policies by graph.tmdb.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
-    val policyMap = policies
+    // A policy change on an unrelated playlist must not discard this grid's work.
+    val policyMap = remember(policies, repository.sourceIds) {
+        policies?.let { values -> repository.sourceIds.associateWith { values[it] ?: TmdbEnrichmentPolicy() } }
+    }
     val prepared = remember(grid, active, policyMap, locale) { mutableStateMapOf<VodKey, PreparedVodCard>() }
     val artworkConfig = remember(grid, active, policyMap, locale) { Any() }
     val configReady = !repository.supportsTmdb || (prefs != null && policyMap != null)
@@ -964,12 +970,12 @@ internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: (
     val locale = configuration.locales[0].toLanguageTag()
     val providerItem = (load as? VodLoad.Ready)?.data
     val policies by graph.tmdb.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
-    val policyMap = policies
-    val policy = policyMap?.get(key.sourceId) ?: TmdbEnrichmentPolicy()
-    val metadata = loadVod(providerItem, tmdb, locale, policyMap) {
+    val policy = policies?.get(key.sourceId) ?: TmdbEnrichmentPolicy()
+    val policyReady = policies != null
+    val metadata = loadVod(providerItem, tmdb, locale, policy, policyReady) {
         val prefs = tmdb
         if (providerItem != null && prefs != null && prefs.active && repository.supportsTmdb(key) &&
-            policyMap != null && policy.enabled) {
+            policyReady && policy.enabled) {
             val unavailable = graph.artwork.failedProviderArtwork(providerItem, policy)
             val result = if (policy.needsLookup(providerItem, unavailable = unavailable))
                 graph.tmdb.lookup(providerItem, prefs, locale, policy) else null
@@ -981,6 +987,12 @@ internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: (
     val first = remember(key) { FocusRequester() }
     val seasonFocus = remember(key) { FocusRequester() }
     var seasonsReady by remember(key) { mutableStateOf(false) }
+    val detailList = rememberLazyListState()
+    val restoringEpisode = position?.takeIf { it.series == key }?.episode
+    LaunchedEffect(key, load, restoringEpisode) {
+        if (key.kind == MediaKind.SERIES && load is VodLoad.Ready && restoringEpisode != null)
+            detailList.scrollToItem(1)
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (load) {
             VodLoad.Loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
@@ -988,7 +1000,8 @@ internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: (
             is VodLoad.Ready -> {
                 val tmdbResult = (metadata as? VodLoad.Ready)?.data
                 val item = load.data.copy(enrichment = tmdbResult?.second)
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = detailList,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         VodHero(item, onPlay, Modifier.focusRequester(first).focusProperties {
                             down = if (seasonsReady) seasonFocus else FocusRequester.Default

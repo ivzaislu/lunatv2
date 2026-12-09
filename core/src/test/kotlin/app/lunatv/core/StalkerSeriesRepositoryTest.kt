@@ -112,4 +112,31 @@ class StalkerSeriesRepositoryTest {
             }
         }
     }
+    @Test fun coldFavoriteUsesSavedTitleAndExactSeasonRouteWithoutCatalogueScan() = runBlocking {
+        MockWebServer().use { server ->
+            server.auth()
+            server.reply("""{"js":[{"id":"season-7","season_number":7}]}""")
+            server.reply("""{"js":[{"id":"episode-2","episode_number":2,"name":"Two","cmd":"opaque"}]}""")
+            server.reply("""{"js":"https://media.test/two.mp4"}""")
+            api(server).use { client ->
+                val key = VodKey("source", MediaKind.SERIES, "MODERN:late-show")
+                val repository = StalkerSeriesRepository("source", "rev", { client },
+                    savedSeries = VodItem(key, "Saved show"))
+                assertEquals("Saved show", repository.details(key).title)
+                assertEquals(listOf(7), repository.seasons(key).map { it.number })
+                val episode = repository.episodes(key, 7, null).items.single()
+                assertEquals(key.mediaId, episode.parentSeriesId)
+                assertEquals("https://media.test/two.mp4", repository.resolve(episode.key).url)
+                assertEquals(5, server.requestCount)
+                repeat(2) { server.takeRequest() }
+                val headers = server.takeRequest().requestUrl!!
+                assertEquals("late-show", headers.queryParameter("movie_id"))
+                assertEquals("0", headers.queryParameter("season_id"))
+                val children = server.takeRequest().requestUrl!!
+                assertEquals("late-show", children.queryParameter("movie_id"))
+                assertEquals("season-7", children.queryParameter("season_id"))
+            }
+        }
+    }
+
 }
