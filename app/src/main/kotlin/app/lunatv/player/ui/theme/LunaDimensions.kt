@@ -2,6 +2,7 @@ package app.lunatv.player.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Provisional TV layout tokens, not device pixels. */
 object LunaDimensions {
@@ -13,6 +14,16 @@ object LunaDimensions {
     val PosterWidth = 112.dp
     val CardGap = 8.dp
     val ButtonHeight = 38.dp
+    val ListLabelSize = 14.sp
+    val ListValueSize = 12.sp
+    val ListHintSize = 11.sp
+    val ListRowVerticalPadding = 7.dp
+    val ListLabelGap = 2.dp
+    val IndicatorSize = 24.dp
+    val SwitchWidth = 36.dp
+    val SwitchThumbRadius = 8.dp
+    val SwitchTrackHeight = 12.dp
+    val CheckRadius = 9.dp
     val ButtonShape = RoundedCornerShape(5.dp)
     val PosterShape = RoundedCornerShape(6.dp)
 }

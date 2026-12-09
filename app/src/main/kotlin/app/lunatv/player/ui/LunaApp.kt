@@ -86,16 +86,11 @@ import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
 internal fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false, enabled: Boolean = true) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.returnFocus().heightIn(min = D.ButtonHeight).lunaFocusFrame(enabled = enabled),
-        shape = ButtonDefaults.shape(shape = D.ButtonShape),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-        colors = lunaButtonColors(selected, normalText = C.Secondary),
-        scale = ButtonDefaults.scale(focusedScale = 1f),
+    app.lunatv.player.ui.components.TvActionSurface(
+        onClick = onClick, enabled = enabled, selected = selected,
+        modifier = modifier.returnFocus()
     ) {
-        Text(if (selected) "✓ $label" else label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(if (selected) "✓ $label" else label, fontSize = D.ListLabelSize, maxLines = 2, overflow = TextOverflow.Ellipsis,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
     }
 }
