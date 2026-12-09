@@ -41,7 +41,8 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
     val connectionStatus = connection.asStateFlow()
     val diagnostics = TmdbDiagnostics()
 
-    /** Called only by the UI. Ignore partial input, debounce complete credentials. */
+    /** Called after inline editing finishes. Validate a replacement before
+     * touching the stored credential; do not activate a previously disabled key. */
     fun submitKey(raw: String) {
         keyJob?.cancel()
         val value = raw.trim()
@@ -53,28 +54,40 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
         keyJob = keyScope.launch {
             try {
                 delay(700)
-                saveToken(value, activate = true)
-                connection.value = checkConnection(preferences.first())
+                val before = preferences.first()
+                val result = withContext(Dispatchers.IO) {
+                    TmdbMetadataRepository(value).checkConnection()
+                }
+                if (result == TmdbStatus.CONNECTED && preferences.first() == before) {
+                    // Initial successful connection keeps the existing automatic
+                    // activation behaviour. Replacing a disabled key keeps it off.
+                    saveToken(value, activate = !before.hasToken || before.enabled)
+                    connection.value = if (preferences.first().enabled) result else TmdbStatus.DISABLED
+                } else connection.value = result
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { connection.value = TmdbStatus.STORAGE_ERROR }
         }
     }
 
-    /** Recheck a stored key on entry, including previously saved but disabled credentials. */
+    /** Opening settings must not enable a disabled service or make a request. */
     fun ensureConnection() {
         if (keyJob?.isActive == true) return
         keyJob = keyScope.launch {
-            try {
-                val prefs = preferences.first()
-                if (!prefs.hasToken) {
-                    connection.value = TmdbStatus.NO_TOKEN
-                    return@launch
-                }
-                connection.value = TmdbStatus.CHECKING
-                if (!prefs.enabled) setEnabled(true)
-                connection.value = checkConnection(preferences.first())
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { connection.value = TmdbStatus.STORAGE_ERROR }
+            try { refreshConnection() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { connection.value = TmdbStatus.STORAGE_ERROR }
+        }
+    }
+
+    internal suspend fun refreshConnection() {
+        val prefs = preferences.first()
+        if (!prefs.hasToken) {
+            connection.value = TmdbStatus.NO_TOKEN
+        } else if (!prefs.enabled) {
+            connection.value = TmdbStatus.DISABLED
+        } else {
+            connection.value = TmdbStatus.CHECKING
+            connection.value = checkConnection(prefs)
         }
     }
 
@@ -127,6 +140,7 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
             it[enabled] = false
         }
         mutex.withLock { client = null }
+        connection.value = TmdbStatus.NO_TOKEN
     }
 
     suspend fun setLanguage(value: TmdbLanguage) { store.edit { it[language] = value.name } }
@@ -136,7 +150,10 @@ internal class TmdbSettings(context: Context, private val cipher: ConnectionCiph
             require(!value || (TmdbAttribution.ready && decode(it).hasToken))
             it[enabled] = value
         }
-        if (!value) mutex.withLock { client = null }
+        if (!value) {
+            mutex.withLock { client = null }
+            connection.value = TmdbStatus.DISABLED
+        } else connection.value = TmdbStatus.NOT_CHECKED
     }
 
     private suspend fun clientFor(expected: TmdbPreferences): TmdbMetadataRepository? {

@@ -15,7 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
-import app.lunatv.player.data.TmdbSourceStats
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaTypography as T
@@ -50,8 +49,6 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
     val policies by settings.sourcePolicies.collectAsStateWithLifecycle(initialValue = null)
     val prefs by settings.preferences.collectAsStateWithLifecycle(initialValue = null)
     val current = policies?.get(source.id) ?: TmdbEnrichmentPolicy()
-    val stats by settings.diagnostics.sources.collectAsStateWithLifecycle()
-    val diagnostics = stats[source.id] ?: TmdbSourceStats()
     val first = remember(source.id) { FocusRequester() }
     val scope = rememberCoroutineScope()
     var failed by remember(source.id) { mutableStateOf(false) }
@@ -67,17 +64,19 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                Text(source.name, color = C.Text, style = T.PanelTitle)
-                Text(stringResource(R.string.tmdb_source_hint), color = C.Secondary, style = T.MenuValue)
-                if (prefs?.active != true) Text(stringResource(R.string.tmdb_source_key_hint), color = C.Secondary, style = T.MenuValue)
+                Text(source.name, color = C.Text, style = T.MenuValue)
                 SettingRow(stringResource(R.string.tmdb_enable), { update { it.copy(enabled = !it.enabled) } },
                     Modifier.focusRequester(first),
                     checked = current.enabled, enabled = loaded)
+                if (prefs?.hasToken == false) Text(stringResource(R.string.tmdb_source_key_hint),
+                    color = C.Secondary, style = T.MenuValue)
+                else if (prefs?.enabled == false) Text(stringResource(R.string.tmdb_status_disabled),
+                    color = C.Secondary, style = T.MenuValue)
                 if (failed) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuLabel)
             }
         }
         if (current.enabled && loaded) {
-            items(TmdbField.entries, key = { it.name }) { field ->
+            items(TmdbField.entries.filter { it != TmdbField.EPISODE_STILL || source.loadSeries }, key = { it.name }) { field ->
                 SettingChoice(stringResource(field.label()), TmdbFieldMode.entries, current.configuredMode(field),
                     title = { stringResource(it.label()) }) { mode ->
                     update { old -> old.copy(modes = old.modes + (field to mode)) }
@@ -85,33 +84,9 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
             }
             item {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                    SettingRow(stringResource(R.string.tmdb_reset_policy), { update { TmdbEnrichmentPolicy() } })
+                    SettingsConfirmLink(stringResource(R.string.tmdb_reset_policy), stringResource(R.string.tmdb_reset_policy),
+                        { update { TmdbEnrichmentPolicy() } }, message = stringResource(R.string.tmdb_reset_policy_confirm))
                 }
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                SettingsHeading(stringResource(R.string.tmdb_stats_title))
-                Text(stringResource(R.string.tmdb_stats_hint), color = C.Secondary, style = T.MenuValue)
-                val rows = listOf(
-                    R.string.tmdb_stats_lookups to diagnostics.lookups,
-                    R.string.tmdb_stats_found to diagnostics.found,
-                    R.string.tmdb_stats_no_match to diagnostics.noMatch,
-                    R.string.tmdb_stats_no_id to diagnostics.noId,
-                    R.string.tmdb_stats_http to diagnostics.http,
-                    R.string.tmdb_stats_cache to diagnostics.cacheHits,
-                    R.string.tmdb_stats_errors to diagnostics.errors,
-                    R.string.tmdb_stats_seasons to diagnostics.seasonLookups,
-                    R.string.tmdb_stats_seasons_found to diagnostics.seasonsFound,
-                    R.string.tmdb_stats_fields to diagnostics.fieldsApplied,
-                    R.string.tmdb_stats_fallbacks to diagnostics.artworkFallbacks)
-                rows.forEach { (label, count) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(label), color = C.Secondary, style = T.MenuValue)
-                        Text(count.toString(), color = C.Text, style = T.MenuLabel)
-                    }
-                }
-                SettingRow(stringResource(R.string.tmdb_stats_reset), { settings.diagnostics.reset(source.id) })
             }
         }
     }

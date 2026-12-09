@@ -414,13 +414,13 @@
     <string name="tmdb_token_saved">Токен сохранён в зашифрованном виде</string>
     <string name="tmdb_token_missing">Токен не сохранён</string>
     <string name="tmdb_save_token">Сохранить токен</string>
-    <string name="tmdb_remove_token">Удалить токен</string>
+    <string name="tmdb_remove_token">Удалить API-ключ</string>
     <string name="tmdb_language">Язык метаданных</string>
     <string name="tmdb_language_system">Язык системы</string>
     <string name="tmdb_language_ru">Русский</string>
     <string name="tmdb_language_de">Немецкий</string>
     <string name="tmdb_language_en">Английский</string>
-    <string name="tmdb_enable">Включить TMDB</string>
+    <string name="tmdb_enable">Использовать TMDB</string>
     <string name="tmdb_disable">Выключить TMDB</string>
     <string name="tmdb_attribution_pending">Активация пока недоступна: необходимо добавить официальную атрибуцию TMDB.</string>
     <string name="catalog_all_playlists">Все плейлисты</string>
@@ -460,7 +460,7 @@
     <string name="tmdb_field_genres">Жанры</string>
     <string name="tmdb_field_runtime">Продолжительность</string>
     <string name="tmdb_field_directors">Режиссёры</string>
-    <string name="tmdb_reset_policy">Сбросить правила полей</string>
+    <string name="tmdb_reset_policy">Сбросить настройки</string>
     <string name="tmdb_field_episode_still">Кадры эпизодов</string>
     <string name="tmdb_stats_title">Диагностика TMDB</string>
     <string name="tmdb_stats_hint">Текущий сеанс приложения. Считаются обращения и применения полей, а не уникальные фильмы. HTTP — запросы API без картинок и проверки ключа.</string>
@@ -537,4 +537,8 @@
     <string name="guide_feed_delete_confirm">Удалить этот источник из библиотеки EPG и назначений плейлистов?</string>
     <string name="guide_refresh_saved">Обновить все источники</string>
     <string name="epg_diagnostics">Диагностика EPG</string>
+    <string name="tmdb_api_key">API-ключ</string>
+    <string name="tmdb_remove_confirm">Удалить сохранённый API-ключ? Правила плейлистов сохранятся.</string>
+    <string name="tmdb_reset_policy_confirm">Восстановить стандартные правила TMDB для этого плейлиста?</string>
+    <string name="tmdb_no_sources">Нет плейлистов с фильмами или сериалами.</string>
 </resources>

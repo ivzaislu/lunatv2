@@ -59,6 +59,9 @@ internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackL
         SettingsPageLink(stringResource(R.string.epg_diagnostics)) { input ->
             GuideMatchingScreen(input, detailed = true)
         }
+        SettingsPageLink(stringResource(R.string.tmdb_stats_title)) { input ->
+            TmdbDiagnosticsScreen(input)
+        }
         Text(stringResource(R.string.diagnostics_hint), color = C.Secondary, style = T.MenuValue)
         Text("adb logcat -s LunaDiagnostics:I", color = C.Text, style = T.MenuValue)
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)

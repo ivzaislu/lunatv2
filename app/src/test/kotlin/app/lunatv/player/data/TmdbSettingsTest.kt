@@ -109,4 +109,35 @@ class TmdbSettingsTest {
             assertFalse(settings.preferences.first().active)
         } finally { settings.clearToken() }
     }
+
+    @Test fun openingDisabledSettingsDoesNotActivateOrDecryptAndClearKeepsPolicies() = runBlocking {
+        var decryptions = 0
+        val settings = TmdbSettings(RuntimeEnvironment.getApplication(), ConnectionCipher(
+            encryptPayload = { _, bytes -> EncryptedPayload(byteArrayOf(1, 2, 3), bytes.copyOf()) },
+            decryptPayload = { _, _, _ -> decryptions++; error("Disabled key must not be decrypted") }))
+        val source = "tmdb-disabled-recheck"
+        try {
+            settings.saveToken("a".repeat(32), activate = false)
+            settings.setLanguage(TmdbLanguage.DE)
+            settings.updateSourcePolicy(source) {
+                it.copy(modes = mapOf(TmdbField.POSTER to TmdbFieldMode.PREFER))
+            }
+            settings.refreshConnection()
+            assertFalse(settings.preferences.first().enabled)
+            assertTrue(settings.preferences.first().hasToken)
+            assertEquals(TmdbStatus.DISABLED, settings.connectionStatus.value)
+            assertEquals(0, decryptions)
+            settings.clearToken()
+            settings.refreshConnection()
+            assertEquals(TmdbStatus.NO_TOKEN, settings.connectionStatus.value)
+            assertFalse(settings.preferences.first().active)
+            assertEquals(TmdbLanguage.DE, settings.preferences.first().language)
+            assertEquals(TmdbFieldMode.PREFER, settings.sourcePolicies.first()[source]?.configuredMode(TmdbField.POSTER))
+        } finally {
+            settings.removeSourcePolicy(source)
+            settings.clearToken()
+            settings.setLanguage(TmdbLanguage.SYSTEM)
+        }
+    }
+
 }

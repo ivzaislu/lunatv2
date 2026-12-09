@@ -414,13 +414,13 @@
     <string name="tmdb_token_saved">Token saved securely</string>
     <string name="tmdb_token_missing">No token saved</string>
     <string name="tmdb_save_token">Save token</string>
-    <string name="tmdb_remove_token">Remove token</string>
+    <string name="tmdb_remove_token">Remove API key</string>
     <string name="tmdb_language">Metadata language</string>
     <string name="tmdb_language_system">System language</string>
     <string name="tmdb_language_ru">Russian</string>
     <string name="tmdb_language_de">German</string>
     <string name="tmdb_language_en">English</string>
-    <string name="tmdb_enable">Enable TMDB</string>
+    <string name="tmdb_enable">Use TMDB</string>
     <string name="tmdb_disable">Disable TMDB</string>
     <string name="tmdb_attribution_pending">Activation is unavailable until the official TMDB attribution is bundled.</string>
     <string name="tmdb_attribution_notice" translatable="false">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
@@ -459,7 +459,7 @@
     <string name="tmdb_field_genres">Genres</string>
     <string name="tmdb_field_runtime">Runtime</string>
     <string name="tmdb_field_directors">Directors</string>
-    <string name="tmdb_reset_policy">Reset field rules</string>
+    <string name="tmdb_reset_policy">Reset settings</string>
     <string name="tmdb_field_episode_still">Episode stills</string>
     <string name="tmdb_stats_title">TMDB diagnostics</string>
     <string name="tmdb_stats_hint">Current app session. Counts include repeated lookups and applied fields, not unique films. HTTP counts API calls (not images or key checks).</string>
@@ -536,4 +536,8 @@
     <string name="guide_feed_delete_confirm">Remove this source from the EPG library and playlist assignments?</string>
     <string name="guide_refresh_saved">Refresh all saved sources</string>
     <string name="epg_diagnostics">EPG diagnostics</string>
+    <string name="tmdb_api_key">API key</string>
+    <string name="tmdb_remove_confirm">Remove the saved API key? Playlist rules will be retained.</string>
+    <string name="tmdb_reset_policy_confirm">Restore default TMDB rules for this playlist?</string>
+    <string name="tmdb_no_sources">No playlists with movies or series.</string>
 </resources>

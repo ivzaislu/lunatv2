@@ -414,13 +414,13 @@
     <string name="tmdb_token_saved">Token verschlüsselt gespeichert</string>
     <string name="tmdb_token_missing">Kein Token gespeichert</string>
     <string name="tmdb_save_token">Token speichern</string>
-    <string name="tmdb_remove_token">Token entfernen</string>
+    <string name="tmdb_remove_token">API-Schlüssel entfernen</string>
     <string name="tmdb_language">Metadatensprache</string>
     <string name="tmdb_language_system">Systemsprache</string>
     <string name="tmdb_language_ru">Russisch</string>
     <string name="tmdb_language_de">Deutsch</string>
     <string name="tmdb_language_en">Englisch</string>
-    <string name="tmdb_enable">TMDB aktivieren</string>
+    <string name="tmdb_enable">TMDB verwenden</string>
     <string name="tmdb_disable">TMDB deaktivieren</string>
     <string name="tmdb_attribution_pending">Aktivierung erst nach Einbindung der offiziellen TMDB-Attribution verfügbar.</string>
     <string name="catalog_all_playlists">Alle Playlists</string>
@@ -458,7 +458,7 @@
     <string name="tmdb_field_genres">Genres</string>
     <string name="tmdb_field_runtime">Laufzeit</string>
     <string name="tmdb_field_directors">Regie</string>
-    <string name="tmdb_reset_policy">Feldregeln zurücksetzen</string>
+    <string name="tmdb_reset_policy">Einstellungen zurücksetzen</string>
     <string name="tmdb_field_episode_still">Episodenbilder</string>
     <string name="tmdb_stats_title">TMDB-Diagnose</string>
     <string name="tmdb_stats_hint">Aktuelle App-Sitzung. Abfragen und angewendete Felder, keine eindeutigen Filme. HTTP zählt API-Aufrufe ohne Bilder und Schlüsselprüfung.</string>
@@ -535,4 +535,8 @@
     <string name="guide_feed_delete_confirm">Diese Quelle aus der EPG-Bibliothek und den Playlist-Zuweisungen entfernen?</string>
     <string name="guide_refresh_saved">Alle gespeicherten Quellen aktualisieren</string>
     <string name="epg_diagnostics">EPG-Diagnose</string>
+    <string name="tmdb_api_key">API-Schlüssel</string>
+    <string name="tmdb_remove_confirm">Gespeicherten API-Schlüssel entfernen? Playlist-Regeln bleiben erhalten.</string>
+    <string name="tmdb_reset_policy_confirm">Standardregeln für diese Playlist wiederherstellen?</string>
+    <string name="tmdb_no_sources">Keine Playlists mit Filmen oder Serien.</string>
 </resources>
