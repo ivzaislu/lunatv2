@@ -122,7 +122,7 @@ class CatalogStoreTest {
             server.enqueue(reply("""{"js":{"token":"private-token"}}"""))
             server.enqueue(reply("""{"js":{"id":"registered","auth":1}}"""))
             server.enqueue(reply("""{"js":[{"id":"1","title":"News"}]}"""))
-            server.enqueue(reply("""{"js":{"data":[{"id":"channel-a","name":"News","tv_genre_id":"1","xmltv_id":"news","cmd":"ffmpeg http://localhost/42"}]}}"""))
+            server.enqueue(reply("""{"js":{"total_items":1,"max_page_items":1,"data":[{"id":"channel-a","name":"News","tv_genre_id":"1","xmltv_id":"news","cmd":"ffmpeg http://localhost/42"}]}}"""))
             assertEquals(CatalogSummary(source.id, 1, 0, 0), importer.importStalker(source.id))
             val saved = db.catalog().publishedPage(source.id, 0, 10).single()
             assertEquals("stalker:ffmpeg http://localhost/42", saved.url)

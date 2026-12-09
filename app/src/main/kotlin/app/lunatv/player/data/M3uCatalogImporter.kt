@@ -71,8 +71,10 @@ internal class M3uCatalogImporter(
             if (kind == SourceKind.STALKER) {
                 val api = stalkerSession?.invoke(sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val categories = api.liveCategories().associateBy { it.id }
-                append(api.liveChannels()) { ordinal, channel ->
-                    CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
+                api.scanLiveChannels { page ->
+                    append(page) { ordinal, channel ->
+                        CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
+                    }
                 }
             } else {
                 val api = XtreamApi(openConnection(current.connection))

@@ -136,13 +136,77 @@ class StalkerApi(connection: Connection) : AutoCloseable {
      * than silently deleting previously published channels. */
     suspend fun liveChannels(): List<LiveChannel> {
         val js = authorized("get_all_channels", limit = 32L * 1024 * 1024)
+        val rows = parseLiveRows(js, 100_000)
+        val total = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("total_items")
+        if (total != null && total.toLongOrNull() != rows.size.toLong()) incomplete()
+        return rows
+    }
+
+    /** Prefer bounded pages. Only a first-page unsupported/invalid API can
+     * trigger the legacy full-list fallback, before any rows are staged. */
+    suspend fun scanLiveChannels(onPage: suspend (List<LiveChannel>) -> Unit) {
+        val first = try {
+            orderedLivePage(1)
+        } catch (e: ProviderException) {
+            if (e.reason !in setOf(ProviderFailure.UNSUPPORTED, ProviderFailure.INVALID_RESPONSE)) throw e
+            onPage(liveChannels())
+            return
+        }
+        var expected: Long? = first.total
+        var size: Int? = first.pageSize
+        val ids = HashSet<String>()
+        var page = 1
+        var current = first
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            checkOpen()
+            val total = current.total
+            if (total != null && expected != null && total != expected) incomplete()
+            if (expected == null) expected = total
+            if (current.pageSize != null && size != null && current.pageSize != size) incomplete()
+            if (size == null) size = current.pageSize
+            val n = current.rows.size
+            if (size != null && n > size) incomplete()
+            if (ids.size.toLong() + n > 100_000L ||
+                expected?.let { ids.size.toLong() + n > it } == true) incomplete()
+            if (n == 0) {
+                if (expected != null && ids.size.toLong() != expected) incomplete()
+                if (ids.isEmpty()) incomplete()
+                return
+            }
+            if (current.rows.any { !ids.add(it.id) }) incomplete()
+            val done = expected != null && ids.size.toLong() == expected
+            // A short nonterminal page with a known stride implies a gap.
+            if (!done && expected != null && size != null && n != size) incomplete()
+            onPage(current.rows)
+            if (done) return
+            if (page >= 12_000) incomplete()
+            current = orderedLivePage(++page)
+        }
+    }
+
+    private class LivePage(val rows: List<LiveChannel>, val total: Long?, val pageSize: Int?)
+
+    private suspend fun orderedLivePage(page: Int): LivePage {
+        val js = authorized("get_ordered_list", mapOf("genre" to "*", "fav" to "0", "p" to page.toString()),
+            limit = 2L * 1024 * 1024)
+        val obj = js.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+        // Numeric metadata, when supplied, must be valid; do not silently
+        // interpret corrupt counts as an unknown-length catalogue.
+        val total = if (obj.has("total_items"))
+            obj.scalar("total_items")?.toLongOrNull()?.takeIf { it in 0..100_000 } ?: incomplete()
+        else null
+        val size = if (obj.has("max_page_items"))
+            obj.scalar("max_page_items")?.toIntOrNull()?.takeIf { it in 1..5_000 } ?: incomplete()
+        else null
+        return LivePage(parseLiveRows(obj, 5_000), total, size)
+    }
+
+    private suspend fun parseLiveRows(js: JsonElement, maxRows: Int): List<LiveChannel> {
         val data = if (js.isJsonArray) js.asJsonArray else
             js.takeIf { it.isJsonObject }?.asJsonObject?.get("data")
                 ?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
-        if (data.size() > 100_000) invalid()
-        val total = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("total_items")
-        if (total != null && total.toLongOrNull() != data.size().toLong())
-            throw ProviderException(ProviderFailure.INCOMPLETE)
+        if (data.size() > maxRows) incomplete()
         val rows = ArrayList<LiveChannel>(data.size())
         val ids = HashSet<String>()
         val endpoint = activeSession().endpoint
@@ -156,7 +220,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             currentCoroutineContext().ensureActive()
             val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
             val id = clean(row.scalar("id"), 128) ?: invalid()
-            if (!ids.add(id)) invalid()
+            if (!ids.add(id)) incomplete()
             val title = clean(row.scalar("name"), 512) ?: invalid()
             val cmd = clean(row.scalar("cmd"), 8192) ?: invalid()
             val logo = clean(row.scalar("logo"), 8192)?.let { artworkBase.resolve(it) }
@@ -288,8 +352,12 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                                 401, 403 -> denied()
                                 429 -> throw ProviderException(ProviderFailure.RATE_LIMIT)
                                 408, in 500..599 -> if (r.code == 501 && action == "handshake") throw WrongEndpoint()
+                                    else if (r.code == 501 && action == "get_ordered_list")
+                                        throw ProviderException(ProviderFailure.UNSUPPORTED)
                                     else throw ProviderException(ProviderFailure.NETWORK)
-                                404, 405 -> if (action == "handshake") throw WrongEndpoint() else invalid()
+                                404, 405 -> if (action == "handshake") throw WrongEndpoint()
+                                    else if (action == "get_ordered_list") throw ProviderException(ProviderFailure.UNSUPPORTED)
+                                    else invalid()
                                 200 -> Unit
                                 else -> invalid()
                             }
@@ -338,6 +406,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         setOf("authorization failed", "not authorized", "unauthorized", "invalid token", "token expired")
     private fun denied(): Nothing = throw ProviderException(ProviderFailure.AUTHENTICATION)
     private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+    private fun incomplete(): Nothing = throw ProviderException(ProviderFailure.INCOMPLETE)
 
     private companion object {
         val HTTP = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)

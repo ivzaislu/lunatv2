@@ -143,7 +143,7 @@ class StalkerApiTest {
     @Test fun truncatedOrDuplicatedChannelListCannotBePublished() = runBlocking {
         for ((body, expected) in listOf(
             """{"js":{"total_items":2,"data":[{"id":"1","name":"A","cmd":"ffmpeg http://localhost/1"}]}}""" to ProviderFailure.INCOMPLETE,
-            """{"js":{"data":[{"id":"1","name":"A","cmd":"a"},{"id":"1","name":"B","cmd":"b"}]}}""" to ProviderFailure.INVALID_RESPONSE
+            """{"js":{"data":[{"id":"1","name":"A","cmd":"a"},{"id":"1","name":"B","cmd":"b"}]}}""" to ProviderFailure.INCOMPLETE
         )) {
             MockWebServer().use { server ->
                 server.enqueue(handshake()); server.enqueue(profile()); server.enqueue(json(body))
@@ -152,6 +152,81 @@ class StalkerApiTest {
                         catch (e: ProviderException) { e }
                     assertEquals(expected, failure.reason)
                 }
+            }
+        }
+    }
+
+    @Test fun orderedLiveScanPublishesEachPageBeforeReadingTheNext() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(json("""{"js":{"total_items":3,"max_page_items":2,"data":[{"id":"1","name":"A","cmd":"a"},{"id":"2","name":"B","cmd":"b"}]}}"""))
+            server.enqueue(json("""{"js":{"total_items":3,"max_page_items":2,"data":[{"id":"3","name":"C","cmd":"c"}]}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val pages = mutableListOf<List<String>>()
+                api.scanLiveChannels { rows ->
+                    pages.add(rows.map { it.id })
+                    assertEquals(2 + pages.size, server.requestCount)
+                }
+                assertEquals(listOf(listOf("1", "2"), listOf("3")), pages)
+                val requests = List(4) { server.takeRequest() }
+                assertEquals(listOf("1", "2"), requests.takeLast(2).map { it.requestUrl!!.queryParameter("p") })
+                assertTrue(requests.takeLast(2).all {
+                    it.requestUrl!!.queryParameter("action") == "get_ordered_list" &&
+                        it.requestUrl!!.queryParameter("genre") == "*"
+                })
+            }
+        }
+    }
+
+    @Test fun unsupportedFirstPageFallsBackToFullListWithoutRepeatingAuthentication() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(json("""{"js":{"data":[{"id":"1","name":"A","cmd":"a"}]}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val ids = mutableListOf<String>()
+                api.scanLiveChannels { ids.addAll(it.map { row -> row.id }) }
+                assertEquals(listOf("1"), ids)
+                assertEquals(4, server.requestCount)
+                assertEquals(listOf("handshake", "get_profile", "get_ordered_list", "get_all_channels"),
+                    List(4) { server.takeRequest().requestUrl!!.queryParameter("action") })
+            }
+        }
+    }
+
+    @Test fun repeatedPageOrChangedTotalStopsScanWithoutFallback() = runBlocking {
+        for (second in listOf(
+            """{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"1","name":"A","cmd":"a"}]}}""",
+            """{"js":{"total_items":3,"max_page_items":1,"data":[{"id":"2","name":"B","cmd":"b"}]}}""",
+            """{"js":{"total_items":2,"max_page_items":1,"data":[]}}"""
+        )) {
+            MockWebServer().use { server ->
+                server.enqueue(handshake()); server.enqueue(profile())
+                server.enqueue(json("""{"js":{"total_items":2,"max_page_items":1,"data":[{"id":"1","name":"A","cmd":"a"}]}}"""))
+                server.enqueue(json(second))
+                StalkerApi(connection(server)).use { api ->
+                    var staged = 0
+                    val failure = try { api.scanLiveChannels { staged += it.size }; error("Expected incomplete scan") }
+                        catch (e: ProviderException) { e }
+                    assertEquals(ProviderFailure.INCOMPLETE, failure.reason)
+                    assertEquals(1, staged)
+                    assertEquals(4, server.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test fun unknownTotalRequiresEmptyTerminalPage() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(json("""{"js":{"data":[{"id":"1","name":"A","cmd":"a"}]}}"""))
+            server.enqueue(json("""{"js":{"data":[{"id":"2","name":"B","cmd":"b"}]}}"""))
+            server.enqueue(json("""{"js":{"data":[]}}"""))
+            StalkerApi(connection(server)).use { api ->
+                val ids = mutableListOf<String>()
+                api.scanLiveChannels { ids.addAll(it.map { row -> row.id }) }
+                assertEquals(listOf("1", "2"), ids)
+                assertEquals(5, server.requestCount)
             }
         }
     }
