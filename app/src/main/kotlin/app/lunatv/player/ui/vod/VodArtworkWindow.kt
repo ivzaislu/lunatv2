@@ -116,3 +116,34 @@ internal fun visibleVodArtworkRows(rows: List<VodItem>, visible: List<Pair<Int, 
     val next = if (showPeek) vodNextRowItems(rows, index) else emptyList()
     return (prioritized + next).distinctBy { it.key }.take(32)
 }
+
+
+/** Bounded lookahead independent of lazy-grid composition. First the focus,
+ * then its likely destinations, then the rest of the current/adjacent rows.
+ * Never request items outside the already loaded provider page(s).
+ */
+internal fun vodPreparationIndices(count: Int, focused: Int): List<Int> {
+    if (focused !in 0 until count) return emptyList()
+    val start = vodRowStart(focused)
+    val end = minOf(count, start + VOD_POSTER_COLUMNS)
+    val next = start + VOD_POSTER_COLUMNS
+    val previous = start - VOD_POSTER_COLUMNS
+    return buildList {
+        add(focused)
+        if (focused + 1 < count) add(focused + 1)
+        if (focused > start) add(focused - 1)
+        vodVerticalTarget(focused, count, true, false)?.let { add(it) }
+        vodVerticalTarget(focused, count, false, false)?.let { add(it) }
+        addAll(start until end)
+        addAll(next until minOf(count, next + VOD_POSTER_COLUMNS))
+        if (previous >= 0) addAll(previous until start)
+    }.distinct().take(VOD_POSTER_COLUMNS * 3)
+}
+
+/** Fixed first-row gate: the loader may fail or time out, but no provider-to-TMDB
+ * replacement is needed for a successfully prepared card. */
+internal fun vodInitialRowIndices(count: Int, focused: Int): List<Int> {
+    if (focused !in 0 until count) return emptyList()
+    val start = vodRowStart(focused)
+    return (start until minOf(count, start + VOD_POSTER_COLUMNS)).toList()
+}

@@ -7,6 +7,18 @@ import org.junit.Test
 class VodArtworkWindowTest {
     private val rows = List(100) { i -> VodItem(VodKey("source", MediaKind.MOVIE, i.toString()), "Film $i") }
 
+    @Test fun preparationStartsWithFocusAndNeighborsAndStaysWithinThreeRows() {
+        val indices = vodPreparationIndices(100, 10)
+        assertEquals(listOf(10, 11, 9, 17, 3), indices.take(5))
+        assertEquals((0..20).toSet(), indices.toSet())
+        assertEquals(21, indices.size)
+        assertEquals((7..13).toList(), vodInitialRowIndices(100, 10))
+        assertEquals(listOf(14, 15), vodInitialRowIndices(16, 15))
+        assertTrue(vodPreparationIndices(0, 0).isEmpty())
+        assertTrue(vodPreparationIndices(16, 15).all { it in 0..15 })
+        assertTrue(vodPreparationIndices(100, 6).contains(7))
+    }
+
     @Test fun onlyVisibleRowsAndFocusedFirstWithinBound() {
         val window = visibleVodArtworkRows(rows, (20..59).map { it to vodGridKey(rows[it].key) }, rows[58].key)
         assertEquals(32, window.size)
