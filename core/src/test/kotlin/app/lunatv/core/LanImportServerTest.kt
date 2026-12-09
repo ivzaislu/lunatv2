@@ -137,6 +137,12 @@ class LanImportServerTest {
             override val sections = mapOf("playlists" to "Playlists", "playback" to "Playback")
             override fun render(section: String, csrf: String) =
                 """<p>PRIVATE_PANEL_DATA</p><input name="form_token" value="$csrf">"""
+            override fun status(section: String): String? =
+                if (section == "playlists") "RUNNING · 12" else null
+            override fun renderQuery(section: String, csrf: String, query: Map<String, String>): String {
+                if (section == "bindings/source") return LanSettingsPanel.escape(query["q"].orEmpty())
+                return super.renderQuery(section, csrf, query)
+            }
             override fun update(section: String, fields: Map<String, String>): Boolean {
                 if (section != "playback" || fields != mapOf("field" to "buffer", "value" to "FAST")) return false
                 changes.add(fields)
@@ -156,6 +162,7 @@ class LanImportServerTest {
             assertFalse(login.contains("PRIVATE_PANEL_DATA"))
             assertFalse(get("/panel/playback").contains("PRIVATE_PANEL_DATA"))
             assertFalse(get("/playlist").contains("action=\"/playlist\""))
+            assertTrue(get("/status/playlists").startsWith("HTTP/1.1 403"))
             val change = "&field=buffer&value=FAST"
             assertTrue(submit("/panel/playback", "form_token=$publicToken$change").startsWith("HTTP/1.1 403"))
             assertEquals(server.url + "/#pin=1234", LanImportPolicy.pairingUrl(server.url, "1234"))
@@ -170,6 +177,15 @@ class LanImportServerTest {
             val cookie = "Cookie: " + Regex("Set-Cookie: (luna_session=[a-f0-9]+)").find(pair)!!.groupValues[1] + "\r\n"
             val page = get("/panel/playback", cookie)
             assertTrue(page.contains("PRIVATE_PANEL_DATA"))
+            val progress = get("/status/playlists", cookie)
+            assertTrue(progress.startsWith("HTTP/1.1 200"))
+            assertTrue(progress.contains("Content-Type: text/plain; charset=utf-8"))
+            assertTrue(progress.endsWith("RUNNING · 12"))
+            assertTrue(get("/status/guide", cookie).startsWith("HTTP/1.1 204"))
+            assertTrue(get("/panel/bindings/source?q=" + encode("<TV>"), cookie).contains("&lt;TV&gt;"))
+            assertTrue(get("/panel/bindings/source?q=a&q=b", cookie).startsWith("HTTP/1.1 400"))
+            assertTrue(get("/panel/bindings/source?token=secret", cookie).startsWith("HTTP/1.1 400"))
+            assertTrue(get("/panel/playback?q=abc", cookie).startsWith("HTTP/1.1 400"))
             val csrf = Regex("""name="form_token" value="([a-f0-9]+)"""").find(page)!!.groupValues[1]
             assertNotEquals(publicToken, csrf)
             val importPage = get("/playlist", cookie)
@@ -186,6 +202,7 @@ class LanImportServerTest {
             assertEquals(1, changes.size)
             assertTrue(submit("/logout", "form_token=$csrf", cookie).startsWith("HTTP/1.1 303"))
             assertFalse(get("/panel/playback", cookie).contains("PRIVATE_PANEL_DATA"))
+            assertTrue(get("/status/playlists", cookie).startsWith("HTTP/1.1 403"))
             assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie).startsWith("HTTP/1.1 403"))
         }
     }

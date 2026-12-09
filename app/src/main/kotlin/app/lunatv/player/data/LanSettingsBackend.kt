@@ -169,10 +169,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             beginForm()
             hidden("generation", row.ref.generation)
             hidden("q", q)
-            body.append("<label>${esc(label(R.string.guide_mapping_title))}<select name='value'>")
-            body.append("<option value=''>${esc(label(R.string.guide_mapping_auto))}</option>")
+            body.append("<label>${esc(label(R.string.guide_mapping_title))}<select name='value' required>")
+            body.append("<option value='' disabled selected>—</option>")
+            body.append("<option value='auto'>${esc(label(R.string.guide_mapping_auto))}</option>")
             choices.forEach { choice ->
-                body.append("<option value='${esc(choice.channelId)}'${if (choice.channelId == current) " selected" else ""}>${esc(choice.label.take(160))} · ${esc(choice.channelId.take(160))}</option>")
+                body.append("<option value='id:${esc(choice.channelId)}'>${esc(choice.label.take(160))} · ${esc(choice.channelId.take(160))}${if (choice.channelId == current) " · ${esc(label(R.string.epg_binding_manual))}" else ""}</option>")
             }
             body.append("</select></label>")
             endForm()
@@ -274,7 +275,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private fun parts(section: String) = section.split('/')
     private fun validRoute(section: String): Boolean {
         val p = parts(section)
-        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings") ||
+        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings", "logos") ||
             p.size == 3 && p[0] == "mapping" && p[2].matches(Regex("[a-f0-9]{64}")) ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true
     }
@@ -424,11 +425,13 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             }
                         }
                         heading(label(R.string.settings_show_logos))
+                        sources.values.filter { it.loadLive }.take(200).forEach {
+                            link("logos/${it.id}", it.name)
+                        }
                         LogoSource.entries.forEach { origin ->
                             heading(origin.name)
                             graph.artwork.diagnostics.snapshot(origin).forEach { (event, count) -> info(event.name + ": " + count) }
                         }
-                        progress()
                     }
                     "about" -> {
                         heading("LunaTV")
@@ -442,12 +445,21 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     else -> {
                         val parts = parts(section)
                         when (parts[0]) {
+                            "logos" -> {
+                                val source = source(parts[1])
+                                require(source.loadLive)
+                                heading(source.name)
+                                val counts = graph.catalogReader.logoCounts(source.id)
+                                info(label(R.string.diag_logo_total) + ": " + counts.total)
+                                info(label(R.string.diag_logo_with_url) + ": " + counts.withUrl)
+                                info(label(R.string.diag_logo_without_url) + ": " + (counts.total - counts.withUrl))
+                            }
                             "bindings" -> {
                                 val source = bindingSource(parts[1])
                                 heading(label(R.string.epg_binding_manager) + " · " + source.name)
                                 val filter = query["filter"]?.let { choice(it, EpgIssueFilter.entries) } ?: EpgIssueFilter.ALL
                                 val q = query["q"].orEmpty().take(120)
-                                val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 } ?: errorValue() } ?: 0
+                                val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 && n % 4 == 0 } ?: errorValue() } ?: 0
                                 searchForm(q, filter)
                                 val result = graph.epg.bindingIssues(source, filter, q, start, maxPages = 4)
                                 if (result == null) info(label(R.string.epg_no_published_cache))
@@ -597,9 +609,14 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 val row = graph.epg.bindingRow(source, route[2]) ?: errorValue()
                 val q = fields.getValue("q")
                 val value = fields.getValue("value")
-                require(q.length <= 120 && value.length <= 8192)
-                if (value.isNotEmpty()) require(graph.epg.searchChannels(q).any { it.channelId == value })
-                settings.setGuideMapping(row.ref.stableId, value.ifEmpty { null })
+                require(q.length <= 120 && value.length <= 8195)
+                val id = if (value == "auto") null else {
+                    require(value.startsWith("id:"))
+                    value.removePrefix("id:").also { id ->
+                        require(id.isNotBlank() && graph.epg.searchChannels(q).any { it.channelId == id })
+                    }
+                }
+                settings.setGuideMapping(row.ref.stableId, id)
                 return@withTimeout true
             }
             if (route[0] in setOf("add", "connection")) {
