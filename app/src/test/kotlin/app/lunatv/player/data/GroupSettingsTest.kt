@@ -31,12 +31,16 @@ class GroupSettingsTest {
             assertTrue(tv.visible("future", "DE: News"))
             assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "[DE] Film"))
             assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "GERMAN NETFLIX"))
+            assertFalse(vod.getValue(MediaKind.MOVIE to id).visible("future", "DE • KINO"))
+            assertTrue(tv.visible("future", "DE • NEWS"))
             assertTrue(vod.getValue(MediaKind.MOVIE to id).visible("future", "RU: Film"))
             assertFalse(vod.getValue(MediaKind.SERIES to id).visible("future", "RU - Series"))
             reopened.updateVodGroups(id, MediaKind.MOVIE) { it.setPrefix("DE", true) }
             val moviePolicy = settings.vodGroupPolicies.first().getValue(MediaKind.MOVIE to id)
             assertFalse(moviePolicy.visible(movie, "DE: Film"))
             assertTrue(moviePolicy.visible("future", "DE: Film"))
+            assertTrue(moviePolicy.visible("future", "DE • KINO"))
+            assertFalse(moviePolicy.visible(movie, "DE • ANIME"))
             assertFalse(settings.vodGroupPolicies.first().getValue(MediaKind.SERIES to id).prefixEnabled("RU"))
         } finally { settings.removePlaylistGroups(id) }
     }

@@ -155,7 +155,8 @@ object GroupPrefix {
     private val patterns = listOf(
         Regex("^\uFEFF?\\s*\\|?\\s*([A-Za-z]{2,3})\\s*\\|"),
         Regex("^\uFEFF?\\s*\\[\\s*([A-Za-z]{2,3})\\s*\\]"),
-        Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s*[:：｜]"),
+        // Providers also delimit country codes with bullets/middle dots, often without spaces.
+        Regex("^\uFEFF?[\\s\\p{Zs}]*([A-Za-z]{2,3})[\\s\\p{Zs}]*[:：｜•·∙‧●⋅・]"),
         Regex("^\uFEFF?\\s*([A-Za-z]{2,3})\\s+[-–—/]\\s+")
     )
     // Country/language aliases are deliberately explicit. Do not group arbitrary
@@ -189,9 +190,9 @@ object GroupPrefix {
         "JAPAN" to "JP", "JAPANESE" to "JP", "CHINA" to "CN", "CHINESE" to "CN",
         "KOREAN" to "KR", "SOUTH KOREA" to "KR", "THAILAND" to "TH", "THAI" to "TH"
     )
-    private val aliasPattern = Regex("^\\s*[|\\[]?\\s*(" +
+    private val aliasPattern = Regex("^[\\s\\p{Zs}]*[|\\[]?[\\s\\p{Zs}]*(" +
         aliases.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } +
-        ")(?=$|\\s|[|\\]:：｜/–—-])")
+        ")(?=$|\\s|[\\p{Zs}|\\]:：｜•·∙‧●⋅・/–—-])")
 
     fun code(name: String): String? {
         val explicit = patterns.firstNotNullOfOrNull { it.find(name)?.groupValues?.get(1) }

@@ -52,6 +52,47 @@ class GroupVisibilityTest {
         assertTrue(policy.setPrefix("GR", true).visible("old", "GREEK REALITY SHOWS"))
     }
 
+    @Test fun bulletCountryPrefixesShareExistingBlocksAndPreserveIndividualChoices() {
+        val names = mapOf(
+            "TR • SEYAHAT / GEZI" to "TR",
+            "DE • VISION KINO 2025 - 2026" to "DE",
+            "DE • KINO" to "DE",
+            "DE • ACTION & ABENTEUER" to "DE",
+            "DE • 4K FILME" to "DE",
+            "DE • ANIME" to "DE",
+            "de·KINO" to "DE",
+            "TR∙Dizi" to "TR",
+            "GR‧Series" to "GR",
+            "RU●Фильмы" to "RU",
+            "FR⋅Films" to "FR",
+            "JP・Anime" to "JP",
+            "\uFEFF\u00A0DE\u00A0•\u00A0KINO" to "DE",
+            "GERMAN•NETFLIX" to "DE",
+            "TURKISH · ANIME" to "TR")
+        names.forEach { (name, code) -> assertEquals(name, code, GroupPrefix.code(name)) }
+        listOf("ACTION • MOVIES", "NETFLIX · FILMS", "Best DE • Films",
+            "DE story", "DE-made", "DE.Films", "GERMANIC • Films").forEach {
+            assertNull(it, GroupPrefix.code(it))
+        }
+        val policy = PlaylistGroupPolicy().setVisible("anime", false).setPrefix("DE", false)
+        assertFalse(policy.visible("kino", "DE • KINO"))
+        assertFalse(policy.visible("future", "DE·NEW"))
+        assertTrue(policy.visible("travel", "TR • SEYAHAT / GEZI"))
+        val enabled = policy.setPrefix("DE", true)
+        assertTrue(enabled.visible("kino", "DE • KINO"))
+        assertFalse(enabled.visible("anime", "DE • ANIME"))
+    }
+
+    @Test fun bulletCountryBlocksFilterTvIndex() {
+        val index = PlaylistIndex.build("source", "generation", listOf(
+            PlaylistSeed(0, "Kino", "DE • KINO", null, null, "one"),
+            PlaylistSeed(1, "Anime", "DE • ANIME", null, null, "two"),
+            PlaylistSeed(2, "Travel", "TR • SEYAHAT / GEZI", null, null, "three")))
+        val filtered = index.withGroups(PlaylistGroupPolicy().setPrefix("DE", false))
+        assertEquals(listOf("TR • SEYAHAT / GEZI"), filtered.groups.map { it.name })
+        assertEquals(listOf(2), filtered.page(null, 0).map { it.ref.ordinal })
+    }
+
     @Test fun tvIndexKeepsOnlyEnabledPrefixRows() {
         val index = PlaylistIndex.build("source", "generation", listOf(
             PlaylistSeed(0, "US", "US| News", null, null, "one"),
@@ -125,6 +166,21 @@ class GroupVisibilityTest {
         assertTrue(a.calls.isEmpty())
         assertEquals(listOf("de"), b.calls)
         assertNotEquals(vodGroupId("a", kind, "us"), vodGroupId("a", MediaKind.MOVIE, "us"))
+    }
+
+    @Test fun bulletCountryBlocksFilterMovieAndSeriesRoutes() = runBlocking {
+        for (kind in listOf(MediaKind.MOVIE, MediaKind.SERIES)) {
+            val base = Part("playlist")
+            val categories = listOf(VodCategory("us", "TR • SEYAHAT / GEZI"),
+                VodCategory("de", "DE • KINO"), VodCategory("ru", "DE • ANIME"))
+            val repo = VisibleVodRepository(base, kind, PlaylistGroupPolicy().setPrefix("DE", false))
+            assertEquals(listOf("us"), repo.replaceCategories(categories).map { it.id })
+            assertTrue(repo.queryPage(kind, "de", VodQuery(), null).items.isEmpty())
+            assertTrue(repo.queryPage(kind, "ru", VodQuery(), null).items.isEmpty())
+            assertTrue(base.calls.isEmpty())
+            assertEquals("us", repo.page(kind, null, null).items.single().categoryId)
+            assertEquals(listOf("us"), base.calls)
+        }
     }
 
     @Test fun noRestrictionsKeepOriginalAllRoute() = runBlocking {
