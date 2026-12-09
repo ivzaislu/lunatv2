@@ -13,6 +13,10 @@ interface LanSettingsPanel {
     }
     /** Small status snapshot; null means there is no active operation. */
     fun status(section: String): String? = null
+    fun rootSection(section: String): String = section.substringBefore('/')
+    fun parentSection(section: String): String? =
+        section.substringBeforeLast('/', "").ifEmpty { null }
+    fun chrome(): LanPanelChrome = LanPanelChrome()
 
     companion object {
         fun validSection(value: String): Boolean =

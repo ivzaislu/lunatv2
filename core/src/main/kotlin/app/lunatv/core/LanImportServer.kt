@@ -314,11 +314,14 @@ class LanImportServer(
         else { requireHttp(writes < 64, 429); writes++ }
     }
 
-    private fun loginPage() = """<p>Pair with LunaTV using the PIN shown on your television.</p>
-<p>Local HTTP is not encrypted. Use only a trusted home network.</p>
+    private fun loginPage(): String {
+        val chrome = panel?.chrome() ?: LanPanelChrome()
+        return """<div class="login"><h2>${LanSettingsPanel.escape(chrome.login)}</h2>
+<p class="hint">${LanSettingsPanel.escape(chrome.warning)}</p>
 <form id="pair" method="post" action="/pair"><input type="hidden" name="form_token" value="$formToken">
-<label>TV PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" required maxlength="4" autocomplete="off"></label>
-<button type="submit">Connect</button></form>"""
+<label>${LanSettingsPanel.escape(chrome.pin)}<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" required maxlength="4" autocomplete="off"></label>
+<button type="submit">${LanSettingsPanel.escape(chrome.login)}</button></form></div>"""
+    }
 
     private fun parseQuery(raw: String): Map<String, String> {
         requireHttp(raw.length <= 2048)
@@ -349,12 +352,20 @@ class LanImportServer(
 
     private fun panelPage(section: String, csrf: String, query: Map<String, String>): String {
         val backend = checkNotNull(panel)
+        val chrome = backend.chrome()
+        val root = backend.rootSection(section)
         val nav = backend.sections.entries.joinToString("") { (id, name) ->
-            "<a href='/panel/$id' class='${if (section == id) "active" else ""}'>${LanSettingsPanel.escape(name)}</a>"
+            require(LanSettingsPanel.validSection(id))
+            "<a href='/panel/$id' class='${if (root == id) "active" else ""}'${if (root == id) " aria-current='page'" else ""}>${LanPanelStyle.icon(id)}<span>${LanSettingsPanel.escape(name)}</span></a>"
         }
-        return "<nav>$nav</nav><main><small>Local HTTP · trusted network only. Session expires after 30 minutes.</small>" + backend.renderQuery(section, csrf, query) +
-            """<p><a href="/panel/$section">Refresh</a></p>
-<form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>Disconnect</button></form></main>"""
+        val parent = backend.parentSection(section)?.also { require(LanSettingsPanel.validSection(it)) }
+        val back = parent?.let { "<a class='back-row' href='/panel/$it'>‹ ${LanSettingsPanel.escape(chrome.back)}</a>" }.orEmpty()
+        val title = LanSettingsPanel.escape(backend.sections[root] ?: chrome.title)
+        val refresh = LanSettingsPanel.escape(chrome.refresh)
+        return """<div class="shell"><aside class="sidebar"><details id="menu" open><summary>$title</summary><nav>$nav</nav></details>
+<form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>${LanSettingsPanel.escape(chrome.disconnect)}</button></form></aside>
+<main>$back${backend.renderQuery(section, csrf, query)}
+<div class="footer"><small>${LanSettingsPanel.escape(chrome.connected)} · ${LanSettingsPanel.escape(chrome.session)}</small><a href="/panel/$section" id="refresh">$refresh</a></div></main></div>"""
     }
 
     private fun respond(socket: Socket, status: Int, content: String, location: String? = null, cookie: String? = null) {
@@ -374,10 +385,19 @@ if(r.status===403){el.textContent="Session expired. Reconnect.";return;}
 if(r.status===204)return;if(!r.ok)throw Error();var t=await r.text();errors=0;el.textContent=t;
 if(!t.startsWith("RUNNING"))return;}catch(e){el.textContent="Status unavailable";if(++errors>=3)return;}
 setTimeout(tick,2500);}setTimeout(tick,1000);})();
+(function(){document.documentElement.classList.add("js");
+var menu=document.getElementById("menu");if(menu&&matchMedia("(max-width:680px)").matches)menu.open=false;
+var refresh=document.getElementById("refresh");if(refresh)refresh.href=location.pathname+location.search;
+document.addEventListener("change",function(e){var f=e.target.closest("form[data-auto]");if(f&&e.target.tagName==="SELECT"){if(f.requestSubmit)f.requestSubmit();else f.submit();}});
+document.addEventListener("submit",function(e){var f=e.target;if(f.classList.contains("setting")||f.classList.contains("toggle-form")){
+try{sessionStorage.setItem("lunaScroll",JSON.stringify({path:location.pathname,y:scrollY}));}catch(e){}}});
+try{var raw=sessionStorage.getItem("lunaScroll");sessionStorage.removeItem("lunaScroll");if(raw){var pos=JSON.parse(raw);if(pos.path===location.pathname)scrollTo(0,pos.y);}}catch(e){}
+})();
 </script>""" else ""
-        val body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-            "<title>LunaTV settings</title><style>body{font:16px system-ui;background:#151b23;color:#f1f4f8;max-width:64rem;margin:1.5rem auto;padding:0 1rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a{padding:.65rem;background:#273442;border-radius:4px;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #529bcb;outline-offset:2px}p[role=status]{border-left:3px solid #529bcb;padding:.7rem;background:#273442}nav a.active{outline:2px solid #529bcb;color:white}main{max-width:54rem}form.setting{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap;border-bottom:1px solid #394c60;padding:.3rem 0}form.setting label{flex:1;min-width:12rem}select{width:100%;padding:.55rem;background:#273442;color:#f1f4f8;border:1px solid #62758a;border-radius:4px}small{color:#aebcc9}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input[type=checkbox]{width:auto;margin-right:.4rem}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
-            "<h1>LunaTV</h1>$content$script</html>").toByteArray(Charsets.UTF_8)
+        val chrome = panel?.chrome() ?: LanPanelChrome()
+        val body = ("<!doctype html><html lang='${LanSettingsPanel.escape(chrome.language)}'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+            "<title>LunaTV · ${LanSettingsPanel.escape(chrome.title)}</title><style>${LanPanelStyle.CSS}</style>" +
+            "<header class='brand'><h1>LUNA TV</h1><span>${LanSettingsPanel.escape(chrome.title)}</span></header>$content$script</html>").toByteArray(Charsets.UTF_8)
         val reason = when (status) { 303 -> "See Other"; 200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"; 413 -> "Content Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 500 -> "Internal Server Error"; else -> "Bad Request" }
         val out = socket.getOutputStream()
         out.write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
