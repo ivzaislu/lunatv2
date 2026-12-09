@@ -7,6 +7,7 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -144,9 +145,25 @@ class StalkerApi(connection: Connection) : AutoCloseable {
 
     /** Prefer bounded pages. Only a first-page unsupported/invalid API can
      * trigger the legacy full-list fallback, before any rows are staged. */
-    suspend fun scanLiveChannels(onPage: suspend (List<LiveChannel>) -> Unit) {
+    suspend fun scanLiveChannels(retryPages: Boolean = false,
+                                 onAttempt: (Int) -> Unit = {},
+                                 onPage: suspend (List<LiveChannel>) -> Unit) {
+        suspend fun read(page: Int): LivePage {
+            onAttempt(page)
+            var retries = 0
+            while (true) {
+                try { return orderedLivePage(page) }
+                catch (e: ProviderException) {
+                    if (!retryPages || retries >= 2 || e.reason !in setOf(
+                            ProviderFailure.NETWORK, ProviderFailure.INVALID_RESPONSE, ProviderFailure.INCOMPLETE))
+                        throw e
+                    delay(500L shl retries)
+                    retries++
+                }
+            }
+        }
         val first = try {
-            orderedLivePage(1)
+            read(1)
         } catch (e: ProviderException) {
             if (e.reason !in setOf(ProviderFailure.UNSUPPORTED, ProviderFailure.INVALID_RESPONSE)) throw e
             onPage(liveChannels())
@@ -181,7 +198,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             onPage(current.rows)
             if (done) return
             if (page >= 12_000) incomplete()
-            current = orderedLivePage(++page)
+            current = read(++page)
         }
     }
 

@@ -29,7 +29,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 internal enum class CheckMode { CHECK, IMPORT }
 internal enum class CheckPhase { CHECKING, VERIFIED, PARTIAL, ERROR }
 internal enum class CheckFailure { STORAGE, ACCESS, NETWORK, PLAYLIST, LIMIT }
-internal data class PlaylistCounts(val entries: Int, val skipped: Int, val unsupported: Int) {
+internal data class PlaylistCounts(val entries: Int, val skipped: Int, val unsupported: Int, val partial: Boolean = false) {
     init { require(entries > 0 && skipped >= 0 && unsupported >= 0) }
 }
 internal data class SourceCheck(
@@ -123,7 +123,7 @@ internal class SourceCheckController(
                         SourceCheck(CheckPhase.VERIFIED)
                     } else {
                         val counts = checkNotNull(stalkerImport).invoke(source.id)
-                        SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
+                        SourceCheck(if (counts.partial || counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
                             else CheckPhase.VERIFIED, counts)
                     }
                 } else {
@@ -137,7 +137,7 @@ internal class SourceCheckController(
                     SourceCheck(CheckPhase.VERIFIED)
                 } else {
                     val counts = operation(saved.second)
-                    SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
+                    SourceCheck(if (counts.partial || counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
                         else CheckPhase.VERIFIED, counts)
                 }
                 }

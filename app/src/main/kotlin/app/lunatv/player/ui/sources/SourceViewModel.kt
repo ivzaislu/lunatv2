@@ -34,7 +34,7 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     internal fun importCatalog(source: Source) {
         if (!_busy.value && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)) checks.start(source, CheckMode.IMPORT) {
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
-            PlaylistCounts(result.entries, result.skipped, result.unsupported)
+            PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
         }
     }
 
@@ -42,7 +42,7 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     private val checks = SourceCheckController(viewModelScope, repo::open, checker::check,
         xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
         stalkerCheck = { id -> repo.stalkerSession(id).validateAccess(refresh = true) },
-        stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported) } })
+        stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } })
     internal val checkStates = checks.states
     internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
     fun cancelCheck() = checks.cancel()

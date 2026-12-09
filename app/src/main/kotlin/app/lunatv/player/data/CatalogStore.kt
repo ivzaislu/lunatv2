@@ -47,7 +47,8 @@ class CatalogArchiveRow(val ordinal: Int, val url: String, val catchupType: Stri
 class CatalogSeedRow(val ordinal: Int, val title: String, val groupName: String?, val number: String?,
     val tvgId: String?, val streamKey: String)
 
-data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: Int, val unsupported: Int)
+data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: Int, val unsupported: Int,
+                          val partial: Boolean = false)
 
 @Dao
 interface CatalogDao {
@@ -80,10 +81,12 @@ interface CatalogDao {
     @Query("""DELETE FROM catalog_entries WHERE sourceId = :id AND generation = :generation
         AND NOT EXISTS (SELECT 1 FROM catalog_runs WHERE sourceId = :id AND publishedGeneration = :generation)""")
     fun discardEntries(id: String, generation: String)
-    @Query("""SELECT sourceId, entries, skipped, unsupported FROM catalog_runs
+    @Query("""SELECT sourceId, entries, skipped, unsupported,
+        CASE WHEN headerJson LIKE '{"stalkerPartial":true,%' THEN 1 ELSE 0 END AS partial FROM catalog_runs
         WHERE publishedGeneration IS NOT NULL ORDER BY sourceId""")
     fun summaries(): Flow<List<CatalogSummary>>
-    @Query("""SELECT sourceId, entries, skipped, unsupported FROM catalog_runs
+    @Query("""SELECT sourceId, entries, skipped, unsupported,
+        CASE WHEN headerJson LIKE '{"stalkerPartial":true,%' THEN 1 ELSE 0 END AS partial FROM catalog_runs
         WHERE sourceId = :id AND publishedGeneration IS NOT NULL""")
     fun summary(id: String): CatalogSummary?
     @Query("""SELECT e.* FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId
@@ -161,7 +164,57 @@ internal class CatalogStore(private val db: LunaDatabase) {
             headerJson = header)) == 1)
         dao.deleteOtherEntries(ticket.source.id, ticket.generation)
         checkCanceled() // Failure rolls back both pointer switch and deletion of the previous snapshot.
-        CatalogSummary(ticket.source.id, entries, skipped, unsupported)
+        CatalogSummary(ticket.source.id, entries, skipped, unsupported,
+            header?.startsWith("{\"stalkerPartial\":true,") == true)
+    }
+
+    /** Partial portal response: publish only verified new rows and carry every
+     * unseen old channel forward. Old published generation stays visible until
+     * the merge succeeds; no missing channel is deleted on an incomplete scan.
+     * Only stable keys are held in memory; old rows are read in bounded pages. */
+    fun publishPartialStalker(ticket: CatalogTicket, failedPage: Int, reason: app.lunatv.core.ProviderFailure,
+                              checkCanceled: () -> Unit = {}): CatalogSummary {
+        require(ticket.source.kind == SourceKind.STALKER.name && ticket.nextOrdinal > 0 && failedPage > 0)
+        val run = transaction { current(ticket) }
+        val received = ticket.nextOrdinal
+        val keys = HashSet<String>()
+        var start = 0
+        while (start < received) {
+            checkCanceled()
+            val rows = transaction {
+                current(ticket)
+                dao.seedPage(ticket.source.id, ticket.generation, start, minOf(1000, received - start))
+            }
+            check(rows.size == minOf(1000, received - start))
+            rows.forEach { check(keys.add(it.streamKey)) }
+            start += rows.size
+        }
+        val previous = run.publishedGeneration
+        if (previous != null) {
+            start = 0
+            while (start < run.entries) {
+                checkCanceled()
+                val rows = transaction {
+                    current(ticket)
+                    dao.generationPage(ticket.source.id, previous, start, minOf(250, run.entries - start))
+                }
+                check(rows.size == minOf(250, run.entries - start))
+                val additions = ArrayList<CatalogEntryRow>()
+                for (row in rows) if (keys.add(row.streamKey)) {
+                    additions.add(CatalogEntryRow(row.sourceId, ticket.generation,
+                        ticket.nextOrdinal + additions.size, row.title, row.groupName, row.number,
+                        row.tvgId, row.streamKey, row.url, row.logo, row.tvgName, row.headersJson,
+                        row.attributesJson, row.catchupType, row.catchupSource, row.catchupDays,
+                        row.catchupCorrection, row.authNonce, row.authCiphertext))
+                }
+                if (additions.isNotEmpty()) append(ticket, additions)
+                start += rows.size
+            }
+        }
+        val header = org.json.JSONObject().put("stalkerPartial", true)
+            .put("failedPage", failedPage).put("reason", reason.name)
+            .put("verifiedEntries", received).toString()
+        return publish(ticket, ticket.nextOrdinal, 0, 0, header, checkCanceled)
     }
 
     fun discard(ticket: CatalogTicket) = transaction {

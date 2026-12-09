@@ -18,7 +18,8 @@ import org.json.JSONObject
 
 internal enum class ImportStage { CONNECTING, PROCESSING, PUBLISHING, DONE, FAILED }
 internal data class ImportProgress(val sourceId: String, val operation: Long, val stage: ImportStage,
-    val bytes: Long, val entries: Int, val elapsedMs: Long, val encryptionMs: Long, val storageMs: Long)
+    val bytes: Long, val entries: Int, val elapsedMs: Long, val encryptionMs: Long, val storageMs: Long,
+    val failedPage: Int? = null, val failure: ProviderFailure? = null)
 
 /** Bounded plain SQL catalog batches. Crypto is reserved for source login/password. */
 internal class M3uCatalogImporter(
@@ -40,9 +41,12 @@ internal class M3uCatalogImporter(
         val started = System.nanoTime()
         var entries = 0
         var storage = 0L
+        var attemptedPage = 1
+        var failure: ProviderFailure? = null
         fun report(stage: ImportStage) {
             val value = ImportProgress(sourceId, operation, stage, 0L, entries,
-                (System.nanoTime() - started) / 1_000_000L, 0L, storage / 1_000_000L)
+                (System.nanoTime() - started) / 1_000_000L, 0L, storage / 1_000_000L,
+                attemptedPage.takeIf { failure != null }, failure)
             mutableProgress.update { old -> if (old == null || old.operation <= operation) value else old }
         }
         val context = currentCoroutineContext()
@@ -71,10 +75,21 @@ internal class M3uCatalogImporter(
             if (kind == SourceKind.STALKER) {
                 val api = stalkerSession?.invoke(sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val categories = api.liveCategories().associateBy { it.id }
-                api.scanLiveChannels { page ->
-                    append(page) { ordinal, channel ->
-                        CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
+                try {
+                    api.scanLiveChannels(retryPages = true, onAttempt = { attemptedPage = it }) { page ->
+                        append(page) { ordinal, channel ->
+                            CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
+                        }
                     }
+                } catch (e: ProviderException) {
+                    if (entries == 0 || e.reason == ProviderFailure.STORAGE) throw e
+                    context.ensureActive()
+                    failure = e.reason
+                    report(ImportStage.PUBLISHING)
+                    val result = store.publishPartialStalker(current, attemptedPage, e.reason) { context.ensureActive() }
+                    entries = result.entries
+                    report(ImportStage.DONE)
+                    return@withContext result
                 }
             } else {
                 val api = XtreamApi(openConnection(current.connection))
