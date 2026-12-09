@@ -55,7 +55,6 @@ internal class LanServerController(
         var server: LanImportServer? = null
         var session: Job? = null
         var current: Pair<Inet4Address, Int>? = null
-        val pin = String.format(Locale.ROOT, "%08d", SecureRandom().nextInt(100_000_000))
         fun stop() {
             session?.cancel()
             server?.close()
@@ -74,6 +73,7 @@ internal class LanServerController(
                     } else if (current != binding || server?.isListening != true) {
                         stop()
                         mutableState.value = State(Status.STARTING)
+                        val pin = String.format(Locale.ROOT, "%04d", SecureRandom().nextInt(10_000))
                         val job = SupervisorJob(currentCoroutineContext()[Job])
                         session = job
                         val importer = graph.catalog(CoroutineScope(job + Dispatchers.IO))

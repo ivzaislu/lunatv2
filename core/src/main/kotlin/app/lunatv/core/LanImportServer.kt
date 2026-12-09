@@ -24,6 +24,10 @@ enum class LanImportResult { SAVED, IMPORTED, SAVED_IMPORT_FAILED, FAILED }
 
 object LanImportPolicy {
     const val PORT = 9118
+    fun pairingUrl(url: String, pin: String): String {
+        require(pin.matches(Regex("[0-9]{4}")))
+        return url.trimEnd('/') + "/#pin=" + pin
+    }
     fun privateIpv4(address: InetAddress): Boolean {
         if (address !is Inet4Address) return false
         val b = address.address.map { it.toInt() and 255 }
@@ -40,7 +44,7 @@ object LanImportPolicy {
 }
 
 /** Small single-client HTTP/1.1 endpoint, explicitly bound to a private IPv4 interface.
- * One request per connection. No CORS, cookies, file access, reflection, or remote shutdown.
+ * One request per connection. No CORS, file access, reflection, or remote shutdown.
  * Caller owns lifecycle; close interrupts active request and releases the port.
  */
 class LanImportServer(
@@ -62,7 +66,7 @@ class LanImportServer(
     private var failedPins = 0
     private var pinWindow = System.nanoTime()
     init {
-        require(accessPin == null || accessPin.matches(Regex("[0-9]{8}")))
+        require(accessPin == null || accessPin.matches(Regex("[0-9]{4}")))
         require(panel == null || accessPin != null)
     }
     private val sessions = LanBrowserSession()
@@ -173,8 +177,8 @@ class LanImportServer(
                 respond(socket, 200, loginPage()); return
             }
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
-            val pinField = if (accessPin == null) "" else
-                """<label>PIN shown on TV<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label>"""
+            val pinField = if (accessPin == null || panel != null) "" else
+                """<label>PIN shown on TV<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" required maxlength="4" autocomplete="off"></label>"""
             val legacyWarning = if (panel == null) "" else
                 "<p><a href='/'>LunaTV settings</a></p><p>HTTP is not encrypted. Do not enter secret-bearing URLs on an untrusted network.</p>"
             respond(socket, 200, legacyWarning + PAGE.replace("FORM_TOKEN", browser?.csrf ?: formToken).replace("PIN_FIELD", pinField)); return
@@ -200,7 +204,7 @@ class LanImportServer(
         try {
             for (part in String(bytes, Charsets.UTF_8).split('&')) {
                 val idx = part.indexOf('=')
-                requireHttp(idx > 0 && fields.size < (if (panel == null) 4 else 12))
+                requireHttp(idx > 0 && fields.size < (if (panel == null) 4 else 40))
                 val key = URLDecoder.decode(part.substring(0, idx), "UTF-8")
                 requireHttp(key !in fields)
                 fields[key] = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
@@ -234,7 +238,7 @@ class LanImportServer(
             respond(socket, 303, "<p>Saved.</p>", location = path)
             return
         }
-        if (accessPin != null) {
+        if (accessPin != null && panel == null) {
             verifyPin(fields.remove("pin"))
         }
         val payload = try {
@@ -288,8 +292,8 @@ class LanImportServer(
 
     private fun loginPage() = """<p>Pair with LunaTV using the PIN shown on your television.</p>
 <p>Local HTTP is not encrypted. Use only a trusted home network.</p>
-<form method="post" action="/pair"><input type="hidden" name="form_token" value="$formToken">
-<label>TV PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label>
+<form id="pair" method="post" action="/pair"><input type="hidden" name="form_token" value="$formToken">
+<label>TV PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" required maxlength="4" autocomplete="off"></label>
 <button type="submit">Connect</button></form>"""
 
     private fun panelPage(section: String, csrf: String): String {
@@ -303,16 +307,25 @@ class LanImportServer(
     }
 
     private fun respond(socket: Socket, status: Int, content: String, location: String? = null, cookie: String? = null) {
+        // Only this fixed local script is allowed; PIN never enters a GET request.
+        val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") {
+            (it.toInt() and 255).toString(16).padStart(2, '0')
+        }
+        val script = if (panel != null && status == 200) """<script nonce="$nonce">
+(function(){var m=/^#pin=([0-9]{4})$/.exec(location.hash);if(!m)return;
+history.replaceState(null,"",location.pathname+location.search);
+var f=document.getElementById("pair");if(f){f.elements.pin.value=m[1];f.submit();}})();
+</script>""" else ""
         val body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
             "<title>LunaTV settings</title><style>body{font:16px system-ui;background:#151b23;color:#f1f4f8;max-width:64rem;margin:1.5rem auto;padding:0 1rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a{padding:.65rem;background:#273442;border-radius:4px;text-decoration:none}nav a.active{outline:2px solid #529bcb;color:white}main{max-width:54rem}form.setting{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap;border-bottom:1px solid #394c60;padding:.3rem 0}form.setting label{flex:1;min-width:12rem}select{width:100%;padding:.55rem;background:#273442;color:#f1f4f8;border:1px solid #62758a;border-radius:4px}small{color:#aebcc9}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
-            "<h1>LunaTV</h1>$content</html>").toByteArray(Charsets.UTF_8)
+            "<h1>LunaTV</h1>$content$script</html>").toByteArray(Charsets.UTF_8)
         val reason = when (status) { 303 -> "See Other"; 200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"; 413 -> "Content Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 500 -> "Internal Server Error"; else -> "Bad Request" }
         val out = socket.getOutputStream()
         out.write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
             "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             (location?.let { "Location: $it\r\n" } ?: "") +
             (cookie?.let { "Set-Cookie: $it\r\n" } ?: "") +
-            "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         out.write(body); out.flush()
     }
 

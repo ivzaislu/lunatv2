@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import app.lunatv.core.LanImportPolicy
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.LanServerController
@@ -44,7 +45,8 @@ internal fun LanImportScreen() {
                     val url = state.url
                     if (url != null) {
                         Text(url, color = C.Accent, style = T.MenuSelected)
-                        TvQrCode(url, stringResource(R.string.lan_server_qr),
+                        TvQrCode(state.pin?.let { LanImportPolicy.pairingUrl(url, it) } ?: url,
+                            stringResource(R.string.lan_server_qr),
                             Modifier.align(Alignment.CenterHorizontally).size(152.dp))
                     }
                     state.pin?.let { Text(stringResource(R.string.lan_server_pin, it), color = C.Text, style = T.MenuLabel) }

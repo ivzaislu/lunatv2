@@ -111,7 +111,7 @@ class LanImportServerTest {
     }
     @Test fun persistentServerRequiresTvPinAndNeverExposesItInForms() {
         val received = CopyOnWriteArrayList<LanImportRequest>()
-        val pin = "12345678"
+        val pin = "1234"
         LanImportServer(loopback, 8, 0, accessPin = pin) { received.add(it); LanImportResult.SAVED }.use { server ->
             server.start()
             val page = send(server, "GET / HTTP/1.1\r\nHost: ${URI(server.url).authority}\r\n\r\n")
@@ -119,12 +119,12 @@ class LanImportServerTest {
             assertFalse(page.contains(pin))
             val form = "url=${encode("https://example.com/guide.xml")}"
             assertTrue(post(server, "/epg", form).startsWith("HTTP/1.1 403"))
-            assertTrue(post(server, "/epg", "$form&pin=00000000").startsWith("HTTP/1.1 403"))
+            assertTrue(post(server, "/epg", "$form&pin=0000").startsWith("HTTP/1.1 403"))
             assertTrue(received.isEmpty())
             assertTrue(post(server, "/epg", "$form&pin=$pin").startsWith("HTTP/1.1 200"))
             assertTrue(post(server, "/playlist", "name=TV&$form&pin=$pin").startsWith("HTTP/1.1 200"))
             assertEquals(2, received.size)
-            repeat(3) { assertTrue(post(server, "/epg", "$form&pin=00000000").startsWith("HTTP/1.1 403")) }
+            repeat(3) { assertTrue(post(server, "/epg", "$form&pin=0000").startsWith("HTTP/1.1 403")) }
             assertTrue(post(server, "/epg", "$form&pin=$pin").startsWith("HTTP/1.1 429"))
             assertEquals(2, received.size)
         }
@@ -143,7 +143,7 @@ class LanImportServerTest {
                 return true
             }
         }
-        LanImportServer(loopback, 8, 0, accessPin = "12345678", panel = panel) { LanImportResult.SAVED }.use { server ->
+        LanImportServer(loopback, 8, 0, accessPin = "1234", panel = panel) { LanImportResult.SAVED }.use { server ->
             server.start()
             val host = URI(server.url).authority
             fun get(path: String, cookie: String = "") = send(server,
@@ -158,7 +158,11 @@ class LanImportServerTest {
             assertFalse(get("/playlist").contains("action=\"/playlist\""))
             val change = "&field=buffer&value=FAST"
             assertTrue(submit("/panel/playback", "form_token=$publicToken$change").startsWith("HTTP/1.1 403"))
-            val pair = submit("/pair", "form_token=$publicToken&pin=12345678")
+            assertEquals(server.url + "/#pin=1234", LanImportPolicy.pairingUrl(server.url, "1234"))
+            assertTrue(login.contains("history.replaceState"))
+            assertTrue(login.contains("f.submit()"))
+            assertFalse(login.contains("value=\"1234\""))
+            val pair = submit("/pair", "form_token=$publicToken&pin=1234")
             assertTrue(pair.startsWith("HTTP/1.1 303"))
             assertTrue(pair.contains("HttpOnly; SameSite=Strict; Max-Age=1800"))
             val cookie = "Cookie: " + Regex("Set-Cookie: (luna_session=[a-f0-9]+)").find(pair)!!.groupValues[1] + "\r\n"
@@ -166,6 +170,12 @@ class LanImportServerTest {
             assertTrue(page.contains("PRIVATE_PANEL_DATA"))
             val csrf = Regex("""name="form_token" value="([a-f0-9]+)"""").find(page)!!.groupValues[1]
             assertNotEquals(publicToken, csrf)
+            val importPage = get("/playlist", cookie)
+            assertFalse(importPage.contains("name=\"pin\""))
+            assertTrue(submit("/epg", "form_token=$csrf&url=${encode("https://example.test/guide.xml")}", cookie)
+                .startsWith("HTTP/1.1 200"))
+            assertTrue(submit("/playlist", "form_token=$csrf&name=TV&url=${encode("https://example.test/live.m3u")}", cookie)
+                .startsWith("HTTP/1.1 200"))
             assertTrue(submit("/panel/playback", "form_token=$publicToken$change", cookie).startsWith("HTTP/1.1 403"))
             assertTrue(submit("/panel/playback", "form_token=$csrf$change", cookie, "http://foreign.test").startsWith("HTTP/1.1 403"))
             assertTrue(submit("/panel/playback", "form_token=$csrf&field=password&value=secret", cookie).startsWith("HTTP/1.1 400"))
