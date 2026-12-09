@@ -335,7 +335,7 @@
     <string name="guide_mapping_search">EPG-Sender nach Name oder ID suchen</string>
     <string name="guide_mapping_auto">Automatische Zuordnung verwenden</string>
     <string name="guide_mapping_empty">Keine passenden Sender. Gemeinsames EPG aktualisieren oder Suche ändern.</string>
-    <string name="lan_import_title">Import vom Handy oder PC</string>
+    <string name="lan_import_title">Einstellungen per Handy oder PC</string>
     <string name="lan_import_start">Lokalen Server starten</string>
     <string name="lan_import_stop">Lokalen Server stoppen</string>
     <string name="lan_import_hint">M3U-Wiedergabelisten und gemeinsame EPG-URLs über einen Browser im selben lokalen Netzwerk hinzufügen.</string>
@@ -520,4 +520,5 @@
     <string name="lan_server_pin">PIN: %1$s</string>
     <string name="lan_server_open">QR-Code scannen oder die Adresse im Browser im selben Netzwerk öffnen.</string>
     <string name="lan_server_warning">Lokales HTTP ist unverschlüsselt. Zum Hinzufügen von Quellen ist die TV-PIN erforderlich. Nur in vertrauenswürdigen Netzwerken verwenden.</string>
+    <string name="settings_test_stream_type">Streamtyp</string>
 </resources>

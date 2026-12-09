@@ -22,9 +22,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun DiagnosticsScreen() {
+internal fun DiagnosticsScreen(onPlayback: (app.lunatv.player.playback.PlaybackLaunch) -> Unit) {
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val enabled by settings.diagnosticsEnabled.collectAsStateWithLifecycle(initialValue = null)
+    val playback by settings.playback.collectAsStateWithLifecycle(initialValue = null)
     val first = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -45,6 +46,12 @@ internal fun DiagnosticsScreen() {
             }, Modifier.focusRequester(first), enabled = !busy,
                 checked = current)
             LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+        }
+        playback?.let { prefs ->
+            SettingsPageLink(stringResource(R.string.test_playback)) { first ->
+                val navigator = LocalSettingsPages.current
+                PlaybackTestScreen(prefs, onPlayback, first = first) { navigator.pop() }
+            }
         }
         Text(stringResource(R.string.diagnostics_hint), color = C.Secondary, style = T.MenuValue)
         Text("adb logcat -s LunaDiagnostics:I", color = C.Text, style = T.MenuValue)

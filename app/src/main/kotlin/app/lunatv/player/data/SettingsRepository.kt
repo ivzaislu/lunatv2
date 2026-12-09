@@ -300,33 +300,48 @@ class SettingsRepository(context: Context) {
         extraRemoteActions = extraActions(p)
     ).normalized()
     suspend fun updatePlayback(change: (PlaybackPreferences) -> PlaybackPreferences) {
+        store.edit { p -> writePlayback(p, change(decode(p)).normalized()) }
+    }
+    private fun writePlayback(p: MutablePreferences, next: PlaybackPreferences) {
+        extraButtons.forEach { button ->
+            val actions = next.remoteActions(button)
+            p[remoteKey(button, RemoteGesture.SINGLE)] = actions.single.name
+            actions.double?.let { p[remoteKey(button, RemoteGesture.DOUBLE)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.DOUBLE))
+            actions.hold?.let { p[remoteKey(button, RemoteGesture.HOLD)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.HOLD))
+        }
+        p[P.vodSpeed] = next.vodSpeed
+        p[P.subtitleSize] = next.subtitleTextSize.name
+        p[P.buffer] = next.buffer.name
+        p[P.picture] = next.picture.name
+        p[P.quality] = next.quality.name
+        p[P.audio] = next.audioLanguage.name
+        p[P.subtitles] = next.subtitleLanguage.name
+        p[P.fallback] = next.decoderFallback
+        p[P.osd] = next.osdSeconds
+        p[P.opacity] = next.osdOpacity
+        p[P.showOsd] = next.osdOnStart
+        p[P.afr] = next.autoFrameRate
+        p[P.output] = next.audioOutput.name
+        p[P.menuAction] = next.menuAction.name
+        p[P.infoAction] = next.infoAction.name
+        next.menuDoubleAction?.let { p[P.menuDoubleAction] = it.name } ?: p.remove(P.menuDoubleAction)
+        next.menuHoldAction?.let { p[P.menuHoldAction] = it.name } ?: p.remove(P.menuHoldAction)
+        next.infoDoubleAction?.let { p[P.infoDoubleAction] = it.name } ?: p.remove(P.infoDoubleAction)
+        next.infoHoldAction?.let { p[P.infoHoldAction] = it.name } ?: p.remove(P.infoHoldAction)
+    }
+
+    /** Reset playback and its moved preview/OSD controls in one edit. Keep
+     * unrelated appearance options and all remote bindings intact. */
+    internal suspend fun resetPlaybackSettings() {
         store.edit { p ->
-            val next = change(decode(p)).normalized()
-            extraButtons.forEach { button ->
-                val actions = next.remoteActions(button)
-                p[remoteKey(button, RemoteGesture.SINGLE)] = actions.single.name
-                actions.double?.let { p[remoteKey(button, RemoteGesture.DOUBLE)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.DOUBLE))
-                actions.hold?.let { p[remoteKey(button, RemoteGesture.HOLD)] = it.name } ?: p.remove(remoteKey(button, RemoteGesture.HOLD))
-            }
-            p[P.vodSpeed] = next.vodSpeed
-            p[P.subtitleSize] = next.subtitleTextSize.name
-            p[P.buffer] = next.buffer.name
-            p[P.picture] = next.picture.name
-            p[P.quality] = next.quality.name
-            p[P.audio] = next.audioLanguage.name
-            p[P.subtitles] = next.subtitleLanguage.name
-            p[P.fallback] = next.decoderFallback
-            p[P.osd] = next.osdSeconds
-            p[P.opacity] = next.osdOpacity
-            p[P.showOsd] = next.osdOnStart
-            p[P.afr] = next.autoFrameRate
-            p[P.output] = next.audioOutput.name
-            p[P.menuAction] = next.menuAction.name
-            p[P.infoAction] = next.infoAction.name
-            next.menuDoubleAction?.let { p[P.menuDoubleAction] = it.name } ?: p.remove(P.menuDoubleAction)
-            next.menuHoldAction?.let { p[P.menuHoldAction] = it.name } ?: p.remove(P.menuHoldAction)
-            next.infoDoubleAction?.let { p[P.infoDoubleAction] = it.name } ?: p.remove(P.infoDoubleAction)
-            next.infoHoldAction?.let { p[P.infoHoldAction] = it.name } ?: p.remove(P.infoHoldAction)
+            writePlayback(p, decode(p).resetPlaybackOnly().normalized())
+            p.remove(previewKey)
+            p.remove(previewAutomaticKey)
+            p.remove(previewDelayKey)
+            p.remove(clockKey)
+            p.remove(technicalKey)
+            p.remove(osdOrderKey)
+            p.remove(osdHiddenKey)
         }
     }
     suspend fun setStartSection(value: StartSection) { store.edit { it[start] = value.name } }

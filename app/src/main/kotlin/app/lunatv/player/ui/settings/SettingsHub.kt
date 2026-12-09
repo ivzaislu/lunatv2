@@ -70,13 +70,13 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.PLAYLISTS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
             Box(Modifier.weight(1f).fillMaxWidth()) { playlists() }
         }
-        SettingsPage.PLAYBACK -> PlaybackSettingsScreen(onPlayback = onPlayback, onBack = { onPage(SettingsPage.ROOT) })
+        SettingsPage.PLAYBACK -> PlaybackSettingsScreen()
         SettingsPage.GUIDE -> GuideSettingsScreen()
         SettingsPage.LAN_IMPORT -> LanImportScreen()
         SettingsPage.APPEARANCE -> AppearanceScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.TMDB -> TmdbSettingsScreen()
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
-        SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()
+        SettingsPage.DIAGNOSTICS -> DiagnosticsScreen(onPlayback)
         SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             Text("LunaTV", color = C.Text, style = T.Brand)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, style = T.MenuValue)

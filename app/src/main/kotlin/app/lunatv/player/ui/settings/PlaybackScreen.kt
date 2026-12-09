@@ -26,10 +26,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack: () -> Unit) {
+internal fun PlaybackSettingsScreen() {
     val context = LocalContext.current
     val settings = (context.applicationContext as LunaApplication).graph.settings
     val saved by settings.playback.collectAsStateWithLifecycle(initialValue = null)
+    val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf(false) }
     fun change(update: (PlaybackPreferences) -> PlaybackPreferences) {
@@ -39,21 +40,22 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
             catch (_: Exception) { error = true }
         }
     }
-    var test by remember { mutableStateOf(false) }
-    SettingsLocalBack(test) { test = false }
-    val p = saved
-    if (p == null) {
-        Column { Text(stringResource(R.string.settings_loading), color = C.Secondary) }
-        return
+    fun changeAppearance(update: (AppearancePreferences) -> AppearancePreferences) {
+        scope.launch {
+            try { settings.updateAppearance(update); error = false }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = true }
+        }
     }
-    if (test) {
-        PlaybackTestScreen(p, onPlayback) { test = false }
+    val p = saved
+    val a = appearance
+    if (p == null || a == null) {
+        Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
         return
     }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingsHeading(stringResource(R.string.settings_group_video))
         SettingChoice(stringResource(R.string.buffer_profile), BufferProfile.entries, p.buffer, { value ->
             stringResource(when (value) {
                 BufferProfile.FAST -> R.string.buffer_fast
@@ -71,54 +73,102 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
         SettingChoice(stringResource(R.string.video_quality), VideoQuality.entries, p.quality, { value ->
             if (value == VideoQuality.AUTO) stringResource(R.string.play_auto) else value.maxHeight.toString() + "p"
         }) { value -> change { it.copy(quality = value) } }
-        SettingChoice(stringResource(R.string.vod_speed), PlaybackSpeedPolicy.rates, p.vodSpeed, { value ->
-            java.text.NumberFormat.getInstance().format(value.toDouble()) + "×"
-        }) { value -> change { it.copy(vodSpeed = value) } }
-        Text(stringResource(R.string.vod_speed_hint), color = C.Secondary, style = T.MenuValue)
-        SettingsHeading(stringResource(R.string.settings_group_audio))
-        SettingChoice(stringResource(R.string.audio_output), AudioOutput.entries, p.audioOutput, { value ->
-            stringResource(if (value == AudioOutput.AUTO) R.string.audio_output_auto else R.string.audio_output_pcm)
-        }) { value -> change { it.copy(audioOutput = value) } }
-        Text(stringResource(R.string.audio_output_hint), color = C.Secondary, style = T.MenuValue)
-        SettingChoice(stringResource(R.string.audio_language), AudioLanguage.entries, p.audioLanguage, { value ->
-            stringResource(when (value) {
-                AudioLanguage.AUTO -> R.string.play_auto
-                AudioLanguage.RUSSIAN -> R.string.lang_ru
-                AudioLanguage.GERMAN -> R.string.lang_de
-                AudioLanguage.ENGLISH -> R.string.lang_en
-            })
-        }) { value -> change { it.copy(audioLanguage = value) } }
-        SettingChoice(stringResource(R.string.subtitle_language), SubtitleLanguage.entries, p.subtitleLanguage, { value ->
-            stringResource(when (value) {
-                SubtitleLanguage.OFF -> R.string.play_off
-                SubtitleLanguage.AUTO -> R.string.play_auto
-                SubtitleLanguage.RUSSIAN -> R.string.lang_ru
-                SubtitleLanguage.GERMAN -> R.string.lang_de
-                SubtitleLanguage.ENGLISH -> R.string.lang_en
-            })
-        }) { value -> change { it.copy(subtitleLanguage = value) } }
-        SettingChoice(stringResource(R.string.subtitle_text_size), SubtitleTextSize.entries, p.subtitleTextSize, { value ->
-            value.percent.toString() + "%"
-        }) { value -> change { it.copy(subtitleTextSize = value) } }
-        Text(stringResource(R.string.subtitle_text_size_hint), color = C.Secondary, style = T.MenuValue)
-        SettingsHeading(stringResource(R.string.settings_group_advanced))
-        SettingRow(stringResource(R.string.auto_frame_rate), { change { it.copy(autoFrameRate = !it.autoFrameRate) } },
-            checked = p.autoFrameRate)
-        Text(stringResource(R.string.auto_frame_rate_hint), color = C.Secondary, style = T.MenuValue)
         SettingRow(stringResource(R.string.decoder_fallback), { change { it.copy(decoderFallback = !it.decoderFallback) } },
             checked = p.decoderFallback)
-        SettingsHeading(stringResource(R.string.settings_group_osd))
-        SettingChoice(stringResource(R.string.osd_timeout), listOf(2, 3, 5, 7, 10, 15, 20), p.osdSeconds, { value ->
-            stringResource(R.string.seconds_value, value)
-        }) { value -> change { it.copy(osdSeconds = value) } }
-        SettingChoice(stringResource(R.string.osd_opacity), listOf(50, 60, 70, 80, 90, 100), p.osdOpacity, { value ->
-            value.toString() + "%"
-        }) { value -> change { it.copy(osdOpacity = value) } }
-        SettingRow(stringResource(R.string.osd_on_start), { change { it.copy(osdOnStart = !it.osdOnStart) } },
-            checked = p.osdOnStart)
-        if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
-        SettingRow(stringResource(R.string.test_playback), { test = true })
-        SettingsConfirmLink(stringResource(R.string.reset_playback), stringResource(R.string.settings_confirm_reset),
-            { change { it.resetPlaybackOnly() } })
+        SettingRow(stringResource(R.string.auto_frame_rate), { change { it.copy(autoFrameRate = !it.autoFrameRate) } },
+            checked = p.autoFrameRate)
+        SettingsPageLink(stringResource(R.string.settings_preview_enabled), value = previewLabel(a.previewMode)) { first ->
+            SettingsList(first) {
+                PreviewMode.entries.forEachIndexed { index, mode ->
+                    SettingRow(previewLabel(mode), { changeAppearance { it.withPreviewMode(mode) } },
+                        Modifier.then(if (index == a.previewMode.ordinal) Modifier.focusRequester(first) else Modifier),
+                        playlistEnabled = a.previewMode == mode)
+                }
+                if (a.previewMode == PreviewMode.AUTOMATIC)
+                    SettingChoice(stringResource(R.string.preview_delay), listOf(1000, 1500, 2000), a.previewDelayMs,
+                        { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms ->
+                        changeAppearance { it.copy(previewDelayMs = ms) }
+                    }
+                if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
+            }
+        }
+        SettingsPageLink(stringResource(R.string.osd_audio)) { first ->
+            SettingsList(first) {
+                SettingChoice(stringResource(R.string.audio_output), AudioOutput.entries, p.audioOutput, { value ->
+                    stringResource(if (value == AudioOutput.AUTO) R.string.audio_output_auto else R.string.audio_output_pcm)
+                }, Modifier.focusRequester(first)) { value -> change { it.copy(audioOutput = value) } }
+                SettingChoice(stringResource(R.string.audio_language), AudioLanguage.entries, p.audioLanguage, { value ->
+                    stringResource(when (value) {
+                        AudioLanguage.AUTO -> R.string.play_auto
+                        AudioLanguage.RUSSIAN -> R.string.lang_ru
+                        AudioLanguage.GERMAN -> R.string.lang_de
+                        AudioLanguage.ENGLISH -> R.string.lang_en
+                    })
+                }) { value -> change { it.copy(audioLanguage = value) } }
+                if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
+            }
+        }
+        SettingsPageLink(stringResource(R.string.osd_subtitles)) { first ->
+            SettingsList(first) {
+                SettingChoice(stringResource(R.string.subtitle_language), SubtitleLanguage.entries, p.subtitleLanguage, { value ->
+                    stringResource(when (value) {
+                        SubtitleLanguage.OFF -> R.string.play_off
+                        SubtitleLanguage.AUTO -> R.string.play_auto
+                        SubtitleLanguage.RUSSIAN -> R.string.lang_ru
+                        SubtitleLanguage.GERMAN -> R.string.lang_de
+                        SubtitleLanguage.ENGLISH -> R.string.lang_en
+                    })
+                }, Modifier.focusRequester(first)) { value -> change { it.copy(subtitleLanguage = value) } }
+                SettingChoice(stringResource(R.string.subtitle_text_size), SubtitleTextSize.entries, p.subtitleTextSize, { value ->
+                    value.percent.toString() + "%"
+                }) { value -> change { it.copy(subtitleTextSize = value) } }
+                if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
+            }
+        }
+        SettingsPageLink(stringResource(R.string.settings_group_osd)) { first ->
+            SettingsList(first) {
+                SettingChoice(stringResource(R.string.osd_timeout), listOf(2, 3, 5, 7, 10, 15, 20), p.osdSeconds, { value ->
+                    stringResource(R.string.seconds_value, value)
+                }, Modifier.focusRequester(first)) { value -> change { it.copy(osdSeconds = value) } }
+                SettingChoice(stringResource(R.string.osd_opacity), listOf(50, 60, 70, 80, 90, 100), p.osdOpacity, { value ->
+                    value.toString() + "%"
+                }) { value -> change { it.copy(osdOpacity = value) } }
+                SettingRow(stringResource(R.string.osd_on_start), { change { it.copy(osdOnStart = !it.osdOnStart) } },
+                    checked = p.osdOnStart)
+                SettingRow(stringResource(R.string.settings_osd_clock), { changeAppearance { it.copy(showOsdClock = !it.showOsdClock) } },
+                    checked = a.showOsdClock)
+                SettingRow(stringResource(R.string.settings_osd_technical), { changeAppearance { it.copy(showOsdTechnical = !it.showOsdTechnical) } },
+                    checked = a.showOsdTechnical)
+                SettingsPageLink(stringResource(R.string.settings_osd_actions)) { _ ->
+                    val navigator = LocalSettingsPages.current
+                    OsdLayoutEditor(a.osdLayout, { update -> changeAppearance { it.copy(osdLayout = update(it.osdLayout)) } }) {
+                        navigator.pop()
+                    }
+                }
+                if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
+            }
+        }
+        if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuValue)
+        SettingsConfirmLink(stringResource(R.string.reset_playback), stringResource(R.string.settings_confirm_reset), {
+            scope.launch {
+                try { settings.resetPlaybackSettings(); error = false }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = true }
+            }
+        })
     }
 }
+
+@Composable
+private fun SettingsList(first: FocusRequester, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap), content = content)
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+}
+
+@Composable
+private fun previewLabel(mode: PreviewMode) = stringResource(when (mode) {
+    PreviewMode.OFF -> R.string.play_off
+    PreviewMode.MANUAL -> R.string.preview_manual
+    PreviewMode.AUTOMATIC -> R.string.play_auto
+})

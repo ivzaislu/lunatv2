@@ -335,7 +335,7 @@
     <string name="guide_mapping_search">Поиск EPG-каналов по названию или ID</string>
     <string name="guide_mapping_auto">Использовать автоматическое сопоставление</string>
     <string name="guide_mapping_empty">Нет подходящих каналов. Обновите общий EPG или измените поиск.</string>
-    <string name="lan_import_title">Импорт с телефона или ПК</string>
+    <string name="lan_import_title">Настройки с телефона или ПК</string>
     <string name="lan_import_start">Запустить локальный сервер</string>
     <string name="lan_import_stop">Остановить локальный сервер</string>
     <string name="lan_import_hint">Добавляйте M3U-плейлисты и общие EPG URL через браузер в той же локальной сети.</string>
@@ -522,4 +522,5 @@
     <string name="lan_server_pin">PIN: %1$s</string>
     <string name="lan_server_open">Отсканируйте QR-код или откройте адрес в браузере в той же сети.</string>
     <string name="lan_server_warning">Локальный HTTP не шифруется. Для добавления источников нужен PIN с экрана ТВ. Используйте доверенную сеть.</string>
+    <string name="settings_test_stream_type">Тип потока</string>
 </resources>

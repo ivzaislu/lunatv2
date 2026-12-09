@@ -30,9 +30,6 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var failed by remember { mutableStateOf(false) }
-    var editingOsd by remember { mutableStateOf(false) }
-    var restoreOsd by remember { mutableStateOf(false) }
-    val osdRow = remember { FocusRequester() }
     fun change(update: (AppearancePreferences) -> AppearancePreferences) {
         scope.launch {
             try { settings.updateAppearance(update); failed = false }
@@ -42,19 +39,7 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
     }
     val p = saved
     if (p == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
-    if (editingOsd) {
-        Column(Modifier.fillMaxSize()) {
-            if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
-            OsdLayoutEditor(p.osdLayout, { update -> change { it.copy(osdLayout = update(it.osdLayout)) } }) {
-                editingOsd = false; restoreOsd = true
-            }
-        }
-        return
-    }
-    LaunchedEffect(restoreOsd) {
-        withFrameNanos {}
-        runCatching { (if (restoreOsd) osdRow else first).requestFocus() }
-    }
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.settings_group_vod))
         SettingChoice(stringResource(R.string.ui_poster_columns), (5..8).toList(), p.posterColumns,
@@ -76,21 +61,6 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
                 }) }) { source -> change { it.copy(channelLogoSource = source) } }
         SettingRow(stringResource(R.string.settings_show_numbers), { change { it.copy(showChannelNumbers = !it.showChannelNumbers) } },
             checked = p.showChannelNumbers)
-        SettingChoice(stringResource(R.string.settings_preview_enabled), PreviewMode.entries.toList(), p.previewMode,
-            { mode -> stringResource(when (mode) {
-                PreviewMode.OFF -> R.string.play_off
-                PreviewMode.MANUAL -> R.string.preview_manual
-                PreviewMode.AUTOMATIC -> R.string.play_auto
-            }) }) { mode -> change { it.withPreviewMode(mode) } }
-        if (p.previewMode == PreviewMode.AUTOMATIC)
-            SettingChoice(stringResource(R.string.preview_delay), listOf(1000, 1500, 2000), p.previewDelayMs,
-                { stringResource(R.string.preview_delay_value, it / 1000.0) }) { ms -> change { it.copy(previewDelayMs = ms) } }
-        SettingsHeading(stringResource(R.string.settings_group_osd))
-        SettingRow(stringResource(R.string.settings_osd_clock), { change { it.copy(showOsdClock = !it.showOsdClock) } },
-            checked = p.showOsdClock)
-        SettingRow(stringResource(R.string.settings_osd_technical), { change { it.copy(showOsdTechnical = !it.showOsdTechnical) } },
-            checked = p.showOsdTechnical)
-        SettingRow(stringResource(R.string.settings_osd_actions), { editingOsd = true }, Modifier.focusRequester(osdRow))
         if (failed) Text(stringResource(R.string.source_storage_error), color = C.Secondary)
     }
 }

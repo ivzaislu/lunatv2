@@ -47,7 +47,6 @@ internal fun OsdLayoutEditor(layout: OsdLayout, update: ((OsdLayout) -> OsdLayou
     val first = remember { FocusRequester() }
     SettingsLocalBack(true, onClose)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        SettingsHeading(stringResource(R.string.settings_osd_actions))
         Text(stringResource(R.string.settings_osd_actions_hint), color = C.Secondary, style = T.MenuValue)
         safe.order.forEachIndexed { index, id ->
             key(id) {

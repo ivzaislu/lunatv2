@@ -335,7 +335,7 @@
     <string name="guide_mapping_search">Search EPG channels by name or ID</string>
     <string name="guide_mapping_auto">Use automatic matching</string>
     <string name="guide_mapping_empty">No matching channels. Refresh shared EPG or change the search.</string>
-    <string name="lan_import_title">Import from phone or PC</string>
+    <string name="lan_import_title">Settings from phone or PC</string>
     <string name="lan_import_start">Start local server</string>
     <string name="lan_import_stop">Stop local server</string>
     <string name="lan_import_hint">Add M3U playlists and shared EPG URLs using a browser on the same local network.</string>
@@ -521,4 +521,5 @@
     <string name="lan_server_pin">PIN: %1$s</string>
     <string name="lan_server_open">Scan the QR code or open the address in a browser on the same network.</string>
     <string name="lan_server_warning">Local HTTP is not encrypted. Enter the TV PIN to add sources. Use a trusted network.</string>
+    <string name="settings_test_stream_type">Stream type</string>
 </resources>
