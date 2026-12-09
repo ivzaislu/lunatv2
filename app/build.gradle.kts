@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -36,7 +38,7 @@ val verifyFfmpegAudio = tasks.register("verifyFfmpegAudio") {
                 "and extract the .aar and .aar.sha256 files to the project libs/ directory. See docs/FFMPEG.md."
         }
         val expected = ffmpegChecksum.readText().trim().substringBefore(' ').lowercase()
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
         ffmpegAar.inputStream().buffered().use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
@@ -45,7 +47,7 @@ val verifyFfmpegAudio = tasks.register("verifyFfmpegAudio") {
                 digest.update(buffer, 0, count)
             }
         }
-        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val actual = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         check(actual == expected) { "LunaTV FFmpeg AAR checksum mismatch. Download the matching artifact again." }
     }
 }
