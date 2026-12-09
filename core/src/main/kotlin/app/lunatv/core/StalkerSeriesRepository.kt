@@ -98,6 +98,16 @@ class StalkerSeriesRepository(
         return request { available(it).second }
     }
 
+    override suspend fun categorySummary(kind: MediaKind): VodCategorySummary {
+        require(kind == MediaKind.SERIES)
+        return request { api ->
+            val (supported, rows) = available(api)
+            val counts = linkedMapOf<String, Long?>()
+            for (ns in supported) counts[ns.type] = api.vodEndpointCount(ns)
+            VodCategorySummary(rows, counts)
+        }
+    }
+
     /** Root catalogue retains server pages and traverses modern then legacy.
      * Raw mixed VOD totals are never displayed as the number of series. */
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage {

@@ -2,6 +2,17 @@ package app.lunatv.core
 
 /** A source-scoped catalog. Consumers must not infer availability from metadata. */
 data class VodCategory(val id: String, val title: String, val parentId: String? = null)
+
+/** Small provider summary, never a catalogue scan. Endpoint counts describe
+ * raw rows, not necessarily unique films or series. Null means unknown.
+ * An absent endpoint key means it was not enabled/supported. */
+data class VodCategorySummary(val categories: List<VodCategory>,
+                              val endpointCounts: Map<String, Long?> = emptyMap()) {
+    init {
+        require(categories.size <= 4_000 && categories.map { it.id }.distinct().size == categories.size)
+        require(endpointCounts.size <= 8 && endpointCounts.values.all { it == null || it >= 0 })
+    }
+}
 data class VodPage(val items: List<VodItem>, val next: PageCursor? = null, val total: Long? = null)
 data class VodSeason(val number: Int, val title: String? = null, val providerMetadata: VodMetadata = VodMetadata())
 
@@ -15,6 +26,8 @@ interface VodCatalogRepository {
     val supportsSearch: Boolean get() = false
     val supportsYearFilter: Boolean get() = false
     suspend fun categories(kind: MediaKind): List<VodCategory>
+    /** Default providers expose categories without a reliable cheap count. */
+    suspend fun categorySummary(kind: MediaKind): VodCategorySummary = VodCategorySummary(categories(kind))
     suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage
     /** Query applies to the whole selected catalog BEFORE pagination. Unsupported queries must fail. */
     suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {

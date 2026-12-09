@@ -452,6 +452,34 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     suspend fun seriesCategories(namespace: SeriesNamespace): List<VodCategory> =
         vodCategories(namespace.type)
 
+    /** Exactly one wildcard page for the raw endpoint count. No metadata,
+     * commands, media rows or extra category requests are retained. */
+    suspend fun vodEndpointCount(namespace: SeriesNamespace): Long? {
+        val js = try {
+            authorized("get_ordered_list", mapOf("category" to "*", "genre" to "*",
+                "fav" to "0", "sortby" to "added", "p" to "1"),
+                limit = 2L * 1024 * 1024, type = namespace.type)
+        } catch (e: ProviderException) {
+            if (e.reason == ProviderFailure.UNSUPPORTED) return null
+            throw e
+        }
+        val obj = js.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val total = obj.scalar("total_items")?.toLongOrNull()?.takeIf { it in 0..1_000_000L } ?: return null
+        val data = vodRows(js, 1_000)
+        val count = data.size().toLong()
+        if (count > total || count == 0L && total > 0) return null
+        val size = obj.scalar("max_page_items")?.toLongOrNull()?.takeIf { it in 1..1_000 }
+        if (size != null && count != minOf(size, total)) return null
+        val ids = HashSet<String>()
+        for (value in data) {
+            currentCoroutineContext().ensureActive()
+            val id = value.takeIf { it.isJsonObject }?.asJsonObject?.scalar("id")?.let { clean(it, 128) }
+                ?: return null
+            if (!ids.add(id)) return null
+        }
+        return total
+    }
+
     /** Root catalogue, season list, or episodes of ONE selected season.
      * Each call reads exactly one bounded portal response. No eager episode scan. */
     suspend fun seriesPage(namespace: SeriesNamespace, page: Int,

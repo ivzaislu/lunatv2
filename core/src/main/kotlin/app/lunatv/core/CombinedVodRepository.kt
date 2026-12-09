@@ -23,21 +23,50 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     private val categoryLock = Mutex()
     private val groups = mutableMapOf<MediaKind, Groups>()
 
-    private suspend fun groups(kind: MediaKind): Groups = categoryLock.withLock {
+    private fun buildGroups(kind: MediaKind, rowsBySource: Map<String, List<VodCategory>>): Groups {
         require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
-        groups[kind] ?: run {
-            val names = linkedMapOf<String, MutableList<Segment>>()
-            for (part in parts) {
-                val rows = part.categories(kind)
-                require(rows.size <= 10_000 && rows.map { it.id }.distinct().size == rows.size)
-                for (category in rows) names.getOrPut(category.title) { arrayListOf() }
-                    .add(Segment(part, category.id))
-            }
-            val categories = names.keys.map { VodCategory(PlaylistIdentity.digest("vod.group.all", kind.name, it), it) }
-            Groups(categories, categories.associate { it.id to names.getValue(it.title).toList() })
-                .also { groups[kind] = it }
+        require(rowsBySource.keys.all { it in sourceIds })
+        val names = linkedMapOf<String, MutableList<Segment>>()
+        for (part in parts) {
+            val rows = rowsBySource[part.sourceId].orEmpty()
+            require(rows.size <= 10_000 && rows.map { it.id }.distinct().size == rows.size)
+            for (category in rows) names.getOrPut(category.title) { arrayListOf() }
+                .add(Segment(part, category.id))
         }
+        val categories = names.keys.map { VodCategory(PlaylistIdentity.digest("vod.group.all", kind.name, it), it) }
+        return Groups(categories, categories.associate { it.id to names.getValue(it.title).toList() })
     }
+
+    /** Install persisted/fresh category summaries without calling the portal again.
+     * Existing page cursors retain their original route, even after refresh. */
+    suspend fun replaceCategories(kind: MediaKind, rowsBySource: Map<String, List<VodCategory>>): List<VodCategory> =
+        categoryLock.withLock {
+            buildGroups(kind, rowsBySource).also { groups[kind] = it }.rows
+        }
+
+    private suspend fun groups(kind: MediaKind): Groups = categoryLock.withLock {
+        groups[kind] ?: buildGroups(kind, parts.associate { it.sourceId to it.categories(kind) })
+            .also { groups[kind] = it }
+    }
+
+    private val routeLock = Mutex()
+    private val routes = LinkedHashMap<String, List<Segment>>(16, .75f, true)
+    private suspend fun route(scope: String, segments: List<Segment>?, cursorRoute: String?): Pair<String, List<Segment>> =
+        routeLock.withLock {
+            if (cursorRoute != null) {
+                val saved = routes[cursorRoute] ?: throw ProviderException(ProviderFailure.INCOMPLETE)
+                require(cursorRoute == routeId(scope, saved))
+                return@withLock cursorRoute to saved
+            }
+            val rows = requireNotNull(segments)
+            val id = routeId(scope, rows)
+            routes[id] = rows
+            while (routes.size > 16) routes.remove(routes.keys.first())
+            id to rows
+        }
+
+    private fun routeId(scope: String, rows: List<Segment>): String = PlaylistIdentity.digest(
+        "vod.all.route", scope, *rows.flatMap { listOf(it.repository.sourceId, it.category.orEmpty()) }.toTypedArray())
 
     override suspend fun categories(kind: MediaKind): List<VodCategory> = groups(kind).rows
 
@@ -48,15 +77,16 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
         require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
         require(query.order == VodOrder.SOURCE && (query.text.isBlank() || supportsSearch) &&
             (query.year == null || supportsYearFilter))
-        val segments = if (categoryId == null) parts.map { Segment(it, null) }
-            else groups(kind).segments[categoryId] ?: error("Unknown category")
-        val scope = PlaylistIdentity.digest("vod.all.page", revision, kind.name, categoryId.orEmpty(),
+        val scope = PlaylistIdentity.digest("vod.all.page.v2", revision, kind.name, categoryId.orEmpty(),
             query.text, query.year?.toString().orEmpty())
-        val raw = cursor?.opaque?.split(':', limit = 3)
-        if (raw != null) require(raw.size == 3 && raw[0] == scope)
-        var index = raw?.get(1)?.toIntOrNull() ?: if (raw == null) 0 else error("Invalid cursor")
+        val raw = cursor?.opaque?.split(':', limit = 4)
+        if (raw != null) require(raw.size == 4 && raw[0] == scope)
+        val current = if (raw != null) null else if (categoryId == null) parts.map { Segment(it, null) }
+            else groups(kind).segments[categoryId] ?: error("Unknown category")
+        val (routeId, segments) = route(scope, current, raw?.get(1))
+        var index = raw?.get(2)?.toIntOrNull() ?: if (raw == null) 0 else error("Invalid cursor")
         require(index in segments.indices)
-        var inner = raw?.get(2)?.takeIf { it.isNotEmpty() }?.let(::PageCursor)
+        var inner = raw?.get(3)?.takeIf { it.isNotEmpty() }?.let(::PageCursor)
         while (index < segments.size) {
             val segment = segments[index]
             val page = VodPagePolicy.catalog(segment.repository.sourceId, kind,
@@ -64,7 +94,7 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
             require(page.next?.opaque != "" && (page.next == null || page.next.opaque != inner?.opaque))
             val nextIndex = if (page.next != null) index else index + 1
             val next = if (nextIndex < segments.size)
-                PageCursor("$scope:$nextIndex:${page.next?.opaque.orEmpty()}") else null
+                PageCursor("$scope:$routeId:$nextIndex:${page.next?.opaque.orEmpty()}") else null
             if (page.items.isNotEmpty()) return VodPage(page.items, next)
             // Empty terminal pages are skipped. Empty nonterminal pages are invalid.
             require(page.next == null)

@@ -34,6 +34,14 @@ class StalkerMovieRepository(
         return request { it.movieCategories() }
     }
 
+    override suspend fun categorySummary(kind: MediaKind): VodCategorySummary {
+        movie(kind)
+        return request { api ->
+            VodCategorySummary(api.movieCategories(),
+                mapOf("vod" to api.vodEndpointCount(StalkerApi.SeriesNamespace.LEGACY)))
+        }
+    }
+
     /** Count raw portal rows, not just movies. Skip legacy-only pages internally.
      * Unknown movie-only total stays unknown. */
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage =
