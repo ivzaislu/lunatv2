@@ -216,7 +216,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             SourceEditSection.AGENT -> "agent"
             SourceEditSection.FORMAT -> "format"
             SourceEditSection.AUTH -> "auth"
-            else -> if (source.loadLive) "logo" else "agent"
+            else -> if (returnChild == PlaylistSettingsChild.TMDB) "tmdb" else if (source.loadLive) "logo" else "agent"
         }
         fun advancedFocus(id: String) = if (advancedTarget == id) Modifier.focusRequester(firstAdvanced) else Modifier
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
@@ -250,7 +250,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     SettingRow(stringResource(R.string.playlist_device_auth), { onEdit(source, SourceEditSection.AUTH) },
                         advancedFocus("auth"), enabled = !operationBusy)
                 if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries))
-                    SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) })
+                    SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) },
+                        advancedFocus("tmdb"))
                 ErrorLine(error)
             }
         }
@@ -413,7 +414,9 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
         }
     }
     LaunchedEffect(ready) { if (ready) { withFrameNanos {}; runCatching { first.requestFocus() } } }
-    LaunchedEffect(adding) { if (adding) { withFrameNanos {}; runCatching { input.requestFocus() } } }
+    LaunchedEffect(adding) {
+        if (adding) { withFrameNanos {}; runCatching { input.requestFocus() } }
+    }
 }
 
 @Composable

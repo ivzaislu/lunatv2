@@ -186,4 +186,36 @@ class EpgCacheStoreTest {
                 assertEquals("new", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel", emptyList(), null, 100, 200).single().title)
             }
     }
+    @Test fun selectedFeedOwnsDuplicateChannelForSchedulesAndNowNext() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                fun publish(url: String, title: String): EpgSnapshot {
+                    val scope = epgFeedScope(url)
+                    val generation = cache.begin(scope)
+                    cache.append(listOf(row(scope, generation, title)))
+                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "channel", "", "channel")))
+                    return EpgSnapshot(scope, scope, generation, 0, 1000, 100, 1, 1, 100, 200)
+                        .also { cache.publish(it, notify = false) {} }
+                }
+                val a = publish("https://a.test/guide", "A")
+                val b = publish("https://b.test/guide", "B")
+                val manifest = cache.publishManifest("global", listOf(0 to a, 1 to b)) {}
+                assertEquals("A", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel",
+                    emptyList(), null, 100, 200).single().title)
+                assertEquals("B", cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel",
+                    emptyList(), null, 100, 200, setOf(b.sourceId)).single().title)
+                assertTrue(cache.readResolved(GLOBAL_EPG_SCOPE, "global", "channel",
+                    emptyList(), null, 100, 200, setOf("missing")).isEmpty())
+                val key = app.lunatv.core.GuideChannelKey("playlist", "channel")
+                val input = GuideInput(listOf("https://a.test/guide", "https://b.test/guide"),
+                    0, mapOf(key to "channel"), shared = true, selectedScopes = setOf(b.sourceId))
+                assertEquals("B", cache.readSchedules(GLOBAL_EPG_SCOPE, "global", 100, 200,
+                    listOf(key), input, emptyMap())!!.second.single().programmes.single().title)
+                assertEquals(1L, db.epg().countProgrammes(a.sourceId, a.generation))
+                assertEquals(1L, db.epg().countProgrammes(b.sourceId, b.generation))
+                assertEquals(manifest.generation, cache.snapshot(GLOBAL_EPG_SCOPE)!!.generation)
+            }
+    }
+
 }

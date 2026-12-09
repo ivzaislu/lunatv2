@@ -80,7 +80,7 @@ private fun TvTextEditor(label: String, initial: String, secret: Boolean,
                 keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
                     imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { commit() }))
-            SettingRow(stringResource(R.string.save_source), ::commit)
+            SettingRow(stringResource(R.string.ui_apply), ::commit)
         }
         LaunchedEffect(Unit) {
             snapshotFlow { window.isWindowFocused }.first { it }

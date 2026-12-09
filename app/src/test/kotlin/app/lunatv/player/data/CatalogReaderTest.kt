@@ -694,4 +694,26 @@ class CatalogReaderTest {
             assertTrue(guide.cachedSchedules(keys, window)!![0].programmes.isEmpty())
         }
     }
+    @Test fun explicitPlaylistGuideSelectionPreservesSharedCacheAndProviderChoice() = runBlocking {
+        val header = JSONObject().put("epgUrls", org.json.JSONArray(listOf("https://provider.test/epg.xml"))).toString()
+        val ticket = publish(listOf(entry(0)), header)
+        val urls = listOf("https://a.test/epg.xml", "https://b.test/epg.xml")
+        var selection: Set<String>? = null
+        val reader = CatalogReader(db, playlistGuide = { selection }) { urls }
+        val ref = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1))
+            .page(null, 0).single().ref
+        val auto = reader.guideInput(listOf(ref))!!
+        assertTrue(auto.shared)
+        assertNull(auto.selectedScopes)
+        selection = setOf(epgFeedScope(urls[1]))
+        val selected = reader.guideInput(listOf(ref))!!
+        assertTrue(selected.shared)
+        assertEquals(auto.fingerprint(ref), selected.fingerprint(ref))
+        assertEquals(selection, selected.selectedScopes)
+        selection = emptySet()
+        val provider = reader.guideInput(listOf(ref))!!
+        assertFalse(provider.shared)
+        assertEquals(listOf("https://provider.test/epg.xml"), provider.urls)
+    }
+
 }
