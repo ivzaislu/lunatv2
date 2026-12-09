@@ -159,7 +159,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         LaunchedEffect(selected, ordered.map { it.id }) {
             val index = ordered.indexOfFirst { it.id == lastSelected }.coerceAtLeast(0)
             if (ordered.isNotEmpty()) list.scrollToItem(index)
-            repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect }
+            repeat(10) { withFrameNanos {}; if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false)) return@LaunchedEffect }
         }
         return
     }
@@ -263,7 +263,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         }
     }
     LaunchedEffect(source.id, child) {
-        repeat(10) { withFrameNanos {}; if (runCatching { entry.requestFocus() }.getOrDefault(false)) return@LaunchedEffect }
+        repeat(10) { withFrameNanos {}; if (runCatching { val result: Any? = entry.requestFocus(); result != false }.getOrDefault(false)) return@LaunchedEffect }
     }
 }
 
@@ -415,8 +415,12 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         if (section == SourceEditSection.ALL || section == SourceEditSection.CONTENT) {
         Text(stringResource(R.string.content_selection), color = C.Secondary)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (kind != SourceKind.VPORTAL) TvButton(stringResource(R.string.nav_tv), { live = !live }, selected = live, enabled = !busy)
-            TvButton(stringResource(R.string.nav_movies), { movies = !movies }, selected = movies, enabled = !busy)
+            if (kind != SourceKind.VPORTAL) TvButton(stringResource(R.string.nav_tv), { live = !live },
+                Modifier.then(if (section == SourceEditSection.CONTENT) Modifier.focusRequester(first) else Modifier),
+                selected = live, enabled = !busy)
+            TvButton(stringResource(R.string.nav_movies), { movies = !movies },
+                Modifier.then(if (section == SourceEditSection.CONTENT && kind == SourceKind.VPORTAL) Modifier.focusRequester(first) else Modifier),
+                selected = movies, enabled = !busy)
             TvButton(stringResource(R.string.nav_series), { series = !series }, selected = series, enabled = !busy)
         }
         }

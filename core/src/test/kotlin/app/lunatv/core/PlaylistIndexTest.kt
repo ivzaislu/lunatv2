@@ -117,4 +117,26 @@ class PlaylistIndexTest {
         try { assertTrue(executor.invokeAll(jobs).all { it.get() }) }
         finally { executor.shutdownNow() }
     }
+    @Test fun groupVisibilityPreservesOriginalRefsAndNewGroupPolicy() {
+        val index = PlaylistIndex.build("s", "gen", listOf(
+            PlaylistSeed(0, "One", "Z", null, null, "one"),
+            PlaylistSeed(1, "Two", "A", null, null, "two"),
+            PlaylistSeed(2, "Three", "Z", null, null, "three")))
+        val ids = index.groups.map { it.id }
+        val policy = PlaylistGroupPolicy().setShowNew(ids, false).setVisible(ids[0], false)
+        val filtered = index.withGroups(policy)
+        assertEquals(1, filtered.count)
+        assertEquals("A", filtered.groups.single().name)
+        val ref = filtered.filtered(null, CatalogQuery()).single().ref
+        assertEquals(1, ref.ordinal)
+        assertEquals(index.filtered(null, CatalogQuery())[1].ref.stableId, ref.stableId)
+        assertFalse(policy.visible("new"))
+        val all = index.withGroups(policy.setAll(ids, true).copy(alphabetical = true))
+        assertEquals(listOf("A", "Z"), all.groups.map { it.name })
+        assertEquals(3, all.count)
+        val hidden = index.withGroups(policy.setAll(ids, false))
+        assertEquals(0, hidden.count)
+        assertEquals(0, PlaylistIndex.combine(listOf(hidden)).count)
+    }
+
 }
