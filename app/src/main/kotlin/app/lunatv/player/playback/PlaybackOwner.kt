@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.lunatv.core.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal enum class PlaybackMode { PREVIEW, FULLSCREEN }
 
@@ -40,6 +42,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
         launch = value
         mode = destination
         if (destination == PlaybackMode.FULLSCREEN) {
+            value.seriesTarget?.let { it.queue.started(it.item) }
             tracker = value.libraryItem?.let { item -> HistoryTracker(item) { record(item, it) } }
             archiveTracker = value.archiveProgramme?.let { programme ->
                 val item = ArchiveHistoryItem.from(programme, value.info?.sourceName.orEmpty())
@@ -122,6 +125,20 @@ internal class PlaybackOwner(val session: PlaybackSession,
         open(next, PlaybackMode.FULLSCREEN)
         return true
     }
+    /** Natural end only; an async lookup must never reopen a player closed by Back. */
+    suspend fun advanceSeries(expected: PlaybackLaunch, preferences: PlaybackPreferences): Boolean {
+        fun ended() = mode == PlaybackMode.FULLSCREEN && launch === expected &&
+            session.state.value.stage == ConnectionStage.FINISHED &&
+            session.state.value.playback.phase == PlayPhase.ENDED
+        if (!ended()) return false
+        val target = expected.seriesTarget ?: return false
+        val next = target.queue.next(target.item, preferences) ?: return false
+        currentCoroutineContext().ensureActive()
+        if (!ended()) return false
+        open(next, PlaybackMode.FULLSCREEN)
+        return true
+    }
+
     fun closePreview() { if (mode == PlaybackMode.PREVIEW) stop() }
     // StateFlow delivery is asynchronous. A switch/Back can happen before the
     // history collector observes the most recent session sample.

@@ -38,6 +38,57 @@ class PlaybackOwnerTest {
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
 
+    @Test fun episodeQueueAdvancesOnlyOnNaturalEndAndStopsAtSeasonBoundary() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session) { _, _ -> }
+        val series = VodKey("source", MediaKind.SERIES, "series")
+        fun episode(season: Int, number: Int) = VodItem(
+            VodKey("source", MediaKind.EPISODE, "$season:$number"), "Episode $number",
+            parentSeriesId = series.mediaId, season = season, episode = number)
+        val first = episode(1, 1)
+        val second = episode(1, 2)
+        val requests = mutableListOf<Int>()
+        val repo = object : PlayableVodRepository {
+            override val sourceId = series.sourceId
+            override suspend fun categories(kind: MediaKind) = emptyList<VodCategory>()
+            override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?) = VodPage(emptyList())
+            override suspend fun details(key: VodKey): VodItem = error("not needed")
+            override suspend fun seasons(series: VodKey) = listOf(VodSeason(1), VodSeason(2))
+            override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage {
+                requests += season
+                return VodPage(if (season == 1) listOf(first, second) else listOf(episode(2, 1)))
+            }
+            override suspend fun resolve(key: VodKey) = PlayableStream("https://example.test/" + key.mediaId)
+        }
+        val started = mutableListOf<VodKey>()
+        val queue = SeriesPlaybackQueue(repo, "Source", dispatcher) { started += it.key }
+        val prefs = PlaybackPreferences()
+        try {
+            val launch = queue.launch(first, prefs)
+            owner.open(launch, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertFalse(owner.advanceSeries(launch, prefs))
+            assertTrue(requests.isEmpty())
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ENDED, playbackExpected = false)
+            advanceTimeBy(300); runCurrent()
+            assertTrue(owner.advanceSeries(launch, prefs))
+            runCurrent()
+            val next = owner.launch!!
+            assertEquals(second.key, next.seriesTarget?.item?.key)
+            assertFalse(owner.advanceSeries(launch, prefs))
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ENDED, playbackExpected = false)
+            advanceTimeBy(300); runCurrent()
+            assertFalse(owner.advanceSeries(next, prefs))
+            assertEquals(listOf(1, 1), requests)
+            assertEquals(listOf(first.key, second.key), started)
+            assertEquals(2, engine.streams.size)
+            owner.stop()
+            assertFalse(owner.advanceSeries(next, prefs))
+        } finally { owner.release() }
+    }
+
     @Test fun combinedQueueAllowsCrossPlaylistGroupSelectionButNotForeignQueue() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

@@ -31,6 +31,7 @@ class PlaybackInfo(val title: String, val sourceName: String, val number: String
 }
 
 class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPreferences, val info: PlaybackInfo? = null, val libraryItem: LibraryItem? = null) {
+    internal var seriesTarget: SeriesPlaybackTarget? = null
     internal var liveTarget: LiveTarget? = null
         private set
     internal var archiveProgramme: GuideProgramme? = null

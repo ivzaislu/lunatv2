@@ -13,6 +13,8 @@ import app.lunatv.core.PlaybackSpeedPolicy
 import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import app.lunatv.core.PlayPhase
 import kotlinx.coroutines.CancellationException
 import app.lunatv.player.navigation.Section
 import app.lunatv.player.R
@@ -33,6 +35,17 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val settings = graph.settings
     val prefs by settings.playback.collectAsStateWithLifecycle(initialValue = launch.preferences)
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
+    val latestPrefs by rememberUpdatedState(prefs)
+    LaunchedEffect(launch) {
+        if (launch.seriesTarget == null) return@LaunchedEffect
+        session.state.first { it.stage == ConnectionStage.FINISHED && it.playback.phase == PlayPhase.ENDED }
+        try { owner.advanceSeries(launch, latestPrefs) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            if (owner.launch === launch)
+                android.widget.Toast.makeText(context, R.string.ui_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val scope = rememberCoroutineScope()
     var saveFailed by remember { mutableStateOf(false) }
     val activity = context as? Activity

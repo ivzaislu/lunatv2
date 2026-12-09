@@ -13,7 +13,17 @@ import app.lunatv.player.data.XtreamSeriesRepository
  */
 internal val LocalVodBrowseMemory = staticCompositionLocalOf<VodBrowseMemory?> { null }
 
+internal data class VodEpisodePosition(val series: VodKey, val season: Int, val episode: VodKey? = null)
+
 internal class VodViewport {
+    var actionsKey by mutableStateOf<VodKey?>(null)
+    var episodesOpen by mutableStateOf(false)
+    var episodePosition by mutableStateOf<VodEpisodePosition?>(null)
+    fun closeActions() {
+        episodesOpen = false
+        actionsKey = null
+        episodePosition = null
+    }
     var feed by mutableStateOf(VodFeed())
     var focused by mutableStateOf<VodKey?>(null)
     val grid = LazyGridState()
@@ -31,7 +41,7 @@ internal class VodBrowseSession {
         while (views.size > 3) views.remove(views.keys.first())
         return value
     }
-    fun trim() { views.entries.removeAll { it.value.feed.items.size > 2000 } }
+    fun trim() { views.entries.removeAll { it.value.feed.items.size > 2000 && !it.value.episodesOpen } }
 }
 
 internal class VodBrowseMemory {
