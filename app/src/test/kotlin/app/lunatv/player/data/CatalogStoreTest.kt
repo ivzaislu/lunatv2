@@ -161,10 +161,10 @@ class CatalogStoreTest {
             val source = sources.add("Films", SourceKind.XTREAM, connection, live = false, movies = true, series = false)
             val selected = sources.movieSources.first().single()
             val repo = XtreamMovieRepository(selected, sources)
-            val json = (1..110).joinToString(",", "[", "]") { i ->
-                """{"stream_id":$i,"name":"Film $i","category_id":"${if (i <= 55) "1" else "2"}","year":2024,"container_extension":"mp4"}"""
+            fun json(range: IntRange, category: String) = range.joinToString(",", "[", "]") { i ->
+                """{"stream_id":$i,"name":"Film $i","category_id":"$category","year":2024,"container_extension":"mp4"}"""
             }
-            server.enqueue(MockResponse().setBody(json))
+            server.enqueue(MockResponse().setBody(json(1..55, "1")))
             val first = repo.queryPage(MediaKind.MOVIE, "1", VodQuery(year = 2024), null)
             assertEquals(50, first.items.size)
             assertEquals(55L, first.total)
@@ -172,7 +172,10 @@ class CatalogStoreTest {
             assertEquals(5, second.items.size)
             assertNull(second.next)
             assertEquals(1, server.requestCount)
+            assertEquals("1", server.takeRequest().requestUrl!!.queryParameter("category_id"))
+            server.enqueue(MockResponse().setBody(json(56..110, "2")))
             val match = repo.queryPage(MediaKind.MOVIE, "2", VodQuery(text = "Film 110"), null)
+            assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("category_id"))
             assertEquals("110", match.items.single().key.mediaId)
             val movie = VodKey(source.id, MediaKind.MOVIE, "110")
             server.enqueue(MockResponse().setBody("""{"movie_data":{"stream_id":110,"name":"Film 110","container_extension":"mp4"}}"""))
@@ -183,7 +186,7 @@ class CatalogStoreTest {
                 repo.page(MediaKind.MOVIE, null, null)
                 fail("Disabled source must not read cached data")
             } catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
-            assertEquals(2, server.requestCount)
+            assertEquals(3, server.requestCount)
         }
     }
 

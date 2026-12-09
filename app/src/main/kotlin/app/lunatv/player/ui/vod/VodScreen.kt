@@ -400,7 +400,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         if (!yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
             if (feed.items.isEmpty()) {
                 when {
-                    failed -> RetryVod(::retryPage)
+                    failed -> RetryVod(retry = ::retryPage)
                     preferInitialCategory && !session.categoryInitialized && categoryLoad == VodLoad.Failed ->
                         RetryVod { revision++ }
                     preferInitialCategory && !session.categoryInitialized && categoryLoad is VodLoad.Ready &&
@@ -424,7 +424,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
                     restoreFocusAllowed = !categoriesOpen && contextTarget == null,
                     searchFocused = searchFocused)
-                if (failed) RetryVod(::retryPage)
+                if (failed) RetryVod(retry = ::retryPage)
                 else if (fetching) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
                 LaunchedEffect(grid, feed.items.size, feed.hasMore, fetching, failed, categoriesOpen, contextTarget != null) {
                     if (feed.hasMore && !fetching && !failed && !categoriesOpen && contextTarget == null) {

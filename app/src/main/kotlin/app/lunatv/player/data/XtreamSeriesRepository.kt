@@ -100,10 +100,14 @@ internal class XtreamSeriesRepository(
 
     override suspend fun resolve(key: VodKey): PlayableStream {
         val (seriesId, episodeId) = episodeIds(key)
-        // Xtream playback is an ID/container route, not a short-lived portal token.
-        // Reuse the validated, recent info instead of downloading all episodes on
-        // every play/retry; build the playback URL anew from the current client.
-        val episode = info(seriesId).episodes.firstOrNull { it.id == episodeId }
+        // A browse snapshot is descriptive, not proof of current availability.
+        // Re-read the exact episode at each resolve, including retries/history.
+        val latest = detailMutex.withLock {
+            request { it.seriesInfo(seriesId) }.also {
+                currentInfo = CachedInfo(seriesId, it, System.nanoTime())
+            }
+        }
+        val episode = latest.episodes.firstOrNull { it.id == episodeId }
             ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
         return request { api -> api.episodeStream(episode) }
     }
