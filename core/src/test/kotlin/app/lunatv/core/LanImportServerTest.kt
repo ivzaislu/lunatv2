@@ -109,4 +109,25 @@ class LanImportServerTest {
         }
         assertEquals(9118, LanImportPolicy.PORT)
     }
+    @Test fun persistentServerRequiresTvPinAndNeverExposesItInForms() {
+        val received = CopyOnWriteArrayList<LanImportRequest>()
+        val pin = "12345678"
+        LanImportServer(loopback, 8, 0, accessPin = pin) { received.add(it); LanImportResult.SAVED }.use { server ->
+            server.start()
+            val page = send(server, "GET / HTTP/1.1\r\nHost: ${URI(server.url).authority}\r\n\r\n")
+            assertTrue(page.contains("name=\"pin\""))
+            assertFalse(page.contains(pin))
+            val form = "url=${encode("https://example.com/guide.xml")}"
+            assertTrue(post(server, "/epg", form).startsWith("HTTP/1.1 403"))
+            assertTrue(post(server, "/epg", "$form&pin=00000000").startsWith("HTTP/1.1 403"))
+            assertTrue(received.isEmpty())
+            assertTrue(post(server, "/epg", "$form&pin=$pin").startsWith("HTTP/1.1 200"))
+            assertTrue(post(server, "/playlist", "name=TV&$form&pin=$pin").startsWith("HTTP/1.1 200"))
+            assertEquals(2, received.size)
+            repeat(3) { assertTrue(post(server, "/epg", "$form&pin=00000000").startsWith("HTTP/1.1 403")) }
+            assertTrue(post(server, "/epg", "$form&pin=$pin").startsWith("HTTP/1.1 429"))
+            assertEquals(2, received.size)
+        }
+    }
+
 }

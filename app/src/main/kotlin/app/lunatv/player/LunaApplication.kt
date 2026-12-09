@@ -52,7 +52,10 @@ class AppGraph(app: Application) {
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
+    internal val lanServer by lazy { LanServerController(app, this, historyScope) }
     init {
+        // App-owned, not tied to the settings drawer's composition/lifecycle.
+        lanServer
         historyScope.launch {
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }

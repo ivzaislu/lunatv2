@@ -16,6 +16,11 @@ internal enum class PlaylistSort { NAME, NAME_DESC, TYPE }
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
+    private val lanServerEnabledKey = booleanPreferencesKey("lan_server_enabled_v1")
+    internal val lanServerEnabled = store.data.map { it[lanServerEnabledKey] ?: false }.distinctUntilChanged()
+    internal suspend fun setLanServerEnabled(enabled: Boolean) {
+        store.edit { it[lanServerEnabledKey] = enabled }
+    }
     private val playlistSortKey = stringPreferencesKey("playlist_sort_v1")
     internal val playlistSort = store.data.map { p ->
         PlaylistSort.entries.firstOrNull { it.name == p[playlistSortKey] } ?: PlaylistSort.NAME

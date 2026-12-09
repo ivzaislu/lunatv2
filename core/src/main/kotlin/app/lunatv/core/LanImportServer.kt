@@ -47,6 +47,7 @@ class LanImportServer(
     private val address: Inet4Address,
     private val prefix: Int,
     private val port: Int = LanImportPolicy.PORT,
+    private val accessPin: String? = null,
     private val handle: (LanImportRequest) -> LanImportResult
 ) : Closeable {
     private val closed = AtomicBoolean()
@@ -55,6 +56,10 @@ class LanImportServer(
     private var active: Socket? = null
     private var worker: Thread? = null
     private var writes = 0
+    private var writeWindow = System.nanoTime()
+    private var failedPins = 0
+    private var pinWindow = System.nanoTime()
+    init { require(accessPin == null || accessPin.matches(Regex("[0-9]{8}"))) }
     // Invisible per-activation form token, not a pairing code or user authentication.
     private val formToken = ByteArray(24).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
@@ -64,8 +69,8 @@ class LanImportServer(
     }
 
     /** State of this listener, independent of other users of its former port. */
-    internal val isListening: Boolean get() = synchronized(lock) {
-        listener?.let { it.isBound && !it.isClosed } == true
+    val isListening: Boolean get() = synchronized(lock) {
+        listener?.let { it.isBound && !it.isClosed } == true && worker?.isAlive == true
     }
 
     fun start() = synchronized(lock) {
@@ -144,7 +149,9 @@ class LanImportServer(
         requireHttp("transfer-encoding" !in headers && "expect" !in headers)
         if (request[0] == "GET" && request[1] in setOf("/", "/playlist", "/epg")) {
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
-            respond(socket, 200, PAGE.replace("FORM_TOKEN", formToken)); return
+            val pinField = if (accessPin == null) "" else
+                """<label>PIN shown on TV<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label>"""
+            respond(socket, 200, PAGE.replace("FORM_TOKEN", formToken).replace("PIN_FIELD", pinField)); return
         }
         requireHttp(request[0] == "POST", 405)
         requireHttp(request[1] in setOf("/playlist", "/epg"), 404)
@@ -166,13 +173,27 @@ class LanImportServer(
         try {
             for (part in String(bytes, Charsets.UTF_8).split('&')) {
                 val idx = part.indexOf('=')
-                requireHttp(idx > 0 && fields.size < 3)
+                requireHttp(idx > 0 && fields.size < 4)
                 val key = URLDecoder.decode(part.substring(0, idx), "UTF-8")
                 requireHttp(key !in fields)
                 fields[key] = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
             }
         } catch (_: IllegalArgumentException) { throw Rejected() }
         requireHttp(fields.remove("form_token") == formToken, 403, "Refresh the import page and submit again.")
+        if (accessPin != null) {
+            val now = System.nanoTime()
+            if (now - pinWindow >= TimeUnit.MINUTES.toNanos(1)) {
+                pinWindow = now
+                failedPins = 0
+            }
+            requireHttp(failedPins < 5, 429, "Too many incorrect PIN attempts. Try again in a minute.")
+            val supplied = fields.remove("pin").orEmpty()
+            if (!java.security.MessageDigest.isEqual(accessPin.toByteArray(Charsets.UTF_8),
+                    supplied.toByteArray(Charsets.UTF_8))) {
+                failedPins++
+                throw Rejected(403, "Enter the PIN shown in LunaTV settings.")
+            }
+        }
         val payload = try {
             val url = fields["url"]?.trim() ?: throw Rejected()
             require(url.length <= 8192 && PlaylistStreamPolicy.validUrl(url))
@@ -185,6 +206,11 @@ class LanImportServer(
             }
         } catch (_: IllegalArgumentException) { throw Rejected() }
         requireHttp(!closed.get(), 503)
+        val now = System.nanoTime()
+        if (now - writeWindow >= TimeUnit.HOURS.toNanos(1)) {
+            writeWindow = now
+            writes = 0
+        }
         requireHttp(writes < 64, 429)
         writes++
         val result = handle(payload)
@@ -220,13 +246,13 @@ class LanImportServer(
 
     companion object {
         private const val PAGE = """<p>Add sources to your TV. No existing settings are exposed.</p>
-<fieldset><legend>M3U playlist</legend><form method="post" action="/playlist" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">
+<fieldset><legend>M3U playlist</legend><form method="post" action="/playlist" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">PIN_FIELD
 <label>Name<input name="name" required maxlength="120" autocomplete="off"></label>
 <label>M3U URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
 <button type="submit">Add and import playlist</button></form></fieldset>
-<fieldset><legend>Shared EPG</legend><form method="post" action="/epg" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">
+<fieldset><legend>Shared EPG</legend><form method="post" action="/epg" accept-charset="UTF-8"><input type="hidden" name="form_token" value="FORM_TOKEN">PIN_FIELD
 <label>XMLTV / XMLTV.GZ URL<input name="url" type="url" required maxlength="8192" autocomplete="off" placeholder="https://..."></label>
 <button type="submit">Add EPG source</button></form></fieldset>
-<p>Keep the TV import screen open until finished.</p>"""
+<p>The server stays available while enabled in LunaTV. Turn it off when no longer needed.</p>"""
     }
 }
