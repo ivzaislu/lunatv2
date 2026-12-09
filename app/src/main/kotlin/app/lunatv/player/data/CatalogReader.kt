@@ -48,7 +48,22 @@ internal class CatalogReader(
         withContext(Dispatchers.IO) {
             val native = nativeGuide(ref) ?: return@withContext null
             val api = stalkerSession?.invoke(ref.sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-            val result = stalkerGuide.load(ref, native.channel, window, native.shift, api, force)
+            val now = System.currentTimeMillis()
+            val preferBulk = !force && window.startMs >= now - 30 * 60_000L &&
+                window.endMs <= now + 6 * 3600000L
+            val result = stalkerGuide.load(ref, native.channel, window, native.shift, api, force, preferBulk)
+            currentCoroutineContext().ensureActive()
+            transaction { validate(ref.sourceId, ref.generation) }
+            result
+        }
+
+    suspend fun nativeNowNext(ref: PlaylistRef, window: GuideWindow, warm: Boolean = false): GuideSchedule? =
+        withContext(Dispatchers.IO) {
+            val native = nativeGuide(ref) ?: return@withContext null
+            val result = if (warm) {
+                val api = stalkerSession?.invoke(ref.sourceId) ?: return@withContext null
+                stalkerGuide.warmNowNext(ref, native.channel, window, native.shift, api)
+            } else stalkerGuide.cachedNowNext(ref, native.channel, window, native.shift)
             currentCoroutineContext().ensureActive()
             transaction { validate(ref.sourceId, ref.generation) }
             result

@@ -130,15 +130,15 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         catch (_: Exception) { cached = null }
         finally { cacheReadComplete = true }
     }
-    // Time scrolling and row scrolling never trigger networking. Only the initial
-    // request/configuration change and the explicit refresh action can refresh.
+    // XMLTV stays source-wide. Native Stalker rows are loaded on demand below,
+    // because they do not have a source-wide SQLite publication.
     LaunchedEffect(repository, feeds, refreshRequest) {
         try {
             if (handledRefresh != refreshRequest) {
                 handledRefresh = refreshRequest
                 repository.requestRefresh()
             }
-            repository.schedules(keys, baseWindow)
+            repository.refreshXmltv(keys, baseWindow)
             loadFailed = false
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadFailed = true }
@@ -215,14 +215,15 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.SHORT) }
     val time = { value: Long -> formatter.format(Date(value)) }
     val date = { value: Long -> dateFormatter.format(Date(value)) }
-    val selectedRead = if (selectedWindow == baseWindow) {
-        val schedule = selectedRow?.let { schedules[GuideChannelKey.live(it)] }
-        GuideRowRead(baseWindow, schedule, cacheReadComplete)
-    } else header?.takeIf { it.rowId == cursor.rowId && it.read.window == selectedWindow }?.read
+    val selectedRead = header?.takeIf { it.rowId == cursor.rowId && it.read.window == selectedWindow }?.read
+        ?: if (selectedWindow == baseWindow) {
+            val schedule = selectedRow?.let { schedules[GuideChannelKey.live(it)] }
+            GuideRowRead(baseWindow, schedule, cacheReadComplete)
+        } else null
     val display = selectedRead?.schedule?.let {
         GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
     }
-    val selectedArchiveIds = if (!inlineDetails && !embedded && selectedWindow != baseWindow && selectedRow != null)
+    val selectedArchiveIds = if (!inlineDetails && !embedded && selectedRow != null)
         rememberArchiveIndicators(graph.catalogReader, listOf(selectedRow.ref),
             listOfNotNull(selectedRead?.schedule), now, cacheRevision)[GuideChannelKey.live(selectedRow)].orEmpty()
         else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
@@ -322,8 +323,24 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { GuideRowRead(rowWindow, null, true) }
                 }
-                val read = if (shifted) shiftedRead else GuideRowRead(rowWindow, schedules[channel], cacheReadComplete)
-                val rowArchiveIds = if (!embedded && shifted)
+                var nativeRead by remember(repository, row.ref, rowWindow, feeds, manual) {
+                    mutableStateOf<GuideRowRead?>(null)
+                }
+                var nativeRefresh by remember(repository, row.ref) { mutableIntStateOf(refreshRequest) }
+                LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest) {
+                    // LazyColumn composes only nearby rows; scrolling cancels old requests.
+                    delay(200)
+                    try {
+                        val force = nativeRefresh != refreshRequest
+                        nativeRefresh = refreshRequest
+                        nativeRead = repository.nativeOnDemand(channel, rowWindow, force)?.let {
+                            GuideRowRead(rowWindow, it, true)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                      catch (_: Exception) { /* Keep a compatible previous row if available. */ }
+                }
+                val read = nativeRead ?: if (shifted) shiftedRead else GuideRowRead(rowWindow, schedules[channel], cacheReadComplete)
+                val rowArchiveIds = if (!embedded && (shifted || nativeRead != null))
                     rememberArchiveIndicators(graph.catalogReader, listOf(row.ref),
                         listOfNotNull(read.schedule), now, cacheRevision)[channel].orEmpty()
                     else archiveIds[channel].orEmpty()

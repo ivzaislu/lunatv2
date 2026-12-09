@@ -272,16 +272,9 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 stride?.let { data.size() > it } == true) incomplete()
             for (value in data) {
                 val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
-                if (row.has("ch_id") && row.scalar("ch_id") != channelId) invalid()
-                val id = clean(row.scalar("id"), 256) ?: invalid()
-                if (!ids.add(id)) incomplete()
-                val start = row.scalar("start_timestamp")?.toLongOrNull()?.takeIf { it in 0..32_503_680_000L } ?: invalid()
-                val end = row.scalar("stop_timestamp")?.toLongOrNull()?.takeIf { it in (start + 1)..32_503_680_000L } ?: invalid()
-                val title = clean(row.scalar("name"), 512) ?: invalid()
-                val description = row.scalar("descr")?.take(2000)
-                val archived = row.scalar("ch_id") == channelId && row.scalar("mark_archive").affirmative() &&
-                    id.matches(Regex("[A-Za-z0-9_-]{1,256}"))
-                result.add(EpgEntry(id, start * 1000L, end * 1000L, title, description, archived))
+                val entry = parseEpg(row, channelId)
+                if (!ids.add(entry.id)) incomplete()
+                result.add(entry)
             }
             if (expected != null && result.size == expected) return result
             if (data.size() == 0) {
@@ -291,6 +284,58 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             if (expected != null && stride != null && data.size() != stride) incomplete()
         }
         incomplete()
+    }
+
+    private fun parseEpg(row: JsonObject, channelId: String): EpgEntry {
+        if (row.has("ch_id") && row.scalar("ch_id") != channelId) invalid()
+        val id = clean(row.scalar("id"), 256) ?: invalid()
+        val start = row.scalar("start_timestamp")?.toLongOrNull()?.takeIf { it in 0..32_503_680_000L } ?: invalid()
+        val end = row.scalar("stop_timestamp")?.toLongOrNull()?.takeIf { it in (start + 1)..32_503_680_000L } ?: invalid()
+        val title = clean(row.scalar("name"), 512) ?: invalid()
+        val description = row.scalar("descr")?.take(600)
+        val archived = row.scalar("ch_id") == channelId && row.scalar("mark_archive").affirmative() &&
+            id.matches(Regex("[A-Za-z0-9_-]{1,256}"))
+        return EpgEntry(id, start * 1000L, end * 1000L, title, description, archived)
+    }
+
+    /** Short data is only a now/next hint, never a complete day. */
+    suspend fun shortEpg(channelId: String): List<EpgEntry> {
+        require(clean(channelId, 128) == channelId)
+        val js = authorized("get_short_epg", mapOf("ch_id" to channelId, "size" to "10"), limit = 256L * 1024)
+        val data = js.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
+        if (data.size() > 32) incomplete()
+        return data.map { value ->
+            parseEpg(value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid(), channelId)
+        }.distinctBy { Triple(it.id, it.startMs, it.endMs) }
+    }
+
+    /** Bounded source-wide forward EPG. Both documented data shapes occur in
+     * portals. An omitted channel is a cache miss, not proof of no schedule. */
+    suspend fun bulkEpg(): Map<String, List<EpgEntry>> {
+        val js = authorized("get_epg_info", mapOf("period" to "6"), limit = 4L * 1024 * 1024)
+        val data = js.takeIf { it.isJsonObject }?.asJsonObject?.get("data") ?: invalid()
+        val rows = linkedMapOf<String, MutableList<EpgEntry>>()
+        var count = 0
+        fun add(channel: String, value: JsonElement) {
+            if (++count > 4096 || clean(channel, 128) != channel) incomplete()
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val entry = parseEpg(row, channel)
+            rows.getOrPut(channel) { ArrayList() }.add(entry)
+        }
+        if (data.isJsonObject) {
+            for ((channel, items) in data.asJsonObject.entrySet()) {
+                currentCoroutineContext().ensureActive()
+                if (!items.isJsonArray) invalid()
+                for (value in items.asJsonArray) add(channel, value)
+            }
+        } else if (data.isJsonArray) {
+            for (value in data.asJsonArray) {
+                currentCoroutineContext().ensureActive()
+                val channel = value.takeIf { it.isJsonObject }?.asJsonObject?.scalar("ch_id") ?: invalid()
+                add(channel, value)
+            }
+        } else invalid()
+        return rows
     }
 
     suspend fun archiveStream(programmeId: String): PlayableStream {
@@ -395,7 +440,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 .header("User-Agent", saved.userAgent.ifBlank { "LunaTV" })
                 .header("X-User-Agent", "Model: MAG250; Link: WiFi")
                 .header("Cookie", "mac=" + saved.mac.replace(":", "%3A") +
-                    if (type == "epg" || type == "tv_archive") "; timezone=UTC" else "")
+                    if (type == "epg" || type == "tv_archive" || action == "get_epg_info" ||
+                        action == "get_short_epg") "; timezone=UTC" else "")
                 .header("Referer", saved.endpoint)
                 .apply { if (token != null) header("Authorization", "Bearer $token") }
                 .build()

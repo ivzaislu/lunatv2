@@ -1,6 +1,7 @@
 package app.lunatv.player.data
 
 import app.lunatv.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
@@ -19,6 +20,98 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
     private val days = LinkedHashMap<Key, Entry>(64, .75f, true)
     private var count = 0
     private var epoch = 0L
+    private data class Scope(val source: String, val generation: String)
+    private data class Channel(val scope: Scope, val channel: String)
+    private data class Bulk(val loaded: Long, val rows: Map<String, List<StalkerApi.EpgEntry>>,
+                            val ttl: Long, val failure: ProviderFailure? = null)
+    private data class Short(val loaded: Long, val rows: List<StalkerApi.EpgEntry>,
+                             val ttl: Long, val failure: ProviderFailure? = null)
+    private fun transient(reason: ProviderFailure) = reason in setOf(ProviderFailure.AUTHENTICATION,
+        ProviderFailure.RATE_LIMIT, ProviderFailure.NETWORK)
+    private val bulk = LinkedHashMap<Scope, Bulk>(2, .75f, true)
+    private val short = LinkedHashMap<Channel, Short>(64, .75f, true)
+    private fun scope(ref: PlaylistRef) = Scope(ref.sourceId, ref.generation)
+    private fun bulkEntry(ref: PlaylistRef): Bulk? = synchronized(lock) {
+        bulk[scope(ref)]?.takeIf { clock() - it.loaded in 0L until it.ttl }
+    }
+    private fun shortEntry(ref: PlaylistRef, channel: String): Short? = synchronized(lock) {
+        short[Channel(scope(ref), channel)]?.takeIf { clock() - it.loaded in 0L until it.ttl }
+    }
+
+    /** Only contiguous programme intervals prove coverage of a requested
+     * window. Sparse bulk results cannot replace an authoritative day table. */
+    private fun covered(rows: List<StalkerApi.EpgEntry>, window: GuideWindow, shift: Int): Boolean {
+        var cursor = window.startMs
+        val offset = shift * 60_000L
+        for (row in rows.sortedBy { it.startMs }) {
+            if (row.endMs + offset <= cursor) continue
+            if (row.startMs + offset > cursor) return false
+            cursor = row.endMs + offset
+            if (cursor >= window.endMs) return true
+        }
+        return false
+    }
+
+    private fun bulkSchedule(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int): GuideSchedule? {
+        val rows = bulkEntry(ref)?.rows?.get(channel) ?: return null
+        return if (covered(rows, window, shift)) combine(ref, rows, window, shift) else null
+    }
+
+    private suspend fun warmBulk(ref: PlaylistRef, api: StalkerApi) = fetchLock.withLock {
+        bulkEntry(ref)?.let { entry ->
+            entry.failure?.let { throw ProviderException(it) }
+            return@withLock
+        }
+        val version = synchronized(lock) { epoch }
+        val value = try { Bulk(clock(), api.bulkEpg(), 600_000L) }
+        catch (e: CancellationException) { throw e }
+        catch (e: ProviderException) {
+            // Access refusal must not fan out into many per-channel requests.
+            Bulk(clock(), emptyMap(), 120_000L, e.reason.takeIf(::transient))
+        }
+        synchronized(lock) {
+            if (epoch == version) {
+                bulk[scope(ref)] = value
+                while (bulk.size > 2) bulk.remove(bulk.keys.first())
+            }
+        }
+        value.failure?.let { throw ProviderException(it) }
+    }
+
+    fun cachedNowNext(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int): GuideSchedule? {
+        val complete = cached(ref, channel, window, shift)
+        if (complete?.programmes?.isNotEmpty() == true) return complete
+        val rows = shortEntry(ref, channel)?.rows?.takeIf { it.isNotEmpty() }
+            ?: bulkEntry(ref)?.rows?.get(channel) ?: return complete
+        return combine(ref, rows, window, shift)
+    }
+
+    suspend fun warmNowNext(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
+                           api: StalkerApi): GuideSchedule? {
+        val known = cachedNowNext(ref, channel, window, shift)
+        if (known?.programmes?.any { window.startMs in it.startMs until it.endMs } == true &&
+            GuidePolicy.next(known, window.startMs) != null) return known
+        return fetchLock.withLock {
+            shortEntry(ref, channel)?.let {
+                it.failure?.let { reason -> throw ProviderException(reason) }
+                return@withLock if (it.rows.isEmpty()) known else combine(ref, it.rows, window, shift)
+            }
+            val version = synchronized(lock) { epoch }
+            val value = try { Short(clock(), api.shortEpg(channel), 120_000L) }
+            catch (e: CancellationException) { throw e }
+            catch (e: ProviderException) {
+                Short(clock(), emptyList(), 120_000L, e.reason.takeIf(::transient))
+            }
+            synchronized(lock) {
+                if (epoch == version) {
+                    short[Channel(scope(ref), channel)] = value
+                    while (short.size > 64) short.remove(short.keys.first())
+                }
+            }
+            value.failure?.let { throw ProviderException(it) }
+            if (value.rows.isEmpty()) known else combine(ref, value.rows, window, shift)
+        }
+    }
 
     private fun read(key: Key): List<StalkerApi.EpgEntry>? = synchronized(lock) {
         days[key]?.takeIf { clock() - it.loaded in 0L..600_000L }?.rows
@@ -48,12 +141,19 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
     }
 
     fun cached(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int): GuideSchedule? {
-        val rows = dayKeys(ref, channel, window, shift).map { read(it) ?: return null }.flatten()
+        val rows = dayKeys(ref, channel, window, shift).map { read(it) ?: return bulkSchedule(ref, channel, window, shift) }.flatten()
         return combine(ref, rows, window, shift)
     }
 
     suspend fun load(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
-                     api: StalkerApi, force: Boolean): GuideSchedule {
+                     api: StalkerApi, force: Boolean, preferBulk: Boolean = false): GuideSchedule {
+        if (!force) {
+            cached(ref, channel, window, shift)?.let { return it }
+            if (preferBulk) {
+                warmBulk(ref, api)
+                bulkSchedule(ref, channel, window, shift)?.let { return it }
+            }
+        }
         val keys = dayKeys(ref, channel, window, shift)
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val rows = ArrayList<StalkerApi.EpgEntry>()
@@ -83,5 +183,7 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
         epoch++
         val keys = days.keys.filter { source == null || it.source == source }
         for (key in keys) count -= days.remove(key)?.rows?.size ?: 0
+        bulk.keys.removeAll { source == null || it.source == source }
+        short.keys.removeAll { source == null || it.scope.source == source }
     }
 }

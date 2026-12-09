@@ -268,6 +268,26 @@ class StalkerApiTest {
         }
     }
 
+    @Test fun bulkAndShortEpgUseScopedChannelsAndSameSession() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake()); server.enqueue(profile())
+            server.enqueue(json("""{"js":{"data":{"42":[{"id":"a","start_timestamp":1800000000,"stop_timestamp":1800003600,"name":"A"}],"43":[{"id":"b","ch_id":"43","start_timestamp":1800000000,"stop_timestamp":1800003600,"name":"B","mark_archive":1}]}}}"""))
+            server.enqueue(json("""{"js":[{"id":"c","ch_id":"42","start_timestamp":1800003600,"stop_timestamp":1800007200,"name":"Next"}]}"""))
+            StalkerApi(connection(server)).use { api ->
+                val bulk = api.bulkEpg()
+                assertEquals(setOf("42", "43"), bulk.keys)
+                assertFalse(bulk.getValue("42").single().archived)
+                assertTrue(bulk.getValue("43").single().archived)
+                assertEquals("Next", api.shortEpg("42").single().title)
+                val calls = List(4) { server.takeRequest() }
+                assertEquals("get_epg_info", calls[2].requestUrl!!.queryParameter("action"))
+                assertEquals("6", calls[2].requestUrl!!.queryParameter("period"))
+                assertEquals("get_short_epg", calls[3].requestUrl!!.queryParameter("action"))
+                assertEquals("42", calls[3].requestUrl!!.queryParameter("ch_id"))
+            }
+        }
+    }
+
     @Test fun closedSessionCannotBeReused() = runBlocking {
         MockWebServer().use { server ->
             val api = StalkerApi(connection(server))

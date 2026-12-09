@@ -188,12 +188,12 @@ internal class EpgService(
         cache.snapshot(input.scope(ref))?.takeIf { it.fingerprint == input.fingerprint(ref) }?.loadedMs
     }
 
-    suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis()): EpgNowNext? =
+    suspend fun nowNext(ref: PlaylistRef, now: Long = System.currentTimeMillis(), warmNative: Boolean = false): EpgNowNext? =
         withContext(Dispatchers.IO) {
             val input = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { return@withContext null }
             if (input == null) {
-                val schedule = try { reader.nativeCached(ref, GuideWindow(now, now + 2 * 3600000L)) }
+                val schedule = try { reader.nativeNowNext(ref, GuideWindow(now, now + 2 * 3600000L), warmNative) }
                     catch (_: CatalogChanged) { null } ?: return@withContext null
                 val current = GuidePolicy.current(schedule, now)
                 val next = GuidePolicy.next(schedule, now)

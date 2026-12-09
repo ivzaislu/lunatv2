@@ -44,6 +44,11 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
             now = System.currentTimeMillis()
             try {
                 value = service.nowNext(ref, now)
+                if (value?.current == null || value?.next == null) {
+                    // Debounce zapping: the previous channel's effect is cancelled.
+                    delay(250)
+                    value = service.nowNext(ref, now, warmNative = true) ?: value
+                }
                 failed = false
                 loaded = true
             } catch (e: CancellationException) { throw e }

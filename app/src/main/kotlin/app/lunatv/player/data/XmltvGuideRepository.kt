@@ -138,6 +138,30 @@ internal class XmltvGuideRepository(
             GuidePolicy.validate(channels, rows.second)
         }
 
+    /** Native rows are fetched only when visible; XMLTV refresh stays
+     * source-wide and independent of the visible row/window. */
+    suspend fun refreshXmltv(channels: List<GuideChannelKey>, window: GuideWindow) {
+        val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+        val xmltv = requested.groupBy { it.sourceId to it.generation }.values.flatMap { part ->
+            if (reader.guideInput(part) != null) part.map { GuideChannelKey(it.sourceId, it.stableId) }
+            else emptyList()
+        }
+        if (xmltv.isNotEmpty()) schedules(xmltv, window)
+        else {
+            refresh.set(false)
+            mutableStatus.value = if (requested.any { reader.hasNativeGuide(it) }) GuideCacheStatus.READY
+                else GuideCacheStatus.NO_SOURCE
+        }
+    }
+
+    /** Null denotes a row governed by XMLTV or a source with no native guide. */
+    suspend fun nativeOnDemand(channel: GuideChannelKey, window: GuideWindow,
+                               force: Boolean = false): GuideSchedule? {
+        val ref = refs[channel] ?: throw CatalogChanged()
+        if (!reader.hasNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
+        return reader.nativeSchedule(ref, window, force)
+    }
+
     /** Source-wide refresh without constructing a catalog index or reading UI schedules. */
     suspend fun refreshSource(source: CatalogSource, force: Boolean = false): GuideCacheStatus = withContext(Dispatchers.IO) {
         // Only used to resolve source configuration against the published generation.
