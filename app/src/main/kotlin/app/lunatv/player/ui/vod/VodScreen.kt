@@ -726,6 +726,7 @@ private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifi
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?,
                            heroFocus: FocusRequester, seasonFocus: FocusRequester,
@@ -781,6 +782,7 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season: Int, onPlay: ((VodKey) -> Unit)?,
                         seasonFocus: FocusRequester, episodeFocus: FocusRequester,
