@@ -508,4 +508,6 @@
     <string name="playlist_logo_global">Globale Einstellung verwenden</string>
     <string name="playlist_archive_provider">Wenn vom Anbieter unterstützt</string>
     <string name="playlist_configured">Konfiguriert</string>
+    <string name="playlist_stream_format">Streamformat</string>
+    <string name="playlist_user_agent">User-Agent</string>
 </resources>

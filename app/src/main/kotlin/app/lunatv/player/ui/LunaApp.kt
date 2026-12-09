@@ -136,6 +136,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     val innerSettingsBack = remember { SettingsBack() }
     var sourcePicker by remember { mutableStateOf<Navigation?>(null) }
     var selectedPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
+    var playlistChild by remember { mutableStateOf<PlaylistSettingsChild?>(null) }
     var sourceEditSection by remember { mutableStateOf(SourceEditSection.ALL) }
     val updatingAll by sourceVm.updatingAll.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -185,6 +186,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         sourceVm.clear()
         sourcePicker = null
         selectedPlaylist = null
+        playlistChild = null
         sourceEditSection = SourceEditSection.ALL
         settingsPage = SettingsPage.ROOT
         settingsOpen = false
@@ -292,9 +294,25 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null) ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
         Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (settingsPage == SettingsPage.PLAYLISTS && sourcePicker == null && selectedPlaylist != null)
-                sources.firstOrNull { it.id == selectedPlaylist }?.name ?: stringResource(R.string.playlists)
-                else stringResource(sourcePicker?.source?.label() ?: if (sourcePicker != null) R.string.choose_source else settingsPage.label),
+            val title = when {
+                sourcePicker?.source != null && editing != null -> stringResource(when (sourceEditSection) {
+                    SourceEditSection.NAME -> R.string.source_name
+                    SourceEditSection.CONNECTION -> R.string.source_address
+                    SourceEditSection.GUIDE -> R.string.playlist_epg_sources
+                    SourceEditSection.AGENT -> R.string.playlist_user_agent
+                    SourceEditSection.CONTENT -> R.string.content_selection
+                    SourceEditSection.ALL -> sourcePicker?.source?.label() ?: R.string.playlists
+                })
+                sourcePicker != null -> stringResource(sourcePicker?.source?.label() ?: R.string.choose_source)
+                settingsPage == SettingsPage.PLAYLISTS && playlistChild == PlaylistSettingsChild.GROUPS ->
+                    stringResource(R.string.playlist_manage_groups)
+                settingsPage == SettingsPage.PLAYLISTS && playlistChild == PlaylistSettingsChild.TMDB ->
+                    stringResource(R.string.tmdb_source_policy)
+                settingsPage == SettingsPage.PLAYLISTS && selectedPlaylist != null ->
+                    sources.firstOrNull { it.id == selectedPlaylist }?.name ?: stringResource(R.string.playlists)
+                else -> stringResource(settingsPage.label)
+            }
+            Text(title,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -308,7 +326,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                                 if (editing != null && sourceEditSection == SourceEditSection.NAME)
                                     sourceVm.rename(editing!!.source.id, name) { sourcePicker = null }
                                 else sourceVm.save(kind, name, connection, live, movies, series) { sourcePicker = null }
-                            }, onBack = ::settingsBack, section = sourceEditSection)
+                            }, section = sourceEditSection)
                     }
                     picker != null -> {
                         LaunchedEffect(picker) { withFrameNanos {}; runCatching { content.requestFocus() } }
@@ -317,7 +335,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     else -> SettingsHub(settingsPage, { settingsPage = it }, busy,
                         onPlayback = { value -> closeSettings(); owner.open(value, PlaybackMode.FULLSCREEN) },
                         playlists = {
-                            SourceList(sources, busy, error, selected = selectedPlaylist, onSelect = { selectedPlaylist = it },
+                            SourceList(sources, busy, error, selected = selectedPlaylist, onSelect = {
+                                selectedPlaylist = it; playlistChild = null; sourceEditSection = SourceEditSection.ALL
+                            }, child = playlistChild, onChild = { playlistChild = it },
+                                returnSection = sourceEditSection,
                                 onAdd = { sourceVm.clear(); sourceEditSection = SourceEditSection.ALL; sourcePicker = Navigation(Section.SETTINGS).addSource() },
                                 onEdit = { source, section ->
                                     sourceEditSection = section

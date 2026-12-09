@@ -510,4 +510,6 @@
     <string name="playlist_logo_global">По общим настройкам</string>
     <string name="playlist_archive_provider">Если поддерживается провайдером</string>
     <string name="playlist_configured">Настроено</string>
+    <string name="playlist_stream_format">Формат потока</string>
+    <string name="playlist_user_agent">User-Agent</string>
 </resources>

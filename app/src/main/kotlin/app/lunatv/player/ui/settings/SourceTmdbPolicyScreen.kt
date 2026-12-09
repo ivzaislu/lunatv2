@@ -65,7 +65,6 @@ internal fun SourceTmdbPolicyScreen(source: Source, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Text(source.name, color = C.Text, fontSize = 21.sp)
-            SettingsHeading(stringResource(R.string.tmdb_source_policy))
             Text(stringResource(R.string.tmdb_source_hint), color = C.Secondary, fontSize = 13.sp)
             if (prefs?.active != true) Text(stringResource(R.string.tmdb_source_key_hint), color = C.Secondary, fontSize = 13.sp)
             SettingRow(stringResource(R.string.tmdb_enable), { update { it.copy(enabled = !it.enabled) } },
