@@ -23,11 +23,12 @@ internal class CatalogReader(
     private val archiveAllowed: suspend (String) -> Boolean = { true },
     private val playlistGuide: suspend (String) -> Set<String>? = { null },
     private val indexCache: CatalogIndexCache = CatalogIndexCache(null),
+    private val nativeDisk: NativeGuideDisk? = null,
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
     private val archiveMarks = ArchiveMarkCache()
-    private val stalkerGuide = StalkerGuideCache()
+    private val stalkerGuide = StalkerGuideCache(disk = nativeDisk)
 
     private class NativeGuide(val channel: String, val shift: Int)
 

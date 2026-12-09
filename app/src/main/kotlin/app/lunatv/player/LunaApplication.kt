@@ -44,7 +44,8 @@ class AppGraph(app: Application) {
             archiveAllowed = { id -> id !in settings.archiveDisabled.first() },
             playlistGuide = { id -> settings.playlistGuideSelections.first()[id] },
             indexCache = CatalogIndexCache(java.io.File(app.cacheDir, "channel-index"),
-                if ((app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) 4L * 1024 * 1024 else 12L * 1024 * 1024)) { settings.guideFeeds.first() }
+                if ((app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) 4L * 1024 * 1024 else 12L * 1024 * 1024),
+            nativeDisk = NativeGuideDisk(java.io.File(app.cacheDir, "native-epg"))) { settings.guideFeeds.first() }
     }
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")

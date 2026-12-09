@@ -170,6 +170,12 @@ internal class XmltvGuideRepository(
             else GuideCacheStatus.NO_SOURCE
     }
 
+    suspend fun nativeCached(channel: GuideChannelKey, window: GuideWindow): GuideSchedule? {
+        val ref = refs[channel] ?: throw CatalogChanged()
+        if (!reader.hasNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
+        return reader.nativeCached(ref, window)
+    }
+
     /** Null denotes a row governed by XMLTV or a source with no native guide. */
     suspend fun nativeOnDemand(channel: GuideChannelKey, window: GuideWindow,
                                force: Boolean = false): GuideSchedule? {

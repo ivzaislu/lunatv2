@@ -131,11 +131,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             if (keys.size > 12) {
                 val first = (list.firstVisibleItemIndex - batchStart).coerceIn(0, keys.lastIndex)
                 val visible = keys.subList(first, minOf(keys.size, first + 12))
-                repository.cachedSchedules(visible, baseWindow)?.let { quick ->
-                    cached = (cached.orEmpty().filter { it.channel in keys && it.channel !in visible } + quick)
-                }
-            }
-            cached = repository.cachedSchedules(keys, baseWindow)
+                val quick = repository.cachedSchedules(visible, baseWindow)
+                if (quick != null) {
+                    cached = quick
+                    val remaining = keys.filterNot { it in visible }
+                    val rest = repository.cachedSchedules(remaining, baseWindow)
+                    if (rest != null) cached = quick + rest
+                } else cached = repository.cachedSchedules(keys, baseWindow)
+            } else cached = repository.cachedSchedules(keys, baseWindow)
         }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { cached = null }
@@ -334,18 +337,19 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { GuideRowRead(rowWindow, null, true) }
                 }
-                var nativeRead by remember(repository, row.ref, rowWindow, feeds, manual) {
+                var nativeRead by remember(repository, row.ref, rowWindow, feeds, manual, cacheRevision) {
                     mutableStateOf<GuideRowRead?>(null)
                 }
                 var nativeRefresh by remember(repository, row.ref) { mutableIntStateOf(refreshRequest) }
-                LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest) {
-                    // LazyColumn composes only nearby rows; scrolling cancels old requests.
-                    delay(200)
+                LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest, cacheRevision) {
+                    // Publish local native EPG first, then refresh visible rows only.
                     try {
+                        repository.nativeCached(channel, rowWindow)?.let { nativeRead = GuideRowRead(rowWindow, it, true) }
+                        delay(200)
                         val force = nativeRefresh != refreshRequest
                         nativeRefresh = refreshRequest
-                        nativeRead = repository.nativeOnDemand(channel, rowWindow, force)?.let {
-                            GuideRowRead(rowWindow, it, true)
+                        repository.nativeOnDemand(channel, rowWindow, force)?.let {
+                            nativeRead = GuideRowRead(rowWindow, it, true)
                         }
                     } catch (e: CancellationException) { throw e }
                       catch (_: Exception) { /* Keep a compatible previous row if available. */ }

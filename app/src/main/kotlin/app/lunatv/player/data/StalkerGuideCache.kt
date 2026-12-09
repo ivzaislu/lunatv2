@@ -12,7 +12,8 @@ import java.util.TimeZone
 /** Small shared native schedule cache. No credentials, URLs or player links.
  * Day requests are serialized to avoid a burst of simultaneous portal calls.
  * The catalogue generation prevents reuse after re-import or source edit. */
-internal class StalkerGuideCache(private val clock: () -> Long = android.os.SystemClock::elapsedRealtime) {
+internal class StalkerGuideCache(private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
+                                 private val disk: NativeGuideDisk? = null) {
     private data class Key(val source: String, val generation: String, val channel: String, val day: Long)
     private data class Entry(val loaded: Long, val rows: List<StalkerApi.EpgEntry>)
     private val lock = Any()
@@ -78,17 +79,18 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
         value.failure?.let { throw ProviderException(it) }
     }
 
-    fun cachedNowNext(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int): GuideSchedule? {
-        val complete = cached(ref, channel, window, shift)
+    fun cachedNowNext(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int, allowDisk: Boolean = true): GuideSchedule? {
+        val complete = cached(ref, channel, window, shift, allowDisk)
         if (complete?.programmes?.isNotEmpty() == true) return complete
         val rows = shortEntry(ref, channel)?.rows?.takeIf { it.isNotEmpty() }
-            ?: bulkEntry(ref)?.rows?.get(channel) ?: return complete
+            ?: bulkEntry(ref)?.rows?.get(channel) ?: (if (allowDisk) disk?.read(ref, channel) else null) ?: return complete
         return combine(ref, rows, window, shift)
     }
 
     suspend fun warmNowNext(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
                            api: StalkerApi): GuideSchedule? {
-        val known = cachedNowNext(ref, channel, window, shift)
+        // A disk hit is useful for display but does not suppress a network refresh.
+        val known = cachedNowNext(ref, channel, window, shift, allowDisk = false)
         if (known?.programmes?.any { window.startMs in it.startMs until it.endMs } == true &&
             GuidePolicy.next(known, window.startMs) != null) return known
         return fetchLock.withLock {
@@ -140,20 +142,30 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
         return GuideSchedule(key, result)
     }
 
-    fun cached(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int): GuideSchedule? {
-        val rows = dayKeys(ref, channel, window, shift).map { read(it) ?: return bulkSchedule(ref, channel, window, shift) }.flatten()
-        return combine(ref, rows, window, shift)
+    fun cached(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
+               allowDisk: Boolean = true): GuideSchedule? {
+        val parts = dayKeys(ref, channel, window, shift).map { read(it) }
+        if (parts.all { it != null }) return combine(ref, parts.filterNotNull().flatten(), window, shift)
+        bulkSchedule(ref, channel, window, shift)?.let { return it }
+        if (allowDisk) disk?.read(ref, channel)?.takeIf { covered(it, window, shift) }?.let {
+            return combine(ref, it, window, shift)
+        }
+        return null
     }
 
     suspend fun load(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
                      api: StalkerApi, force: Boolean, preferBulk: Boolean = false): GuideSchedule {
         if (!force) {
-            cached(ref, channel, window, shift)?.let { return it }
+            cached(ref, channel, window, shift, allowDisk = false)?.let { return it }
             if (preferBulk) {
                 warmBulk(ref, api)
-                bulkSchedule(ref, channel, window, shift)?.let { return it }
+                bulkSchedule(ref, channel, window, shift)?.let { schedule ->
+                    synchronized(lock) { bulkEntry(ref)?.rows?.get(channel)?.let { disk?.write(ref, channel, it) } }
+                    return schedule
+                }
             }
         }
+        val versionAtStart = synchronized(lock) { epoch }
         val keys = dayKeys(ref, channel, window, shift)
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val rows = ArrayList<StalkerApi.EpgEntry>()
@@ -176,6 +188,9 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
             }
             rows.addAll(part)
         }
+        synchronized(lock) {
+            if (epoch == versionAtStart && covered(rows, window, shift)) disk?.write(ref, channel, rows)
+        }
         return combine(ref, rows, window, shift)
     }
 
@@ -185,5 +200,6 @@ internal class StalkerGuideCache(private val clock: () -> Long = android.os.Syst
         for (key in keys) count -= days.remove(key)?.rows?.size ?: 0
         bulk.keys.removeAll { source == null || it.source == source }
         short.keys.removeAll { source == null || it.scope.source == source }
+        disk?.clear(source)
     }
 }

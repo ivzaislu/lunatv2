@@ -164,8 +164,8 @@ internal interface EpgCacheDao {
         AND channelId = :channel AND startMs < :to AND endMs > :from
         ORDER BY startMs, endMs, programmeId LIMIT 512""")
     fun programmes(source: String, generation: String, channel: String, from: Long, to: Long): List<EpgProgrammeRow>
-    @Query("SELECT * FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId IN (:channels) AND startMs < :to AND endMs > :from ORDER BY channelId, startMs, endMs, programmeId")
-    fun programmeBatch(source: String, generation: String, channels: List<String>, from: Long, to: Long): List<EpgProgrammeRow>
+    @Query("SELECT * FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId IN (:channels) AND startMs < :to AND endMs > :from ORDER BY channelId, startMs, endMs, programmeId LIMIT :limit")
+    fun programmeBatch(source: String, generation: String, channels: List<String>, from: Long, to: Long, limit: Int): List<EpgProgrammeRow>
     @Query("DELETE FROM epg_programmes WHERE sourceId = :source AND generation != :keep")
     fun deleteOthers(source: String, keep: String)
     @Query("DELETE FROM epg_programmes WHERE sourceId = :source AND generation = :generation")
@@ -687,11 +687,17 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
-            dao.programmeBatch(owner.first, owner.second, channels.map { it.key }, from, to)
-                .groupBy { it.channelId }.forEach { (id, rows) -> loaded[id] = rows }
+            // Preserve the original per-channel cap even for malformed/dense guide data.
+            channels.chunked(12).forEach { batch ->
+                val limit = batch.size * 512
+                val result = dao.programmeBatch(owner.first, owner.second, batch.map { it.key }, from, to, limit + 1)
+                if (result.size > limit) batch.forEach { entry ->
+                    loaded[entry.key] = dao.programmes(owner.first, owner.second, entry.key, from, to)
+                } else result.groupBy { it.channelId }.forEach { (id, rows) -> loaded[id] = rows.take(512) }
+            }
         }
         val schedules = keys.map { key ->
-            val rows = loaded[ids[key]].orEmpty()
+            val rows = ids[key]?.let { loaded[it] }.orEmpty()
             app.lunatv.core.GuideSchedule(key, rows.map {
                 app.lunatv.core.GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs,
                     it.endMs + input.offsetMs, it.title, it.description, it.catchupId)
