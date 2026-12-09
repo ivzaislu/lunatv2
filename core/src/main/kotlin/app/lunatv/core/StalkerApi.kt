@@ -147,6 +147,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
      * trigger the legacy full-list fallback, before any rows are staged. */
     suspend fun scanLiveChannels(retryPages: Boolean = false,
                                  onAttempt: (Int) -> Unit = {},
+                                 continueAfterGap: Boolean = false,
+                                 onGap: (Int, ProviderFailure) -> Unit = { _, _ -> },
                                  onPage: suspend (List<LiveChannel>) -> Unit) {
         suspend fun read(page: Int): LivePage {
             onAttempt(page)
@@ -173,32 +175,72 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         var size: Int? = first.pageSize
         val ids = HashSet<String>()
         var page = 1
-        var current = first
+        var consumed = 0L
+        var gapCount = 0
+        var consecutiveGaps = 0
+        var firstGap: ProviderException? = null
+
+        // Only a stable, known stride/total can establish the offset after a
+        // missing page. Never certify a gap-containing scan as complete.
+        fun skipGap(error: ProviderException): Boolean {
+            val total = expected ?: return false
+            val stride = size ?: return false
+            if (!continueAfterGap || page == 1 || consumed != (page - 1L) * stride ||
+                consumed >= total || gapCount >= 16 || consecutiveGaps >= 2 ||
+                error.reason !in setOf(ProviderFailure.NETWORK, ProviderFailure.INVALID_RESPONSE,
+                    ProviderFailure.INCOMPLETE)) return false
+            if (firstGap == null) firstGap = error
+            onGap(page, error.reason)
+            gapCount++
+            consecutiveGaps++
+            consumed += minOf(stride.toLong(), total - consumed)
+            return true
+        }
+        fun finish() { firstGap?.let { throw it } }
+        var current: LivePage? = first
         while (true) {
             currentCoroutineContext().ensureActive()
             checkOpen()
-            val total = current.total
+            val value = current ?: try { read(page) } catch (e: ProviderException) {
+                if (!skipGap(e)) throw e
+                if (consumed == expected) { finish(); return }
+                if (page >= 12_000) incomplete()
+                page++
+                continue
+            }
+            current = null
+            val total = value.total
             if (total != null && expected != null && total != expected) incomplete()
             if (expected == null) expected = total
-            if (current.pageSize != null && size != null && current.pageSize != size) incomplete()
-            if (size == null) size = current.pageSize
-            val n = current.rows.size
-            if (size != null && n > size) incomplete()
-            if (ids.size.toLong() + n > 100_000L ||
-                expected?.let { ids.size.toLong() + n > it } == true) incomplete()
+            if (value.pageSize != null && size != null && value.pageSize != size) incomplete()
+            if (size == null) size = value.pageSize
+            val n = value.rows.size
+            if (size != null && n > size || consumed + n > 100_000L ||
+                expected?.let { consumed + n > it } == true) incomplete()
+            val done = expected != null && consumed + n == expected
+            val bad = (n == 0 && expected != null && !done) ||
+                (!done && expected != null && size != null && n != size) ||
+                value.rows.any { it.id in ids }
+            if (bad) {
+                val error = ProviderException(ProviderFailure.INCOMPLETE)
+                if (!skipGap(error)) throw error
+                if (consumed == expected) { finish(); return }
+                if (page >= 12_000) incomplete()
+                page++
+                continue
+            }
             if (n == 0) {
-                if (expected != null && ids.size.toLong() != expected) incomplete()
                 if (ids.isEmpty()) incomplete()
+                finish()
                 return
             }
-            if (current.rows.any { !ids.add(it.id) }) incomplete()
-            val done = expected != null && ids.size.toLong() == expected
-            // A short nonterminal page with a known stride implies a gap.
-            if (!done && expected != null && size != null && n != size) incomplete()
-            onPage(current.rows)
-            if (done) return
+            ids.addAll(value.rows.map { it.id })
+            consumed += n
+            consecutiveGaps = 0
+            onPage(value.rows)
+            if (done) { finish(); return }
             if (page >= 12_000) incomplete()
-            current = read(++page)
+            page++
         }
     }
 

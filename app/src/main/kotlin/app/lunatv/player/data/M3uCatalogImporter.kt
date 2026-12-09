@@ -42,11 +42,13 @@ internal class M3uCatalogImporter(
         var entries = 0
         var storage = 0L
         var attemptedPage = 1
+        var firstGapPage: Int? = null
+        var firstGapReason: ProviderFailure? = null
         var failure: ProviderFailure? = null
         fun report(stage: ImportStage) {
             val value = ImportProgress(sourceId, operation, stage, 0L, entries,
                 (System.nanoTime() - started) / 1_000_000L, 0L, storage / 1_000_000L,
-                attemptedPage.takeIf { failure != null }, failure)
+                (firstGapPage ?: attemptedPage).takeIf { failure != null }, failure)
             mutableProgress.update { old -> if (old == null || old.operation <= operation) value else old }
         }
         val context = currentCoroutineContext()
@@ -76,7 +78,10 @@ internal class M3uCatalogImporter(
                 val api = stalkerSession?.invoke(sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val categories = api.liveCategories().associateBy { it.id }
                 try {
-                    api.scanLiveChannels(retryPages = true, onAttempt = { attemptedPage = it }) { page ->
+                    api.scanLiveChannels(retryPages = true, onAttempt = { attemptedPage = it },
+                        continueAfterGap = true, onGap = { page, reason ->
+                            if (firstGapPage == null) { firstGapPage = page; firstGapReason = reason }
+                        }) { page ->
                         append(page) { ordinal, channel ->
                             CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
                         }
@@ -84,9 +89,10 @@ internal class M3uCatalogImporter(
                 } catch (e: ProviderException) {
                     if (entries == 0 || e.reason == ProviderFailure.STORAGE) throw e
                     context.ensureActive()
-                    failure = e.reason
+                    failure = firstGapReason ?: e.reason
                     report(ImportStage.PUBLISHING)
-                    val result = store.publishPartialStalker(current, attemptedPage, e.reason) { context.ensureActive() }
+                    val result = store.publishPartialStalker(current, firstGapPage ?: attemptedPage,
+                        requireNotNull(failure)) { context.ensureActive() }
                     entries = result.entries
                     report(ImportStage.DONE)
                     return@withContext result

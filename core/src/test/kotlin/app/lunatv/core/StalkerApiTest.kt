@@ -466,4 +466,29 @@ class StalkerApiTest {
         }
     }
 
+    @Test fun stableStrideCanReadBeyondOneBrokenPageWithoutCertifyingCompletion() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            fun page(id: String) = json("""{"js":{"total_items":4,"max_page_items":1,"data":[{"id":"$id","name":"Channel $id","cmd":"cmd$id"}]}}""")
+            server.enqueue(page("1"))
+            repeat(3) { server.enqueue(json("""{"js":{"total_items":4,"max_page_items":1,"data":[{"id":"2","name":"Broken"}]}}""")) }
+            server.enqueue(page("3"))
+            server.enqueue(page("4"))
+            StalkerApi(connection(server)).use { api ->
+                val ids = mutableListOf<String>()
+                val gaps = mutableListOf<Int>()
+                val failure = try {
+                    api.scanLiveChannels(retryPages = true, continueAfterGap = true,
+                        onGap = { p, _ -> gaps.add(p) }) { rows -> ids.addAll(rows.map { it.id }) }
+                    error("A gap must never certify completion")
+                } catch (e: ProviderException) { e.reason }
+                assertEquals(ProviderFailure.INVALID_RESPONSE, failure)
+                assertEquals(listOf("1", "3", "4"), ids)
+                assertEquals(listOf(2), gaps)
+                assertEquals(8, server.requestCount)
+            }
+        }
+    }
+
 }
