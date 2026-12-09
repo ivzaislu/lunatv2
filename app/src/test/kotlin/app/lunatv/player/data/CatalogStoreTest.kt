@@ -111,6 +111,46 @@ class CatalogStoreTest {
         }
     }
 
+    @Test fun stalkerImportPublishesCommandsAndFreshPlaybackWithoutReplacingFailedSnapshot() = runBlocking {
+        MockWebServer().use { server ->
+            val cipher = ConnectionCipher()
+            val sources = SourceRepository(db, cipher)
+            val source = sources.add("Stalker", SourceKind.STALKER,
+                Connection(server.url("/portal.php").toString(), mac = "00:1A:79:11:22:33"))
+            val importer = M3uCatalogImporter(store, cipher, this, stalkerSession = sources::stalkerSession)
+            fun reply(body: String) = MockResponse().setBody(body)
+            server.enqueue(reply("""{"js":{"token":"private-token"}}"""))
+            server.enqueue(reply("""{"js":{"id":"registered","auth":1}}"""))
+            server.enqueue(reply("""{"js":[{"id":"1","title":"News"}]}"""))
+            server.enqueue(reply("""{"js":{"data":[{"id":"channel-a","name":"News","tv_genre_id":"1","xmltv_id":"news","cmd":"ffmpeg http://localhost/42"}]}}"""))
+            assertEquals(CatalogSummary(source.id, 1, 0, 0), importer.importStalker(source.id))
+            val saved = db.catalog().publishedPage(source.id, 0, 10).single()
+            assertEquals("stalker:ffmpeg http://localhost/42", saved.url)
+            assertEquals("News", saved.groupName)
+            assertNull(saved.authCiphertext)
+            assertNull(saved.catchupDays)
+            val reader = CatalogReader(db, stalkerSession = sources::stalkerSession)
+            val listing = reader.index(reader.sources.first().single { it.sourceId == source.id }).page(null, 0).single()
+            server.enqueue(reply("""{"js":{"cmd":"ffmpeg https://media.test/one.ts"}}"""))
+            server.enqueue(reply("""{"js":{"cmd":"ffmpeg https://media.test/two.ts"}}"""))
+            assertEquals("https://media.test/one.ts", reader.resolve(listing.ref).url)
+            assertEquals("https://media.test/two.ts", reader.resolve(listing.ref).url)
+            assertEquals(6, server.requestCount)
+            server.enqueue(reply("""{"js":[{"id":"1","title":"News"}]}"""))
+            server.enqueue(reply("""{"js":{"total_items":2,"data":[]}}"""))
+            val failure = try { importer.importStalker(source.id); error("Expected failure") }
+                catch (e: ProviderException) { e }
+            assertEquals(ProviderFailure.INCOMPLETE, failure.reason)
+            assertEquals(saved.generation, db.catalog().publishedPage(source.id, 0, 10).single().generation)
+            sources.setEnabled(source.id, false)
+            assertTrue(reader.sources.first().none { it.sourceId == source.id })
+            val disabled = try { reader.resolve(listing.ref); error("Expected disabled source") }
+                catch (e: ProviderException) { e }
+            assertEquals(ProviderFailure.UNSUPPORTED, disabled.reason)
+            assertEquals(8, server.requestCount)
+        }
+    }
+
     @Test fun xtreamMovieCatalogFiltersBeforePagingAndRejectsChangedSource() = runBlocking {
         MockWebServer().use { server ->
             val cipher = ConnectionCipher(

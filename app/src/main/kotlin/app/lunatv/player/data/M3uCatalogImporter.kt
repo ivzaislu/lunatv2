@@ -23,7 +23,8 @@ internal data class ImportProgress(val sourceId: String, val operation: Long, va
 /** Bounded plain SQL catalog batches. Crypto is reserved for source login/password. */
 internal class M3uCatalogImporter(
     private val store: CatalogStore, cipher: ConnectionCipher, private val scope: CoroutineScope,
-    private val openConnection: (ConnectionRow) -> Connection = cipher::open
+    private val openConnection: (ConnectionRow) -> Connection = cipher::open,
+    private val stalkerSession: (suspend (String) -> StalkerApi)? = null
 ) {
     val summaries = store.summaries
     private val loader by lazy { M3uHttpLoader(M3uHttpLimits(totalTimeoutMs = 300_000)) }
@@ -31,7 +32,10 @@ internal class M3uCatalogImporter(
     val progress = mutableProgress.asStateFlow()
     private val sequence = java.util.concurrent.atomic.AtomicLong()
 
-    suspend fun importXtream(sourceId: String): CatalogSummary = withContext(Dispatchers.IO) {
+    suspend fun importXtream(sourceId: String): CatalogSummary = importPortal(sourceId, SourceKind.XTREAM)
+    suspend fun importStalker(sourceId: String): CatalogSummary = importPortal(sourceId, SourceKind.STALKER)
+
+    private suspend fun importPortal(sourceId: String, kind: SourceKind): CatalogSummary = withContext(Dispatchers.IO) {
         val operation = sequence.incrementAndGet()
         val started = System.nanoTime()
         var entries = 0
@@ -45,24 +49,38 @@ internal class M3uCatalogImporter(
         report(ImportStage.CONNECTING)
         var ticket: CatalogTicket? = null
         try {
-            val current = store.begin(sourceId, SourceKind.XTREAM)
+            val current = store.begin(sourceId, kind)
             ticket = current
-            val api = XtreamApi(openConnection(current.connection))
-            val extension = api.liveExtension(api.validateAccess())
-            val categories = api.categories(MediaKind.LIVE).associateBy { it.id }
-            val channels = api.liveChannels()
-            if (channels.isEmpty()) throw ProviderException(ProviderFailure.INCOMPLETE)
-            report(ImportStage.PROCESSING)
-            channels.chunked(250).forEach { batch ->
-                context.ensureActive()
-                val start = System.nanoTime()
-                store.append(current, batch.mapIndexed { i, channel ->
-                    CatalogPayload.xtreamLive(current, current.nextOrdinal + i, channel,
-                        categories[channel.categoryId]?.name, extension)
-                })
-                storage += System.nanoTime() - start
-                entries = current.nextOrdinal
+            fun <T> append(channels: List<T>, payload: (Int, T) -> CatalogEntryRow) {
+                if (channels.isEmpty()) throw ProviderException(ProviderFailure.INCOMPLETE)
                 report(ImportStage.PROCESSING)
+                var offset = 0
+                while (offset < channels.size) {
+                    context.ensureActive()
+                    val end = minOf(offset + 250, channels.size)
+                    val start = System.nanoTime()
+                    store.append(current, channels.subList(offset, end).mapIndexed { i, channel ->
+                        payload(current.nextOrdinal + i, channel)
+                    })
+                    storage += System.nanoTime() - start
+                    entries = current.nextOrdinal
+                    offset = end
+                    report(ImportStage.PROCESSING)
+                }
+            }
+            if (kind == SourceKind.STALKER) {
+                val api = stalkerSession?.invoke(sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val categories = api.liveCategories().associateBy { it.id }
+                append(api.liveChannels()) { ordinal, channel ->
+                    CatalogPayload.stalkerLive(current, ordinal, channel, categories[channel.categoryId]?.name)
+                }
+            } else {
+                val api = XtreamApi(openConnection(current.connection))
+                val extension = api.liveExtension(api.validateAccess())
+                val categories = api.categories(MediaKind.LIVE).associateBy { it.id }
+                append(api.liveChannels()) { ordinal, channel ->
+                    CatalogPayload.xtreamLive(current, ordinal, channel, categories[channel.categoryId]?.name, extension)
+                }
             }
             context.ensureActive()
             report(ImportStage.PUBLISHING)
@@ -217,6 +235,15 @@ internal object CatalogPayload {
             channel.title, category, channel.number, channel.epgId,
             PlaylistIdentity.digest("xtream.live.v1", channel.id), locator, channel.logo, channel.title,
             "{}", attributes.toString(), channel.archiveDays?.let { "xc" }, null, channel.archiveDays, null, null, null)
+    }
+
+    fun stalkerLive(ticket: CatalogTicket, ordinal: Int, channel: StalkerApi.LiveChannel,
+                    category: String?): CatalogEntryRow {
+        require(ticket.source.kind == "STALKER")
+        return CatalogEntryRow(ticket.source.id, ticket.generation, ordinal,
+            channel.title, category, channel.number, channel.epgId,
+            PlaylistIdentity.digest("stalker.live.v1", channel.id), "stalker:" + channel.command,
+            channel.logo, channel.title, "{}", "{}", null, null, null, null, null, null)
     }
 
     fun header(header: M3uHeader): String = JSONObject().apply {

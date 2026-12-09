@@ -476,6 +476,6 @@
     <string name="tmdb_stats_fallbacks">Artwork fallback fields</string>
     <string name="tmdb_stats_reset">Reset session counters</string>
     <string name="stalker_check_verified">Portal access verified</string>
-    <string name="stalker_check_hint">Checks the registered device and profile. Channel import is not available yet.</string>
+    <string name="stalker_check_hint">Checks the registered device and profile. Import loads live channels and categories.</string>
     <string name="stalker_check_response_error">Invalid or unsupported portal response</string>
 </resources>

@@ -108,6 +108,54 @@ class StalkerApiTest {
         }
     }
 
+    @Test fun liveCategoriesChannelsAndLinksReuseSessionAndRenewOnlyOnce() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":[{"id":"*","title":"All"},{"id":"7","title":"News"}]}"""))
+            server.enqueue(json("""{"js":{"total_items":1,"data":[{"id":"ch-42","name":"News HD","number":"12","tv_genre_id":"7","xmltv_id":"news","logo":"logos/news.png","cmd":"ffmpeg http://localhost/ch/42"}]}}"""))
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(json("""{"js":{"token":"renewed-token"}}"""))
+            server.enqueue(profile())
+            server.enqueue(json("""{"js":{"cmd":"ffmpeg https://media.test/a.m3u8?temporary=one"}}"""))
+            server.enqueue(json("""{"js":{"cmd":"ffmpeg https://media.test/a.m3u8?temporary=two"}}"""))
+            StalkerApi(connection(server, "/prefix/server/load.php")).use { api ->
+                assertEquals(listOf(Category("7", "News")), api.liveCategories())
+                val row = api.liveChannels().single()
+                assertEquals("ch-42", row.id)
+                assertEquals("news", row.epgId)
+                assertEquals(server.url("/prefix/logos/news.png").toString(), row.logo)
+                assertEquals("https://media.test/a.m3u8?temporary=one", api.liveStream(row.command).url)
+                val second = api.liveStream(row.command)
+                assertEquals("https://media.test/a.m3u8?temporary=two", second.url)
+                assertTrue(second.headers.isEmpty())
+                assertEquals(9, server.requestCount)
+                val requests = List(9) { server.takeRequest() }
+                assertEquals(listOf("handshake", "get_profile", "get_genres", "get_all_channels",
+                    "create_link", "handshake", "get_profile", "create_link", "create_link"),
+                    requests.map { it.requestUrl!!.queryParameter("action") })
+                assertEquals("Bearer renewed-token", requests.last().getHeader("Authorization"))
+                assertEquals(row.command, requests.last().requestUrl!!.queryParameter("cmd"))
+            }
+        }
+    }
+
+    @Test fun truncatedOrDuplicatedChannelListCannotBePublished() = runBlocking {
+        for ((body, expected) in listOf(
+            """{"js":{"total_items":2,"data":[{"id":"1","name":"A","cmd":"ffmpeg http://localhost/1"}]}}""" to ProviderFailure.INCOMPLETE,
+            """{"js":{"data":[{"id":"1","name":"A","cmd":"a"},{"id":"1","name":"B","cmd":"b"}]}}""" to ProviderFailure.INVALID_RESPONSE
+        )) {
+            MockWebServer().use { server ->
+                server.enqueue(handshake()); server.enqueue(profile()); server.enqueue(json(body))
+                StalkerApi(connection(server)).use { api ->
+                    val failure = try { api.liveChannels(); error("Expected failure") }
+                        catch (e: ProviderException) { e }
+                    assertEquals(expected, failure.reason)
+                }
+            }
+        }
+    }
+
     @Test fun closedSessionCannotBeReused() = runBlocking {
         MockWebServer().use { server ->
             val api = StalkerApi(connection(server))

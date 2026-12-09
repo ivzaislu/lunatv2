@@ -19,6 +19,7 @@ internal class CatalogUnreadable : IllegalStateException("Catalog unreadable")
 internal class CatalogReader(
     private val db: LunaDatabase,
     private val openXtreamConnection: (ConnectionRow) -> Connection = ConnectionCipher()::open,
+    private val stalkerSession: (suspend (String) -> StalkerApi)? = null,
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -29,7 +30,7 @@ internal class CatalogReader(
     private fun validate(id: String, generation: String): CatalogRunRow {
         val source = dao.source(id) ?: throw CatalogChanged()
         val run = dao.run(id) ?: throw CatalogChanged()
-        if (!source.enabled || !source.loadLive || source.kind !in setOf("M3U", "XTREAM") ||
+        if (!source.enabled || !source.loadLive || source.kind !in setOf("M3U", "XTREAM", "STALKER") ||
             run.publishedGeneration != generation || run.entries !in 1..100_000) throw CatalogChanged()
         return run
     }
@@ -286,6 +287,14 @@ internal class CatalogReader(
                     dao.source(ref.sourceId)?.kind ?: throw CatalogChanged())
             }
             currentCoroutineContext().ensureActive()
+            if (kind == "STALKER") {
+                if (!row.url.startsWith("stalker:")) throw CatalogUnreadable()
+                val api = stalkerSession?.invoke(ref.sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val stream = api.liveStream(row.url.removePrefix("stalker:"))
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                return@withContext stream
+            }
             if (kind == "XTREAM") {
                 val locator = Regex("xtream:([0-9]{1,32}):(ts|m3u8)").matchEntire(row.url) ?: throw CatalogUnreadable()
                 val stream = XtreamApi(openXtreamConnection(connection)).liveStream(locator.groupValues[1], locator.groupValues[2])
@@ -308,6 +317,7 @@ internal class CatalogReader(
             PlayableStream(row.url, headers)
         } catch (e: CancellationException) { throw e }
           catch (_: CatalogChanged) { Diagnostics.event(DiagnosticEvent.RESOLVE_FAILED); throw ProviderException(ProviderFailure.UNSUPPORTED) }
+          catch (e: ProviderException) { Diagnostics.event(DiagnosticEvent.RESOLVE_FAILED); throw e }
           catch (_: Exception) { Diagnostics.event(DiagnosticEvent.RESOLVE_FAILED); throw ProviderException(ProviderFailure.STORAGE) }
     }
 }

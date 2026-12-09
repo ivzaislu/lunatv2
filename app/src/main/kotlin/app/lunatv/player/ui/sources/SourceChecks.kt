@@ -83,7 +83,8 @@ internal class SourceCheckController(
     private val open: suspend (String) -> Pair<Source, Connection>?,
     private val check: suspend (Connection) -> PlaylistCounts,
     private val xtreamCheck: (suspend (Connection) -> Unit)? = null,
-    private val stalkerCheck: (suspend (String) -> Unit)? = null
+    private val stalkerCheck: (suspend (String) -> Unit)? = null,
+    private val stalkerImport: (suspend (String) -> PlaylistCounts)? = null
 ) {
     private val mutable = MutableStateFlow<Map<String, SourceCheck>>(emptyMap())
     val states = mutable.asStateFlow()
@@ -106,7 +107,9 @@ internal class SourceCheckController(
         cancel()
         if (source.kind != SourceKind.M3U &&
             !(source.kind == SourceKind.XTREAM && xtreamCheck != null && (mode == CheckMode.CHECK || source.loadLive)) &&
-            !(source.kind == SourceKind.STALKER && stalkerCheck != null && source.enabled && mode == CheckMode.CHECK)) return
+            !(source.kind == SourceKind.STALKER && source.enabled &&
+                (mode == CheckMode.CHECK && stalkerCheck != null ||
+                    mode == CheckMode.IMPORT && source.loadLive && stalkerImport != null))) return
         val token = generation
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
@@ -114,9 +117,15 @@ internal class SourceCheckController(
             val started = System.nanoTime()
             if (mode == CheckMode.CHECK) Diagnostics.event(DiagnosticEvent.CHECK_START)
             val result = try {
-                if (source.kind == SourceKind.STALKER && mode == CheckMode.CHECK) {
-                    checkNotNull(stalkerCheck).invoke(source.id)
-                    SourceCheck(CheckPhase.VERIFIED)
+                if (source.kind == SourceKind.STALKER) {
+                    if (mode == CheckMode.CHECK) {
+                        checkNotNull(stalkerCheck).invoke(source.id)
+                        SourceCheck(CheckPhase.VERIFIED)
+                    } else {
+                        val counts = checkNotNull(stalkerImport).invoke(source.id)
+                        SourceCheck(if (counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL
+                            else CheckPhase.VERIFIED, counts)
+                    }
                 } else {
                 val saved = try { open(source.id) } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }

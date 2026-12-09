@@ -80,6 +80,112 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         }
     }
 
+    class LiveChannel(val id: String, val title: String, val categoryId: String?,
+                      val number: String?, val epgId: String?, val logo: String?, val command: String) {
+        override fun toString() = "StalkerLiveChannel(redacted)"
+    }
+
+    private suspend fun activeSession(stale: Session? = null): Session = lock.withLock {
+        checkOpen()
+        session?.takeIf { it !== stale }?.let { return@withLock it }
+        session = null
+        val next = authenticate()
+        currentCoroutineContext().ensureActive()
+        checkOpen()
+        session = next
+        next
+    }
+
+    private suspend fun authorized(action: String, params: Map<String, String> = emptyMap(),
+                                   limit: Long = 1_048_576L): JsonElement {
+        val first = activeSession()
+        return try {
+            request(first.endpoint, action, first.token, params, type = "itv", limit = limit)
+        } catch (e: ProviderException) {
+            if (e.reason != ProviderFailure.AUTHENTICATION) throw e
+            val renewed = activeSession(first)
+            try {
+                request(renewed.endpoint, action, renewed.token, params, type = "itv", limit = limit)
+            } catch (second: ProviderException) {
+                if (second.reason == ProviderFailure.AUTHENTICATION) lock.withLock {
+                    if (session === renewed) session = null
+                }
+                throw second
+            }
+        }.also {
+            currentCoroutineContext().ensureActive()
+            checkOpen()
+        }
+    }
+
+    suspend fun liveCategories(): List<Category> {
+        val js = authorized("get_genres")
+        if (!js.isJsonArray || js.asJsonArray.size() > 10_000) invalid()
+        val rows = linkedMapOf<String, Category>()
+        for (value in js.asJsonArray) {
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val id = clean(row.scalar("id"), 128) ?: invalid()
+            if (id == "*") continue
+            val name = clean(row.scalar("title"), 512) ?: invalid()
+            if (rows.put(id, Category(id, name)) != null) invalid()
+        }
+        return rows.values.toList()
+    }
+
+    /** Full live snapshot. Refuse a truncated/duplicate/invalid response rather
+     * than silently deleting previously published channels. */
+    suspend fun liveChannels(): List<LiveChannel> {
+        val js = authorized("get_all_channels", limit = 32L * 1024 * 1024)
+        val data = if (js.isJsonArray) js.asJsonArray else
+            js.takeIf { it.isJsonObject }?.asJsonObject?.get("data")
+                ?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
+        if (data.size() > 100_000) invalid()
+        val total = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("total_items")
+        if (total != null && total.toLongOrNull() != data.size().toLong())
+            throw ProviderException(ProviderFailure.INCOMPLETE)
+        val rows = ArrayList<LiveChannel>(data.size())
+        val ids = HashSet<String>()
+        val endpoint = activeSession().endpoint
+        val artworkBase = endpoint.newBuilder().apply {
+            if (endpoint.pathSegments.takeLast(2) == listOf("server", "load.php"))
+                removePathSegment(endpoint.pathSegments.lastIndex)
+            setPathSegment(endpoint.pathSegments.lastIndex -
+                if (endpoint.pathSegments.takeLast(2) == listOf("server", "load.php")) 1 else 0, "")
+        }.build()
+        for (value in data) {
+            currentCoroutineContext().ensureActive()
+            val row = value.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            val id = clean(row.scalar("id"), 128) ?: invalid()
+            if (!ids.add(id)) invalid()
+            val title = clean(row.scalar("name"), 512) ?: invalid()
+            val cmd = clean(row.scalar("cmd"), 8192) ?: invalid()
+            val logo = clean(row.scalar("logo"), 8192)?.let { artworkBase.resolve(it) }
+                ?.takeIf { it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
+                    it.query == null }?.toString()?.let(ArtworkPolicy::url)
+            rows.add(LiveChannel(id, title, clean(row.scalar("tv_genre_id"), 128),
+                clean(row.scalar("number"), 32), clean(row.scalar("xmltv_id"), 512), logo, cmd))
+        }
+        return rows
+    }
+
+    /** Never persist create_link results or forward portal authorization to a media host. */
+    suspend fun liveStream(command: String): PlayableStream {
+        require(clean(command, 8192) == command)
+        val js = authorized("create_link", mapOf("cmd" to command, "series" to "",
+            "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0"))
+        val raw = js.takeIf { it.isJsonObject }?.asJsonObject?.scalar("cmd") ?: invalid()
+        val url = raw.trim().split(Regex("\\s+")).lastOrNull()
+            ?.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() &&
+                it.fragment == null && it.host !in setOf("localhost", "127.0.0.1", "::1", "0.0.0.0") }
+            ?: invalid()
+        return PlayableStream(url.toString(), if (saved.userAgent.isNotBlank())
+            mapOf("User-Agent" to saved.userAgent) else emptyMap())
+    }
+
+    private fun clean(value: String?, limit: Int): String? = value?.trim()?.takeIf {
+        it.isNotEmpty() && it != "null" && it.length <= limit && it.none(Char::isISOControl)
+    }
+
     private fun checkOpen() {
         if (closed.get()) throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
@@ -150,10 +256,11 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     private class WrongEndpoint : Exception()
 
     private suspend fun request(endpoint: HttpUrl, action: String, token: String?,
-                                params: Map<String, String>): JsonElement =
+                                params: Map<String, String>, type: String = "stb",
+                                limit: Long = 1_048_576L): JsonElement =
         suspendCancellableCoroutine { continuation ->
             checkOpen()
-            val url = endpoint.newBuilder().addQueryParameter("type", "stb")
+            val url = endpoint.newBuilder().addQueryParameter("type", type)
                 .addQueryParameter("action", action).addQueryParameter("JsHttpRequest", "1-xml")
                 .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
             val req = Request.Builder().url(url)
@@ -165,6 +272,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 .apply { if (token != null) header("Authorization", "Bearer $token") }
                 .build()
             val call = HTTP.newCall(req)
+            if (action == "get_all_channels") call.timeout().timeout(60, TimeUnit.SECONDS)
             calls.add(call)
             continuation.invokeOnCancellation { call.cancel(); calls.remove(call) }
             if (closed.get()) call.cancel()
@@ -186,7 +294,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                                 else -> invalid()
                             }
                             val source = r.body?.source() ?: invalid()
-                            if (source.request(1_048_577L)) invalid()
+                            if (source.request(limit + 1L)) invalid()
                             val raw = source.readUtf8().trim().removePrefix("\uFEFF").trim()
                             if (authError(raw)) denied()
                             val root = try {
@@ -235,7 +343,7 @@ class StalkerApi(connection: Connection) : AutoCloseable {
         val HTTP = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE)
             .proxyAuthenticator(Authenticator.NONE).retryOnConnectionFailure(false)
-            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS).build()
     }
 }

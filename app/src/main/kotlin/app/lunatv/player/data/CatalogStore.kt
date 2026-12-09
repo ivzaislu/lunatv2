@@ -53,7 +53,7 @@ data class CatalogSummary(val sourceId: String, val entries: Int, val skipped: I
 interface CatalogDao {
     @Query("""SELECT s.id AS sourceId, s.name, r.publishedGeneration AS generation, r.entries
         FROM sources s JOIN catalog_runs r ON r.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadLive = 1 AND s.kind IN ('M3U', 'XTREAM')
+        WHERE s.enabled = 1 AND s.loadLive = 1 AND s.kind IN ('M3U', 'XTREAM', 'STALKER')
         AND r.publishedGeneration IS NOT NULL AND r.entries > 0
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun available(): Flow<List<CatalogSource>>
@@ -116,7 +116,8 @@ internal class CatalogStore(private val db: LunaDatabase) {
 
     fun begin(id: String, kind: SourceKind = SourceKind.M3U): CatalogTicket = transaction {
         val source = dao.source(id) ?: throw StaleCatalogImport()
-        if (source.kind != kind.name || (kind == SourceKind.XTREAM && !source.loadLive)) throw StaleCatalogImport()
+        if (source.kind != kind.name || (kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && !source.loadLive) ||
+            (kind == SourceKind.STALKER && !source.enabled)) throw StaleCatalogImport()
         val connection = dao.connection(id) ?: throw CatalogStorageFailure()
         val generation = UUID.randomUUID().toString()
         val old = dao.run(id)
