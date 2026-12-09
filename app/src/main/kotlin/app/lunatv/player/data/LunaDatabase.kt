@@ -40,22 +40,23 @@ class ConnectionRow(@PrimaryKey val sourceId: String, val endpoint: String,
     override fun toString() = "ConnectionRow(redacted)"
 }
 
-data class MovieSource(val id: String, val name: String, val revision: String)
+data class MovieSource(val id: String, val name: String, val revision: String,
+                       val kind: String = SourceKind.XTREAM.name)
 
 @Dao
 interface SourceDao {
-    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind = 'XTREAM'
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER')
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun movieSources(): Flow<List<MovieSource>>
-    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind = 'XTREAM'""")
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER')""")
     suspend fun movieSource(id: String): MovieSource?
-    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.enabled = 1 AND s.loadSeries = 1 AND s.kind = 'XTREAM'
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun seriesSources(): Flow<List<MovieSource>>
-    @Query("""SELECT s.id, s.name, c.revision FROM sources s JOIN connections c ON c.sourceId = s.id
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.id = :id AND s.enabled = 1 AND s.loadSeries = 1 AND s.kind = 'XTREAM'""")
     suspend fun seriesSource(id: String): MovieSource?
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE, id")

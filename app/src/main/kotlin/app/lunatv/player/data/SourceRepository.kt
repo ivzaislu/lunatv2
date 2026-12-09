@@ -21,22 +21,37 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
             val source = dao.get(id)?.model() ?: throw ProviderException(ProviderFailure.STORAGE)
             if (source.kind != SourceKind.STALKER || !source.enabled)
                 throw ProviderException(ProviderFailure.UNSUPPORTED)
-            stalkerSessions[id]?.let { return@withLock it }
-            val row = dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE)
-            val api = StalkerApi(cipher.open(row))
-            stalkerSessions[id] = api
-            while (stalkerSessions.size > 4) {
-                stalkerSessions.remove(stalkerSessions.keys.first())?.close()
-            }
-            api
+            stalkerClientLocked(id)
         }
     }
+
+    private suspend fun stalkerClientLocked(id: String): StalkerApi {
+        stalkerSessions[id]?.let { return it }
+        val row = dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE)
+        val api = StalkerApi(cipher.open(row))
+        stalkerSessions[id] = api
+        while (stalkerSessions.size > 4) {
+            stalkerSessions.remove(stalkerSessions.keys.first())?.close()
+        }
+        return api
+    }
+
+    internal suspend fun stalkerMovieSession(expected: MovieSource): StalkerApi =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                if (expected.kind != SourceKind.STALKER.name || dao.movieSource(expected.id) != expected)
+                    throw ProviderException(ProviderFailure.UNSUPPORTED)
+                stalkerClientLocked(expected.id)
+            }
+        }
+
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
     internal val movieSources = dao.movieSources()
     internal val seriesSources = dao.seriesSources()
 
     internal suspend fun openMovieSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
+        if (expected.kind != SourceKind.XTREAM.name) throw ProviderException(ProviderFailure.UNSUPPORTED)
         val row = db.withTransaction {
             if (dao.movieSource(expected.id) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
             dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)

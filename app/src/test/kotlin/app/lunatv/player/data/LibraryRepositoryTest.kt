@@ -93,4 +93,30 @@ class LibraryRepositoryTest {
             assertTrue(repository.entries.first().isEmpty())
         } finally { db.close() }
     }
+    @Test fun stalkerMovieSourcesAreEnabledWithoutEnablingStalkerSeries() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val dao = db.sources()
+            val candidates = listOf(
+                Source("s", "Stalker", SourceKind.STALKER),
+                Source("x", "Xtream", SourceKind.XTREAM),
+                Source("m", "M3U", SourceKind.M3U),
+                Source("v", "VPortal", SourceKind.VPORTAL),
+                Source("d", "Disabled", SourceKind.STALKER, enabled = false),
+                Source("n", "No movies", SourceKind.STALKER, loadMovies = false))
+            for (source in candidates) {
+                dao.insert(SourceRow.from(source))
+                dao.insertConnection(ConnectionRow(source.id, "https://example.test/"))
+            }
+            assertEquals(listOf("s", "x"), dao.movieSources().first().map { it.id })
+            assertEquals(SourceKind.STALKER.name, dao.movieSource("s")?.kind)
+            assertEquals(listOf("x"), dao.seriesSources().first().map { it.id })
+            assertNull(dao.seriesSource("s"))
+            assertNull(dao.movieSource("d"))
+            assertNull(dao.movieSource("n"))
+            dao.setEnabled("s", false)
+            assertNull(dao.movieSource("s"))
+        } finally { db.close() }
+    }
+
 }

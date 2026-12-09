@@ -5,7 +5,7 @@ import androidx.compose.runtime.*
 import app.lunatv.core.*
 import app.lunatv.player.data.MovieSource
 import app.lunatv.player.data.SourceRepository
-import app.lunatv.player.data.XtreamMovieRepository
+import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.XtreamSeriesRepository
 
 /** Session-only UI state. Two catalogs, three recent category/query views each.
@@ -47,11 +47,11 @@ internal class VodBrowseSession {
 internal class VodBrowseMemory {
     // Keep at most one real movie snapshot so returning from the player
     // cannot append a page from a different provider ordering.
-    private var activeMovie: Pair<MovieSource, XtreamMovieRepository>? = null
-    fun movies(source: MovieSource, repository: SourceRepository): XtreamMovieRepository {
+    private var activeMovie: Pair<MovieSource, PlayableVodRepository>? = null
+    fun movies(source: MovieSource, repository: SourceRepository): PlayableVodRepository {
         activeMovie?.takeIf { it.first == source }?.let { return it.second }
         activeMovie?.let { clear(it.first.id, MediaKind.MOVIE) }
-        return XtreamMovieRepository(source, repository).also { activeMovie = source to it }
+        return movieRepository(source, repository).also { activeMovie = source to it }
     }
     fun pruneMovies(available: List<MovieSource>) {
         activeMovie?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.MOVIE) }
@@ -77,7 +77,7 @@ internal class VodBrowseMemory {
         else activeMovie?.let { clear(it.first.id, kind) }
         val parts = sources.map { source ->
             if (kind == MediaKind.SERIES) XtreamSeriesRepository(source, repository)
-            else XtreamMovieRepository(source, repository)
+            else movieRepository(source, repository)
         }
         val value = CombinedVodRepository(parts, allRevision(sources))
         combined[kind] = Combined(sources.toList(), value)
