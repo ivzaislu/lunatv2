@@ -13,11 +13,12 @@ internal fun movieRepository(source: MovieSource, sources: SourceRepository,
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
-internal fun seriesRepository(source: MovieSource, sources: SourceRepository): PlayableVodRepository =
+internal fun seriesRepository(source: MovieSource, sources: SourceRepository,
+                              savedSeries: VodItem? = null): PlayableVodRepository =
     when (source.kind) {
         SourceKind.XTREAM.name -> XtreamSeriesRepository(source, sources)
         SourceKind.STALKER.name -> StalkerSeriesRepository(source.id, source.revision,
             session = { sources.stalkerSeriesSession(source) },
-            validate = { sources.checkSeriesSource(source) })
+            validate = { sources.checkSeriesSource(source) }, savedSeries = savedSeries)
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }

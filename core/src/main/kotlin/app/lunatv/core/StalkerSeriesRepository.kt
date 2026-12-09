@@ -16,7 +16,8 @@ class StalkerSeriesRepository(
     override val sourceId: String,
     private val revision: String,
     private val session: suspend () -> StalkerApi,
-    private val validate: suspend () -> Unit = {}
+    private val validate: suspend () -> Unit = {},
+    private val savedSeries: VodItem? = null
 ) : PlayableVodRepository {
     private data class Root(val ns: Namespace, val id: String)
     private data class Season(val number: Int, val row: Row)
@@ -299,6 +300,13 @@ class StalkerSeriesRepository(
         if (key.kind == MediaKind.EPISODE) findEpisode(api, key).item
         else {
             val root = root(key)
+            // A saved favorite is only a descriptive title for its exact key.
+            // Modern movie_id returns seasons, not root metadata. Verify the
+            // actual season route rather than scanning the whole catalogue.
+            if (root.ns == Namespace.MODERN && cached(root) == null && savedSeries?.key == key) {
+                seasonRows(api, root)
+                return@request VodItem(key, savedSeries.providerTitle)
+            }
             val row = cached(root) ?: if (root.ns == Namespace.LEGACY) legacy(api, root) else {
                 // Modern movie_id route returns seasons, NOT a series detail object.
                 // Bounded root lookup, never interpret a season as a series.

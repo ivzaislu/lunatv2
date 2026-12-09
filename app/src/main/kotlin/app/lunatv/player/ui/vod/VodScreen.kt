@@ -376,7 +376,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         summary = summaryText)
         else null)
     if (key != null) {
-        VodDetails(repository, key, onPlay)
+        VodDetails(repository, key, onPlay,
+            position = viewport.episodePosition, onPosition = { viewport.episodePosition = it })
         return
     }
 
@@ -952,7 +953,9 @@ private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String?
 }
 
 @Composable
-private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?) {
+internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?,
+                        position: VodEpisodePosition? = null,
+                        onPosition: ((VodEpisodePosition) -> Unit)? = null) {
     var revision by remember(repository, key) { mutableIntStateOf(0) }
     val load = loadVod(repository, key, revision) { VodPagePolicy.details(key, repository.details(key)) }
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
@@ -999,11 +1002,13 @@ private fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((
                             Text(stringResource(label), color = C.Secondary, fontSize = 12.sp)
                         }
                         LaunchedEffect(key) {
+                            if (position?.series == key && position.episode != null) return@LaunchedEffect
                             repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                         }
                     }
                     if (key.kind == MediaKind.SERIES) item {
                         EpisodeBrowser(repository, key, onPlay, first, seasonFocus,
+                            position = position, onPosition = onPosition, directPlay = true,
                             seriesItem = load.data.copy(enrichment = null)) { seasonsReady = it }
                     }
                     val cast = item.enrichment?.cast?.takeIf { it.isNotEmpty() } ?: item.providerMetadata.cast
@@ -1058,6 +1063,7 @@ private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifi
 private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?,
                            heroFocus: FocusRequester, seasonFocus: FocusRequester,
                            inline: Boolean = false, inlineEpisodeWidth: Dp = 150.dp,
+                           directPlay: Boolean = false,
                            sharedLoad: VodLoad<List<VodSeason>>? = null,
                            onRetryShared: (() -> Unit)? = null, position: VodEpisodePosition? = null,
                            onPosition: ((VodEpisodePosition) -> Unit)? = null,
@@ -1114,7 +1120,7 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                     }
                 }
                 key(active) { EpisodePage(repository, series, seasons.first { it.number == active }, onPlay, seasonFocus, episodeFocus,
-                    playOnSelect = inline, cardWidth = inlineEpisodeWidth,
+                    playOnSelect = inline || directPlay, cardWidth = inlineEpisodeWidth,
                     restoreEpisode = savedPosition?.takeIf { it.season == active }?.episode,
                     seriesItem = seriesItem, onPartInfo = onPartInfo) { episodesReady = it } }
             }

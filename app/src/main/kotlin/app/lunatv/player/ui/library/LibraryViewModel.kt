@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.LibraryEntry
+import app.lunatv.player.data.MovieSource
+import app.lunatv.player.ui.vod.VodEpisodePosition
+import kotlinx.coroutines.ensureActive
 import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.ArchiveHistoryEntry
@@ -15,6 +18,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
+internal class LibrarySeriesRoute(val source: MovieSource, val key: VodKey,
+                                  val repository: PlayableVodRepository) {
+    override fun toString() = "LibrarySeriesRoute(redacted)"
+}
+
 internal class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val graph = (application as LunaApplication).graph
     private val library = graph.library
@@ -23,6 +31,68 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val snapshots = library.snapshots
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
+    private val mutableSeries = MutableStateFlow<LibrarySeriesRoute?>(null)
+    val series = mutableSeries.asStateFlow()
+    private val mutablePosition = MutableStateFlow<VodEpisodePosition?>(null)
+    val position = mutablePosition.asStateFlow()
+    val seriesSources = graph.sources.seriesSources
+
+    fun closeSeries() {
+        playJob?.cancel()
+        mutableSeries.value = null
+        mutablePosition.value = null
+    }
+
+    fun openSeries(entry: LibraryEntry) {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            try {
+                val key = entry.item.key
+                require(key.kind == MediaKind.SERIES)
+                val source = seriesSources.first().firstOrNull { it.id == key.sourceId }
+                    ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val vod = VodKey(key.sourceId, key.kind, key.mediaId)
+                val saved = VodItem(vod, entry.item.title)
+                graph.sources.checkSeriesSource(source)
+                coroutineContext.ensureActive()
+                mutablePosition.value = null
+                mutableSeries.value = LibrarySeriesRoute(source, vod, seriesRepository(source, graph.sources, saved))
+                mutableError.value = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutableError.value = true }
+        }
+    }
+
+    fun selectPosition(route: LibrarySeriesRoute, position: VodEpisodePosition) {
+        if (mutableSeries.value === route && position.series == route.key) mutablePosition.value = position
+    }
+
+    fun playSeriesEpisode(route: LibrarySeriesRoute, key: VodKey, launch: (PlaybackLaunch) -> Unit) {
+        if (mutableSeries.value !== route) return
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            try {
+                require(key.kind == MediaKind.EPISODE && key.sourceId == route.key.sourceId)
+                val item = VodPagePolicy.details(key, route.repository.details(key))
+                require(item.parentSeriesId == route.key.mediaId)
+                val season = requireNotNull(item.season)
+                val previous = library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
+                val prefs = graph.settings.playback.first()
+                graph.sources.checkSeriesSource(route.source)
+                coroutineContext.ensureActive()
+                if (mutableSeries.value !== route) return@launch
+                selectPosition(route, VodEpisodePosition(route.key, season, key))
+                val queue = SeriesPlaybackQueue(route.repository, route.source.name) { episode ->
+                    if (episode.parentSeriesId == route.key.mediaId && episode.season != null)
+                        selectPosition(route, VodEpisodePosition(route.key, requireNotNull(episode.season), episode.key))
+                }
+                launch(queue.launch(item, prefs, previous?.progress?.resumeMs ?: 0L))
+                mutableError.value = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutableError.value = true }
+        }
+    }
+
     private var playJob: Job? = null
     private var mutation: Job? = null
     fun toggle(item: LibraryItem) = mutate { library.toggle(item) }

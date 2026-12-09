@@ -29,6 +29,7 @@ import app.lunatv.player.ui.components.*
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.vod.VodLoad
+import app.lunatv.player.ui.vod.VodDetails
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.text.DateFormat
@@ -71,6 +72,27 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val first = remember(favorite) { FocusRequester() }
     val list = remember(favorite, filter) { LazyListState() }
     DisposableEffect(vm, favorite) { onDispose { vm.cancelLaunch() } }
+    val series by vm.series.collectAsStateWithLifecycle()
+    val position by vm.position.collectAsStateWithLifecycle()
+    val availableSeries by vm.seriesSources.collectAsStateWithLifecycle(initialValue = null)
+    val route = series.takeIf { favorite }
+    if (route != null) {
+        LaunchedEffect(route, availableSeries) {
+            if (availableSeries?.contains(route.source) == false) vm.closeSeries()
+        }
+        BackHandler { vm.closeSeries() }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (error) {
+                Text(stringResource(R.string.ui_library_error), color = C.Secondary)
+                TvButton(stringResource(R.string.ui_clear), vm::dismissError)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                VodDetails(route.repository, route.key, { key -> vm.playSeriesEpisode(route, key, onPlayback) },
+                    position = position, onPosition = { vm.selectPosition(route, it) })
+            }
+        }
+        return
+    }
     BackHandler(enabled = confirm) { confirm = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (error) {
@@ -156,6 +178,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         val metadata = listOfNotNull(type, date, progress).joinToString(" · ")
                         fun open() {
                             if (canPlay) vm.play(entry, onPlayback)
+                            else if (entry.item.key.kind == MediaKind.SERIES) vm.openSeries(entry)
                             else context = ContextTarget(entry, node)
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -173,6 +196,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 ItemContextPanel(entry?.item?.title, target?.focus, if (entry == null) emptyList() else buildList {
                     if (entry.item.key.kind in setOf(MediaKind.LIVE, MediaKind.MOVIE, MediaKind.EPISODE))
                         add(ContextAction(stringResource(R.string.ui_watch), { vm.play(entry, onPlayback) }, false))
+                    if (entry.item.key.kind == MediaKind.SERIES)
+                        add(ContextAction(stringResource(R.string.remote_information), { vm.openSeries(entry) }, false))
                     add(ContextAction(stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) }, false))
                 }, onClosed = { context = null })
             }
