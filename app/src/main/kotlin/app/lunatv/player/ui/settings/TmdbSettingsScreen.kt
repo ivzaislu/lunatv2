@@ -42,7 +42,11 @@ internal fun TmdbSettingsScreen() {
         return
     }
     val scope = rememberCoroutineScope()
-    val first = remember { FocusRequester() }
+    val toggleFocus = remember { FocusRequester() }
+    val keyFocus = remember { FocusRequester() }
+    val visible = LocalSettingsPageVisible.current
+    // Restore the initiating row after asynchronous validation or a saved-state change.
+    var restoreTarget by remember { mutableStateOf(if (prefs.hasToken) "toggle" else "key") }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var incomplete by remember { mutableStateOf(false) }
@@ -59,22 +63,28 @@ internal fun TmdbSettingsScreen() {
             finally { busy = false }
         }
     }
-    LaunchedEffect(Unit) {
-        settings.ensureConnection()
+    LaunchedEffect(Unit) { settings.ensureConnection() }
+    LaunchedEffect(visible, busy, checking, restoreTarget, prefs.hasToken) {
+        if (!visible || busy || checking || restoreTarget.isEmpty()) return@LaunchedEffect
+        val requester = if (restoreTarget == "toggle" && prefs.hasToken) toggleFocus else keyFocus
         repeat(10) {
             withFrameNanos {}
-            if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false))
+            if (runCatching { val result: Any? = requester.requestFocus(); result != false }.getOrDefault(false)) {
+                restoreTarget = ""
                 return@LaunchedEffect
+            }
         }
+        restoreTarget = ""
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingRow(stringResource(R.string.tmdb_enable), {
+            restoreTarget = "toggle"
             change {
                 settings.setEnabled(!prefs.enabled)
                 if (!prefs.enabled) settings.ensureConnection()
             }
-        }, Modifier.then(if (prefs.hasToken) Modifier.focusRequester(first) else Modifier),
+        }, Modifier.focusRequester(toggleFocus),
             checked = prefs.enabled, enabled = prefs.hasToken && !busy && !checking)
         // The stored key remains write-only. A masked placeholder is not a
         // decrypted value, and OK starts with an empty replacement field.
@@ -82,8 +92,11 @@ internal fun TmdbSettingsScreen() {
             val value = raw.trim()
             incomplete = !TmdbMetadataRepository.isCompleteCredential(value)
             failed = false
-            if (!incomplete) settings.submitKey(value)
-        }, Modifier.then(if (!prefs.hasToken) Modifier.focusRequester(first) else Modifier),
+            if (!incomplete) {
+                restoreTarget = "key"
+                settings.submitKey(value)
+            }
+        }, Modifier.focusRequester(keyFocus),
             secret = true, enabled = !busy && !checking,
             placeholder = if (prefs.hasToken) "••••••••" else stringResource(R.string.playlist_not_set))
         Text(stringResource(when {
@@ -93,15 +106,15 @@ internal fun TmdbSettingsScreen() {
         }), color = if (!failed && !incomplete && status == TmdbStatus.CONNECTED) C.Accent else C.Secondary,
             style = T.MenuValue)
         if (prefs.hasToken) {
-            if (prefs.enabled && !busy && !checking) {
-                SettingChoice(stringResource(R.string.tmdb_language), TmdbLanguage.entries, prefs.language,
-                    { stringResource(it.label()) }) { value -> change { settings.setLanguage(value) } }
-            } else if (prefs.enabled) {
-                SettingRow(stringResource(R.string.tmdb_language), {}, value = stringResource(prefs.language.label()),
-                    enabled = false, symbol = "›")
+            if (prefs.enabled) {
+                SettingChoice(stringResource(R.string.tmdb_language),
+                    if (checking) emptyList() else TmdbLanguage.entries, prefs.language,
+                    { stringResource(it.label()) }) { value ->
+                    if (!checking) change { settings.setLanguage(value) }
+                }
             }
             SettingsConfirmLink(stringResource(R.string.tmdb_remove_token), stringResource(R.string.tmdb_remove_token),
-                { change { settings.clearToken() } }, enabled = !busy && !checking,
+                { restoreTarget = "key"; change { settings.clearToken() } }, enabled = !busy && !checking,
                 message = stringResource(R.string.tmdb_remove_confirm))
         }
     }
