@@ -56,6 +56,26 @@ class SourceChecksTest {
         assertEquals(CheckFailure.ACCESS, controller.states.value[xtream.id]?.failure)
     }
 
+    @Test fun stalkerUsesSharedSessionCheckOnlyForEnabledSource() = runTest {
+        val stalker = source.copy(kind = SourceKind.STALKER)
+        var calls = 0
+        var deny = false
+        val controller = SourceCheckController(this, { error("Connection must open through shared session") },
+            { error("M3U operation") }, stalkerCheck = { id ->
+                assertEquals(stalker.id, id)
+                calls++
+                if (deny) throw app.lunatv.core.ProviderException(app.lunatv.core.ProviderFailure.AUTHENTICATION)
+            })
+        controller.start(stalker); runCurrent()
+        assertEquals(SourceCheck(CheckPhase.VERIFIED), controller.states.value[stalker.id])
+        controller.start(stalker, CheckMode.IMPORT); runCurrent()
+        controller.start(stalker.copy(enabled = false)); runCurrent()
+        assertEquals(1, calls)
+        deny = true
+        controller.start(stalker); runCurrent()
+        assertEquals(CheckFailure.ACCESS, controller.states.value[stalker.id]?.failure)
+    }
+
     @Test fun completeAndPartialChecksKeepOnlyCounts() = runTest {
         var counts = PlaylistCounts(4, 0, 0)
         val controller = SourceCheckController(this, { source to connection }, { counts })

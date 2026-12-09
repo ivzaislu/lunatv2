@@ -1,0 +1,121 @@
+package app.lunatv.core
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+
+class StalkerApiTest {
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+    private fun handshake() = json("""{"js":{"token":"portal-token"}}""")
+    private fun profile() = json("""{"js":{"id":"42","auth":1,"blocked":0}}""")
+    private fun connection(server: MockWebServer, path: String = "/portal.php") =
+        Connection(server.url(path).toString(), mac = "00:1A:79:11:22:33",
+            serial = "registered-serial", deviceId = "registered-id", deviceId2 = "registered-id2",
+            signature = "registered-signature")
+
+    @Test fun endpointVariantsKeepConfiguredOriginAndPrefix() {
+        val urls = StalkerEndpoints.candidates("https://example.test:8443/prefix/c/")
+        assertEquals(listOf("/prefix/c/portal.php", "/prefix/portal.php",
+            "/prefix/server/load.php", "/prefix/stalker_portal/server/load.php"), urls.map { it.encodedPath })
+        assertTrue(urls.all { it.scheme == "https" && it.host == "example.test" && it.port == 8443 })
+        assertEquals(listOf("/stalker_portal/server/load.php", "/stalker_portal/portal.php"),
+            StalkerEndpoints.candidates("https://example.test/stalker_portal/c/").map { it.encodedPath })
+        assertEquals(1, StalkerEndpoints.candidates("https://example.test/server/load.php").size)
+    }
+
+    @Test fun concurrentAccessSharesOneHandshakeAndVerifiedProfile() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            StalkerApi(connection(server)).use { api ->
+                List(4) { async { api.validateAccess() } }.awaitAll()
+                assertEquals(2, server.requestCount)
+                val first = server.takeRequest()
+                assertEquals("handshake", first.requestUrl!!.queryParameter("action"))
+                assertNull(first.getHeader("Authorization"))
+                assertEquals("mac=00%3A1A%3A79%3A11%3A22%3A33", first.getHeader("Cookie"))
+                val second = server.takeRequest()
+                assertEquals("get_profile", second.requestUrl!!.queryParameter("action"))
+                assertEquals("registered-serial", second.requestUrl!!.queryParameter("sn"))
+                assertEquals("registered-id", second.requestUrl!!.queryParameter("device_id"))
+                assertEquals("registered-id2", second.requestUrl!!.queryParameter("device_id2"))
+                assertEquals("registered-signature", second.requestUrl!!.queryParameter("signature"))
+                assertEquals("Bearer portal-token", second.getHeader("Authorization"))
+                assertFalse(api.toString().contains("portal-token"))
+                server.enqueue(handshake())
+                server.enqueue(profile())
+                api.validateAccess(refresh = true)
+                assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
+    @Test fun wrongPathCanTryFixedAlternativeButRefusalCannot() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(handshake())
+            server.enqueue(profile())
+            StalkerApi(connection(server, "/prefix/c/")).use { api ->
+                api.validateAccess()
+                assertEquals("/prefix/c/portal.php", server.takeRequest().requestUrl!!.encodedPath)
+                assertEquals("/prefix/portal.php", server.takeRequest().requestUrl!!.encodedPath)
+                assertEquals("/prefix/portal.php", server.takeRequest().requestUrl!!.encodedPath)
+            }
+        }
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403))
+            StalkerApi(connection(server, "/prefix/c/")).use { api ->
+                val error = try { api.validateAccess(); error("Expected denial") }
+                    catch (e: ProviderException) { e }
+                assertEquals(ProviderFailure.AUTHENTICATION, error.reason)
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test fun blockedAndUnverifiedProfilesAreNotSuccessful() = runBlocking {
+        for (reply in listOf("""{"js":{"id":"42","blocked":1}}""",
+            """{"js":{"id":"42","auth":0}}""", """{"js":{"unknown":true}}""")) {
+            MockWebServer().use { server ->
+                server.enqueue(handshake())
+                server.enqueue(json(reply))
+                StalkerApi(connection(server)).use { api ->
+                    val error = try { api.validateAccess(); error("Expected denial") }
+                        catch (e: ProviderException) { e }
+                    assertEquals(ProviderFailure.AUTHENTICATION, error.reason)
+                    assertEquals(2, server.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test fun redirectNeverForwardsMacOrToken() = runBlocking {
+        MockWebServer().use { target ->
+            MockWebServer().use { server ->
+                server.enqueue(handshake())
+                server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", target.url("/other")))
+                StalkerApi(connection(server)).use { api ->
+                    val failure = try { api.validateAccess(); error("Expected rejection") }
+                        catch (e: ProviderException) { e }
+                    assertEquals(ProviderFailure.INVALID_RESPONSE, failure.reason)
+                    assertEquals(0, target.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test fun closedSessionCannotBeReused() = runBlocking {
+        MockWebServer().use { server ->
+            val api = StalkerApi(connection(server))
+            api.close()
+            val failure = try { api.validateAccess(); error("Expected closed client") }
+                catch (e: ProviderException) { e }
+            assertEquals(ProviderFailure.UNSUPPORTED, failure.reason)
+            assertEquals(0, server.requestCount)
+        }
+    }
+}

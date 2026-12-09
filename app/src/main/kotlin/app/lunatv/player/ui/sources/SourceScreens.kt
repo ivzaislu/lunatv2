@@ -102,6 +102,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     " · " + stringResource(when (checks[source.id]?.phase) {
                         CheckPhase.CHECKING -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_running else R.string.source_check_running
                         CheckPhase.VERIFIED -> if (source.kind == SourceKind.XTREAM && checks[source.id]?.mode == CheckMode.CHECK) R.string.xtream_check_verified
+                            else if (source.kind == SourceKind.STALKER && checks[source.id]?.mode == CheckMode.CHECK) R.string.stalker_check_verified
                             else if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_done else R.string.source_check_verified
                         CheckPhase.PARTIAL -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_partial else R.string.source_check_partial
                         CheckPhase.ERROR -> if (checks[source.id]?.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
@@ -177,6 +178,21 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                                 CheckFailure.ACCESS -> R.string.source_check_access_error
                                 CheckFailure.NETWORK -> R.string.source_check_network_error
                                 else -> R.string.xtream_check_response_error
+                            }), color = C.Text, fontSize = 13.sp)
+                        }
+                    }
+                    if (source.kind == SourceKind.STALKER) {
+                        Text(stringResource(R.string.stalker_check_hint), color = C.Secondary, fontSize = 13.sp)
+                        val checking = check?.phase == CheckPhase.CHECKING
+                        TvButton(stringResource(if (checking) R.string.cancel else R.string.source_check_action),
+                            { if (checking) onCancelCheck() else onCheck(source) },
+                            enabled = !busy && source.enabled)
+                        check?.failure?.let { failure ->
+                            Text(stringResource(when (failure) {
+                                CheckFailure.STORAGE -> R.string.source_storage_error
+                                CheckFailure.ACCESS -> R.string.source_check_access_error
+                                CheckFailure.NETWORK -> R.string.source_check_network_error
+                                else -> R.string.stalker_check_response_error
                             }), color = C.Text, fontSize = 13.sp)
                         }
                     }

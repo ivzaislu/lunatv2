@@ -1,0 +1,241 @@
+package app.lunatv.core
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+import java.io.StringReader
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Derive only fixed same-origin API endpoints from the configured portal address. */
+internal object StalkerEndpoints {
+    fun candidates(raw: String): List<HttpUrl> {
+        val url = raw.trim().toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid portal address")
+        require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
+        val segments = url.pathSegments.dropLastWhile { it.isEmpty() }
+        if (segments.lastOrNull() == "portal.php" || segments.takeLast(2) == listOf("server", "load.php"))
+            return listOf(url)
+        require(segments.lastOrNull()?.endsWith(".php", ignoreCase = true) != true)
+        val root = if (segments.lastOrNull() == "c") segments.dropLast(1) else segments
+        fun endpoint(prefix: List<String>, suffix: List<String>): HttpUrl {
+            val b = url.newBuilder().encodedPath("/")
+            (prefix + suffix).forEach { b.addPathSegment(it) }
+            return b.build()
+        }
+        val paths = buildList {
+            if (root.lastOrNull() == "stalker_portal") {
+                add(endpoint(root, listOf("server", "load.php")))
+                add(endpoint(root, listOf("portal.php")))
+            } else {
+                if (segments.lastOrNull() == "c") add(endpoint(segments, listOf("portal.php")))
+                add(endpoint(root, listOf("portal.php")))
+                add(endpoint(root, listOf("server", "load.php")))
+                add(endpoint(root, listOf("stalker_portal", "server", "load.php")))
+            }
+        }
+        return paths.distinct()
+    }
+}
+
+/** One configured source and one authorized session. No catalogue or token is
+ * persisted here. No encryption or keystore calls on the request path.
+ * Explicit provider refusal is never an invitation to try another identity. */
+class StalkerApi(connection: Connection) : AutoCloseable {
+    private val saved = SourceInput.validate(SourceKind.STALKER, connection)
+    private val endpoints = StalkerEndpoints.candidates(saved.endpoint)
+    private val lock = Mutex()
+    private val closed = AtomicBoolean(false)
+    private val calls = ConcurrentHashMap.newKeySet<Call>()
+    private class Session(val endpoint: HttpUrl, val token: String)
+    private var session: Session? = null
+    private var preferred: HttpUrl? = null
+
+    init {
+        require(saved.userAgent.all { it.code in 32..126 })
+        require(saved.username.isEmpty() == saved.password.isEmpty())
+    }
+
+    /** Explicit access check can refresh the session. Ordinary consumers reuse it. */
+    suspend fun validateAccess(refresh: Boolean = false) {
+        lock.withLock {
+            checkOpen()
+            if (session != null && !refresh) return@withLock
+            session = null
+            val authenticated = authenticate()
+            currentCoroutineContext().ensureActive()
+            checkOpen()
+            session = authenticated
+        }
+    }
+
+    private fun checkOpen() {
+        if (closed.get()) throw ProviderException(ProviderFailure.UNSUPPORTED)
+    }
+
+    private suspend fun authenticate(): Session {
+        // Once the portal variant is known, do not probe unrelated paths again.
+        val variants = preferred?.let { listOf(it) } ?: endpoints
+        for ((index, endpoint) in variants.withIndex()) {
+            val reply = try {
+                request(endpoint, "handshake", null, mapOf("token" to "", "prehash" to "0"))
+            } catch (e: WrongEndpoint) {
+                if (index == variants.lastIndex) invalid()
+                continue
+            }
+            val obj = reply.takeIf { it.isJsonObject }?.asJsonObject ?: denied()
+            val token = obj.scalar("token")?.takeIf {
+                it.length in 1..8192 && it.all { c -> c.code in 33..126 }
+            } ?: denied()
+            val profile = request(endpoint, "get_profile", token, profileParams())
+            verifyProfile(profile)
+            if (saved.username.isNotEmpty()) {
+                val auth = request(endpoint, "do_auth", token, mapOf(
+                    "login" to saved.username, "password" to saved.password,
+                    "device_id" to saved.deviceId, "device_id2" to saved.deviceId2))
+                val accepted = auth.takeIf { it.isJsonObject }?.asJsonObject?.let {
+                    it.scalar("auth").affirmative() || it.scalar("success").affirmative() ||
+                        it.scalar("result").affirmative()
+                } ?: auth.takeIf { it.isJsonPrimitive }?.asString.affirmative()
+                if (!accepted) denied()
+                verifyProfile(request(endpoint, "get_profile", token, profileParams()))
+            }
+            preferred = endpoint
+            return Session(endpoint, token)
+        }
+        invalid()
+    }
+
+    private fun profileParams(): Map<String, String> = linkedMapOf(
+        "hd" to "1", "num_banks" to "2", "stb_type" to "MAG250",
+        "client_type" to "STB", "image_version" to "218", "video_out" to "hdmi",
+        "auth_second_step" to "1", "hw_version" to "1.7-BD-00",
+        "not_valid_token" to "0", "api_signature" to "262", "prehash" to "0"
+    ).apply {
+        if (saved.serial.isNotEmpty()) put("sn", saved.serial)
+        if (saved.deviceId.isNotEmpty()) put("device_id", saved.deviceId)
+        if (saved.deviceId2.isNotEmpty()) put("device_id2", saved.deviceId2)
+        if (saved.signature.isNotEmpty()) put("signature", saved.signature)
+        if (saved.serial.isNotEmpty() || saved.deviceId.isNotEmpty()) {
+            put("metrics", JsonObject().apply {
+                addProperty("mac", saved.mac); addProperty("sn", saved.serial)
+                addProperty("type", "STB"); addProperty("model", "MAG250")
+                addProperty("uid", saved.deviceId); addProperty("random", "")
+            }.toString())
+        }
+    }
+
+    private fun verifyProfile(value: JsonElement) {
+        val p = value.takeIf { it.isJsonObject }?.asJsonObject ?: denied()
+        if (p.size() == 0 || (p.has("auth") && !p.scalar("auth").affirmative()) ||
+            p.scalar("blocked").affirmative() || p.scalar("not_valid_token").affirmative() ||
+            p.scalar("error")?.let { it.isNotBlank() && it != "0" } == true ||
+            (p.scalar("status") == "1" && p.scalar("id").isNullOrBlank())) denied()
+        // An arbitrary nonempty object or an error message is not a verified profile.
+        if (p.scalar("id").isNullOrBlank() && !p.scalar("auth").affirmative() &&
+            !saved.mac.equals(p.scalar("mac"), ignoreCase = true)) denied()
+    }
+
+    private class WrongEndpoint : Exception()
+
+    private suspend fun request(endpoint: HttpUrl, action: String, token: String?,
+                                params: Map<String, String>): JsonElement =
+        suspendCancellableCoroutine { continuation ->
+            checkOpen()
+            val url = endpoint.newBuilder().addQueryParameter("type", "stb")
+                .addQueryParameter("action", action).addQueryParameter("JsHttpRequest", "1-xml")
+                .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+            val req = Request.Builder().url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", saved.userAgent.ifBlank { "LunaTV" })
+                .header("X-User-Agent", "Model: MAG250; Link: WiFi")
+                .header("Cookie", "mac=" + saved.mac.replace(":", "%3A"))
+                .header("Referer", saved.endpoint)
+                .apply { if (token != null) header("Authorization", "Bearer $token") }
+                .build()
+            val call = HTTP.newCall(req)
+            calls.add(call)
+            continuation.invokeOnCancellation { call.cancel(); calls.remove(call) }
+            if (closed.get()) call.cancel()
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    calls.remove(call)
+                    continuation.resumeWith(Result.failure(ProviderException(ProviderFailure.NETWORK)))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { r ->
+                            when (r.code) {
+                                401, 403 -> denied()
+                                429 -> throw ProviderException(ProviderFailure.RATE_LIMIT)
+                                408, in 500..599 -> if (r.code == 501 && action == "handshake") throw WrongEndpoint()
+                                    else throw ProviderException(ProviderFailure.NETWORK)
+                                404, 405 -> if (action == "handshake") throw WrongEndpoint() else invalid()
+                                200 -> Unit
+                                else -> invalid()
+                            }
+                            val source = r.body?.source() ?: invalid()
+                            if (source.request(1_048_577L)) invalid()
+                            val raw = source.readUtf8().trim().removePrefix("\uFEFF").trim()
+                            if (authError(raw)) denied()
+                            val root = try {
+                                JsonReader(StringReader(raw)).use { reader ->
+                                    reader.strictness = Strictness.STRICT
+                                    val parsed = JsonParser.parseReader(reader)
+                                    if (reader.peek() != JsonToken.END_DOCUMENT || !parsed.isJsonObject) invalid()
+                                    parsed.asJsonObject
+                                }
+                            } catch (e: Exception) {
+                                if (action == "handshake") throw WrongEndpoint()
+                                invalid()
+                            }
+                            val js = root.get("js") ?: invalid()
+                            if (authError(root.scalar("error")) ||
+                                (js.isJsonObject && authError(js.asJsonObject.scalar("error"))) ||
+                                (js.isJsonPrimitive && authError(js.asString))) denied()
+                            if (js.isJsonNull) invalid()
+                            js
+                        }.let { Result.success(it) }
+                    } catch (e: WrongEndpoint) { Result.failure(e) }
+                      catch (e: ProviderException) { Result.failure(e) }
+                      catch (_: IOException) { Result.failure(ProviderException(ProviderFailure.NETWORK)) }
+                      catch (_: Exception) { Result.failure(ProviderException(ProviderFailure.INVALID_RESPONSE)) }
+                    finally { calls.remove(call) }
+                    continuation.resumeWith(result)
+                }
+            })
+        }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) calls.forEach { it.cancel() }
+    }
+
+    override fun toString() = "StalkerApi(redacted)"
+
+    private fun JsonObject.scalar(name: String): String? =
+        get(name)?.takeIf { it.isJsonPrimitive }?.asString
+    private fun String?.affirmative() = this == "1" || this.equals("true", true)
+    private fun authError(value: String?): Boolean = value?.trim()?.trimEnd('.')?.lowercase(java.util.Locale.ROOT) in
+        setOf("authorization failed", "not authorized", "unauthorized", "invalid token", "token expired")
+    private fun denied(): Nothing = throw ProviderException(ProviderFailure.AUTHENTICATION)
+    private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
+
+    private companion object {
+        val HTTP = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE)
+            .proxyAuthenticator(Authenticator.NONE).retryOnConnectionFailure(false)
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS).build()
+    }
+}

@@ -6,9 +6,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class SourceRepository internal constructor(private val db: LunaDatabase, private val cipher: ConnectionCipher) {
     private val dao = db.sources()
+    private val stalkerLock = Mutex()
+    private val stalkerSessions = LinkedHashMap<String, StalkerApi>(4, .75f, true)
+
+    /** Source mutations use the same lock as session acquisition. A client is
+     * opened once, not once per portal page; eviction/edit closes its calls. */
+    internal suspend fun stalkerSession(id: String): StalkerApi = withContext(Dispatchers.IO) {
+        stalkerLock.withLock {
+            val source = dao.get(id)?.model() ?: throw ProviderException(ProviderFailure.STORAGE)
+            if (source.kind != SourceKind.STALKER || !source.enabled)
+                throw ProviderException(ProviderFailure.UNSUPPORTED)
+            stalkerSessions[id]?.let { return@withLock it }
+            val row = dao.connection(id) ?: throw ProviderException(ProviderFailure.STORAGE)
+            val api = StalkerApi(cipher.open(row))
+            stalkerSessions[id] = api
+            while (stalkerSessions.size > 4) {
+                stalkerSessions.remove(stalkerSessions.keys.first())?.close()
+            }
+            api
+        }
+    }
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
 
     internal val movieSources = dao.movieSources()
@@ -63,15 +85,28 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         val validated = SourceInput.validate(kind, connection)
         val label = SourceInput.name(name)
         val encrypted = cipher.seal(id, validated)
-        db.withTransaction {
-            val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
-            require(current.kind == kind)
-            val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
-            check(dao.update(SourceRow.from(updated)) == 1)
-            check(dao.updateConnection(encrypted) == 1)
-            CatalogStore(db).invalidate(id)
+        stalkerLock.withLock {
+            stalkerSessions.remove(id)?.close()
+            db.withTransaction {
+                val current = checkNotNull(dao.get(id)) { "Source missing" }.model()
+                require(current.kind == kind)
+                val updated = SourceInput.selection(current.copy(name = label), live, movies, series)
+                check(dao.update(SourceRow.from(updated)) == 1)
+                check(dao.updateConnection(encrypted) == 1)
+                CatalogStore(db).invalidate(id)
+            }
         }
     }
-    suspend fun setEnabled(id: String, enabled: Boolean) { dao.setEnabled(id, enabled) }
-    suspend fun delete(id: String) { dao.delete(id) }
+    suspend fun setEnabled(id: String, enabled: Boolean) {
+        stalkerLock.withLock {
+            stalkerSessions.remove(id)?.close()
+            dao.setEnabled(id, enabled)
+        }
+    }
+    suspend fun delete(id: String) {
+        stalkerLock.withLock {
+            stalkerSessions.remove(id)?.close()
+            dao.delete(id)
+        }
+    }
 }

@@ -32,7 +32,7 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
     internal val catalogSummaries = catalog.summaries.stateIn(viewModelScope,
         SharingStarted.WhileSubscribed(5000), emptyList())
     internal fun importCatalog(source: Source) {
-        if (!_busy.value) checks.start(source, CheckMode.IMPORT) {
+        if (!_busy.value && (source.kind == SourceKind.M3U || source.kind == SourceKind.XTREAM)) checks.start(source, CheckMode.IMPORT) {
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
             PlaylistCounts(result.entries, result.skipped, result.unsupported)
         }
@@ -40,7 +40,8 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
 
     private val checker = M3uSourceChecker(viewModelScope)
     private val checks = SourceCheckController(viewModelScope, repo::open, checker::check,
-        xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit })
+        xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
+        stalkerCheck = { id -> repo.stalkerSession(id).validateAccess(refresh = true) })
     internal val checkStates = checks.states
     internal fun check(source: Source) { if (!_busy.value) checks.start(source) }
     fun cancelCheck() = checks.cancel()
@@ -73,6 +74,6 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         _editing.value = null
         onSaved()
     }
-    fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled) }
+    fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled); checks.invalidate(source.id) }
     fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); checks.invalidate(source.id); onDeleted() }
 }
