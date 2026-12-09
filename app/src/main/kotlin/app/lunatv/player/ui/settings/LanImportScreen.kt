@@ -22,6 +22,8 @@ import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import java.net.Inet4Address
 import kotlinx.coroutines.*
 
@@ -93,18 +95,18 @@ internal fun LanImportScreen() {
             }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.lan_import_title))
-        Text(stringResource(R.string.lan_import_hint), color = C.Secondary, fontSize = 14.sp)
+        Text(stringResource(R.string.lan_import_hint), color = C.Secondary, style = T.MenuValue)
         SettingRow(stringResource(if (enabled) R.string.lan_import_stop else R.string.lan_import_start), {
             error = null; enabled = !enabled
         }, Modifier.focusRequester(first))
         url?.let {
-            Text(it, color = C.Accent, fontSize = 20.sp)
-            Text(stringResource(R.string.lan_import_open), color = C.Text, fontSize = 14.sp)
+            Text(it, color = C.Accent, style = T.PanelTitle)
+            Text(stringResource(R.string.lan_import_open), color = C.Text, style = T.MenuLabel)
         }
-        if (enabled && url == null) Text(stringResource(R.string.ui_loading), color = C.Secondary)
-        error?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
-        Text(stringResource(R.string.lan_import_warning), color = C.Secondary, fontSize = 12.sp)
+        if (enabled && url == null) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
+        error?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
+        Text(stringResource(R.string.lan_import_warning), color = C.Secondary, style = T.MenuValue)
     }
 }

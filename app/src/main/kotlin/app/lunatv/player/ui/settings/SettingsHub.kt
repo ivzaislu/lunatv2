@@ -83,8 +83,8 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.TMDB -> TmdbSettingsScreen()
         SettingsPage.REMOTE -> RemoteSettingsScreen { onPage(SettingsPage.ROOT) }
         SettingsPage.DIAGNOSTICS -> DiagnosticsScreen()
-        SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("LunaTV", color = C.Text, fontSize = 32.sp)
+        SettingsPage.ABOUT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            Text("LunaTV", color = C.Text, style = T.Brand)
             Text(stringResource(R.string.settings_build_info), color = C.Secondary, style = T.MenuValue)
             Spacer(Modifier.height(8.dp))
             Image(painterResource(R.drawable.tmdb_attribution), contentDescription = "TMDB",
@@ -92,7 +92,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
             Text(stringResource(R.string.tmdb_attribution_notice), color = C.Text, style = T.MenuLabel)
             Text("https://www.themoviedb.org", color = C.Secondary, style = T.MenuValue)
         }
-        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
             Text(stringResource(page.label), color = C.Text, style = T.PanelTitle)
             Text(stringResource(R.string.settings_not_ready), color = C.Secondary, style = T.MenuValue)
         }

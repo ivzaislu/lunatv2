@@ -18,7 +18,10 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.GuideCacheStatus
 import app.lunatv.player.ui.sources.Field
+import app.lunatv.player.ui.components.CompactAction
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -43,7 +46,7 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
     val inputFocus = remember { FocusRequester() }
     SettingsLocalBack(true) { if (!busy) { if (editor != null) editor = null else onBack() } }
     val manual = saved
-    if (manual == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
+    if (manual == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue); return }
     LaunchedEffect(editor, busy) {
         if (!busy) {
             withFrameNanos {}
@@ -66,7 +69,7 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
             finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.guide_manage_sources))
         if (editor != null) {
             Field(stringResource(R.string.guide_feed_url), draft, { draft = it }, Modifier.focusRequester(inputFocus), enabled = !busy)
@@ -82,7 +85,7 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
                 val addModifier = Modifier.focusRequester(first)
                 SettingRow(stringResource(R.string.guide_feed_add), { draft = ""; editor = -1 },
                     addModifier, enabled = !busy && manual.size < GuideFeeds.MAX_URLS)
-                Text(stringResource(R.string.guide_feed_priority), color = C.Secondary, fontSize = 12.sp)
+                Text(stringResource(R.string.guide_feed_priority), color = C.Secondary, style = T.MenuValue)
                 manual.forEachIndexed { index, url ->
                     val host = url.toHttpUrlOrNull()?.host.orEmpty()
                     // Do not display token-bearing URL paths/query strings in the list.
@@ -92,7 +95,7 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
                     updated[url]?.let { loaded ->
                         Text(stringResource(R.string.guide_last_update, java.text.DateFormat.getDateTimeInstance(
                             java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(loaded))),
-                            color = C.Secondary, fontSize = 12.sp)
+                            color = C.Secondary, style = T.MenuValue)
                     }
                     SettingRow(stringResource(R.string.guide_feed_refresh), {
                         busy = true
@@ -110,22 +113,22 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
                             finally { busy = false }
                         }
                     }, enabled = !busy)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SettingRow(stringResource(R.string.guide_feed_up), {
+                    Row(horizontalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                        CompactAction("↑", stringResource(R.string.guide_feed_up), {
                             val next = manual.toMutableList(); java.util.Collections.swap(next, index, index - 1); save(next)
-                        }, Modifier.weight(1f), enabled = !busy && index > 0, symbol = "")
-                        SettingRow(stringResource(R.string.guide_feed_down), {
+                        }, enabled = !busy && index > 0)
+                        CompactAction("↓", stringResource(R.string.guide_feed_down), {
                             val next = manual.toMutableList(); java.util.Collections.swap(next, index, index + 1); save(next)
-                        }, Modifier.weight(1f), enabled = !busy && index < manual.lastIndex, symbol = "")
+                        }, enabled = !busy && index < manual.lastIndex)
                         SettingRow(stringResource(R.string.guide_feed_remove), {
                             save(manual.filterIndexed { i, _ -> i != index })
                         }, Modifier.weight(1f), enabled = !busy, symbol = "")
                     }
                 }
-                if (manual.isEmpty()) Text(stringResource(R.string.guide_feed_auto), color = C.Secondary, fontSize = 12.sp)
+                if (manual.isEmpty()) Text(stringResource(R.string.guide_feed_auto), color = C.Secondary, style = T.MenuValue)
             }
         }
-        if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
-        message?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
+        if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
+        message?.let { Text(stringResource(it), color = C.Secondary, style = T.MenuValue) }
     }
 }

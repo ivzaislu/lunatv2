@@ -18,6 +18,8 @@ import app.lunatv.player.R
 import app.lunatv.player.data.messageRes
 import app.lunatv.player.ui.sources.Field
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 
 @Composable
 internal fun TmdbSettingsScreen() {
@@ -25,7 +27,7 @@ internal fun TmdbSettingsScreen() {
     val current by settings.preferences.collectAsStateWithLifecycle(initialValue = null)
     val status by settings.connectionStatus.collectAsStateWithLifecycle()
     val prefs = current
-    if (prefs == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary); return }
+    if (prefs == null) { Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue); return }
     // Write-only: never restore a decrypted key into a text field or saved state.
     var token by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
@@ -33,7 +35,7 @@ internal fun TmdbSettingsScreen() {
         settings.ensureConnection()
         repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         Field("API-key", token, { value ->
             token = value
             settings.submitKey(value)
@@ -44,8 +46,8 @@ internal fun TmdbSettingsScreen() {
             else -> status.messageRes()
         }
         Text(stringResource(label),
-            color = if (!incomplete && status == TmdbStatus.CONNECTED) C.Accent else C.Text, fontSize = 14.sp)
+            color = if (!incomplete && status == TmdbStatus.CONNECTED) C.Accent else C.Text, style = T.MenuLabel)
         if (prefs.hasToken && token.isBlank())
-            Text(stringResource(R.string.tmdb_token_saved), color = C.Secondary, fontSize = 13.sp)
+            Text(stringResource(R.string.tmdb_token_saved), color = C.Secondary, style = T.MenuValue)
     }
 }

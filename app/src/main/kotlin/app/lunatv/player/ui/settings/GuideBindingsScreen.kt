@@ -23,6 +23,8 @@ import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.CatalogSearch
 import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -87,10 +89,10 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         } else { withFrameNanos {}; runCatching { controls.requestFocus() } }
         returnIndex = null
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsHeading(stringResource(R.string.epg_binding_manager))
         if (source == null) {
-            Text(stringResource(R.string.guide_no_catalog), color = C.Secondary)
+            Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, style = T.MenuValue)
         } else if (searching) {
             CatalogSearch(query, onApply = { query = it; searching = false }, onCancel = { searching = false })
         } else {
@@ -101,23 +103,24 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
             SettingRow(stringResource(R.string.epg_binding_filter), {
                 filter = EpgIssueFilter.entries[(filter.ordinal + 1) % EpgIssueFilter.entries.size]
             }, value = stringResource(filter.label()))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TvButton(stringResource(R.string.ui_search), { searching = true })
-                if (query.isNotBlank()) TvButton(stringResource(R.string.ui_clear), { query = "" })
-                TvButton(stringResource(R.string.catalog_reload), { retry++ }, enabled = !loading)
+            Row(horizontalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                TvButton(stringResource(R.string.ui_search), { searching = true }, Modifier.weight(1f))
+                if (query.isNotBlank()) app.lunatv.player.ui.components.CompactAction("−",
+                    stringResource(R.string.ui_clear), { query = "" })
+                TvButton(stringResource(R.string.catalog_reload), { retry++ }, Modifier.weight(1f), enabled = !loading)
             }
-            if (query.isNotBlank()) Text(query, color = C.Secondary, fontSize = 12.sp)
+            if (query.isNotBlank()) Text(query, color = C.Secondary, style = T.MenuValue)
             val page = result
             when {
-                loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary)
-                failed -> Text(stringResource(R.string.ui_load_failed), color = C.Secondary)
-                page == null -> Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary)
+                loading -> Text(stringResource(R.string.ui_loading), color = C.Secondary, style = T.MenuValue)
+                failed -> Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
+                page == null -> Text(stringResource(R.string.epg_no_published_cache), color = C.Secondary, style = T.MenuValue)
                 else -> {
                     Text(stringResource(R.string.epg_binding_page, pages.size, page.rows.size, page.checked),
-                        color = C.Secondary, fontSize = 12.sp)
-                    if (page.rows.isEmpty()) Text(stringResource(R.string.epg_binding_empty), color = C.Secondary)
+                        color = C.Secondary, style = T.MenuValue)
+                    if (page.rows.isEmpty()) Text(stringResource(R.string.epg_binding_empty), color = C.Secondary, style = T.MenuValue)
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                         itemsIndexed(page.rows, key = { _, issue -> issue.row.ref.stableId }) { index, issue ->
                             val restore = returnIndex?.coerceIn(0, page.rows.lastIndex)
                             SettingRow(issue.row.title.ifBlank { stringResource(R.string.catalog_channel, issue.row.ref.ordinal + 1) },
@@ -128,9 +131,10 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TvButton(stringResource(R.string.epg_binding_previous), { pages = pages.dropLast(1) }, enabled = pages.size > 1)
+                        TvButton(stringResource(R.string.epg_binding_previous), { pages = pages.dropLast(1) },
+                            Modifier.weight(1f), enabled = pages.size > 1)
                         TvButton(stringResource(R.string.epg_binding_next), { page.nextPage?.let { pages = pages + it } },
-                            enabled = page.nextPage != null)
+                            Modifier.weight(1f), enabled = page.nextPage != null)
                     }
                 }
             }

@@ -19,6 +19,8 @@ import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
+import app.lunatv.player.ui.theme.LunaTypography as T
+import app.lunatv.player.ui.theme.LunaDimensions as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -39,8 +41,8 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
     }
     LaunchedEffect(prefs != null) { if (prefs != null) { withFrameNanos {}; runCatching { first.requestFocus() } } }
     val saved = prefs
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.remote_mapping_hint), color = C.Secondary)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        Text(stringResource(R.string.remote_mapping_hint), color = C.Secondary, style = T.MenuValue)
         if (saved != null) {
             var expanded by remember { mutableStateOf<RemoteButton?>(null) }
             SettingsLocalBack(expanded != null) { expanded = null }
@@ -90,7 +92,7 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                         RemoteBindingAction.SUBTITLES -> R.string.osd_subtitles
                         RemoteBindingAction.NONE, null -> R.string.remote_unassigned
                     })
-                        }, Modifier.padding(start = 8.dp)) { action ->
+                        }, Modifier.padding(start = D.PanelPadding)) { action ->
                             change { it.withRemoteAction(button, gesture, action) }
                         }
                     }
@@ -103,7 +105,7 @@ internal fun RemoteSettingsScreen(onBack: () -> Unit) {
                 SettingRow(stringResource(R.string.settings_confirm_reset), { change { it.resetRemoteActions() }; confirm = false })
                 SettingRow(stringResource(R.string.cancel), { confirm = false })
             }
-        } else Text(stringResource(R.string.settings_loading), color = C.Secondary)
-        if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
+        } else Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
+        if (error) Text(stringResource(R.string.source_storage_error), color = C.Text, style = T.MenuLabel)
     }
 }
