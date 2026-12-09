@@ -22,6 +22,9 @@ android {
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-decoder:1.5.1")
+    // Match the explicit Java annotation dependencies of Media3 1.5.1 decoder_ffmpeg.
+    implementation("androidx.annotation:annotation:1.6.0")
+    compileOnly("org.jetbrains.kotlin:kotlin-annotations-jvm:1.9.0")
     compileOnly("org.checkerframework:checker-qual:3.43.0")
 }
 val verifyNativeInputs = tasks.register("verifyNativeInputs") {
