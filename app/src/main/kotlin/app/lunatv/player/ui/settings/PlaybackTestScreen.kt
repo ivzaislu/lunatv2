@@ -44,6 +44,5 @@ internal fun PlaybackTestScreen(prefs: PlaybackPreferences, onPlayback: (Playbac
             onPlayback(PlaybackLaunch(PlaybackRequest.direct(PlayableStream(url.trim()), kind), prefs))
             url = ""
         }, enabled = url.isNotBlank())
-        TvButton(stringResource(R.string.back), onBack)
     }
 }

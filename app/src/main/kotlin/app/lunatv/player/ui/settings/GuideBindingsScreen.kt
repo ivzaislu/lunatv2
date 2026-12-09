@@ -91,7 +91,6 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
         SettingsHeading(stringResource(R.string.epg_binding_manager))
         if (source == null) {
             Text(stringResource(R.string.guide_no_catalog), color = C.Secondary)
-            SettingRow(stringResource(R.string.guide_feed_back), onBack, Modifier.focusRequester(controls))
         } else if (searching) {
             CatalogSearch(query, onApply = { query = it; searching = false }, onCancel = { searching = false })
         } else {
@@ -106,7 +105,6 @@ internal fun GuideBindingsScreen(onBack: () -> Unit) {
                 TvButton(stringResource(R.string.ui_search), { searching = true })
                 if (query.isNotBlank()) TvButton(stringResource(R.string.ui_clear), { query = "" })
                 TvButton(stringResource(R.string.catalog_reload), { retry++ }, enabled = !loading)
-                TvButton(stringResource(R.string.guide_feed_back), onBack)
             }
             if (query.isNotBlank()) Text(query, color = C.Secondary, fontSize = 12.sp)
             val page = result

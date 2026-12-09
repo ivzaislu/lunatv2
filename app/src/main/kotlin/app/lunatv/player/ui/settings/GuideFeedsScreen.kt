@@ -127,6 +127,5 @@ internal fun GuideFeedsScreen(onBack: () -> Unit) {
         }
         if (busy) Text(stringResource(R.string.ui_loading), color = C.Secondary)
         message?.let { Text(stringResource(it), color = C.Secondary, fontSize = 13.sp) }
-        SettingRow(stringResource(R.string.guide_feed_back), onBack, enabled = !busy)
     }
 }

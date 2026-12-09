@@ -292,16 +292,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null) ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
         Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    if (settingsPage != SettingsPage.ROOT) Text(stringResource(R.string.nav_settings),
-                        color = C.Secondary, fontSize = 11.sp)
-                    Text(if (settingsPage == SettingsPage.PLAYLISTS && sourcePicker == null && selectedPlaylist != null)
-                        sources.firstOrNull { it.id == selectedPlaylist }?.name ?: stringResource(R.string.playlists)
-                        else stringResource(sourcePicker?.source?.label() ?: if (sourcePicker != null) R.string.choose_source else settingsPage.label),
-                        color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            Text(if (settingsPage == SettingsPage.PLAYLISTS && sourcePicker == null && selectedPlaylist != null)
+                sources.firstOrNull { it.id == selectedPlaylist }?.name ?: stringResource(R.string.playlists)
+                else stringResource(sourcePicker?.source?.label() ?: if (sourcePicker != null) R.string.choose_source else settingsPage.label),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val picker = sourcePicker
                 val kind = picker?.source

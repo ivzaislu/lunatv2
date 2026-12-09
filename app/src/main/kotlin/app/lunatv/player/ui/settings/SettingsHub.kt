@@ -52,7 +52,7 @@ internal fun SettingsHub(page: SettingsPage, onPage: (SettingsPage) -> Unit, bus
         SettingsPage.ROOT -> {
             val pages = listOf(SettingsPage.PLAYLISTS, SettingsPage.LAN_IMPORT, SettingsPage.PLAYBACK, SettingsPage.GUIDE, SettingsPage.APPEARANCE, SettingsPage.TMDB, SettingsPage.REMOTE, SettingsPage.DIAGNOSTICS, SettingsPage.ABOUT)
             val planned = SettingsPage.entries.filter { !it.implemented }
-            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 item { SettingsHeading(stringResource(R.string.settings_group_general)) }
                 items(pages, key = { it.name }) { item ->
                     SettingRow(stringResource(item.label), { last = item; onPage(item) },

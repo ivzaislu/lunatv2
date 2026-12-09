@@ -118,7 +118,7 @@ internal fun PlaybackSettingsScreen(onPlayback: (PlaybackLaunch) -> Unit, onBack
             value = stringResource(if (p.osdOnStart) R.string.source_enabled else R.string.source_disabled),
             symbol = if (p.osdOnStart) "●" else "○")
         if (error) Text(stringResource(R.string.source_storage_error), color = C.Text)
-        TvButton(stringResource(R.string.test_playback), { test = true })
+        SettingRow(stringResource(R.string.test_playback), { test = true })
         var confirm by remember { mutableStateOf(false) }
         SettingsLocalBack(confirm) { confirm = false }
         SettingRow(stringResource(R.string.reset_playback), { confirm = !confirm })

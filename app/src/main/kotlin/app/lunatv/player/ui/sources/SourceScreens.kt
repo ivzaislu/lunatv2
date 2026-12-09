@@ -401,16 +401,14 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
         if (kind == SourceKind.STALKER) Field("MAC", mac, { mac = it.uppercase() }, enabled = !busy)
         if (kind == SourceKind.VPORTAL) Field(stringResource(R.string.portal_key), portalKey, { portalKey = it }, secret = true, enabled = !busy)
         if (kind != SourceKind.VPORTAL) {
-            TvButton(stringResource(R.string.advanced_options), { advanced = !advanced }, selected = advanced, enabled = !busy)
+            SettingRow(stringResource(R.string.advanced_options), { advanced = !advanced },
+                symbol = if (advanced) "⌃" else "›", enabled = !busy)
             if (advanced) {
                 Field("User-Agent", agent, { agent = it }, enabled = !busy)
                 Field(stringResource(R.string.epg_address), epg, { epg = it }, secret = true, enabled = !busy)
                 Field(stringResource(R.string.epg_shift), shift, { shift = it }, enabled = !busy)
-                if (kind == SourceKind.XTREAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("AUTO", "TS", "HLS").forEach { value ->
-                        TvButton(value, { format = value }, selected = format == value, enabled = !busy)
-                    }
-                }
+                if (kind == SourceKind.XTREAM) SettingChoice("Stream format", listOf("AUTO", "TS", "HLS"), format,
+                    title = { it }) { if (!busy) format = it }
                 if (kind == SourceKind.STALKER) {
                     Field("Serial Number", serial, { serial = it }, enabled = !busy)
                     Field("Device ID 1", device1, { device1 = it }, enabled = !busy)
@@ -430,20 +428,20 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
             Field("User-Agent", agent, { agent = it }, Modifier.focusRequester(first), enabled = !busy)
         if (section == SourceEditSection.ALL || section == SourceEditSection.CONTENT) {
         Text(stringResource(R.string.content_selection), color = C.Secondary)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (kind != SourceKind.VPORTAL) TvButton(stringResource(R.string.nav_tv), { live = !live },
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (kind != SourceKind.VPORTAL) SettingRow(stringResource(R.string.nav_tv), { live = !live },
                 Modifier.then(if (section == SourceEditSection.CONTENT) Modifier.focusRequester(first) else Modifier),
-                selected = live, enabled = !busy)
-            TvButton(stringResource(R.string.nav_movies), { movies = !movies },
+                checked = live, enabled = !busy)
+            SettingRow(stringResource(R.string.nav_movies), { movies = !movies },
                 Modifier.then(if (section == SourceEditSection.CONTENT && kind == SourceKind.VPORTAL) Modifier.focusRequester(first) else Modifier),
-                selected = movies, enabled = !busy)
-            TvButton(stringResource(R.string.nav_series), { series = !series }, selected = series, enabled = !busy)
+                checked = movies, enabled = !busy)
+            SettingRow(stringResource(R.string.nav_series), { series = !series }, checked = series, enabled = !busy)
         }
         }
         if (invalid) ErrorLine(SourceError.INVALID)
         ErrorLine(error)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TvButton(stringResource(if (busy) R.string.saving_source else R.string.save_source), {
+        Column {
+            SettingRow(stringResource(if (busy) R.string.saving_source else R.string.save_source), {
                 val minutes = shift.trim().toIntOrNull()
                 if (minutes == null) invalid = true else {
                     invalid = false
@@ -451,7 +449,6 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
                         serial, device1, device2, signature, format, minutes), live, movies, series)
                 }
             }, enabled = !busy)
-            TvButton(stringResource(R.string.cancel), onBack, enabled = !busy)
         }
         Spacer(Modifier.height(10.dp))
     }
