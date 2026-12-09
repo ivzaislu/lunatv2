@@ -260,6 +260,7 @@ class XtreamApi(connection: Connection) {
             var rating: Double? = null
             var genre: String? = null
             var cast: String? = null
+            var director: String? = null
             var runtime: Int? = null
             var tmdb: Long? = null
             var imdb: String? = null
@@ -294,6 +295,7 @@ class XtreamApi(connection: Connection) {
                             "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
                             "genre" -> genre = scalar(reader)
                             "cast", "actors" -> cast = scalar(reader)
+                            "director" -> director = scalar(reader)
                             "duration_secs" -> runtime = scalar(reader)?.toIntOrNull()?.takeIf { it in 60..86400 }?.div(60)
                             "backdrop_path" -> {
                                 if (reader.peek() == JsonToken.BEGIN_ARRAY) {
@@ -320,7 +322,7 @@ class XtreamApi(connection: Connection) {
             Movie(id, name, validId(category), VodMetadata(
                 overview = clean(plot, 4096), year = releaseYear, runtimeMinutes = runtime,
                 poster = movieArtwork(poster), backdrop = backdrop, genres = names(genre),
-                rating = rating, cast = names(cast),
+                rating = rating, cast = names(cast), directors = names(director),
                 externalIds = externalIds(MetadataKind.MOVIE, tmdb, imdb)
                     ?: externalIds(MetadataKind.MOVIE, dataTmdb, dataImdb)), ext)
         }
@@ -367,6 +369,7 @@ class XtreamApi(connection: Connection) {
         var explicitYear: Int? = null
         var genre: String? = null
         var cast: String? = null
+        var director: String? = null
         var tmdb: Long? = null
         var imdb: String? = null
         reader.beginObject()
@@ -381,6 +384,7 @@ class XtreamApi(connection: Connection) {
             "rating" -> rating = scalar(reader)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..10.0 }
             "genre" -> genre = scalar(reader)
             "cast" -> cast = scalar(reader)
+            "director" -> director = scalar(reader)
             "tmdb", "tmdb_id" -> tmdb = externalTmdb(scalar(reader))
             "imdb_id", "imdb" -> imdb = externalImdb(scalar(reader))
             "backdrop_path" -> {
@@ -402,7 +406,7 @@ class XtreamApi(connection: Connection) {
         fun names(value: String?) = clean(value, 4096)?.split(',')?.mapNotNull { clean(it, 128) }?.take(40).orEmpty()
         return Series(key, title, validId(category), VodMetadata(overview = clean(plot, 4096),
             year = explicitYear ?: releaseYear, poster = movieArtwork(poster), backdrop = backdrop,
-            rating = rating, genres = names(genre), cast = names(cast),
+            rating = rating, genres = names(genre), cast = names(cast), directors = names(director),
             externalIds = externalIds(MetadataKind.TV, tmdb, imdb)))
     }
 

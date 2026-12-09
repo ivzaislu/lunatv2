@@ -15,6 +15,16 @@ class VodArtworkWindowTest {
         assertEquals(32, window.distinctBy { it.key }.size)
     }
 
+    @Test fun onlyIncompletePreviewRequiresProviderDetails() {
+        val complete = rows[0].copy(providerMetadata = VodMetadata(overview = "Plot", year = 2023,
+            runtimeMinutes = 100, rating = 8.0, genres = listOf("Drama"), cast = listOf("Actor"),
+            directors = listOf("Director"), backdrop = "https://example.test/back.jpg"))
+        assertFalse(needsVodPreviewDetails(complete))
+        assertTrue(needsVodPreviewDetails(complete.copy(providerMetadata = complete.providerMetadata.copy(directors = emptyList()))))
+        assertFalse(needsVodPreviewDetails(rows[0].copy(enrichment = complete.providerMetadata)))
+        assertEquals(7, VOD_POSTER_COLUMNS)
+    }
+
     @Test fun sameMediaIdFromDifferentSourcesHasDifferentGridKey() {
         val first = rows[0]
         val second = first.copy(key = first.key.copy(sourceId = "other"))

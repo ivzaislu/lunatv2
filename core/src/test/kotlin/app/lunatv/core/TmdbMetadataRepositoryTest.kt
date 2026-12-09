@@ -41,6 +41,19 @@ class TmdbMetadataRepositoryTest {
         }
     }
 
+    @Test fun previewDetailsKeepIdentityAndFillMissingFields() {
+        val listed = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
+            .copy(providerMetadata = VodMetadata(year = 2023, overview = "List", rating = 7.0))
+        val detail = listed.copy(providerMetadata = VodMetadata(directors = listOf("Director"), overview = "Detail"))
+        val merged = listed.withPreviewDetails(detail)
+        assertEquals(listed.key, merged.key)
+        assertEquals(2023, merged.year)
+        assertEquals(7.0, merged.rating!!, 0.01)
+        assertEquals("Detail", merged.overview)
+        assertEquals(listOf("Director"), merged.providerMetadata.directors)
+        assertEquals(listed, listed.withPreviewDetails(detail.copy(key = detail.key.copy(sourceId = "other"))))
+    }
+
     @Test fun missingDetailIdsUseOnlySameCatalogItem() {
         val detail = item(MediaKind.MOVIE, null)
         val listed = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
@@ -106,7 +119,7 @@ class TmdbMetadataRepositoryTest {
         MockWebServer().use { server ->
             val api = TmdbMetadataRepository("test-token", server.url("/3/"))
             val movie = item(MediaKind.MOVIE, ExternalMediaIds(MetadataKind.MOVIE, 42))
-            server.enqueue(response("""{"id":42,"title":"Film DE","original_title":"Original","overview":"Beschreibung","release_date":"2024-01-02","runtime":100,"poster_path":"/poster.jpg","backdrop_path":"/background.jpg","vote_count":100,"vote_average":7.5,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor"}]}}"""))
+            server.enqueue(response("""{"id":42,"title":"Film DE","original_title":"Original","overview":"Beschreibung","release_date":"2024-01-02","runtime":100,"poster_path":"/poster.jpg","backdrop_path":"/background.jpg","vote_count":100,"vote_average":7.5,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor"}],"crew":[{"job":"Producer","name":"Producer"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director A"},{"job":"Director","name":"Director B"}]}}"""))
             val metadata = api.find(movie, "de-DE")!!
             assertEquals("Film DE", metadata.title)
             assertEquals("Original", metadata.originalTitle)
@@ -117,6 +130,7 @@ class TmdbMetadataRepositoryTest {
             assertEquals("https://image.tmdb.org/t/p/w780/background.jpg", metadata.backdrop)
             assertEquals(listOf("Drama"), metadata.genres)
             assertEquals(listOf("Actor"), metadata.cast)
+            assertEquals(listOf("Director A", "Director B"), metadata.directors)
             assertEquals(7.5, metadata.rating!!, 0.001)
             val request = server.takeRequest()
             assertEquals("/3/movie/42", request.requestUrl!!.encodedPath)

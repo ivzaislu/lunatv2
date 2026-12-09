@@ -196,7 +196,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var yearPicker by remember(repository, kind) { mutableStateOf(false) }
     val settings = (LocalContext.current.applicationContext as LunaApplication).graph.settings
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
-    val columns = appearance.posterColumns
+    val columns = VOD_POSTER_COLUMNS
     val viewport = remember(session, category, query) { session.view(category, query) }
     var feed by viewport::feed
     var fetching by remember(repository, kind, category, query) { mutableStateOf(false) }
@@ -283,7 +283,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     else -> Text(stringResource(R.string.ui_vod_empty), color = C.Secondary)
                 }
             } else Column(Modifier.fillMaxSize()) {
-                VodGrid(feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
+                VodGrid(repository, feed.items, focused ?: restore, grid, appearance, Modifier.weight(1f),
                     onFocus = { focused = it }, onSelect = { selected = it; restore = it },
                     onCategories = { openCategories() }, onContext = { contextTarget = it },
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
@@ -346,7 +346,8 @@ private fun RetryVod(retry: () -> Unit) {
 }
 
 @Composable
-private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compose.foundation.lazy.grid.LazyGridState,
+private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, restore: VodKey?,
+                    grid: androidx.compose.foundation.lazy.grid.LazyGridState,
                     appearance: AppearancePreferences, modifier: Modifier, onFocus: (VodKey) -> Unit,
                     onSelect: (VodKey) -> Unit, onCategories: () -> Unit, onContext: (ContextTarget<VodItem>) -> Unit,
                     allowTmdbArtwork: Boolean, restoreFocusAllowed: Boolean, searchFocused: Boolean) {
@@ -355,66 +356,89 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
     val prefs by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
     val active = prefs?.takeIf { it.active && allowTmdbArtwork }
-    val artwork = remember(grid, active, locale) { mutableStateMapOf<VodKey, VisibleVodArtwork?>() }
+    val artwork = remember(grid, active, locale) { mutableStateMapOf<VodKey, VodMetadata?>() }
     val latestFocus by rememberUpdatedState(restore)
 
     // Read only layout-visible rows. One request at a time; a new viewport cancels
     // pending work and drops non-visible results, independently of the 10 min API cache.
     LaunchedEffect(grid, rows, active, locale) {
         val expected = active ?: return@LaunchedEffect
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.map { it.index to it.key } }
-            .collectLatest { visible ->
-                val window = visibleVodArtworkRows(rows, visible, latestFocus)
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.map { it.index to it.key } to latestFocus }
+            .collectLatest { (visible, focusedKey) ->
+                val window = visibleVodArtworkRows(rows, visible, focusedKey)
                 val keys = window.mapTo(hashSetOf()) { it.key }
                 artwork.keys.toList().filterNot { it in keys }.forEach { artwork.remove(it) }
                 delay(180)
                 for (item in window) {
                     if (artwork.containsKey(item.key)) continue
                     val result = graph.tmdb.lookup(item, expected, locale)
-                    artwork[item.key] = result.metadata?.let { VisibleVodArtwork(it.poster, it.backdrop) }
+                    if (result.status == TmdbStatus.FOUND || result.status == TmdbStatus.NO_ID ||
+                        result.status == TmdbStatus.NO_MATCH) artwork[item.key] = result.metadata
                     if (result.status != TmdbStatus.NO_ID) delay(125)
                 }
             }
     }
-    var backdropKey by remember(grid, active) { mutableStateOf<VodKey?>(null) }
-    LaunchedEffect(restore, active) {
-        backdropKey = null
-        if (active != null && restore != null) {
-            delay(300)
-            backdropKey = restore
-        }
-    }
-    val backdropItem by remember(grid, rows, backdropKey) {
-        derivedStateOf {
-            val current = backdropKey
-            if (current == null) null else grid.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.key == vodGridKey(current) }
-                ?.let { rows.getOrNull(it.index) }?.takeIf { it.key == current }
-        }
-    }
     val focus = remember { FocusRequester() }
-    val target = rows.firstOrNull { it.key == restore }?.key ?: rows.first().key
-    Box(modifier.fillMaxWidth()) {
-        val selected = backdropItem
-        if (active != null && selected != null) {
-            val urls = listOf(artwork[selected.key]?.backdrop, selected.enrichment?.backdrop, selected.providerMetadata.backdrop)
+    val targetItem = remember(rows, restore) { rows.firstOrNull { it.key == restore } ?: rows.first() }
+    val target = targetItem.key
+    // A selected item alone may need richer provider details (e.g. IDs only supplied
+    // by get_vod_info). The request is cancelled when focus changes or a menu opens.
+    val preview = loadVod(repository, targetItem, active, locale, restoreFocusAllowed, searchFocused) {
+        if (!restoreFocusAllowed || searchFocused) return@loadVod null
+        delay(300)
+        val listed = if (active == null) targetItem else {
+            val result = graph.tmdb.lookup(targetItem, active, locale)
+            targetItem.copy(enrichment = result.metadata ?: targetItem.enrichment)
+        }
+        if (!needsVodPreviewDetails(listed)) return@loadVod listed
+        val detail = try { VodPagePolicy.details(target, repository.details(target)) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        val merged = listed.withPreviewDetails(detail)
+        if (active != null && detail != null &&
+            (listed.enrichment == null || merged.providerMetadata.externalIds != listed.providerMetadata.externalIds)) {
+            val result = graph.tmdb.lookup(merged, active, locale)
+            merged.copy(enrichment = result.metadata ?: if (merged.providerMetadata.externalIds ==
+                listed.providerMetadata.externalIds) listed.enrichment else null)
+        } else merged
+    }
+    val selected = (preview as? VodLoad.Ready)?.data?.takeIf { it.key == target }
+        ?: targetItem.copy(enrichment = artwork[target] ?: targetItem.enrichment)
+    var backdropKey by remember(grid) { mutableStateOf<VodKey?>(null) }
+    LaunchedEffect(target) {
+        backdropKey = null
+        delay(300)
+        backdropKey = target
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val infoHeight = (maxHeight * 0.43f).coerceAtMost(212.dp)
+        if (backdropKey == target) {
+            val urls = listOf(selected.enrichment?.backdrop, selected.providerMetadata.backdrop)
             if (urls.any { it != null }) {
                 RemoteArtwork("vod:${selected.key.sourceId}", urls, 1024, Modifier.matchParentSize(), ContentScale.Crop)
-                Box(Modifier.matchParentSize().background(C.Background.copy(alpha = 0.78f)))
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    listOf(C.Background.copy(alpha = 0.91f), C.Background.copy(alpha = 0.75f),
+                        C.Background.copy(alpha = 0.56f)))))
             }
         }
-        LazyVerticalGrid(columns = GridCells.Fixed(appearance.posterColumns), modifier = Modifier.fillMaxSize(),
-            state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
-            verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
-            items(rows, key = { vodGridKey(it.key) }) { item ->
-                PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
-                    .onFocusChanged { if (it.isFocused) onFocus(item.key) }
-                    .onPreviewKeyEvent { event ->
-                        val leftEdge = event.key == Key.DirectionLeft &&
-                            grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == vodGridKey(item.key) }?.column == 0
-                        if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
-                        leftEdge
-                    }, appearance, onContext, posterOverride = artwork[item.key]?.poster) { onSelect(item.key) }
+        Column(Modifier.fillMaxSize()) {
+            VodSelectionInfo(selected, Modifier.fillMaxWidth().height(infoHeight))
+            LazyVerticalGrid(columns = GridCells.Fixed(VOD_POSTER_COLUMNS),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = grid, horizontalArrangement = Arrangement.spacedBy(D.CardGap),
+                verticalArrangement = Arrangement.spacedBy(D.CardGap), contentPadding = PaddingValues(4.dp)) {
+                items(rows, key = { vodGridKey(it.key) }) { item ->
+                    val metadata = if (item.key == target) selected.enrichment else artwork[item.key]
+                    PosterCard(item, (if (item.key == target) Modifier.focusRequester(focus) else Modifier)
+                        .onFocusChanged { if (it.isFocused) onFocus(item.key) }
+                        .onPreviewKeyEvent { event ->
+                            val leftEdge = event.key == Key.DirectionLeft &&
+                                grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == vodGridKey(item.key) }?.column == 0
+                            if (leftEdge && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onCategories()
+                            leftEdge
+                        }, appearance, onContext, posterOverride = if (item.key == target) selected.poster else metadata?.poster,
+                        ratingOverride = if (item.key == target) selected.rating else metadata?.rating) { onSelect(item.key) }
+                }
             }
         }
     }
@@ -431,7 +455,8 @@ private fun VodGrid(rows: List<VodItem>, restore: VodKey?, grid: androidx.compos
 
 @Composable
 private fun PosterCard(item: VodItem, modifier: Modifier, appearance: AppearancePreferences,
-                       onContext: (ContextTarget<VodItem>) -> Unit, posterOverride: String? = null, onClick: () -> Unit) {
+                       onContext: (ContextTarget<VodItem>) -> Unit, posterOverride: String? = null,
+                       ratingOverride: Double? = null, onClick: () -> Unit) {
     val contextFocus = remember(item.key) { FocusRequester() }
     Button(onClick = onClick, modifier = modifier.focusRequester(contextFocus).contextPress(onClick) { onContext(ContextTarget(item, contextFocus)) }
         .returnFocus().fillMaxWidth().lunaFocusFrame(D.PosterShape).testTag("vod_" + item.key.mediaId),
@@ -439,15 +464,19 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
         colors = lunaButtonColors(),
         scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(5.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            VodPoster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f), posterOverride)
-            Text(item.title, modifier = Modifier.height(34.dp), maxLines = 2,
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+                VodPoster(item, Modifier.matchParentSize(), posterOverride)
+                val rating = (ratingOverride ?: item.rating)?.takeIf { it.isFinite() && it in 0.0..10.0 }
+                if (appearance.showRating && rating != null) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.70f)).padding(vertical = 3.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text("★ " + formatVodRating(rating), color = C.Text, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+            }
+            Text(item.title, modifier = Modifier.height(20.dp), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 17.sp)
-            val facts = listOfNotNull(item.year?.takeIf { appearance.showYear }?.toString(),
-                item.rating?.takeIf { appearance.showRating }?.takeIf { it.isFinite() && it in 0.0..10.0 }?.let {
-                    "★ " + java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
-                })
-            if (appearance.showYear || appearance.showRating)
-                Text(facts.joinToString(" · "), color = C.Secondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

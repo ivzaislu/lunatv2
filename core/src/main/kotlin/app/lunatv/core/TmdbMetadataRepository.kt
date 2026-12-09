@@ -175,6 +175,10 @@ class TmdbMetadataRepository internal constructor(
             rating = data.number("vote_average")?.takeIf { it.isFinite() && it in 0.0..10.0 &&
                 (data.long("vote_count") ?: 0L) > 0L },
             cast = names(data.obj("credits"), "cast", 30),
+            directors = data.obj("credits")?.array("crew")?.asSequence()?.take(500)
+                ?.mapNotNull { it.takeIf { row -> row.isJsonObject }?.asJsonObject }
+                ?.filter { it.text("job", 80) == "Director" }
+                ?.mapNotNull { it.text("name", 128) }?.distinct()?.take(10)?.toList().orEmpty(),
             externalIds = ExternalMediaIds(kind, id)
         )
     }

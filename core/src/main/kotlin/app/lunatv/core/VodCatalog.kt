@@ -27,6 +27,7 @@ data class VodMetadata(
     val rating: Double? = null,
     val cast: List<String> = emptyList(),
     val externalIds: ExternalMediaIds? = null,
+    val directors: List<String> = emptyList(),
 ) {
     override fun toString() = "VodMetadata(redacted)"
 }
@@ -58,6 +59,21 @@ fun VodItem.withCatalogIds(catalog: VodItem?): VodItem {
     val ids = providerMetadata.externalIds ?: catalog.providerMetadata.externalIds
     val year = providerMetadata.year ?: catalog.providerMetadata.year
     return copy(providerMetadata = providerMetadata.copy(externalIds = ids, year = year))
+}
+
+/** Detail fields take precedence, with missing fields filled from the same catalog row. */
+fun VodItem.withPreviewDetails(detail: VodItem?): VodItem {
+    if (detail == null || detail.key != key) return this
+    val a = detail.providerMetadata
+    val b = providerMetadata
+    return copy(providerMetadata = a.copy(
+        title = a.title ?: b.title, originalTitle = a.originalTitle ?: b.originalTitle,
+        overview = a.overview ?: b.overview, year = a.year ?: b.year,
+        runtimeMinutes = a.runtimeMinutes ?: b.runtimeMinutes, poster = a.poster ?: b.poster,
+        backdrop = a.backdrop ?: b.backdrop, genres = a.genres.ifEmpty { b.genres },
+        rating = a.rating ?: b.rating, cast = a.cast.ifEmpty { b.cast },
+        externalIds = a.externalIds ?: b.externalIds, directors = a.directors.ifEmpty { b.directors }
+    ), enrichment = detail.enrichment ?: enrichment)
 }
 
 /** Future adapter: enrichment is optional; a null match must not hide a provider item.

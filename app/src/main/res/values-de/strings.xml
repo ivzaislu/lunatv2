@@ -437,4 +437,6 @@
     <string name="tmdb_invalid_response">TMDB: unerwartete Antwort</string>
     <string name="tmdb_storage_error">TMDB: Schlüssel konnte nicht gelesen oder gespeichert werden</string>
     <string name="tmdb_incomplete_key">Vollständigen API Key oder Read Access Token eingeben</string>
+    <string name="vod_preview_cast">Besetzung: %1$s</string>
+    <string name="vod_preview_director">Regie: %1$s</string>
 </resources>

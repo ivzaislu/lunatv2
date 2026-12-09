@@ -2,9 +2,21 @@ package app.lunatv.player.ui.vod
 
 import app.lunatv.core.VodItem
 import app.lunatv.core.VodKey
+import app.lunatv.core.MediaKind
 
-/** Display state only; the API repository owns the timed metadata cache. */
-internal data class VisibleVodArtwork(val poster: String?, val backdrop: String?)
+internal const val VOD_POSTER_COLUMNS = 7
+
+/** Only the selected row can trigger a detailed provider request. */
+internal fun needsVodPreviewDetails(item: VodItem): Boolean {
+    val a = item.enrichment
+    val b = item.providerMetadata
+    return item.overview.isNullOrBlank() ||
+        (a?.genres.isNullOrEmpty() && b.genres.isEmpty()) ||
+        (a?.cast.isNullOrEmpty() && b.cast.isEmpty()) ||
+        (item.key.kind == MediaKind.MOVIE && ((a?.runtimeMinutes ?: b.runtimeMinutes) == null ||
+            (a?.directors.isNullOrEmpty() && b.directors.isEmpty()))) ||
+        item.year == null || item.rating == null || item.backdrop == null
+}
 
 /** Compose keys include source identity; media IDs may overlap across playlists. */
 internal fun vodGridKey(key: VodKey): String =

@@ -437,4 +437,6 @@
     <string name="tmdb_invalid_response">TMDB: некорректный ответ</string>
     <string name="tmdb_storage_error">TMDB: не удалось прочитать или сохранить ключ</string>
     <string name="tmdb_incomplete_key">Введите полный API Key или Read Access Token</string>
+    <string name="vod_preview_cast">В ролях: %1$s</string>
+    <string name="vod_preview_director">Режиссёр: %1$s</string>
 </resources>

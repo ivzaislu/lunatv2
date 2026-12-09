@@ -438,4 +438,6 @@
     <string name="tmdb_invalid_response">TMDB: unexpected response</string>
     <string name="tmdb_storage_error">TMDB: unable to read or save key</string>
     <string name="tmdb_incomplete_key">Enter a complete API Key or Read Access Token</string>
+    <string name="vod_preview_cast">Cast: %1$s</string>
+    <string name="vod_preview_director">Director: %1$s</string>
 </resources>
