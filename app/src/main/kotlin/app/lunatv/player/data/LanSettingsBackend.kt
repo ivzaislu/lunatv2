@@ -4,6 +4,8 @@ import android.content.Context
 import android.app.ActivityManager
 import android.os.Build
 import android.os.Debug
+import app.lunatv.player.data.artwork.LogoSource
+import java.net.URLEncoder
 import app.lunatv.core.*
 import app.lunatv.player.AppGraph
 import app.lunatv.player.R
@@ -55,6 +57,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         "tmdb" to label(R.string.settings_tmdb), "remote" to label(R.string.settings_remote),
         "diagnostics" to label(R.string.settings_diagnostics), "about" to label(R.string.settings_about))
     private fun esc(s: String) = LanSettingsPanel.escape(s)
+    private fun encode(s: String) = URLEncoder.encode(s, "UTF-8")
     private val audioDecoders get() = if (FfmpegAudioSupport.available()) AudioDecoder.entries
         else listOf(AudioDecoder.AUTO, AudioDecoder.SYSTEM)
 
@@ -141,14 +144,41 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             acknowledge()
             endForm()
         }
-        fun progress(id: String? = null) {
-            if (operationStatus.isNotEmpty() && (id == null || operationSource == id)) {
-                info(label(R.string.playlist_updates) + ": " + operationStatus)
-                if (operation?.isActive == true && operationSource != null)
-                    importer.progress.value?.takeIf { it.sourceId == operationSource }?.let {
-                        info("${it.stage.name} · ${it.entries}")
-                    }
+        fun progress() {
+            val value = status(section) ?: return
+            body.append("<p role='status'${if (value.startsWith("RUNNING")) " data-status='/status/$section'" else ""}>${esc(value)}</p>")
+        }
+        fun queryLink(path: String, query: Map<String, String>, title: String) {
+            require(LanSettingsPanel.validSection(path))
+            val params = query.entries.joinToString("&") { encode(it.key) + "=" + encode(it.value) }
+            body.append("<p><a href='/panel/$path?${esc(params)}'>${esc(title)}</a></p>")
+        }
+        fun searchForm(q: String, filter: EpgIssueFilter? = null) {
+            body.append("<form method='get' action='/panel/$section'>")
+            input(label(R.string.ui_search), "q", q, max = 120)
+            if (filter != null) {
+                body.append("<label>${esc(label(R.string.epg_binding_filter))}<select name='filter'>")
+                EpgIssueFilter.entries.forEach { f ->
+                    body.append("<option value='${f.name}'${if (f == filter) " selected" else ""}>${esc(issueLabel(f))}</option>")
+                }
+                body.append("</select></label>")
             }
+            endForm(label(R.string.ui_search))
+        }
+        fun mappingForm(row: PlaylistListing, current: String?, q: String, choices: List<EpgChannelChoice>) {
+            beginForm()
+            hidden("generation", row.ref.generation)
+            hidden("q", q)
+            body.append("<label>${esc(label(R.string.guide_mapping_title))}<select name='value'>")
+            body.append("<option value=''>${esc(label(R.string.guide_mapping_auto))}</option>")
+            choices.forEach { choice ->
+                body.append("<option value='${esc(choice.channelId)}'${if (choice.channelId == current) " selected" else ""}>${esc(choice.label.take(160))} · ${esc(choice.channelId.take(160))}</option>")
+            }
+            body.append("</select></label>")
+            endForm()
+        }
+        fun hidden(key: String, value: String) {
+            body.append("<input type='hidden' name='${esc(key)}' value='${esc(value)}'>")
         }
         override fun toString() = body.toString()
     }
@@ -208,16 +238,52 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         if (kind == MediaKind.LIVE) settings.updatePlaylistGroups(id, change)
         else settings.updateVodGroups(id, kind, change)
     }
+    override fun status(section: String): String? {
+        if (section == "tmdb") {
+            val status = graph.tmdb.connectionStatus.value
+            return if (status == TmdbStatus.CHECKING) "RUNNING · TMDB" else "TMDB · ${status.name}"
+        }
+        val id = section.takeIf { it.startsWith("source/") }?.substringAfter('/')
+        if (section != "playlists" && section != "guide" && id == null) return null
+        if (operationStatus.isEmpty() || id != null && id != operationSource ||
+            section == "guide" && operationSource != null) return null
+        if (operationStatus != "RUNNING") return operationStatus
+        val source = operationSource
+        return if (source != null) {
+            importer.progress.value?.takeIf { it.sourceId == source && it.stage !in setOf(ImportStage.DONE, ImportStage.FAILED) }
+                ?.let { "RUNNING · ${it.stage.name} · ${it.entries}" } ?: "RUNNING"
+        } else graph.epg.progress.value?.let {
+            "RUNNING · ${it.stage.name} · ${it.feed}/${it.feeds} · ${it.entries}"
+        } ?: "RUNNING · EPG"
+    }
+    private fun issueLabel(filter: EpgIssueFilter) = label(when (filter) {
+        EpgIssueFilter.ALL -> R.string.epg_binding_all
+        EpgIssueFilter.MISSING -> R.string.epg_binding_missing
+        EpgIssueFilter.AMBIGUOUS -> R.string.epg_binding_ambiguous
+        EpgIssueFilter.INVALID_MANUAL -> R.string.epg_binding_invalid
+        EpgIssueFilter.NO_PROGRAMME -> R.string.epg_binding_no_programme
+        EpgIssueFilter.MANUAL -> R.string.epg_binding_manual
+    })
+    private suspend fun bindingSources(): List<CatalogSource> {
+        if (settings.guideFeeds.first().isEmpty()) return emptyList()
+        val selections = settings.playlistGuideSelections.first()
+        return graph.epg.sources.first().filter { selections[it.sourceId]?.isEmpty() != true }
+    }
+    private suspend fun bindingSource(id: String): CatalogSource =
+        bindingSources().firstOrNull { it.sourceId == id } ?: errorValue()
     private fun parts(section: String) = section.split('/')
     private fun validRoute(section: String): Boolean {
         val p = parts(section)
-        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed") ||
+        return section in sections || p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings") ||
+            p.size == 3 && p[0] == "mapping" && p[2].matches(Regex("[a-f0-9]{64}")) ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true
     }
 
-    override fun render(section: String, csrf: String): String = runBlocking(scope.coroutineContext) {
+    override fun render(section: String, csrf: String): String = renderQuery(section, csrf, emptyMap())
+    override fun renderQuery(section: String, csrf: String, query: Map<String, String>): String = runBlocking(scope.coroutineContext) {
         withTimeout(7000L) {
             require(validRoute(section))
+            require(query.isEmpty() || section.startsWith("bindings/") || section.startsWith("mapping/"))
             Page(section, csrf).apply {
                 when (section) {
                     "playlists" -> {
@@ -282,6 +348,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 numbers(label(R.string.guide_interval), "refreshHours", g.refreshHours, GuidePreferences.HOURS)
                         val feeds = settings.guideFeeds.first()
                         val names = settings.guideFeedNames.first()
+                        heading(label(R.string.epg_binding_manager))
+                        val eligible = bindingSources()
+                        if (eligible.isEmpty()) info(label(R.string.guide_no_catalog))
+                        eligible.forEach { link("bindings/${it.sourceId}", it.name) }
                         heading(label(R.string.guide_manage_sources))
                         feeds.forEachIndexed { index, url ->
                             val id = epgFeedScope(url)
@@ -300,7 +370,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         info(label(if (p.hasToken) R.string.tmdb_token_saved else R.string.tmdb_token_missing))
                         if (p.hasToken) flag(label(R.string.tmdb_enable), "enabled", p.enabled)
                         enums(label(R.string.tmdb_language), "language", p.language, TmdbLanguage.entries)
-                        info(graph.tmdb.connectionStatus.value.name)
+                        progress()
                         beginForm()
                         input(label(R.string.tmdb_token), "token", password = true, required = true)
                         acknowledge()
@@ -335,6 +405,30 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         val cache = graph.artwork.cacheUsage()
                         info("${label(R.string.diag_artwork_cache)}: ${cache.bytes / 1048576} / ${cache.maxBytes / 1048576} MiB")
                         graph.epg.globalCounts()?.let { info(context.getString(R.string.epg_cached_counts, it.first, it.second)) }
+                        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        val mem = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+                        info("RAM: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MiB")
+                        info("ABI: " + Build.SUPPORTED_ABIS.joinToString(" · "))
+                        heading(label(R.string.tmdb_stats_title))
+                        val sources = graph.sources.sources.first().associateBy { it.id }
+                        graph.tmdb.diagnostics.sources.value.forEach { (id, stat) ->
+                            val source = sources[id] ?: return@forEach
+                            heading(source.name)
+                            listOf(R.string.tmdb_stats_lookups to stat.lookups, R.string.tmdb_stats_found to stat.found,
+                                R.string.tmdb_stats_no_match to stat.noMatch, R.string.tmdb_stats_no_id to stat.noId,
+                                R.string.tmdb_stats_http to stat.http, R.string.tmdb_stats_cache to stat.cacheHits,
+                                R.string.tmdb_stats_errors to stat.errors, R.string.tmdb_stats_seasons to stat.seasonLookups,
+                                R.string.tmdb_stats_seasons_found to stat.seasonsFound, R.string.tmdb_stats_fields to stat.fieldsApplied,
+                                R.string.tmdb_stats_fallbacks to stat.artworkFallbacks).forEach { (key, value) ->
+                                info(label(key) + ": " + value)
+                            }
+                        }
+                        heading(label(R.string.settings_show_logos))
+                        LogoSource.entries.forEach { origin ->
+                            heading(origin.name)
+                            graph.artwork.diagnostics.snapshot(origin).forEach { (event, count) -> info(event.name + ": " + count) }
+                        }
+                        progress()
                     }
                     "about" -> {
                         heading("LunaTV")
@@ -348,6 +442,48 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     else -> {
                         val parts = parts(section)
                         when (parts[0]) {
+                            "bindings" -> {
+                                val source = bindingSource(parts[1])
+                                heading(label(R.string.epg_binding_manager) + " · " + source.name)
+                                val filter = query["filter"]?.let { choice(it, EpgIssueFilter.entries) } ?: EpgIssueFilter.ALL
+                                val q = query["q"].orEmpty().take(120)
+                                val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 } ?: errorValue() } ?: 0
+                                searchForm(q, filter)
+                                val result = graph.epg.bindingIssues(source, filter, q, start, maxPages = 4)
+                                if (result == null) info(label(R.string.epg_no_published_cache))
+                                else {
+                                    info(context.getString(R.string.epg_binding_page, start / 4 + 1, result.rows.size, result.checked))
+                                    if (result.rows.isEmpty()) info(label(R.string.epg_binding_empty))
+                                    result.rows.forEach { issue ->
+                                        val reason = when (issue.match.kind) {
+                                            EpgMatchKind.MISSING -> EpgIssueFilter.MISSING
+                                            EpgMatchKind.AMBIGUOUS -> EpgIssueFilter.AMBIGUOUS
+                                            EpgMatchKind.INVALID_MANUAL -> EpgIssueFilter.INVALID_MANUAL
+                                            else -> if (issue.hasProgramme) EpgIssueFilter.MANUAL else EpgIssueFilter.NO_PROGRAMME
+                                        }
+                                        link("mapping/${source.sourceId}/${issue.row.ref.stableId}",
+                                            issue.row.title.take(160) + " · " + issueLabel(reason))
+                                    }
+                                    val params = mapOf("q" to q, "filter" to filter.name)
+                                    if (start > 0) queryLink(section, params + ("page" to (start - 4).coerceAtLeast(0).toString()),
+                                        label(R.string.epg_binding_previous))
+                                    result.nextPage?.let { queryLink(section, params + ("page" to it.toString()),
+                                        label(R.string.epg_binding_next)) }
+                                }
+                            }
+                            "mapping" -> {
+                                val source = bindingSource(parts[1])
+                                val row = graph.epg.bindingRow(source, parts[2]) ?: errorValue()
+                                heading(row.title.take(160))
+                                link("bindings/${source.sourceId}", label(R.string.epg_binding_manager))
+                                val current = settings.guideMappings.first()[row.ref.stableId]
+                                if (current != null) info(context.getString(R.string.guide_mapping_selected, current.take(120)))
+                                val q = query["q"]?.take(120) ?: GuideChannelNames.searchHint(row.title).take(120)
+                                searchForm(q)
+                                val choices = graph.epg.searchChannels(q)
+                                if (choices.isEmpty()) info(label(R.string.guide_mapping_empty))
+                                mappingForm(row, current, q, choices)
+                            }
                             "add" -> connectionForm(choice(parts[1], supportedKinds), null, null)
                             "connection" -> {
                                 val (s, previous) = checkNotNull(graph.sources.open(parts[1]))
@@ -381,7 +517,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                     link("connection/${s.id}", label(R.string.lan_web_edit_connection))
                                     if (s.enabled) confirm(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
                                 }
-                                progress(s.id)
+                                progress()
                                 confirm(label(R.string.delete_source), "delete")
                                 if (s.loadLive && s.kind != SourceKind.VPORTAL) {
                                     flag(label(R.string.playlist_archive_provider), "archive", s.id !in settings.archiveDisabled.first())
@@ -454,6 +590,18 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         withTimeout(7000L) {
             require(validRoute(section))
             val route = parts(section)
+            if (route[0] == "mapping") {
+                require(fields.keys == setOf("generation", "q", "value"))
+                val source = bindingSource(route[1])
+                require(source.generation == fields["generation"])
+                val row = graph.epg.bindingRow(source, route[2]) ?: errorValue()
+                val q = fields.getValue("q")
+                val value = fields.getValue("value")
+                require(q.length <= 120 && value.length <= 8192)
+                if (value.isNotEmpty()) require(graph.epg.searchChannels(q).any { it.channelId == value })
+                settings.setGuideMapping(row.ref.stableId, value.ifEmpty { null })
+                return@withTimeout true
+            }
             if (route[0] in setOf("add", "connection")) {
                 require(operation?.isActive != true)
                 if (route[0] == "add") {
@@ -503,7 +651,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 "guide" -> when(field) {
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
-                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") startOperation(null) { graph.epg.refreshAll(); "FINISHED" } }
+                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") startOperation(null) { "EPG · " + graph.epg.refreshAll().name } }
                     else -> errorValue()
                 }
                 "tmdb" -> when(field) {

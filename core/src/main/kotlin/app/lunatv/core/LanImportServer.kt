@@ -253,6 +253,7 @@ class LanImportServer(
                 section.startsWith("add/") -> "/panel/playlists"
                 section.startsWith("connection/") -> "/panel/source/" + section.substringAfter('/')
                 section.startsWith("feed/") -> "/panel/guide"
+                section.startsWith("mapping/") -> "/panel/bindings/" + section.split('/')[1]
                 section.startsWith("source/") && fields["field"] == "delete" && fields["value"] == "confirm" -> "/panel/playlists"
                 else -> path
             }
