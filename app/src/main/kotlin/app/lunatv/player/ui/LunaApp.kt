@@ -280,7 +280,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             }
         }
     }
-    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section, sources.size,
+    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
         label = { stringResource(it.label()) },
         onSelect = { section ->
             drawer.close()
