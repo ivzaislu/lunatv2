@@ -48,6 +48,7 @@ class LanImportServer(
     private val prefix: Int,
     private val port: Int = LanImportPolicy.PORT,
     private val accessPin: String? = null,
+    private val panel: LanSettingsPanel? = null,
     private val handle: (LanImportRequest) -> LanImportResult
 ) : Closeable {
     private val closed = AtomicBoolean()
@@ -59,7 +60,13 @@ class LanImportServer(
     private var writeWindow = System.nanoTime()
     private var failedPins = 0
     private var pinWindow = System.nanoTime()
-    init { require(accessPin == null || accessPin.matches(Regex("[0-9]{8}"))) }
+    init {
+        require(accessPin == null || accessPin.matches(Regex("[0-9]{8}")))
+        require(panel == null || accessPin != null)
+    }
+    private val sessions = LanBrowserSession()
+    private fun authenticated(headers: Map<String, String>, socket: Socket): LanBrowserSession.Session? =
+        sessions.find(headers["cookie"], socket.inetAddress.hostAddress.orEmpty())
     // Invisible per-activation form token, not a pairing code or user authentication.
     private val formToken = ByteArray(24).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
@@ -147,14 +154,33 @@ class LanImportServer(
         }
         requireHttp(headers["host"] == authority, 403, "Open the IP address shown on your TV.")
         requireHttp("transfer-encoding" !in headers && "expect" !in headers)
-        if (request[0] == "GET" && request[1] in setOf("/", "/playlist", "/epg")) {
+        val path = request[1]
+        val browser = authenticated(headers, socket)
+        if (panel != null && request[0] == "GET" && (path == "/" || path.startsWith("/panel/"))) {
+            requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
+            if (browser == null) {
+                respond(socket, 200, loginPage())
+            } else {
+                val section = if (path == "/") "playlists" else path.removePrefix("/panel/")
+                requireHttp(LanSettingsPanel.validSection(section), 404)
+                respond(socket, 200, panelPage(section, browser.csrf))
+            }
+            return
+        }
+        if (request[0] == "GET" && path in setOf("/", "/playlist", "/epg")) {
+            if (panel != null && browser == null) {
+                respond(socket, 200, loginPage()); return
+            }
             requireHttp(headers["content-length"] == null || headers["content-length"] == "0")
             val pinField = if (accessPin == null) "" else
                 """<label>PIN shown on TV<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label>"""
-            respond(socket, 200, PAGE.replace("FORM_TOKEN", formToken).replace("PIN_FIELD", pinField)); return
+            val legacyWarning = if (panel == null) "" else
+                "<p><a href='/'>LunaTV settings</a></p><p>HTTP is not encrypted. Do not enter secret-bearing URLs on an untrusted network.</p>"
+            respond(socket, 200, legacyWarning + PAGE.replace("FORM_TOKEN", browser?.csrf ?: formToken).replace("PIN_FIELD", pinField)); return
         }
         requireHttp(request[0] == "POST", 405)
-        requireHttp(request[1] in setOf("/playlist", "/epg"), 404)
+        val panelRoute = panel != null && path.startsWith("/panel/")
+        requireHttp(path in setOf("/playlist", "/epg") || panel != null && path in setOf("/pair", "/logout") || panelRoute, 404)
         // Referrer-Policy/no-referrer can cause real browser form submissions to send Origin: null.
         // On plain LAN HTTP fetch metadata may also be absent. Validate an automatically issued
         // form token below; still reject explicitly foreign origins and fetch sites.
@@ -173,26 +199,42 @@ class LanImportServer(
         try {
             for (part in String(bytes, Charsets.UTF_8).split('&')) {
                 val idx = part.indexOf('=')
-                requireHttp(idx > 0 && fields.size < 4)
+                requireHttp(idx > 0 && fields.size < (if (panel == null) 4 else 12))
                 val key = URLDecoder.decode(part.substring(0, idx), "UTF-8")
                 requireHttp(key !in fields)
                 fields[key] = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
             }
         } catch (_: IllegalArgumentException) { throw Rejected() }
-        requireHttp(fields.remove("form_token") == formToken, 403, "Refresh the import page and submit again.")
+        val csrf = fields.remove("form_token")
+        if (panel != null && path == "/pair") {
+            requireHttp(csrf == formToken && fields.keys == setOf("pin"), 403)
+            verifyPin(fields.remove("pin"))
+            val session = sessions.issue(socket.inetAddress.hostAddress.orEmpty())
+            respond(socket, 303, "<p><a href='/'>Continue</a></p>", location = "/",
+                cookie = "luna_session=${session.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800")
+            return
+        }
+        requireHttp(panel == null || browser != null, 403, "Pair with the TV first.")
+        requireHttp(csrf == (browser?.csrf ?: formToken), 403, "Refresh the page and submit again.")
+        if (panel != null && path == "/logout") {
+            requireHttp(fields.isEmpty())
+            sessions.clear()
+            respond(socket, 303, "<p>Signed out.</p>", location = "/",
+                cookie = "luna_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+            return
+        }
+        if (panelRoute) {
+            val section = path.removePrefix("/panel/")
+            requireHttp(LanSettingsPanel.validSection(section), 404)
+            takeWrite()
+            val saved = try { checkNotNull(panel).update(section, fields.toMap()) }
+                catch (_: IllegalArgumentException) { false }
+            requireHttp(saved, 400, "Invalid or unavailable setting. No change was applied.")
+            respond(socket, 303, "<p>Saved.</p>", location = path)
+            return
+        }
         if (accessPin != null) {
-            val now = System.nanoTime()
-            if (now - pinWindow >= TimeUnit.MINUTES.toNanos(1)) {
-                pinWindow = now
-                failedPins = 0
-            }
-            requireHttp(failedPins < 5, 429, "Too many incorrect PIN attempts. Try again in a minute.")
-            val supplied = fields.remove("pin").orEmpty()
-            if (!java.security.MessageDigest.isEqual(accessPin.toByteArray(Charsets.UTF_8),
-                    supplied.toByteArray(Charsets.UTF_8))) {
-                failedPins++
-                throw Rejected(403, "Enter the PIN shown in LunaTV settings.")
-            }
+            verifyPin(fields.remove("pin"))
         }
         val payload = try {
             val url = fields["url"]?.trim() ?: throw Rejected()
@@ -205,14 +247,7 @@ class LanImportServer(
                 LanImportRequest.Guide(GuideFeeds.validate(listOf(url)).single())
             }
         } catch (_: IllegalArgumentException) { throw Rejected() }
-        requireHttp(!closed.get(), 503)
-        val now = System.nanoTime()
-        if (now - writeWindow >= TimeUnit.HOURS.toNanos(1)) {
-            writeWindow = now
-            writes = 0
-        }
-        requireHttp(writes < 64, 429)
-        writes++
+        takeWrite()
         val result = handle(payload)
         val (status, message) = when (result) {
             LanImportResult.SAVED -> 200 to "Source saved."
@@ -223,20 +258,65 @@ class LanImportServer(
         respond(socket, status, "<p>$message</p><p><a href='/'>Add another source</a></p>")
     }
 
-    private fun respond(socket: Socket, status: Int, content: String) {
+    private fun verifyPin(supplied: String?) {
+        val expected = checkNotNull(accessPin)
+        val now = System.nanoTime()
+        if (now - pinWindow >= TimeUnit.MINUTES.toNanos(1)) {
+            pinWindow = now
+            failedPins = 0
+        }
+        requireHttp(failedPins < 5, 429, "Too many incorrect PIN attempts. Try again in a minute.")
+        if (!java.security.MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8),
+                supplied.orEmpty().toByteArray(Charsets.UTF_8))) {
+            failedPins++
+            throw Rejected(403, "Enter the PIN shown in LunaTV settings.")
+        }
+    }
+
+    private fun takeWrite() {
+        requireHttp(!closed.get(), 503)
+        val now = System.nanoTime()
+        if (now - writeWindow >= TimeUnit.HOURS.toNanos(1)) {
+            writeWindow = now
+            writes = 0
+        }
+        requireHttp(writes < 64, 429)
+        writes++
+    }
+
+    private fun loginPage() = """<p>Pair with LunaTV using the PIN shown on your television.</p>
+<p>Local HTTP is not encrypted. Use only a trusted home network.</p>
+<form method="post" action="/pair"><input type="hidden" name="form_token" value="$formToken">
+<label>TV PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label>
+<button type="submit">Connect</button></form>"""
+
+    private fun panelPage(section: String, csrf: String): String {
+        val backend = checkNotNull(panel)
+        val nav = backend.sections.entries.joinToString("") { (id, name) ->
+            "<a href='/panel/$id' class='${if (section == id) "active" else ""}'>${LanSettingsPanel.escape(name)}</a>"
+        }
+        return "<nav>$nav</nav><main>" + backend.render(section, csrf) +
+            """<p><a href="/playlist">M3U / XMLTV import</a></p>
+<form method="post" action="/logout"><input type="hidden" name="form_token" value="$csrf"><button>Disconnect</button></form></main>"""
+    }
+
+    private fun respond(socket: Socket, status: Int, content: String, location: String? = null, cookie: String? = null) {
         val body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-            "<title>LunaTV import</title><style>body{font:16px system-ui;background:#171b20;color:#e8eded;max-width:38rem;margin:2rem auto;padding:0 1rem}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
+            "<title>LunaTV settings</title><style>body{font:16px system-ui;background:#151b23;color:#f1f4f8;max-width:64rem;margin:1.5rem auto;padding:0 1rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a{padding:.65rem;background:#273442;border-radius:4px;text-decoration:none}nav a.active{outline:2px solid #529bcb;color:white}main{max-width:54rem}form.setting{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap;border-bottom:1px solid #394c60;padding:.3rem 0}form.setting label{flex:1;min-width:12rem}select{width:100%;padding:.55rem;background:#273442;color:#f1f4f8;border:1px solid #62758a;border-radius:4px}small{color:#aebcc9}fieldset{border:1px solid #53656b;border-radius:12px;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}input{box-sizing:border-box;width:100%;padding:.7rem;border-radius:6px;border:1px solid #89999b;background:#242a30;color:white}button{padding:.75rem 1rem;background:#79b8ad;color:#10191a;border:0;border-radius:6px;font-weight:bold}a{color:#a7d6cd}</style>" +
             "<h1>LunaTV</h1>$content</html>").toByteArray(Charsets.UTF_8)
-        val reason = when (status) { 200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"; 413 -> "Content Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 500 -> "Internal Server Error"; else -> "Bad Request" }
+        val reason = when (status) { 303 -> "See Other"; 200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"; 413 -> "Content Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 500 -> "Internal Server Error"; else -> "Bad Request" }
         val out = socket.getOutputStream()
         out.write(("HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
             "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
+            (location?.let { "Location: $it\r\n" } ?: "") +
+            (cookie?.let { "Set-Cookie: $it\r\n" } ?: "") +
             "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n").toByteArray(Charsets.US_ASCII))
         out.write(body); out.flush()
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        sessions.clear()
         synchronized(lock) {
             runCatching { listener?.close() }
             runCatching { active?.close() }

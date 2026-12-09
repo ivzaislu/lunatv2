@@ -621,4 +621,6 @@
     <string name="groups_block_disabled_hint">Block is hidden. Individual group choices are retained.</string>
     <string name="groups_enable_source">Enable the playlist to load its categories.</string>
     <string name="groups_open_block">Open groups in %1$s</string>
+    <string name="lan_web_credentials_tv">Connection credentials, API keys and private URLs must be edited on the TV. Local HTTP is not encrypted.</string>
+    <string name="lan_web_no_groups">No saved groups. Open this catalog on the TV first.</string>
 </resources>
