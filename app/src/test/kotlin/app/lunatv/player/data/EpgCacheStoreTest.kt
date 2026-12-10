@@ -19,6 +19,23 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun largeCatalogueSkipsOptionalWarmWithoutDisablingOnDemandMatches() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin(GLOBAL_EPG_SCOPE)
+                cache.append(listOf(row(GLOBAL_EPG_SCOPE, generation, "Programme")))
+                cache.appendNames(listOf(EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "channel", "example", "Example")))
+                val snapshot = EpgSnapshot(GLOBAL_EPG_SCOPE, "global", generation, 0, 1000, 100)
+                cache.publish(snapshot) {}
+                assertTrue(cache.allowsBackgroundBindingPass(CatalogSource("source", "TV", "g", 20), "global"))
+                val big = CatalogSource("source", "TV", "g", 2_001)
+                assertFalse(cache.allowsBackgroundBindingPass(big, "global"))
+                assertNotNull(cache.pendingBindingPass(big, "global", null))
+                assertEquals("channel", cache.resolveChannel(snapshot, null, listOf("Example"), null))
+            }
+    }
+
     @Test fun unusedGlobalCleanupDoesNotInvalidateLocalWindows() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

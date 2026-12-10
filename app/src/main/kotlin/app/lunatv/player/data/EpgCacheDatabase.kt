@@ -102,11 +102,11 @@ internal interface EpgCacheDao {
     fun deleteOtherMembers(keep: String)
     @Query("DELETE FROM epg_members")
     fun deleteMembers()
-    @Query("""SELECT m.* FROM epg_members m JOIN epg_channel_names n
+    @Query("""SELECT m.* FROM epg_members m CROSS JOIN epg_channel_names n
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND n.channelId=:id AND n.normalized='' ORDER BY m.priority LIMIT 1""")
     fun owner(manifest: String, id: String): EpgMember?
-    @Query("""SELECT n.channelId,m.sourceId,m.generation FROM epg_members m JOIN epg_channel_names n
+    @Query("""SELECT n.channelId,m.sourceId,m.generation FROM epg_members m CROSS JOIN epg_channel_names n
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND n.channelId IN (:ids) AND n.normalized='' ORDER BY m.priority""")
     fun manifestOwners(manifest: String, ids: List<String>): List<EpgManifestOwner>
@@ -716,7 +716,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
             else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
         if (exact != null && exists(exact)) return EpgMatch(exact, EpgMatchKind.EXACT)
-        if (exact != null) for (part in parts) {
+        if (exact != null && exact.any { it in 'a'..'z' || it in 'A'..'Z' }) for (part in parts) {
             val ids = dao.foldedIds(part.sourceId, part.generation, exact).filter {
                 selectedLocation(snapshot, it, scopes) == (part.sourceId to part.generation)
             }
@@ -836,13 +836,25 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             // and unrelated name bindings keep their persisted identity.
             val version = if (manual == null && names.isNotEmpty())
                 "epg.binding.input.name.v3" else "epg.binding.input.v1"
-            val key = app.lunatv.core.PlaylistIdentity.digest(version,
+            fun inputKey(schema: String) = app.lunatv.core.PlaylistIdentity.digest(schema,
                 if (exact == null) "0" else "1", exact.orEmpty(),
                 if (manual == null) "0" else "1", manual.orEmpty(),
                 if (selection == null) "0" else "1", selection.orEmpty(), *names.toTypedArray())
+            val key = inputKey(version)
             dao.binding(snapshot.sourceId, revision, key)?.let { row ->
                 val kind = EpgMatchKind.entries.firstOrNull { it.name == row.kind }
                 if (kind != null) return@resolve EpgMatch(row.channelId, kind)
+            }
+            // The matching-policy revision changed name fallbacks, not exact
+            // IDs. Reuse an old authoritative exact result only under the same
+            // matching revision and verify that it still owns the requested ID.
+            if (version == "epg.binding.input.name.v3" && exact != null) {
+                val previous = dao.binding(snapshot.sourceId, revision, inputKey("epg.binding.input.v1"))
+                    ?: if (names.any { GuideChannelNames.origFallbackKeys(it).isNotEmpty() })
+                        dao.binding(snapshot.sourceId, revision, inputKey("epg.binding.input.orig.v2")) else null
+                if (previous?.kind == "EXACT" && previous.channelId == exact &&
+                    selectedLocation(snapshot, exact, scopes)?.let { dao.hasChannel(it.first, it.second, exact) } == true)
+                    return@resolve EpgMatch(exact, EpgMatchKind.EXACT)
             }
             val result = compute()
             dao.putBinding(EpgStoredBinding(snapshot.sourceId, revision, key, result.id, result.kind.name))
@@ -857,6 +869,22 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun warmKey(source: CatalogSource, scopes: Set<String>?): String =
         app.lunatv.core.PlaylistIdentity.digest("epg.warm.pass.name.v3", source.sourceId, source.generation,
             source.entries.toString(), if (scopes == null) "all" else "selected", *scopes.orEmpty().sorted().toTypedArray())
+
+    // Eager warming is optional. Large catalogues/alias sets must not
+    // monopolize the same database used by live playback and the settings UI.
+    private var warmBudget: Pair<String, Boolean>? = null
+    fun allowsBackgroundBindingPass(source: CatalogSource, fingerprint: String): Boolean = transaction {
+        if (source.entries > 2_000) return@transaction false
+        val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+            ?: return@transaction false
+        warmBudget?.takeIf { it.first == snapshot.generation }?.let { return@transaction it.second }
+        val parts = members(snapshot)
+        val count = if (parts.isEmpty()) dao.aliasCount(snapshot.sourceId, snapshot.generation).toLong()
+            else parts.sumOf { dao.aliasCount(it.sourceId, it.generation).toLong() }
+        val allowed = count <= 30_000L
+        warmBudget = snapshot.generation to allowed
+        allowed
+    }
 
     fun pendingBindingPass(source: CatalogSource, fingerprint: String, scopes: Set<String>?): String? =
         transaction {
@@ -934,9 +962,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (byName.kind != EpgMatchKind.MISSING) return byName
             return exact?.let { index.identifier(it) } ?: byName
         }
-        // Case differences between M3U tvg-id and XMLTV channel id are common.
+        // SQLite NOCASE folds ASCII letters only. A numeric/opaque ID
+        // without ASCII letters cannot gain any match from this full alias scan.
         // Never pick arbitrarily if more than one ID matches.
-        if (exact != null) {
+        if (exact != null && exact.any { it in 'a'..'z' || it in 'A'..'Z' }) {
             val parts = members(snapshot)
             val ids = if (parts.isEmpty()) dao.foldedIds(snapshot.sourceId, snapshot.generation, exact)
                 else parts.firstNotNullOfOrNull { part -> dao.foldedIds(part.sourceId, part.generation, exact)

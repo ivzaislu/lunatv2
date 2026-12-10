@@ -316,6 +316,10 @@ internal class EpgService(
      * A completed source/version is skipped after process restart and after
      * schedule-only refresh. The UI can use the same persistent cache immediately. */
     suspend fun warmBindingsWhileStarted() = withContext(Dispatchers.IO) {
+        // An incomplete optional warm pass must not restart on every schedule
+        // publication of the same matching revision. No persistent false
+        // completion marker: lazy matching always remains available.
+        val attempted = LinkedHashSet<Triple<String, String, String>>()
         sources.map { it.bindingWarmSources() }.distinctUntilChanged()
             .combine(revision) { catalogs, published -> catalogs to published }
             .combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }
@@ -323,16 +327,19 @@ internal class EpgService(
                 if (urls.isEmpty()) return@collectLatest
                 // Leave cold playback and the first visible guide read alone.
                 delay(5_000)
+                val deadline = System.nanoTime() + 8_000_000_000L
                 for (source in catalogs) {
                     currentCoroutineContext().ensureActive()
-                    try { warmSourceBindings(source) }
+                    if (System.nanoTime() >= deadline) break
+                    try { warmSourceBindings(source, deadline, attempted) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* Lazy read path remains available. */ }
                 }
             }
     }
 
-    private suspend fun warmSourceBindings(source: CatalogSource) {
+    private suspend fun warmSourceBindings(source: CatalogSource, deadline: Long,
+                                           attempted: MutableSet<Triple<String, String, String>>) {
         // Synthetic keys are used only for the existing metadata projection.
         // Automatic matches are keyed by actual ID/names, not these ordinal keys.
         // Manual overrides use a separate exact input key on their normal read path.
@@ -341,16 +348,26 @@ internal class EpgService(
         val fingerprint = probe.fingerprint(null)
         val scopes = probe.selectedScopes
         val version = cache.mutex.withLock {
-            cache.pendingBindingPass(source, fingerprint, scopes)
+            if (System.nanoTime() >= deadline || !cache.allowsBackgroundBindingPass(source, fingerprint))
+                null else cache.pendingBindingPass(source, fingerprint, scopes)
         } ?: return
+        val identity = Triple(source.sourceId, source.generation, version)
+        if (!attempted.add(identity)) return
+        if (attempted.size > 256) attempted.remove(attempted.first())
         val started = System.nanoTime()
         var offset = 0
         while (offset < source.entries) {
             currentCoroutineContext().ensureActive()
-            val batch = (offset until minOf(offset + 50, source.entries)).map(::ref)
+            if (System.nanoTime() >= deadline) {
+                EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
+                    DiagnosticField.SKIPPED to 1L, DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+                return
+            }
+            val batch = (offset until minOf(offset + 5, source.entries)).map(::ref)
             // Wait cancellably for an active import; hold the gate only for
             // this bounded local batch, never for the whole warm pass or its yield.
             val done = cache.mutex.withLock {
+                if (System.nanoTime() >= deadline) return@withLock false
                 val input = reader.guideInput(batch)?.takeIf {
                     it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
                 } ?: return@withLock false
@@ -360,7 +377,7 @@ internal class EpgService(
             if (!done) return
             offset += batch.size
             // Yield between small database transactions, not while holding one.
-            delay(25)
+            delay(50)
         }
         val fresh = reader.guideConfiguration(ref(0)) ?: return
         if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
