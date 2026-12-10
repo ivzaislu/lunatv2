@@ -71,6 +71,9 @@ internal data class EpgManifestMatch(val channelId: String, val priority: Int)
 internal data class EpgManifestOwner(val channelId: String, val sourceId: String, val generation: String)
 internal data class EpgStoredStats(val entries: Long, val channels: Int, val firstMs: Long?, val lastMs: Long?)
 
+internal class EpgIconRow(val channelId: String, val iconUrl: String?)
+internal data class EpgBindingPreloadResult(val bindings: Int, val icons: Int)
+
 @Dao
 internal interface EpgCacheDao {
     @Query("SELECT * FROM epg_bindings WHERE scope=:scope AND revision=:revision AND inputKey=:key")
@@ -167,6 +170,8 @@ internal interface EpgCacheDao {
     fun appendNames(rows: List<EpgChannelNameRow>)
     @Query("SELECT iconUrl FROM epg_channel_names WHERE sourceId = :source AND generation = :generation AND channelId = :id AND normalized = ''")
     fun icon(source: String, generation: String, id: String): String?
+    @Query("SELECT channelId, iconUrl FROM epg_channel_names WHERE sourceId=:source AND generation=:generation AND normalized='' AND channelId IN (:ids)")
+    fun iconRows(source: String, generation: String, ids: List<String>): List<EpgIconRow>
     @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation != :keep")
     fun deleteOtherNames(source: String, keep: String)
     @Query("DELETE FROM epg_channel_names WHERE sourceId = :source AND generation = :generation")
@@ -658,10 +663,14 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private data class IconKey(val scope: String, val generation: String, val id: String,
                                val selectedScopes: Set<String>?, val shared: Boolean)
     private data class IconValue(val url: String?)
-    private val icons = object : android.util.LruCache<IconKey, IconValue>(256 * 1024) {
+    private val icons = object : android.util.LruCache<IconKey, IconValue>(512 * 1024) {
         override fun sizeOf(key: IconKey, value: IconValue): Int = 128 + 2 * (
             key.scope.length + key.generation.length + key.id.length +
                 key.selectedScopes.orEmpty().sumOf { it.length + 16 } + (value.url?.length ?: 0))
+        fun putSpare(key: IconKey, value: IconValue): Boolean = synchronized(this) {
+            if (get(key) != null || sizeOf(key, value) > maxSize() - size()) false
+            else { put(key, value); true }
+        }
     }
     internal fun iconCacheHits(): Int = icons.hitCount()
 
@@ -907,7 +916,12 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
 
     fun preloadBindingBatch(version: String, fingerprint: String, input: GuideInput,
-                            keys: List<app.lunatv.core.GuideChannelKey>): Int? = transaction {
+                            keys: List<app.lunatv.core.GuideChannelKey>): Int? =
+        preloadBindingAndIconBatch(version, fingerprint, input, keys, false)?.bindings
+
+    fun preloadBindingAndIconBatch(version: String, fingerprint: String, input: GuideInput,
+                                   keys: List<app.lunatv.core.GuideChannelKey>,
+                                   preloadIcons: Boolean): EpgBindingPreloadResult? = transaction {
         require(keys.size <= 50 && input.shared)
         val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
             ?: return@transaction null
@@ -922,15 +936,45 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (names.size > 8 || size > 16_384L) null else
                 bindingInputKey(bindingInputVersion(names, null), exact, names, null, identity.selection) to (exact to names)
         }.toMap()
-        if (requested.isEmpty()) return@transaction 0
+        if (requested.isEmpty()) return@transaction EpgBindingPreloadResult(0, 0)
         var loaded = 0
+        val iconIds = LinkedHashSet<String>()
         for (row in dao.savedBindings(snapshot.sourceId, version, requested.keys.toList())) {
             val (exact, names) = requested[row.inputKey] ?: continue
             val kind = EpgMatchKind.entries.firstOrNull { it.name == row.kind } ?: continue
             if (bindings.preload(snapshot.sourceId, version, exact, names, null, identity.selection,
                     EpgMatch(row.channelId, kind))) loaded++
+            if (preloadIcons) row.channelId?.let(iconIds::add)
         }
-        loaded
+        EpgBindingPreloadResult(loaded, if (preloadIcons)
+            preloadPublishedIcons(snapshot, iconIds.toList(), input.selectedScopes) else 0)
+    }
+
+    /** Bulk-read bounded URL projections; never infer a conflicting selected
+     * feed's ownership. Wider manifests and conflicting IDs stay lazy. */
+    private fun preloadPublishedIcons(snapshot: EpgSnapshot, ids: List<String>,
+                                      scopes: Set<String>?): Int {
+        if (ids.isEmpty() || icons.size() >= icons.maxSize()) return 0
+        val parts = if (scopes == null) members(snapshot) else selectedMembers(snapshot, scopes)
+        if (parts.size > 8) return 0
+        val locations = if (parts.isEmpty()) listOf(snapshot.sourceId to snapshot.generation)
+            else parts.map { it.sourceId to it.generation }
+        val selection = scopes?.toSet()
+        val needed = ids.filter { id -> icons.get(IconKey(snapshot.sourceId, snapshot.generation, id, selection, true)) == null }
+        if (needed.isEmpty()) return 0
+        val candidates = locations.map { (source, generation) ->
+            dao.iconRows(source, generation, needed).mapNotNull { row ->
+                app.lunatv.core.ArtworkPolicy.url(row.iconUrl)?.let { row.channelId to it }
+            }.toMap()
+        }
+        return needed.count { id ->
+            val urls = candidates.mapNotNull { it[id] }
+            // One distinct valid URL (or none) gives the same answer regardless
+            // of schedule owner. Conflicts use the existing demand resolver.
+            if (urls.distinct().size > 1) false else
+                icons.putSpare(IconKey(snapshot.sourceId, snapshot.generation, id, selection, true),
+                    IconValue(urls.firstOrNull()))
+        }
     }
 
     /** A completed pass is disposable, like the bindings themselves. Its identity

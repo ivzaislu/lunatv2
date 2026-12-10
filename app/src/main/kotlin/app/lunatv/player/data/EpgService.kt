@@ -36,7 +36,8 @@ internal class EpgService(
     private val reader: CatalogReader, private val cache: EpgCacheStore,
     private val preferences: Flow<GuidePreferences> = flowOf(GuidePreferences()),
     private val feeds: Flow<List<String>> = flowOf(emptyList()),
-    private val mappings: Flow<Map<String, String>> = flowOf(emptyMap())
+    private val mappings: Flow<Map<String, String>> = flowOf(emptyMap()),
+    private val logoSettings: suspend () -> LiveLogoSettings? = { null }
 ) {
     val sources = reader.sources
     val progress = cache.progress
@@ -378,11 +379,11 @@ internal class EpgService(
         // completion marker: lazy matching always remains available.
         val attempted = LinkedHashSet<Triple<String, String, String>>()
         val preloaded = LinkedHashSet<Triple<String, String, String>>()
+        val logoPreloaded = LinkedHashSet<Pair<String, String>>()
         sources.map { it.bindingWarmSources() }.distinctUntilChanged()
             .combine(revision) { catalogs, published -> catalogs to published }
             .combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }
             .distinctUntilChanged().collectLatest { (catalogs, _, urls) ->
-                if (urls.isEmpty()) return@collectLatest
                 // Leave cold playback and the first visible guide read alone.
                 delay(5_000)
                 val deadline = System.nanoTime() + 8_000_000_000L
@@ -391,10 +392,12 @@ internal class EpgService(
                 val preferred = preferredSourceId ?: sources.first().firstOrNull()?.sourceId
                 val target = catalogs.firstOrNull { it.sourceId == preferred }
                 if (target != null) {
-                    try { preloadSourceBindings(target, minOf(deadline, System.nanoTime() + 2_500_000_000L), preloaded) }
+                    try { preloadSourceBindings(target, minOf(deadline, System.nanoTime() + 2_500_000_000L),
+                        preloaded, logoPreloaded, urls.isNotEmpty()) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* Ordinary demand lookup remains authoritative. */ }
                 }
+                if (urls.isEmpty()) return@collectLatest
                 for (source in catalogs) {
                     currentCoroutineContext().ensureActive()
                     if (System.nanoTime() >= deadline) break
@@ -405,45 +408,68 @@ internal class EpgService(
             }
     }
 
-    /** Read ready automatic bindings only, even when full matching is too costly.
-     * A small bounded first slice, no programme rows, no new matches or writes.
-     * Manual overrides have independent keys and remain on the lazy path. */
+    /** One bounded local pass for ready automatic bindings and logo URL metadata.
+     * No images, new matching, network or persistent writes. */
     private suspend fun preloadSourceBindings(source: CatalogSource, deadline: Long,
-                                              attempted: MutableSet<Triple<String, String, String>>) {
+                                              attempted: MutableSet<Triple<String, String, String>>,
+                                              logoAttempted: MutableSet<Pair<String, String>>,
+                                              sharedFeeds: Boolean) {
         if (source.entries <= 0) return
         fun ref(ordinal: Int) = PlaylistRef(source.sourceId, source.generation, ordinal, "epg-preload-$ordinal")
-        val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
-        val fingerprint = probe.fingerprint(null)
-        val scopes = probe.selectedScopes
-        if (!cache.mutex.tryLock()) return
-        val version = try { cache.bindingPreloadRevision(fingerprint, scopes) }
-            finally { cache.mutex.unlock() } ?: return
-        val identity = Triple(source.sourceId, source.generation, version)
-        if (!attempted.add(identity)) return
+        val origins = logoSettings()?.takeIf { it.appearance.showChannelLogos }?.policy(source.sourceId)?.origins.orEmpty()
+        val playlistIdentity = source.sourceId to source.generation
+        val playlistLogos = LogoOrigin.PLAYLIST in origins && logoAttempted.add(playlistIdentity)
+        if (logoAttempted.size > 256) logoAttempted.remove(logoAttempted.first())
+        val probe = if (sharedFeeds) reader.guideConfiguration(ref(0))?.takeIf { it.shared } else null
+        val fingerprint = probe?.fingerprint(null)
+        val scopes = probe?.selectedScopes
+        val readyVersion = if (fingerprint != null && cache.mutex.tryLock()) {
+            try { cache.bindingPreloadRevision(fingerprint, scopes) }
+            finally { cache.mutex.unlock() }
+        } else null
+        val version = readyVersion?.takeIf { attempted.add(Triple(source.sourceId, source.generation, it)) }
         if (attempted.size > 256) attempted.remove(attempted.first())
+        if (!playlistLogos && version == null) return
+        val epgLogos = version != null && LogoOrigin.EPG in origins
         val started = System.nanoTime()
         var scanned = 0
+        var bindingScanned = 0
         var loaded = 0
+        var playlistCount = 0
+        var epgCount = 0
         val limit = minOf(source.entries, 2_000)
         try {
             while (scanned < limit && System.nanoTime() < deadline) {
                 currentCoroutineContext().ensureActive()
                 val batch = (scanned until minOf(scanned + 50, limit)).map(::ref)
-                val input = reader.guideInput(batch)?.takeIf {
-                    it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
-                } ?: break
-                if (System.nanoTime() >= deadline || !cache.mutex.tryLock()) break
-                val count = try {
-                    cache.preloadBindingBatch(version, fingerprint, input, batch.map { GuideChannelKey(it.sourceId, it.stableId) })
-                } finally { cache.mutex.unlock() } ?: break
-                loaded += count
+                if (version != null && fingerprint != null) {
+                    val input = reader.guideInput(batch)?.takeIf {
+                        it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
+                    } ?: break
+                    if (System.nanoTime() >= deadline || !cache.mutex.tryLock()) break
+                    val result = try {
+                        cache.preloadBindingAndIconBatch(version, fingerprint, input,
+                            batch.map { GuideChannelKey(it.sourceId, it.stableId) }, epgLogos)
+                    } finally { cache.mutex.unlock() } ?: break
+                    loaded += result.bindings
+                    epgCount += result.icons
+                    bindingScanned += batch.size
+                }
+                if (playlistLogos && System.nanoTime() < deadline)
+                    playlistCount += reader.preloadLogoMetadata(source, batch.map { it.ordinal })
                 scanned += batch.size
                 if (scanned < limit) delay(25)
             }
         } finally {
-            EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_PRELOAD, DiagnosticField.CHANNELS to limit.toLong(),
-                DiagnosticField.SCANNED to scanned.toLong(), DiagnosticField.CACHE_HITS to loaded.toLong(),
-                DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+            val elapsed = (System.nanoTime() - started) / 1_000_000L
+            if (version != null)
+                EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_PRELOAD, DiagnosticField.CHANNELS to limit.toLong(),
+                    DiagnosticField.SCANNED to bindingScanned.toLong(), DiagnosticField.CACHE_HITS to loaded.toLong(),
+                    DiagnosticField.ELAPSED_MS to elapsed)
+            if (playlistLogos || epgLogos)
+                EpgDiagnostics.event(DiagnosticEvent.EPG_LOGO_PRELOAD, DiagnosticField.CHANNELS to limit.toLong(),
+                    DiagnosticField.SCANNED to scanned.toLong(), DiagnosticField.PLAYLIST_URLS to playlistCount.toLong(),
+                    DiagnosticField.EPG_URLS to epgCount.toLong(), DiagnosticField.ELAPSED_MS to elapsed)
         }
     }
 

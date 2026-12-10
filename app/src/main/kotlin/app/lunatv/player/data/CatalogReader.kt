@@ -39,9 +39,13 @@ internal class CatalogReader(
                 (value.tvgId?.length ?: 0) + (value.tvgName?.length ?: 0))
     }
     private data class LogoMetadata(val url: String?)
-    private val logoMetadata = object : android.util.LruCache<MetadataKey, LogoMetadata>(256 * 1024) {
+    private val logoMetadata = object : android.util.LruCache<MetadataKey, LogoMetadata>(512 * 1024) {
         override fun sizeOf(key: MetadataKey, value: LogoMetadata): Int = 128 + 2 * (
             key.sourceId.length + key.generation.length + (value.url?.length ?: 0))
+        fun putSpare(key: MetadataKey, value: LogoMetadata): Boolean = synchronized(this) {
+            if (get(key) != null || sizeOf(key, value) > maxSize() - size()) false
+            else { put(key, value); true }
+        }
     }
     internal fun guideMetadataHits(): Int = guideMetadata.hitCount()
     internal fun logoMetadataHits(): Int = logoMetadata.hitCount()
@@ -451,6 +455,21 @@ internal class CatalogReader(
     /** Published rows only; no credential reads, channel list allocation or network. */
     suspend fun logoCounts(sourceId: String): CatalogLogoCounts = withContext(Dispatchers.IO) {
         dao.logoCounts(sourceId)
+    }
+
+    /** Published URL metadata only. Null/invalid URLs are cacheable too. */
+    suspend fun preloadLogoMetadata(source: CatalogSource, ordinals: List<Int>): Int = withContext(Dispatchers.IO) {
+        require(ordinals.size <= 50)
+        if (ordinals.isEmpty()) return@withContext 0
+        transaction {
+            val run = validate(source.sourceId, source.generation)
+            require(ordinals.all { it in 0 until run.entries })
+            if (logoMetadata.size() >= logoMetadata.maxSize()) return@transaction 0
+            dao.logoEntries(source.sourceId, source.generation, ordinals).count { row ->
+                logoMetadata.putSpare(MetadataKey(source.sourceId, source.generation, row.ordinal),
+                    LogoMetadata(ArtworkPolicy.url(row.logo)))
+            }
+        }
     }
 
     /** Read the logo on demand, never keep its URL in the channel index. */

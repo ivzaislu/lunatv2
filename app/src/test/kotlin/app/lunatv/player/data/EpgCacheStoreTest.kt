@@ -64,6 +64,50 @@ class EpgCacheStoreTest {
             }
     }
 
+    @Test fun savedBindingLogoPreloadPreservesFeedFallbackAndSkipsUnknownKeys() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                fun publish(url: String, icon: String?): EpgSnapshot {
+                    val scope = epgFeedScope(url)
+                    val generation = cache.begin(scope)
+                    cache.append(listOf(row(scope, generation, "Show")))
+                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "channel", "", "Channel", icon)))
+                    return EpgSnapshot(scope, scope, generation, 0, 1000, 100)
+                        .also { cache.publish(it, notify = false) {} }
+                }
+                val a = publish("https://a.test/guide", null)
+                val b = publish("https://b.test/guide", "https://b.test/icon.png")
+                cache.publishManifest("global", listOf(0 to a, 1 to b)) {}
+                val matched = app.lunatv.core.GuideChannelKey("source", "matched")
+                val unknown = app.lunatv.core.GuideChannelKey("source", "unknown")
+                val input = GuideInput(emptyList(), 0, mapOf(matched to "channel", unknown to "missing"),
+                    shared = true)
+                val version = requireNotNull(cache.bindingPreloadRevision("global", null))
+                assertTrue(cache.warmBindingBatch(version, "global", input, listOf(matched)))
+                val saved = db.epg().bindingCount()
+                cache.trimMemory()
+                assertEquals(EpgBindingPreloadResult(1, 1), cache.preloadBindingAndIconBatch(
+                    version, "global", input, listOf(matched, unknown), true))
+                assertEquals(saved, db.epg().bindingCount())
+                val hits = cache.iconCacheHits()
+                assertEquals("https://b.test/icon.png", cache.channelIcon(GLOBAL_EPG_SCOPE, "global",
+                    "channel", emptyList(), null, true))
+                assertEquals(hits + 1, cache.iconCacheHits())
+                assertEquals(EpgBindingPreloadResult(0, 0), cache.preloadBindingAndIconBatch(
+                    version, "global", input, listOf(matched), true))
+                val selected = GuideInput(emptyList(), 0, mapOf(matched to "channel"),
+                    shared = true, selectedScopes = setOf(a.sourceId))
+                val selectedVersion = requireNotNull(cache.bindingPreloadRevision("global", selected.selectedScopes))
+                assertTrue(cache.warmBindingBatch(selectedVersion, "global", selected, listOf(matched)))
+                assertEquals(1, cache.preloadBindingAndIconBatch(selectedVersion, "global", selected,
+                    listOf(matched), true)?.icons)
+                val selectedHits = cache.iconCacheHits()
+                assertNull(cache.channelIcon(GLOBAL_EPG_SCOPE, "global", "channel", emptyList(), null, true, setOf(a.sourceId)))
+                assertEquals(selectedHits + 1, cache.iconCacheHits())
+            }
+    }
+
     @Test fun unusedGlobalCleanupDoesNotInvalidateLocalWindows() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

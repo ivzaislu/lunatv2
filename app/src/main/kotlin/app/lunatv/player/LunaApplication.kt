@@ -76,7 +76,8 @@ class AppGraph(app: Application) {
     private val epgImportScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val epgCacheDelegate = lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
     internal val epgCache by epgCacheDelegate
-    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.activeGuideFeeds, settings.guideMappings) }
+    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.activeGuideFeeds,
+        settings.guideMappings, logoSettings = { settings.liveLogoSettings.first() }) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
     private val artworkDelegate = lazy {

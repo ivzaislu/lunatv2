@@ -291,6 +291,26 @@ class CatalogReaderTest {
         }
     }
 
+    @Test fun playlistLogoPreloadCachesOnlyPublishedUrlMetadataIncludingAbsentUrls() = runBlocking {
+        publish(listOf(entry(0, logo = "https://img.test/one.png"), entry(1)))
+        val reader = reader()
+        val source = reader.sources.first().single()
+        val rows = reader.index(source).page(null, 0)
+        assertEquals(2, reader.preloadLogoMetadata(source, listOf(0, 1)))
+        assertEquals(0, reader.preloadLogoMetadata(source, listOf(0, 1)))
+        val hits = reader.logoMetadataHits()
+        assertEquals("https://img.test/one.png", reader.logo(rows[0].ref))
+        assertNull(reader.logo(rows[1].ref))
+        assertEquals(hits + 2, reader.logoMetadataHits())
+        reader.trimMemory()
+        assertEquals(2, reader.preloadLogoMetadata(source, listOf(0, 1)))
+        publish(listOf(entry(0, logo = "https://img.test/new.png")))
+        assertNull(reader.logo(rows[0].ref))
+        val latest = reader.sources.first().single()
+        assertEquals(1, reader.preloadLogoMetadata(latest, listOf(0)))
+        assertEquals("https://img.test/new.png", reader.logo(reader.index(latest).page(null, 0).single().ref))
+    }
+
     @Test fun logoIsReadOnDemandAndOldGenerationCannotResolveIt() = runBlocking {
         val ticket = publish(listOf(entry(0, logo = "https://img.test/logo.png?token=private")))
         val reader = reader()
