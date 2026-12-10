@@ -322,7 +322,7 @@ class VPortalMovieRepository(
             if (next.size > 1) incomplete()
             if (next.isEmpty()) {
                 if (more(page) || count(page)?.let { it > consumed } == true ||
-                    count(page) == null && content.size >= 100 &&
+                    count(page) == null && content.size >= (route.text("limit")?.toIntOrNull() ?: 50) &&
                     listOf("has_more", "hasMore").none { page.text(it) in setOf("false", "0") }) incomplete()
                 val anchor = series.providerRoute
                 if (anchor != null && found.values.none { it.route == anchor }) incomplete()

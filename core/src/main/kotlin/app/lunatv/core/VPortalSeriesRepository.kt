@@ -22,6 +22,7 @@ class VPortalSeriesRepository(
     override val supportsSearch = true
     override val searchRequiresAll = true
     override val deferSeasonDiscovery = true
+    override val allowDuplicateCatalogPages = true
     override suspend fun categories(kind: MediaKind) = browse.categories(kind)
     override suspend fun categorySummary(kind: MediaKind) = browse.categorySummary(kind)
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?) = browse.page(kind, categoryId, cursor)
@@ -73,22 +74,23 @@ class VPortalSeriesRepository(
     private suspend fun snapshot(series: VodKey, listed: VodItem? = null, season: Int? = null): Snapshot {
         val grouped = group(series, listed)
         return lock.withLock {
-        key(series); validate()
-        val chosen = grouped?.routes?.singleOrNull { it.number == season } 
-        if (grouped != null && chosen == null) unsupported()
-        active?.takeIf { it.series.key == series && System.nanoTime() - it.at in 0L..600_000_000_000L &&
-            (chosen?.route ?: listed?.providerRoute)?.let { route -> route == it.series.providerRoute } != false }?.let { return@withLock it }
-        // Do not retain two large selected series while loading the next one.
-        val known = listed ?: active?.series?.takeIf { it.key == series }
-        active = null
-        val root = if (grouped != null && chosen != null)
-            grouped.series.copy(providerRoute = chosen.route, season = chosen.number)
-            else if (known?.providerRoute != null) browse.details(known) else browse.details(series)
-        val api = session()
-        val value = withTimeoutOrNull(30_000L) { collect(api, root) } ?: incomplete()
-        currentCoroutineContext().ensureActive(); validate()
-        active = value
-        value
+            key(series); validate()
+            val chosen = grouped?.routes?.singleOrNull { it.number == season }
+            if (grouped != null && chosen == null) unsupported()
+            active?.takeIf { it.series.key == series && System.nanoTime() - it.at in 0L..600_000_000_000L &&
+                (chosen?.route ?: listed?.providerRoute)?.let { route -> route == it.series.providerRoute } != false }?.let { return@withLock it }
+            // Do not retain two large selected series while loading the next one.
+            val known = listed ?: active?.series?.takeIf { it.key == series }
+            active = null
+            val root = if (grouped != null && chosen != null)
+                grouped.series.copy(providerRoute = chosen.route, season = chosen.number)
+                else if (known?.providerRoute != null) browse.details(known) else browse.details(series)
+            val api = session()
+            val value = withTimeoutOrNull(30_000L) { collect(api, root) } ?: incomplete()
+            if (chosen != null && value.episodes.any { it.season != chosen.number }) incomplete()
+            currentCoroutineContext().ensureActive(); validate()
+            active = value
+            value
         }
     }
 
@@ -109,6 +111,9 @@ class VPortalSeriesRepository(
             if (visited.size >= 64 || task.depth > 8 || pending.size > 64 ||
                 !visited.add(api.canonicalRoute(task.route))) incomplete()
             val page = api.catalogue(task.route)
+            if (task.depth == 0 && task.consumed == 0L && !isGroupedVPortalSeries(series) &&
+                VPortalKinds.text(task.route, "cmd") == "flick" &&
+                VPortalKinds.detailKind(page, series.providerTitle) == MediaKind.MOVIE) unsupported()
             val pageSeason = number(page, page.text("title").orEmpty(), true) ?: task.season
             val rows = page.getAsJsonArray("items").map { it.asJsonObject }
             val content = rows.filterNot { it.text("type") in setOf("search", "filter", "next") }
@@ -220,7 +225,7 @@ class VPortalSeriesRepository(
     }
 
     private companion object {
-        val SEASON = Regex("(?i)(?:season|сезон|staffel|\\bS)\\s*[:._-]?\\s*(\\d+)")
-        val EPISODE = Regex("(?i)(?:episode|эпизод|серия|folge|\\bE)\\s*[:._-]?\\s*(\\d+)")
+        val SEASON = Regex("(?iu)(?:season|сезон|staffel|\\bS)\\s*[:._-]?\\s*(\\d+)")
+        val EPISODE = Regex("(?iu)(?:episode|эпизод|серия|folge|\\bE)\\s*[:._-]?\\s*(\\d+)")
     }
 }

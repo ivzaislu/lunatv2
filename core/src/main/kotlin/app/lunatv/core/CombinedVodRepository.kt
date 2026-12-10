@@ -15,6 +15,7 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     val restrictedGroups = parts.any { it is VisibleVodRepository && it.restricted }
     override val supportsSearch = parts.all { it.supportsSearch }
     override val searchRequiresAll = parts.any { it.searchRequiresAll }
+    override val allowDuplicateCatalogPages = parts.any { it.allowDuplicateCatalogPages }
     override val deferSeasonDiscovery = parts.any { it.deferSeasonDiscovery }
     override fun deferSeasonDiscovery(key: VodKey) = part(key).deferSeasonDiscovery(key)
     override val supportsYearFilter = parts.all { it.supportsYearFilter }

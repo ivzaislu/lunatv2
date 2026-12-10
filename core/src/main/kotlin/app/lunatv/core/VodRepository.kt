@@ -28,6 +28,8 @@ interface VodCatalogRepository {
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
     val searchRequiresAll: Boolean get() = false
+    /** Some providers expose several source rows for one logical catalogue card. */
+    val allowDuplicateCatalogPages: Boolean get() = false
     /** Some providers must traverse a selected series to discover season headers. */
     val deferSeasonDiscovery: Boolean get() = false
     fun deferSeasonDiscovery(key: VodKey): Boolean = deferSeasonDiscovery

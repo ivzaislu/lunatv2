@@ -368,7 +368,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
             val page = withContext(Dispatchers.IO) {
                 VodPagePolicy.catalog(repository.sourceIds, kind, repository.queryPage(kind, category, query, cursor))
             }
-            feed = feed.append(cursor, page, allowDuplicateContinuation = restrictedGroups && category == null)
+            feed = feed.append(cursor, page, allowDuplicateContinuation =
+                repository.allowDuplicateCatalogPages || restrictedGroups && category == null)
         } catch (e: CancellationException) { throw e }
           catch (e: ProviderException) {
               failed = true

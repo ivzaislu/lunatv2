@@ -6,8 +6,8 @@ import java.util.Locale
 /** Observed flicks/flick protocol, not a generic assertion about all multistreams. */
 internal enum class VPortalCategoryRole { MOVIES, SERIES, MIXED, UNKNOWN }
 internal object VPortalKinds {
-    private val suffix = Regex("""(?i)^(.+?)\.\s*сезон\s+(\d{1,5})\.?\s*$""")
-    private val episode = Regex("""(?i)^(?:серия|эпизод|episode|folge|часть)\s*\d+\b.*$""")
+    private val suffix = Regex("""(?iu)^(.+?)\.\s*сезон\s+(\d{1,5})\.?\s*$""")
+    private val episode = Regex("""(?iu)^(?:серия|эпизод|episode|folge)\s*\d+\b.*$""")
     data class SeasonTitle(val base: String, val number: Int)
     fun text(row: JsonObject, key: String): String? =
         row.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
@@ -32,8 +32,6 @@ internal object VPortalKinds {
             else -> VPortalCategoryRole.UNKNOWN
         }
     }
-    fun compatible(role: VPortalCategoryRole, kind: MediaKind) =
-        role != VPortalCategoryRole.MOVIES || kind == MediaKind.MOVIE
     // A dedicated series category is evidence for an unnumbered series.
     // In a mixed category an unnumbered flick container is provisional movie,
     // never a confident series solely because it is multistream.
@@ -58,12 +56,15 @@ internal object VPortalKinds {
         val rows = items.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
         if (rows.size != items.size() || rows.any { text(it, "type") == "next" } ||
             listOf("has_more", "hasMore", "truncated").any { text(data, it) in setOf("true", "1") }) return null
+        val declared = listOf("count", "total", "total_items", "total_count")
+            .filter(data::has).map { text(data, it)?.toLongOrNull() }
+        if (declared.any { it == null || it != rows.size.toLong() }) return null
         val streams = rows.filter { text(it, "type") == "stream" }
         if (streams.size == 1 && rows.size == 1 &&
             text(streams.single(), "title")?.let(::normalized) == normalized(title)) return MediaKind.MOVIE
         if (streams.any { text(it, "title")?.let(episode::matches) == true } ||
             rows.any { text(it, "type") in setOf("category", "multistream") &&
-                text(it, "title")?.contains(Regex("""(?i)\b(?:сезон|season)\s+\d+""")) == true }) return MediaKind.SERIES
+                text(it, "title")?.contains(Regex("""(?iu)\b(?:сезон|season)\s+\d+""")) == true }) return MediaKind.SERIES
         return null
     }
 }
