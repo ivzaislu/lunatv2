@@ -284,6 +284,44 @@ class EpgCacheStoreTest {
         } finally { context.deleteDatabase(name) }
     }
 
+    @Test fun selectedNamesUseQualityFallbackAndUniqueLaterExactName() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                fun publish(url: String, channels: List<Pair<String, String>>): EpgSnapshot {
+                    val scope = epgFeedScope(url)
+                    val generation = cache.begin(scope)
+                    for ((id, name) in channels) {
+                        cache.append(listOf(EpgProgrammeRow(scope, generation, id, 100, id, 200, id, null)))
+                        cache.appendNames(listOf(EpgChannelNameRow(scope, generation, id, "", id),
+                            EpgChannelNameRow(scope, generation, id,
+                                app.lunatv.core.GuideChannelNames.normalize(name), name)))
+                    }
+                    val feed = EpgSnapshot(scope, scope, generation, 0, 1000, 100,
+                        bindingRevision = cache.bindingRevision(scope, generation) {})
+                    cache.publish(feed, notify = false) {}
+                    return feed
+                }
+                val a = publish("https://example.test/a", listOf("6252" to "Magic Thriller HD",
+                    "5691" to "ТВ Центр International", "649" to "ТВ Центр International",
+                    "shift" to "Magic Thriller +2"))
+                val b = publish("https://example.test/b", listOf("tvci" to "ТВ Центр International",
+                    "magic-thriller" to "Magic Thriller"))
+                val manifest = cache.publishManifest("global", listOf(0 to a, 1 to b)) {}
+                fun read(name: String, scopes: Set<String>? = null) =
+                    cache.readResolved(GLOBAL_EPG_SCOPE, "global", null, listOf(name), null, 100, 200, scopes)
+                        .singleOrNull()?.title
+                assertEquals("6252", read("Magic Thriller FHD", setOf(a.sourceId)))
+                assertEquals("magic-thriller", read("Magic Thriller HD", setOf(b.sourceId)))
+                assertEquals("tvci", read("ТВ Центр International", setOf(a.sourceId, b.sourceId)))
+                assertEquals("tvci", read("ТВ Центр International"))
+                assertNull(read("ТВ Центр International", setOf(a.sourceId)))
+                assertNull(read("Magic Thriller +3 HD", setOf(a.sourceId, b.sourceId)))
+                assertNull(read("ТВ Центр", setOf(a.sourceId, b.sourceId)))
+                assertEquals("6252", cache.resolveChannel(manifest, "6252", listOf("ТВ Центр International"), null))
+            }
+    }
+
     @Test fun selectedFeedAndManualOverrideAreIndependentSavedBindings() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

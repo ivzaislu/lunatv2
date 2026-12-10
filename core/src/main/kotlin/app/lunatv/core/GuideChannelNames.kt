@@ -67,6 +67,38 @@ object GuideChannelNames {
         return Normalizer.normalize(raw, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
             .filter { it !in " ._" }.takeIf { it.isNotEmpty() }
     }
+    /** Indexed SQL fallback: finite exact normalized name variants, not a scan
+     * of the entire guide. Keep region/language/numeric/time-shift suffixes.
+     * Technical quality groups are preferred before the bare name. */
+    fun indexedFallbackTiers(names: List<String>): List<List<String>> {
+        val original = names.flatMap(::origFallbackKeys).distinct()
+        val forms = names.flatMap { forms(it, playlist = true) }.distinct()
+        val clean = (forms + original).map { it.replace(orig, "").trim() }.distinct()
+        val prefixes = clean.filter { it !in names.map(::normalize) && it !in original }
+        val same = mutableListOf<String>()
+        val bare = mutableListOf<String>()
+        val other = mutableListOf<String>()
+        val variants = listOf("hd", "fhd", "1080p", "720p", "uhd", "4k", "2160p", "sd", "8k")
+        for (form in clean) {
+            val base = form.replace(quality, "").trim()
+            if (base.length < 2) continue
+            val group = qualityKeys(form, playlist = false).firstOrNull()?.substringAfterLast(':')
+            fun qualityGroup(token: String) = when (token) {
+                in hd -> "hd"
+                in uhd -> "uhd"
+                else -> token
+            }
+            if (group != null) {
+                same += variants.filter { qualityGroup(it) == group }.map { "$base $it" }
+                bare += base
+                other += variants.filter { qualityGroup(it) != group }.map { "$base $it" }
+            } else {
+                other += variants.map { "$base $it" }
+            }
+        }
+        return listOf(original, prefixes, same, bare, other)
+            .map { it.filter(String::isNotBlank).distinct().take(128) }.filter { it.isNotEmpty() }
+    }
     fun searchHint(value: String): String = normalize(value.replaceFirst(prefix, "")).replace(orig, "").replace(quality, "").trim()
 }
 class XmltvChannel(val id: String, val names: List<String>, val icon: String? = null) {
