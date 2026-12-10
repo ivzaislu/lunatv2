@@ -13,6 +13,7 @@ import androidx.compose.ui.input.key.*
 import android.view.KeyEvent as NativeKey
 import androidx.compose.ui.text.style.TextOverflow
 import app.lunatv.player.ui.components.MainMenu
+import app.lunatv.player.ui.components.CompactMainMenu
 import app.lunatv.player.ui.components.LeftDrawerState
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.SidePanel
@@ -120,7 +121,8 @@ internal fun SourceKind.label() = when (this) {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
+fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel(),
+            onExitApplication: () -> Unit = {}) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
@@ -309,7 +311,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 }
                 true
             }.focusable()) {
-            Box(Modifier.fillMaxSize().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+                if (drawer.compactVisible) CompactMainMenu(nav.section, hasVPortal,
+                    label = { stringResource(it.label()) }, onOpen = { openMenu?.invoke() })
+                Box(Modifier.weight(1f).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
@@ -324,12 +329,18 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         }, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     }
                 }
+                }
             }
         }
     }
     if (!startupPending && menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
         hasVPortal = hasVPortal,
         label = { stringResource(it.label()) },
+        onExitApplication = {
+            drawer.close()
+            owner.stop()
+            onExitApplication()
+        },
         onSelect = { section ->
             drawer.close()
             if (section == Section.SETTINGS) openSettings()
