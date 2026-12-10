@@ -16,12 +16,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lunatv.core.PlaylistListing
 import app.lunatv.core.MediaKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
+
+/** Cache maintenance depends on identities, not presentation metadata or order. */
+internal fun <T, K> Flow<List<T>>.maintenanceKeys(key: (T) -> K): Flow<Set<K>> =
+    map { rows -> rows.mapTo(mutableSetOf<K>(), key).toSet() }.distinctUntilChanged()
 
 class LunaApplication : Application() {
     private val graphDelegate = lazy { AppGraph(this) }
@@ -104,6 +110,16 @@ class AppGraph(app: Application) {
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     internal val lanServer by lazy { LanServerController(app, this, historyScope) }
     private val trimming = java.util.concurrent.atomic.AtomicBoolean()
+    private val maintenance = Mutex()
+
+    /** Serialize optional disk maintenance, not foreground cache reads or imports. */
+    private suspend fun maintain(action: suspend () -> Unit) {
+        maintenance.withLock {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Disposable cache; retry on a subsequent maintenance pass. */ }
+        }
+    }
     /** Never initialize a cache just to discard it. No disk or player teardown. */
     internal fun trimMemory() {
         if (!trimming.compareAndSet(false, true)) return
@@ -142,10 +158,8 @@ class AppGraph(app: Application) {
         historyScope.launch {
             // Defer disposable-file maintenance, not source validation or UI reads.
             delay(3_000)
-            catalogReader.sources.collect { current ->
-                try { catalogReader.trimIndexes(current.map { it.sourceId to it.generation }.toSet()) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Cache is disposable. */ }
+            catalogReader.sources.maintenanceKeys { it.sourceId to it.generation }.collect {
+                maintain { catalogReader.trimIndexes(catalogReader.sources.first().map { it.sourceId to it.generation }.toSet()) }
             }
         }
         historyScope.launch {
@@ -154,39 +168,33 @@ class AppGraph(app: Application) {
         historyScope.launch {
             delay(3_000)
             while (true) {
-                try { vodCategories.prune() }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Disposable cache; retry on the next daily pass. */ }
+                maintain { vodCategories.prune() }
                 delay(VodCategoryStore.DAY)
             }
         }
         historyScope.launch {
             delay(3_000)
-            sources.sources.collect { current ->
-                try { vodCategories.pruneSources(current.map { it.id }.toSet()) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Revision validation still protects stale rows. */ }
-            }
-        }
-        historyScope.launch {
-            delay(3_000)
-            settings.guideFeeds.collect { urls ->
-                if (urls.isEmpty()) {
-                    try { epgCache.mutex.withLock { epgCache.pruneFeeds(emptySet()); epgCache.clear(GLOBAL_EPG_SCOPE) } }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { /* Cache can be cleaned on the next settings change. */ }
+            // One observer for both source-owned caches. Name/status/order changes
+            // do not require disk scans. A failed cleanup does not skip the other.
+            sources.sources.maintenanceKeys { it.id }.collect {
+                maintain { vodCategories.pruneSources(sources.sources.first().map { it.id }.toSet()) }
+                maintain {
+                    epgCache.mutex.withLock {
+                        val keep = sources.sources.first().map { it.id }.toSet()
+                        epgCache.prune(keep + GLOBAL_EPG_SCOPE)
+                    }
                 }
             }
         }
         historyScope.launch {
             delay(3_000)
-            sources.sources.collect { current ->
-                try {
-                    val keep = current.map { it.id }.toSet()
-                    epgCache.mutex.withLock { epgCache.prune(keep + GLOBAL_EPG_SCOPE) }
+            settings.guideFeeds.map { it.isEmpty() }.distinctUntilChanged().collect { empty ->
+                if (empty) maintain {
+                    epgCache.mutex.withLock {
+                        // A new feed may have been configured while waiting for an import.
+                        if (settings.guideFeeds.first().isEmpty()) epgCache.clearUnusedGlobal()
+                    }
                 }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Disposable cache cleanup can be retried on next source update. */ }
             }
         }
         historyScope.launch {
