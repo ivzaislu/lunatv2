@@ -59,6 +59,10 @@ class StalkerGuideCacheTest {
                 cache.warmNowNext(shortRef, "44", window, 0, api)
                 assertEquals(4, server.requestCount)
                 assertNull(cache.cached(ref, "42", GuideWindow(window.startMs, window.endMs + 1), 0))
+                cache.trimMemory()
+                assertNull(cache.cached(ref, "42", window, 0))
+                assertNull(cache.cachedNowNext(shortRef, "44", window, 0))
+                assertEquals(4, server.requestCount)
                 cache.clear("source")
                 assertNull(cache.cached(ref, "42", window, 0))
             }

@@ -120,6 +120,11 @@ internal class CatalogReader(
     /** Metadata-only SQL projection; no URL reads, JSON decoding or crypto on the index path. */
     fun indexStats() = indexCache.stats()
     suspend fun trimIndexes(keep: Set<Pair<String, String>>? = null) = withContext(Dispatchers.IO) { indexCache.trim(keep) }
+    suspend fun trimMemory() = withContext(Dispatchers.IO) {
+        stalkerGuide.trimMemory()
+        archiveMarks.clear()
+        indexCache.trim()
+    }
     suspend fun index(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {
         val total = transaction { validate(source.sourceId, source.generation).entries }
         if (total != source.entries) throw CatalogChanged()

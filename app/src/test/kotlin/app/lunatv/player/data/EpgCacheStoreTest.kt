@@ -19,6 +19,28 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun memoryTrimPreservesPublishedGuideAndMatching() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin("source")
+                cache.append(listOf(row("source", generation, "Programme")))
+                cache.appendNames(listOf(EpgChannelNameRow("source", generation, "channel", "", "channel")))
+                val snapshot = EpgSnapshot("source", "key", generation, 0, 1000, 100)
+                cache.publish(snapshot) {}
+                val revision = cache.revision.value
+                assertEquals("channel", cache.resolveChannel(snapshot, "channel", emptyList(), null))
+                assertEquals("Programme", cache.programmes(snapshot, "channel", 100, 200).single().title)
+                assertTrue(cache.windowStats().bytes > 0)
+                cache.trimMemory()
+                assertEquals(0L, cache.windowStats().bytes)
+                assertEquals(revision, cache.revision.value)
+                assertEquals(generation, cache.snapshot("source")!!.generation)
+                assertEquals("channel", cache.resolveChannel(snapshot, "channel", emptyList(), null))
+                assertEquals("Programme", cache.programmes(snapshot, "channel", 100, 200).single().title)
+            }
+    }
+
     @Test fun archiveIdsSurviveSingleAndBulkInsertsWithoutChangingProgrammeIdentity() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

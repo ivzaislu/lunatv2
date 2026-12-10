@@ -197,6 +197,15 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
         return combine(ref, rows, window, shift)
     }
 
+    /** Release native schedules without deleting the persistent guide cache. */
+    fun trimMemory(): Unit = synchronized(lock) {
+        epoch++
+        days.clear()
+        count = 0
+        bulk.clear()
+        short.clear()
+    }
+
     fun clear(source: String?): Unit = synchronized(lock) {
         epoch++
         val keys = days.keys.filter { source == null || it.source == source }

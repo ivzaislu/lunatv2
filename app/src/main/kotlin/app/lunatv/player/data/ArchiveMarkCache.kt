@@ -9,6 +9,8 @@ internal class ArchiveMarkCache(private val capacity: Int = 4096) {
     private data class Key(val scope: String, val start: Long, val end: Long, val archiveId: String?)
     private val entries = LinkedHashMap<Key, Boolean>(16, 0.75f, true)
 
+    fun clear() = synchronized(entries) { entries.clear() }
+
     fun getOrCompute(scope: String, programme: GuideProgramme, resolve: () -> Boolean): Boolean {
         val key = Key(scope, programme.startMs, programme.endMs,
             programme.catchupId?.let { PlaylistIdentity.digest("archive.mark.id.v1", it) })

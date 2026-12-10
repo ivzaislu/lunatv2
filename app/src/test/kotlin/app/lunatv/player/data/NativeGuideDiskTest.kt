@@ -35,6 +35,9 @@ class NativeGuideDiskTest {
         assertNull(cache.cached(ref, "42", GuideWindow(time, time + 7200001), 0))
         assertNull(cache.cached(PlaylistRef("source", "changed", 0, "stable"), "42", shifted, 1))
         assertNull(cache.cached(ref, "42", shifted, 1, allowDisk = false))
+        cache.trimMemory()
+        assertEquals(schedules, cache.cached(ref, "42", shifted, 1)!!.programmes)
+        assertNotNull(restored.read(ref, "42"))
         cache.clear("source")
         assertNull(restored.read(ref, "42"))
     }

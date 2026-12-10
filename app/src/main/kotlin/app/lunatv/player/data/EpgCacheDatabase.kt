@@ -455,6 +455,20 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private val visibleWindows = EpgWindowCache()
     fun windowStats() = visibleWindows.stats()
     fun trimWindows() = visibleWindows.clear()
+    /** Release derived RAM only; serialize alias/binding changes with existing DB readers. */
+    fun trimMemory() {
+        visibleWindows.clear()
+        if (!db.isOpen) return
+        transaction {
+            bindings.clear()
+            aliasKey = null
+            aliasIndex = null
+            aliasOwners = emptyMap()
+            memberKey = null
+            memberRows = emptyList()
+            visibleWindows.clear()
+        }
+    }
     private fun windowRows(scope: String, generation: String, id: String, from: Long, to: Long): List<EpgProgrammeRow> {
         val key = EpgWindowCache.Key(scope, generation, id, from, to)
         return visibleWindows.get(key) ?: dao.programmes(scope, generation, id, from, to)
@@ -522,7 +536,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
 
     fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? =
-        matchChannel(snapshot, exact, names, manual).id
+        transaction { matchChannel(snapshot, exact, names, manual).id }
 
     // Access only inside a database transaction; generation keys prevent stale mappings.
     private var aliasKey: Pair<String, String>? = null

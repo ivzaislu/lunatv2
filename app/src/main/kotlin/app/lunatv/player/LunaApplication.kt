@@ -24,9 +24,7 @@ class LunaApplication : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (graphDelegate.isInitialized() && (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)) {
-            graph.historyScope.launch { graph.catalogReader.trimIndexes(); graph.epgCache.trimWindows(); graph.artwork.trimMemory() }
-        }
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)) graph.trimMemory()
     }
 }
 class AppGraph(app: Application) {
@@ -49,7 +47,7 @@ class AppGraph(app: Application) {
             PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
         }, onCanceled = catalog::clearCanceledProgress)
     }
-    internal val catalogReader by lazy {
+    private val catalogReaderDelegate = lazy {
         CatalogReader(database, cipher::open, stalkerSession = sources::stalkerSession,
             archiveAllowed = { id -> id !in settings.archiveDisabled.first() },
             playlistGuide = { id -> settings.playlistGuideSelections.first()[id] },
@@ -57,16 +55,18 @@ class AppGraph(app: Application) {
                 if ((app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) 4L * 1024 * 1024 else 12L * 1024 * 1024),
             nativeDisk = NativeGuideDisk(java.io.File(app.cacheDir, "native-epg"))) { settings.guideFeeds.first() }
     }
+    internal val catalogReader by catalogReaderDelegate
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
             .addMigrations(EpgCacheDatabase.MIGRATION_2_3, EpgCacheDatabase.MIGRATION_3_4, EpgCacheDatabase.MIGRATION_4_5, EpgCacheDatabase.MIGRATION_5_6, EpgCacheDatabase.MIGRATION_6_7).fallbackToDestructiveMigration().build()
     }
     private val epgImportScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
-    internal val epgCache by lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
+    private val epgCacheDelegate = lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
+    internal val epgCache by epgCacheDelegate
     internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
-    internal val artwork by lazy {
+    private val artworkDelegate = lazy {
         val lowRam = (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
         ArtworkLoader(disk = ArtworkDiskCache(
             java.io.File(app.cacheDir, "artwork-v1"),
@@ -74,6 +74,7 @@ class AppGraph(app: Application) {
             vodLimit = (if (lowRam) 40L else 96L) * 1024 * 1024),
             ramBytes = (if (lowRam) 8 else 16) * 1024 * 1024)
     }
+    internal val artwork by artworkDelegate
     internal val library by lazy { LibraryRepository(database) }
     internal val vodCategories by lazy {
         VodCategoryCache(VodCategoryStore(app), load = { source, kind ->
@@ -89,6 +90,24 @@ class AppGraph(app: Application) {
     val settings by lazy { SettingsRepository(app) }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     internal val lanServer by lazy { LanServerController(app, this, historyScope) }
+    private val trimming = java.util.concurrent.atomic.AtomicBoolean()
+    /** Never initialize a cache just to discard it. No disk or player teardown. */
+    internal fun trimMemory() {
+        if (!trimming.compareAndSet(false, true)) return
+        historyScope.launch {
+            try {
+                if (artworkDelegate.isInitialized()) artwork.trimMemory()
+                if (catalogReaderDelegate.isInitialized()) {
+                    try { catalogReader.trimMemory() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Continue releasing independent caches. */ }
+                }
+                if (epgCacheDelegate.isInitialized()) epgCache.trimMemory()
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { /* Disposable RAM only. */ }
+            finally { trimming.set(false) }
+        }
+    }
     init {
         // App-owned, not tied to the settings drawer's composition/lifecycle.
         lanServer

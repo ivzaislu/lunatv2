@@ -22,6 +22,13 @@ class ArchiveMarkCacheTest {
         assertEquals(4, calls)
     }
 
+    @Test fun memoryClearRecomputesPreviouslyCachedResult() {
+        val cache = ArchiveMarkCache(2)
+        assertTrue(cache.getOrCompute("a", programme) { true })
+        cache.clear()
+        assertFalse(cache.getOrCompute("a", programme) { false })
+    }
+
     @Test fun leastRecentlyUsedEntryIsEvicted() {
         val cache = ArchiveMarkCache(2)
         assertTrue(cache.getOrCompute("a", programme) { true })
