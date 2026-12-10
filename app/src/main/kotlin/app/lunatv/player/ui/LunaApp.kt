@@ -6,6 +6,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.IntOffset
+import app.lunatv.player.ui.components.rememberDrawerMotion
+import app.lunatv.player.ui.components.drawerContentShift
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -244,7 +248,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     // Section-specific BackHandlers are composed below and take precedence.
     // At the browse root Back is a menu fallback for remotes without MENU.
     BackHandler(enabled = !startupPending && !menuOpen && !settingsOpen && !fullscreen && !busy) {
-        if (nav.choosingSource) vm.back() else drawer.main()
+        if (nav.choosingSource) vm.back() else drawer.groups()
     }
 
     BackHandler(enabled = startupPending) { startupPending = false }
@@ -299,7 +303,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 owner.stop()
         })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
-        Box(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
+        BoxWithConstraints(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).clipToBounds().testTag("luna_shell")
             .then(remote)
             .focusRequester(shell)
             .onFocusChanged { state -> shellHasFocus = state.hasFocus; shellIsFocused = state.isFocused }
@@ -313,10 +317,16 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 }
                 true
             }.focusable()) {
-            // Reserve only the compact rail. Expanded navigation overlays
-            // this same browse surface without changing its measured width.
+            val navigationEnabled = !settingsOpen && !busy && !nav.choosingSource
+            val motion = rememberDrawerMotion(drawer.level.takeIf { navigationEnabled },
+                drawer.provider?.invoke() != null, maxWidth)
+            val reserved = if (drawer.compactVisible) D.CompactNavigationWidth else 0.dp
+            // Place the original measured catalogue further right using the
+            // same animated widths as the rail/tree. Clip at screen edge.
             Box(Modifier.fillMaxSize()
-                .padding(start = if (drawer.compactVisible) D.CompactNavigationWidth + D.PanelGap else 0.dp)
+                .offset { IntOffset(if (drawer.compactVisible || menuOpen)
+                    drawerContentShift(motion.widths, reserved).roundToPx() else 0, 0) }
+                .padding(start = if (drawer.compactVisible) reserved + D.PanelGap else 0.dp)
                 .background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
@@ -338,8 +348,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             if (menuOpen) Box(Modifier.matchParentSize().zIndex(1f)
                 .pointerInput(drawer) { detectTapGestures { drawer.close() } })
             if (drawer.compactVisible || menuOpen) Box(Modifier.align(Alignment.CenterStart).zIndex(2f)) {
-                MainMenu(drawer, nav.section, hasVPortal = hasVPortal,
-                    enabled = !settingsOpen && !busy && !nav.choosingSource,
+                MainMenu(drawer, nav.section, motion, hasVPortal = hasVPortal,
+                    enabled = navigationEnabled,
                     label = { stringResource(it.label()) },
                     onExitApplication = {
                         drawer.close()
