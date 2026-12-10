@@ -28,6 +28,28 @@ class DrawerNavigationTest {
         assertNull(drawer.level)
     }
 
+    @Test fun leftNavigationEntersGroupsBeforeMainAndOnlyMainBackExits() {
+        val drawer = LeftDrawerState()
+        drawer.register { model("a") }
+        assertEquals(DrawerBackAction.OPEN_MAIN, drawerBackAction(drawer.level))
+        drawer.groups()
+        assertEquals(LeftLevel.GROUPS, drawer.level)
+        assertEquals(DrawerBackAction.OPEN_MAIN, drawerBackAction(drawer.level))
+        drawer.main()
+        assertEquals(LeftLevel.MAIN, drawer.level)
+        assertEquals(DrawerBackAction.EXIT_APPLICATION, drawerBackAction(drawer.level))
+        drawer.groups()
+        assertEquals(LeftLevel.GROUPS, drawer.level)
+        drawer.close()
+        assertNull(drawer.level)
+    }
+
+    @Test fun withoutSourceTreeLeftOpensMainDirectly() {
+        val drawer = LeftDrawerState()
+        drawer.groups()
+        assertEquals(LeftLevel.MAIN, drawer.level)
+    }
+
     @Test fun staleNestedScreenCannotRestoreAnotherScreensRail() {
         val drawer = LeftDrawerState()
         val a = Any()

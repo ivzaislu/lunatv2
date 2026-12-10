@@ -306,14 +306,14 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 val direction = event.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
                 if (!direction) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                    if (event.key == Key.DirectionLeft) openMenu()
+                    if (event.key == Key.DirectionLeft) drawer.groups()
                     else focusManager.moveFocus(FocusDirection.Enter)
                 }
                 true
             }.focusable()) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                 if (drawer.compactVisible) CompactMainMenu(nav.section, hasVPortal,
-                    label = { stringResource(it.label()) }, onOpen = { openMenu?.invoke() })
+                    label = { stringResource(it.label()) }, onOpen = { if (openMenu != null) drawer.groups() })
                 Box(Modifier.weight(1f).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(

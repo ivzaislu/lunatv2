@@ -233,7 +233,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 key(state.sourceId, state.revision, state.groupId, state.query) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         GuideScreen(state.allRows, initial, onClose = {}, embedded = true,
-                            onWatch = ::confirmLive, repository = repository, onGroups = { drawer?.main() },
+                            onWatch = ::confirmLive, repository = repository, onGroups = ::openGroups,
                             showNumbers = appearance.showChannelNumbers, showLogos = appearance.showChannelLogos,
                             isFavorite = { LibraryKey.live(it) in favorites },
                             onChannelFocus = { row ->

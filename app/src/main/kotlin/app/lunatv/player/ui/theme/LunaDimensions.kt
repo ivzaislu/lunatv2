@@ -19,6 +19,7 @@ object LunaDimensions {
     val ListHintSize = 11.sp
     val ListRowVerticalPadding = 5.dp
     val CompactNavigationWidth = 44.dp
+    val PlaylistNavigationWidth = 344.dp
     val ExpandedNavigationWidth = 540.dp
     val NavigationPanelWidth = 236.dp
     val DetailPanelWidth = 320.dp

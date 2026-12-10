@@ -37,6 +37,12 @@ import app.lunatv.player.ui.theme.LunaTypography as T
 internal val LocalOpenMainMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalLeftDrawer = staticCompositionLocalOf<LeftDrawerState?> { null }
 internal enum class LeftLevel { GROUPS, MAIN }
+
+/** Root Back opens full navigation, Back from the playlist tree expands
+ * the same panel, and only Back from full navigation exits. */
+internal enum class DrawerBackAction { OPEN_MAIN, EXIT_APPLICATION }
+internal fun drawerBackAction(level: LeftLevel?): DrawerBackAction =
+    if (level == LeftLevel.MAIN) DrawerBackAction.EXIT_APPLICATION else DrawerBackAction.OPEN_MAIN
 internal data class DrawerCategory(val id: String?, val title: String)
 internal data class DrawerCategories(val title: String, val rows: List<DrawerCategory>,
     val selected: String?, val onSelect: (String?) -> Unit,
@@ -124,8 +130,8 @@ private fun Section.iconResource(): Int = when (this) {
     Section.SETTINGS -> R.drawable.nav_settings
 }
 
-/** Passive rail: catalogue left-edge handlers open the full menu directly.
- * No extra focus stop during startup or restoration. Touch also opens it. */
+/** Passive rail: catalogue left-edge handlers enter the source tree first.
+ * No extra focus stop during startup or restoration. Touch can expand it. */
 @Composable
 internal fun CompactMainMenu(section: Section, hasVPortal: Boolean,
                              label: @Composable (Section) -> String, onOpen: () -> Unit) {
@@ -155,14 +161,15 @@ internal fun CompactMainMenu(section: Section, hasVPortal: Boolean,
     }
 }
 
-/** One modal window, with sections and the active section's source/category
- * tree together. LeftLevel is now the focus target, not a second menu. */
+/** One modal window: GROUPS shows a compact rail and active source tree;
+ * MAIN expands the rail to labelled section rows in the same window. */
 @Composable
 internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                       hasVPortal: Boolean = false,
                       label: @Composable (Section) -> String, onSelect: (Section) -> Unit,
                       onExitApplication: () -> Unit = {}) {
     val model = drawer.provider?.invoke()
+    val compact = drawer.level == LeftLevel.GROUPS && model != null
     val mainFocus = remember { FocusRequester() }
     val treeFocus = remember { FocusRequester() }
     val entries = remember(hasVPortal) { menuSections(hasVPortal).filterNot { it == Section.SETTINGS } }
@@ -176,15 +183,24 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
     }.coerceAtLeast(0)
     var pending by remember { mutableStateOf<Section?>(null) }
     var closing by remember { mutableStateOf(false) }
-    SidePanel(right = false, width = if (model == null) D.NavigationPanelWidth else D.ExpandedNavigationWidth,
+    SidePanel(right = false, width = when {
+        compact -> D.PlaylistNavigationWidth
+        model == null -> D.NavigationPanelWidth
+        else -> D.ExpandedNavigationWidth
+    },
         onClosed = {
             val selection = pending
             drawer.close()
             if (selection != null) onSelect(selection)
         }, onBack = {
             if (!closing) {
-                closing = true
-                onExitApplication()
+                when (drawerBackAction(drawer.level)) {
+                    DrawerBackAction.OPEN_MAIN -> drawer.main()
+                    DrawerBackAction.EXIT_APPLICATION -> {
+                        closing = true
+                        onExitApplication()
+                    }
+                }
             }
         }) { close ->
         fun dismiss(selection: Section? = null) {
@@ -211,7 +227,9 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                 true
             }
         }, horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-            Column(Modifier.weight(if (model == null) 1f else .43f).fillMaxHeight(),
+            if (compact) {
+                CompactMainMenu(section, hasVPortal, label, onOpen = drawer::main)
+            } else Column(Modifier.weight(if (model == null) 1f else .43f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                 Text(stringResource(R.string.brand), color = C.Accent, style = T.Brand)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -234,7 +252,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                         Modifier.focusRequester(mainFocus) else Modifier))
             }
             if (model != null) {
-                Column(Modifier.weight(.57f).fillMaxHeight(),
+                Column(Modifier.weight(if (compact) 1f else .57f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                     Text(model.title, color = C.Text, style = T.PanelTitle)
                     model.summary?.let { Text(it, color = C.Secondary, style = T.MenuHint) }
