@@ -133,6 +133,21 @@ class VPortalSeriesRepositoryTest {
         }
     }
 
+    @Test fun shortGlobalSearchWithoutCountReturnsGroupedNumberedSeries() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","items":[
+                {"type":"multistream","title":"Шоу. Сезон 1.","request":{"cmd":"flick","fid":11}},
+                {"type":"multistream","title":"Шоу. Сезон 2.","request":{"cmd":"flick","fid":22}},
+                {"type":"stream","title":"Шоу фильм","request":{"cmd":"flick","fid":3}}]}""")
+            val page = repo.queryPage(MediaKind.SERIES, null, VodQuery(text = "Шоу"), null)
+            assertEquals("Шоу", page.items.single().title)
+            assertNull(page.next)
+            assertNull(page.total)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun incompleteSearchKeepsOriginalSeasonWithoutInventingTotal() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

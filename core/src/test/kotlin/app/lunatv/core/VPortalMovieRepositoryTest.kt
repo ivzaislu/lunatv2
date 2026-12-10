@@ -109,6 +109,37 @@ class VPortalMovieRepositoryTest {
         }
     }
 
+    @Test fun shortSearchWithoutCountAcceptsResultsAndEmptyPage() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","items":[{"type":"stream","title":"Film","request":{"cmd":"flick","fid":1}}]}""")
+            val result = repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Film"), null)
+            assertEquals("Film", result.items.single().title)
+            assertNull(result.next)
+            assertNull(result.total)
+            server.reply("""{"type":"category","items":[]}""")
+            val empty = repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Missing"), null)
+            assertTrue(empty.items.isEmpty())
+            assertNull(empty.next)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun fullSearchWithoutContinuationOrCountRemainsIncomplete() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            val rows = (1..50).joinToString(",") {
+                """{"type":"stream","title":"Film $it","request":{"cmd":"flick","fid":$it}}"""
+            }
+            server.reply("""{"type":"category","items":[$rows]}""")
+            try {
+                repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Film"), null)
+                fail("A full page without pagination evidence is not known complete")
+            } catch (e: ProviderException) { assertEquals(ProviderFailure.INCOMPLETE, e.reason) }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun continuationCannotChangeSearchOrCrossRevision() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

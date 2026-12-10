@@ -155,8 +155,11 @@ class VPortalMovieRepository(
                 val next = result.filter { it.text("type") == "next" }
                 if (next.size > 1 || task.consumed + content.size > 1_000_000L) incomplete()
                 val consumed = task.consumed + content.size
+                // Live VPortal search may return only type/items, with no count.
+                // A short final page without next is usable; do not invent a total.
                 if (next.isEmpty() && (more(page) || count(page)?.let { it > consumed } == true ||
                         search.isNotEmpty() && !exactLookup && count(page) == null &&
+                        content.size >= (route.text("limit")?.toIntOrNull() ?: 50) &&
                         listOf("has_more", "hasMore").none { page.text(it) in setOf("false", "0") }))
                     incomplete()
                 if (next.isNotEmpty()) {
