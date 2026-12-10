@@ -642,4 +642,7 @@
     <string name="diag_index_last_ms">Последняя загрузка индекса, мс</string>
     <string name="diag_epg_window_hits">Окно EPG · попадания в RAM</string>
     <string name="diag_epg_window_ram">Окно EPG · оценка RAM</string>
+    <string name="diag_artwork_disk">Изображения · дисковый кеш</string>
+    <string name="diag_artwork_disk_hits">Изображения · попадания на диске</string>
+    <string name="diag_artwork_network">Изображения · сетевые запросы</string>
 </resources>

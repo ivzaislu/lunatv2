@@ -24,7 +24,7 @@ internal class ArtworkHttp {
         .callTimeout(12, TimeUnit.SECONDS).build()
 
     private sealed interface Reply {
-        data class Image(val bytes: ByteArray) : Reply
+        data class Image(val bytes: ByteArray, val diskTtlMs: Long) : Reply
         data class Redirect(val location: String) : Reply
         data class Failure(val reason: ArtworkFailure) : Reply
     }
@@ -42,7 +42,7 @@ internal class ArtworkHttp {
             repeat(if (channelLogo) 4 else 1) {
                 if (!visited.add(url.toString())) return@withTimeoutOrNull rejected
                 when (val reply = request(url.toString(), channelLogo)) {
-                    is Reply.Image -> return@withTimeoutOrNull ArtworkFetchResult(bytes = reply.bytes)
+                    is Reply.Image -> return@withTimeoutOrNull ArtworkFetchResult(bytes = reply.bytes, diskTtlMs = reply.diskTtlMs)
                     is Reply.Redirect -> {
                         if (!channelLogo) return@withTimeoutOrNull rejected
                         val resolved = url.resolve(reply.location) ?: return@withTimeoutOrNull rejected
@@ -99,7 +99,14 @@ internal class ArtworkHttp {
                                         output.write(buffer, 0, count)
                                     }
                                     if (!continuation.isActive || total !in 1..ArtworkPolicy.MAX_BYTES) Reply.Failure(ArtworkFailure.REJECTED)
-                                    else Reply.Image(output.toByteArray())
+                                    else {
+                                        val control = r.cacheControl
+                                        val ttl = if (control.noStore || control.noCache) 0L
+                                            else if (control.maxAgeSeconds >= 0)
+                                                minOf(ArtworkDiskCache.MAX_TTL, control.maxAgeSeconds * 1000L)
+                                            else ArtworkDiskCache.MAX_TTL
+                                        Reply.Image(output.toByteArray(), ttl)
+                                    }
                                 }
                             }
                         }

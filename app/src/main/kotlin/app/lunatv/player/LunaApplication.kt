@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import app.lunatv.player.data.*
 import app.lunatv.player.data.artwork.ArtworkLoader
+import app.lunatv.player.data.artwork.ArtworkDiskCache
 import app.lunatv.player.ui.sources.*
 import app.lunatv.core.SourceKind
 import app.lunatv.core.XtreamApi
@@ -24,7 +25,7 @@ class LunaApplication : Application() {
         super.onTrimMemory(level)
         if (graphDelegate.isInitialized() && (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)) {
-            graph.historyScope.launch { graph.catalogReader.trimIndexes(); graph.epgCache.trimWindows() }
+            graph.historyScope.launch { graph.catalogReader.trimIndexes(); graph.epgCache.trimWindows(); graph.artwork.trimMemory() }
         }
     }
 }
@@ -64,7 +65,14 @@ class AppGraph(app: Application) {
     internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
-    internal val artwork by lazy { ArtworkLoader() }
+    internal val artwork by lazy {
+        val lowRam = (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+        ArtworkLoader(disk = ArtworkDiskCache(
+            java.io.File(app.cacheDir, "artwork-v1"),
+            logoLimit = (if (lowRam) 24L else 32L) * 1024 * 1024,
+            vodLimit = (if (lowRam) 40L else 96L) * 1024 * 1024),
+            ramBytes = (if (lowRam) 8 else 16) * 1024 * 1024)
+    }
     internal val library by lazy { LibraryRepository(database) }
     internal val vodCategories by lazy {
         VodCategoryCache(VodCategoryStore(app), load = { source, kind ->

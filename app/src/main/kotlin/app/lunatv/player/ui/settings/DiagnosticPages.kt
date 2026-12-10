@@ -142,7 +142,7 @@ internal fun DeviceDiagnosticsScreen(first: FocusRequester) {
 private data class MemorySnapshot(val pss: Long, val heapUsed: Long, val heapMax: Long,
                                   val total: Long, val available: Long, val cache: Int, val cacheMax: Int,
                                   val lowMemory: Boolean, val index: CatalogIndexCache.Stats,
-                                  val epg: EpgWindowCache.Stats)
+                                  val epg: EpgWindowCache.Stats, val artwork: app.lunatv.player.data.artwork.ArtworkCacheUsage)
 
 @Composable
 internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
@@ -157,7 +157,7 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
             val cache = graph.artwork.cacheUsage()
             MemorySnapshot(process.totalPss.toLong() * 1024L,
                 runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(), mem.totalMem, mem.availMem,
-                cache.bytes, cache.maxBytes, mem.lowMemory, graph.catalogReader.indexStats(), graph.epgCache.windowStats())
+                cache.bytes, cache.maxBytes, mem.lowMemory, graph.catalogReader.indexStats(), graph.epgCache.windowStats(), cache)
         }
     }) { info ->
         Metric(R.string.diag_pss, bytesLabel(info.pss))
@@ -165,6 +165,9 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
         Metric(R.string.diag_ram_available, bytesLabel(info.available) + " / " + bytesLabel(info.total))
         Metric(R.string.diag_artwork_cache, bytesLabel(info.cache.toLong()) + " / " + bytesLabel(info.cacheMax.toLong()))
         Metric(R.string.diag_memory_pressure, stringResource(if (info.lowMemory) R.string.diag_low else R.string.diag_normal))
+        Metric(R.string.diag_artwork_disk, bytesLabel(info.artwork.diskBytes) + " / " + bytesLabel(info.artwork.diskMaxBytes))
+        Metric(R.string.diag_artwork_disk_hits, info.artwork.diskHits.toString())
+        Metric(R.string.diag_artwork_network, info.artwork.networkRequests.toString())
         Metric(R.string.diag_index_ram_hits, info.index.ramHits.toString())
         Metric(R.string.diag_index_disk_hits, info.index.diskHits.toString())
         Metric(R.string.diag_index_builds, info.index.builds.toString())
@@ -347,6 +350,7 @@ private fun LogoEvent.label(): Int = when (this) {
     LogoEvent.REJECTED -> R.string.diag_logo_rejected
     LogoEvent.DECODE -> R.string.diag_logo_decode
     LogoEvent.CACHE_HIT -> R.string.diag_logo_cache_hit
+    LogoEvent.DISK_HIT -> R.string.diag_artwork_disk_hits
     LogoEvent.NEGATIVE_HIT -> R.string.diag_logo_negative_hit
 }
 
@@ -355,7 +359,7 @@ private fun LogoEventsScreen(origin: LogoSource, first: FocusRequester) {
     val loader = (LocalContext.current.applicationContext as LunaApplication).graph.artwork
     SnapshotPage(first, load = { loader.diagnostics.snapshot(origin) to loader.cacheUsage() }) { (events, cache) ->
         listOf(LogoEvent.LOADED, LogoEvent.NO_URL, LogoEvent.HTTP, LogoEvent.NETWORK, LogoEvent.REJECTED,
-            LogoEvent.DECODE, LogoEvent.CACHE_HIT, LogoEvent.NEGATIVE_HIT).forEach {
+            LogoEvent.DECODE, LogoEvent.CACHE_HIT, LogoEvent.DISK_HIT, LogoEvent.NEGATIVE_HIT).forEach {
             Metric(it.label(), (events[it] ?: 0L).toString())
         }
         Metric(R.string.diag_artwork_cache, bytesLabel(cache.bytes.toLong()) + " / " + bytesLabel(cache.maxBytes.toLong()))

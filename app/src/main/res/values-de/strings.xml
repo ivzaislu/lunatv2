@@ -640,4 +640,7 @@
     <string name="diag_index_last_ms">Letztes Laden des Index, ms</string>
     <string name="diag_epg_window_hits">EPG-Fenster · RAM-Treffer</string>
     <string name="diag_epg_window_ram">EPG-Fenster · geschätzter RAM</string>
+    <string name="diag_artwork_disk">Bilder · Datenträgercache</string>
+    <string name="diag_artwork_disk_hits">Bilder · Datenträger-Treffer</string>
+    <string name="diag_artwork_network">Bilder · Netzwerkanfragen</string>
 </resources>
