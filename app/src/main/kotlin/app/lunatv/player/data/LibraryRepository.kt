@@ -61,12 +61,12 @@ internal class LibraryRepository(private val db: LunaDatabase,
         require(key.digest == row.mediaKey)
         val progress = if (row.watchedAt == null) WatchProgress()
             else WatchProgress(row.positionMs, row.durationMs, row.completed)
-        return LibraryEntry(LibraryItem(key, row.title), row.favoriteAt, row.watchedAt, progress)
+        return LibraryEntry(decodeLibraryTitle(key, row.title), row.favoriteAt, row.watchedAt, progress)
     }
     private fun encode(item: LibraryItem, favoriteAt: Long?, watchedAt: Long?, progress: WatchProgress): LibraryRow {
         val key = item.key
         return LibraryRow(key.sourceId, key.kind.name, key.digest, key.mediaId,
-            item.title.take(512).filterNot { it.isISOControl() }, progress.positionMs, progress.durationMs,
+            encodeLibraryTitle(item), progress.positionMs, progress.durationMs,
             progress.completed, favoriteAt, watchedAt)
     }
     private val archiveKind = "ARCHIVE"
@@ -146,7 +146,7 @@ internal class LibraryRepository(private val db: LunaDatabase,
             else {
                 if (!allowed(key)) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val old = row?.let(::decode)
-                dao.put(encode(item, now(), old?.watchedAt, old?.progress ?: WatchProgress()))
+                dao.put(encode(item.withLookupFrom(old?.item), now(), old?.watchedAt, old?.progress ?: WatchProgress()))
                 dao.trimFavorites()
             }
             dao.pruneEmpty()
@@ -164,7 +164,7 @@ internal class LibraryRepository(private val db: LunaDatabase,
                 progress.durationMs == null && previous?.durationMs != null)
                 previous.copy(completed = previous.completed || progress.completed)
             else progress
-            dao.put(encode(item, old?.favoriteAt, at, safe))
+            dao.put(encode(item.withLookupFrom(old?.let(::decode)?.item), old?.favoriteAt, at, safe))
             dao.trimHistory(); dao.pruneEmpty()
         }
     }

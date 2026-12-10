@@ -17,7 +17,7 @@ internal class SeriesPlaybackQueue(
     fun launch(item: VodItem, preferences: PlaybackPreferences, startMs: Long = 0L): PlaybackLaunch {
         require(item.key.kind == MediaKind.EPISODE && item.key.sourceId in repository.sourceIds)
         return PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, startMs) { repository.resolve(item) },
-            preferences, PlaybackInfo(item.title, sourceName), LibraryItem(LibraryKey.vod(item.key), item.title))
+            preferences, PlaybackInfo(item.title, sourceName), LibraryItem.vod(item))
             .also { it.seriesTarget = SeriesPlaybackTarget(this, item) }
     }
 

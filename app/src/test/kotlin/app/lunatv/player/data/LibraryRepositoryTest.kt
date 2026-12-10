@@ -15,6 +15,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class LibraryRepositoryTest {
+    @Test fun vportalEpisodeHintsSurviveHistoryUpdatesWithoutStoringRoutes() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("portal", "Portal", SourceKind.VPORTAL, loadLive = false)
+            db.sources().insert(SourceRow.from(source))
+            val repository = LibraryRepository(db)
+            val parent = "a".repeat(64)
+            val episode = VodItem(VodKey(source.id, MediaKind.EPISODE, "$parent:2:" + "b".repeat(64)),
+                "Episode 7", parentSeriesId = parent, season = 2, episode = 7,
+                providerRoute = "{\"request\":{\"cmd\":\"play\",\"fid\":\"private\"}}",
+                parentSeriesTitle = "Show", categoryId = "c".repeat(64))
+            val item = LibraryItem.vod(episode)
+            repository.record(item, WatchProgress(30_000L, 120_000L), 100L)
+            repository.record(LibraryItem(item.key, item.title), WatchProgress(40_000L, 120_000L), 200L)
+            val restored = LibraryRepository(db).entries.first().single()
+            assertEquals(item, restored.item)
+            assertEquals(40_000L, restored.progress.resumeMs)
+            val raw = db.library().get(item.key.sourceId, item.key.kind.name, item.key.digest)!!
+            assertFalse(raw.title.contains("private"))
+            assertFalse(raw.title.contains("cmd"))
+            assertEquals(item.key.mediaId, raw.mediaId)
+            repository.clearHistory()
+            assertTrue(repository.entries.first().isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun liveFavoriteProjectionsExcludeHistoryAndVodAndRespectSourceIdentity() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {

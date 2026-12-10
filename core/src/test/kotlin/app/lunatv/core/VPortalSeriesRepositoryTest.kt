@@ -36,6 +36,30 @@ class VPortalSeriesRepositoryTest {
         }
     }
 
+    @Test fun standaloneEpisodeRestoresExactParentAfterRepositoryRecreation() = runBlocking {
+        MockWebServer().use { server ->
+            val root = """{"type":"category","items":[{"type":"multistream","title":"Show","request":{"cmd":"show","fid":"s"}}]}"""
+            val episodePage = """{"type":"multistream","items":[{"type":"stream","title":"Episode 7","request":{"cmd":"play","fid":"e7"}}]}"""
+            val repo = repository(server)
+            server.reply(root.replace("\"items\"", "\"count\":1,\"items\""))
+            val series = repo.queryPage(MediaKind.SERIES, null, VodQuery(text = "Show"), null).items.single()
+            server.reply(episodePage)
+            repo.seasons(series)
+            val episode = repo.episodes(series.key, 1, null).items.single()
+            val saved = LibraryItem.vod(episode)
+            assertEquals("Show", saved.lookupTitle)
+            assertEquals("Episode 7", saved.title)
+            val parent = VodItem(series.key, requireNotNull(saved.lookupTitle))
+            val restored = repository(server, parent)
+            server.reply(root) // server does not report the completeness of search
+            server.reply(episodePage)
+            assertEquals(episode.key, restored.details(episode.key).key)
+            server.reply("""{"type":"stream","url":"https://stream.test/new"}""")
+            assertEquals("https://stream.test/new", restored.resolve(episode.key).url)
+            assertEquals(5, server.requestCount)
+        }
+    }
+
     @Test fun nestedSeasonsAndEpisodeContinuationPreserveScope() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

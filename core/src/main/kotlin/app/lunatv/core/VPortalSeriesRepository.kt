@@ -18,7 +18,7 @@ class VPortalSeriesRepository(
     private val savedSeries: VodItem? = null
 ) : PlayableVodRepository {
     private val browse = VPortalMovieRepository(sourceId, revision, session, validate,
-        titleHint = savedSeries?.providerTitle, catalogKind = MediaKind.SERIES)
+        titleHint = savedSeries?.providerTitle, catalogKind = MediaKind.SERIES, categoryHint = savedSeries?.categoryId)
     override val supportsSearch = true
     override val searchRequiresAll = true
     override val deferSeasonDiscovery = true
@@ -122,12 +122,10 @@ class VPortalSeriesRepository(
                             continue
                         }
                         sequence[season] = maxOf(sequence[season] ?: 0, episode)
-                        val poster = listOf("img","imglr","image","poster","icon").firstNotNullOfOrNull { row.text(it) }
-                            ?: page.text("img") ?: page.text("imglr")
-                        val item = VodItem(key, title, VodMetadata(
-                            overview = (row.text("description") ?: page.text("description"))?.take(16_384),
-                            poster = api.artworkUrl(poster)), parentSeriesId = series.key.mediaId,
-                            season = season, episode = episode, providerRoute = locator)
+                        val item = VodItem(key, title, vportalMetadata(api, row, page, MediaKind.EPISODE),
+                            categoryId = series.categoryId, parentSeriesId = series.key.mediaId,
+                            season = season, episode = episode, providerRoute = locator,
+                            parentSeriesTitle = series.providerTitle)
                         weight += VodMemoryWeight.item(item)
                         if (episodes.size >= 1024 || weight > 2_000_000L) incomplete()
                         episodes[key] = item

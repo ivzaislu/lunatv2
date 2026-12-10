@@ -50,6 +50,38 @@ class VPortalMovieRepositoryTest {
         }
     }
 
+    @Test fun savedScopedDirectMovieUsesCategoryAndNeverTitleOnlyMatch() = runBlocking {
+        MockWebServer().use { server ->
+            val api = VPortalApi(Connection(server.url("/").toString(), portalKey = "secret"))
+            val repo = repository(server)
+            val root = """{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}}]}"""
+            server.reply(root)
+            val category = repo.categories(MediaKind.MOVIE).single()
+            server.reply("""{"type":"category","items":[{"type":"stream","title":"Film","url":"https://stream.test/expired"}]}""")
+            val item = repo.page(MediaKind.MOVIE, category.id, null).items.single()
+            val saved = LibraryItem.vod(item)
+            val reopened = VPortalMovieRepository("source", "r", { api }, titleHint = saved.lookupTitle,
+                categoryHint = saved.lookupCategoryId)
+            server.reply("""{"type":"category","items":[{"type":"stream","title":"Film","url":"https://stream.test/other"}]}""")
+            server.reply(root)
+            server.reply("""{"type":"category","items":[{"type":"stream","title":"Film","url":"https://stream.test/refreshed"}]}""")
+            assertEquals(item.key, reopened.details(item.key).key)
+            assertEquals(5, server.requestCount)
+        }
+    }
+
+    @Test fun providerMetadataKeepsTypedIdsAndDoesNotUseCategoryYearForTmdb() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","count":1,"year":2024,"tmdb_id":999,"items":[{"type":"stream","title":"Film","tmdb_id":123,"imdb_id":"tt1234567","director":"Director","actors":"One, Two","request":{"cmd":"play","fid":"1"}}]}""")
+            val item = repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Film"), null).items.single()
+            assertNull(item.year)
+            assertEquals(ExternalMediaIds(MetadataKind.MOVIE, 123, "tt1234567"), item.providerMetadata.externalIds)
+            assertEquals(listOf("Director"), item.providerMetadata.directors)
+            assertEquals(listOf("One", "Two"), item.providerMetadata.cast)
+        }
+    }
+
     @Test fun continuationCannotChangeSearchOrCrossRevision() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

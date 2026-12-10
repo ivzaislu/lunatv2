@@ -4,7 +4,7 @@ import app.lunatv.core.*
 
 /** Both browse and library use the same provider dispatch. */
 internal fun movieRepository(source: MovieSource, sources: SourceRepository,
-                             titleHint: String? = null): PlayableVodRepository =
+                             titleHint: String? = null, categoryHint: String? = null): PlayableVodRepository =
     when (source.kind) {
         SourceKind.XTREAM.name -> XtreamMovieRepository(source, sources)
         SourceKind.STALKER.name -> StalkerMovieRepository(source.id, source.revision,
@@ -12,7 +12,7 @@ internal fun movieRepository(source: MovieSource, sources: SourceRepository,
             validate = { sources.checkMovieSource(source) }, titleHint = titleHint)
         SourceKind.VPORTAL.name -> VPortalMovieRepository(source.id, source.revision,
             session = { sources.vportalVodSession(source, MediaKind.MOVIE) },
-            validate = { sources.checkMovieSource(source) }, titleHint = titleHint)
+            validate = { sources.checkMovieSource(source) }, titleHint = titleHint, categoryHint = categoryHint)
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 

@@ -196,7 +196,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                         }.launch(item, prefs, resume)
                                     } else PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, resume) {
                                         repository.resolve(item)
-                                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(LibraryKey.vod(key), if (item.providerRoute != null) item.providerTitle else item.title))
+                                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem.vod(item))
                                     if (key.kind == MediaKind.MOVIE) {
                                         playingViewport?.closeActions()
                                         browseSession?.selected = null

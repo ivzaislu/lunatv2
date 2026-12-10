@@ -57,7 +57,7 @@ internal fun VodActionButtons(item: VodItem, first: FocusRequester, enabled: Boo
                     busy = true
                     error = false
                     scope.launch {
-                        try { graph.library.toggle(LibraryItem(key, if (item.providerRoute != null) item.providerTitle else item.title)) }
+                        try { graph.library.toggle(LibraryItem.vod(item)) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { error = true }
                         finally { busy = false }

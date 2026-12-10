@@ -16,7 +16,8 @@ class VPortalMovieRepository(
     private val session: suspend () -> VPortalApi,
     private val validate: suspend () -> Unit = {},
     private val titleHint: String? = null,
-    private val catalogKind: MediaKind = MediaKind.MOVIE
+    private val catalogKind: MediaKind = MediaKind.MOVIE,
+    private val categoryHint: String? = null
 ) : PlayableVodRepository {
     override val supportsSearch = true
     override val searchRequiresAll = true
@@ -104,7 +105,11 @@ class VPortalMovieRepository(
     override suspend fun page(kind: MediaKind, categoryId: String?, cursor: PageCursor?): VodPage =
         queryPage(kind, categoryId, VodQuery(), cursor)
 
-    override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage {
+    override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage =
+        browsePage(kind, categoryId, query, cursor, false)
+
+    private suspend fun browsePage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?,
+                                   exactLookup: Boolean): VodPage {
         movie(kind)
         if (query.year != null || query.order != VodOrder.SOURCE || (query.text.isNotBlank() && categoryId != null))
             throw ProviderException(ProviderFailure.UNSUPPORTED)
@@ -141,7 +146,7 @@ class VPortalMovieRepository(
                 if (next.size > 1 || task.consumed + content.size > 1_000_000L) incomplete()
                 val consumed = task.consumed + content.size
                 if (next.isEmpty() && (more(page) || count(page)?.let { it > consumed } == true ||
-                        search.isNotEmpty() && count(page) == null &&
+                        search.isNotEmpty() && !exactLookup && count(page) == null &&
                         listOf("has_more", "hasMore").none { page.text(it) in setOf("false", "0") }))
                     incomplete()
                 if (next.isNotEmpty()) {
@@ -208,12 +213,7 @@ class VPortalMovieRepository(
         val locator = if (catalogKind == MediaKind.SERIES) api.canonicalRoute(itemRequest ?: invalid())
             else api.movieLocator(row, route, category.orEmpty()).opaque
         if (locator.length > 16_384) incomplete()
-        val poster = listOf("img","imglr","image","poster","icon").firstNotNullOfOrNull { row.text(it) }
-            ?: page.text("img") ?: page.text("imglr")
-        val metadata = VodMetadata(overview = (row.text("description") ?: page.text("description"))?.take(16_384),
-            year = row.text("year")?.toIntOrNull()?.takeIf { it in 1800..2200 },
-            poster = api.artworkUrl(poster), rating = row.text("rating")?.toDoubleOrNull()?.takeIf { it in 0.0..10.0 },
-            genres = row.text("genre")?.take(1000)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty())
+        val metadata = vportalMetadata(api, row, page, catalogKind)
         return VodItem(VodKey(sourceId, catalogKind, id), title, metadata, categoryId = category, providerRoute = locator)
     }
 
@@ -227,19 +227,29 @@ class VPortalMovieRepository(
     }
     override suspend fun details(key: VodKey): VodItem {
         key(key)
-        val hint = titleHint?.takeIf { it.isNotBlank() } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-        var cursor: PageCursor? = null
-        var match: VodItem? = null
-        repeat(8) {
-            val page = queryPage(catalogKind, null, VodQuery(text = hint), cursor)
-            for (item in page.items.filter { it.key == key }) {
-                if (match != null) incomplete()
-                match = item
+        val hint = titleHint?.takeIf { it.length in 1..256 && it.none(Char::isISOControl) && !it.contains("://") }
+        val category = categoryHint?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        // Recovery never uses a title-only match. A hash match in a partial
+        // response is usable; an unknown end must not be exposed as a complete
+        // catalogue in the ordinary browser.
+        suspend fun lookup(group: String?, query: VodQuery): VodItem? {
+            var cursor: PageCursor? = null
+            repeat(8) {
+                val page = browsePage(catalogKind, group, query, cursor, true)
+                page.items.singleOrNull { it.key == key }?.let { return it }
+                cursor = page.next
+                if (cursor == null) return null
             }
-            cursor = page.next
-            if (cursor == null) return match ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+            return null
         }
-        incomplete()
+        if (hint != null) {
+            try { lookup(null, VodQuery(text = hint))?.let { return it } }
+            catch (e: ProviderException) {
+                if (category == null || e.reason !in setOf(ProviderFailure.UNSUPPORTED, ProviderFailure.INCOMPLETE)) throw e
+            }
+        }
+        if (category != null) lookup(category, VodQuery())?.let { return it }
+        throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
     override suspend fun resolve(key: VodKey): PlayableStream = resolve(details(key))
     override suspend fun resolve(item: VodItem): PlayableStream {

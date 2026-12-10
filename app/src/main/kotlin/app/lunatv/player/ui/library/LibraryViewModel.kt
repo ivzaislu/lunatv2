@@ -62,7 +62,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val source = seriesSources.first().firstOrNull { it.id == key.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val vod = VodKey(key.sourceId, key.kind, key.mediaId)
-                val saved = VodItem(vod, entry.item.title)
+                val saved = VodItem(vod, entry.item.lookupTitle ?: entry.item.title, categoryId = entry.item.lookupCategoryId)
                 graph.sources.checkSeriesSource(source)
                 coroutineContext.ensureActive()
                 mutablePosition.value = null
@@ -168,8 +168,16 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val available = if (episodes) graph.sources.seriesSources else graph.sources.movieSources
                     val source = available.first().firstOrNull { it.id == key.sourceId }
                         ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                    val repository: PlayableVodRepository = if (episodes) seriesRepository(source, graph.sources)
-                        else movieRepository(source, graph.sources, entry.item.title)
+                    val savedParent = if (episodes && source.kind == SourceKind.VPORTAL) {
+                        val parent = key.mediaId.substringBefore(':')
+                        val hint = entry.item.lookupTitle
+                        if (!parent.matches(Regex("[0-9a-f]{64}")) || hint == null)
+                            throw ProviderException(ProviderFailure.UNSUPPORTED)
+                        VodItem(VodKey(key.sourceId, MediaKind.SERIES, parent), hint,
+                            categoryId = entry.item.lookupCategoryId)
+                    } else null
+                    val repository: PlayableVodRepository = if (episodes) seriesRepository(source, graph.sources, savedParent)
+                        else movieRepository(source, graph.sources, entry.item.lookupTitle ?: entry.item.title, entry.item.lookupCategoryId)
                     val vod = VodKey(key.sourceId, key.kind, key.mediaId)
                     val item = repository.details(vod)
                     val prefs = graph.settings.playback.first()
@@ -177,7 +185,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         .launch(item, prefs, entry.progress.resumeMs)
                     else PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, entry.progress.resumeMs) {
                         repository.resolve(item)
-                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(key, if (item.providerRoute != null) item.providerTitle else item.title))
+                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem.vod(item))
                     launch(playback)
                     mutableError.value = false
                     return@launch

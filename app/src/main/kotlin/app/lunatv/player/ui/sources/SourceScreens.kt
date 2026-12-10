@@ -230,7 +230,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
             SourceEditSection.AGENT -> "agent"
             SourceEditSection.FORMAT -> "format"
             SourceEditSection.AUTH -> "auth"
-            else -> if (returnChild == PlaylistSettingsChild.TMDB) "tmdb" else if (source.loadLive) "logo" else "agent"
+            else -> if (returnChild == PlaylistSettingsChild.TMDB || source.kind == SourceKind.VPORTAL) "tmdb"
+                else if (source.loadLive) "logo" else "agent"
         }
         fun advancedFocus(id: String) = if (advancedTarget == id) Modifier.focusRequester(firstAdvanced) else Modifier
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
@@ -264,7 +265,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     if (source.kind == SourceKind.STALKER)
                         SettingRow(stringResource(R.string.playlist_device_auth), { onEdit(source, SourceEditSection.AUTH) },
                             advancedFocus("auth"), symbol = "›", enabled = !operationBusy)
-                    if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries))
+                    if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL) && (source.loadMovies || source.loadSeries))
                         SettingRow(stringResource(R.string.tmdb_source_policy), { onChild(PlaylistSettingsChild.TMDB) },
                             advancedFocus("tmdb"), symbol = "›")
                     ErrorLine(error)
@@ -324,7 +325,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         stringResource(R.string.nav_tv).takeIf { source.loadLive },
                         stringResource(R.string.nav_movies).takeIf { source.loadMovies },
                         stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), symbol = "›", enabled = !operationBusy)
-                if (source.kind != SourceKind.VPORTAL)
+                if (source.kind != SourceKind.VPORTAL || source.loadMovies || source.loadSeries)
                     SettingRow(stringResource(R.string.advanced_options), { onChild(PlaylistSettingsChild.ADVANCED) }, focusFor("advanced"), symbol = "›")
                 if (source.loadLive && source.kind != SourceKind.VPORTAL) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
                     { if (importing) onCancelCheck() else onImport(source) },

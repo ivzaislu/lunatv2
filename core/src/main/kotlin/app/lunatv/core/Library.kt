@@ -13,8 +13,20 @@ data class LibraryKey(val sourceId: String, val kind: MediaKind, val mediaId: St
         fun vod(key: VodKey) = LibraryKey(key.sourceId, key.kind, key.mediaId)
     }
 }
-data class LibraryItem(val key: LibraryKey, val title: String) {
+/** Optional descriptive search hints, never commands, playback URLs or credentials. */
+data class LibraryItem(val key: LibraryKey, val title: String,
+                       val lookupTitle: String? = null, val lookupCategoryId: String? = null) {
     override fun toString() = "LibraryItem(redacted)"
+    companion object {
+        fun vod(item: VodItem): LibraryItem {
+            val key = LibraryKey.vod(item.key)
+            if (item.providerRoute == null) return LibraryItem(key, item.title)
+            val hint = (if (key.kind == MediaKind.EPISODE) item.parentSeriesTitle else item.providerTitle)
+                ?.takeIf { it.length in 1..512 && it.none(Char::isISOControl) && !it.contains("://") }
+            val category = item.categoryId?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            return LibraryItem(key, item.providerTitle, hint, category)
+        }
+    }
 }
 data class WatchProgress(val positionMs: Long = 0, val durationMs: Long? = null, val completed: Boolean = false) {
     val resumeMs get() = if (!completed && durationMs != null && positionMs >= 10_000 &&
