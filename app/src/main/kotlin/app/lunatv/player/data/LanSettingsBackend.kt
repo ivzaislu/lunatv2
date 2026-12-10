@@ -20,6 +20,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import java.util.concurrent.atomic.AtomicLong
 
+/** Browser paths carry only the safe digest, never the internal scope prefix or URL. */
+internal fun lanGuideFeedId(url: String): String = epgFeedScope(url).removePrefix(EPG_FEED_SCOPE_PREFIX)
+internal fun lanGuideFeedUrl(feeds: List<String>, id: String): String? =
+    feeds.firstOrNull { lanGuideFeedId(it) == id }
+
 /** Browser adapter over the TV repositories. Connection secrets are write-only in
  * HTML; partial edits merge with the current stored values under the repository lock. */
 internal class LanSettingsBackend(private val context: Context, private val graph: AppGraph,
@@ -433,7 +438,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "diagnostics/device", "diagnostics/memory", "diagnostics/playback", "diagnostics/playlists", "diagnostics/guide", "diagnostics/logos", "diagnostics/tmdb") ||
             p.size == 3 && p[0] == "remote" && p[1] in setOf("live", "buttons") &&
                 RemoteButton.entries.any { it.name == p[2] && it.liveOnly == (p[1] == "live") } ||
-            p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "feed", "bindings", "logos", "sourceguide", "advanced", "group-types") ||
+            p.size == 2 && p[0] == "feed" && p[1].matches(Regex("[a-f0-9]{64}")) ||
+            p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "bindings", "logos", "sourceguide", "advanced", "group-types") ||
             p.size == 3 && p[0] == "mapping" && p[2].matches(Regex("[a-f0-9]{64}")) ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true ||
             p.size == 5 && p[0] == "groupblock" && (p[3] == "OTHER" || GroupPrefix.valid(p[3])) &&
@@ -588,7 +594,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         val names = settings.guideFeedNames.first()
                         feeds.forEachIndexed { index, url ->
                             val id = epgFeedScope(url)
-                            link("feed/$id", "${index + 1}. ${names[id] ?: label(R.string.guide_manage_sources)}")
+                            link("feed/${lanGuideFeedId(url)}", "${index + 1}. ${names[id] ?: label(R.string.guide_manage_sources)}")
                         }
                         group(label(R.string.guide_feed_add))
                         beginForm()
@@ -828,8 +834,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             }
                             "feed" -> {
                                 val feeds = settings.guideFeeds.first()
-                                val url = feeds.firstOrNull { epgFeedScope(it) == parts[1] } ?: errorValue()
-                                val name = settings.guideFeedNames.first()[parts[1]].orEmpty()
+                                val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
+                                val name = settings.guideFeedNames.first()[epgFeedScope(url)].orEmpty()
                                 heading(name.ifBlank { label(R.string.guide_manage_sources) })
                                 info(label(R.string.lan_web_keep_values))
                                 beginForm()
@@ -1022,7 +1028,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             }
             if ((section == "guide/feeds" || route[0] == "feed") && fields.keys == setOf("name", "url", "ack")) {
                 require(fields["ack"] == "1")
-                val old = if (route[0] == "feed") settings.guideFeeds.first().firstOrNull { epgFeedScope(it) == route[1] } ?: errorValue() else null
+                val old = if (route[0] == "feed") lanGuideFeedUrl(settings.guideFeeds.first(), route[1]) ?: errorValue() else null
                 val url = fields.getValue("url").ifBlank { old.orEmpty() }
                 settings.saveGuideFeed(old, url, fields.getValue("name"))
                 return@withTimeout true
@@ -1098,7 +1104,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     require(parts.size >= 2)
                     if (parts[0] == "feed") {
                         val feeds = settings.guideFeeds.first()
-                        val url = feeds.firstOrNull { epgFeedScope(it) == parts[1] } ?: errorValue()
+                        val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
                         when(field) {
                             "position" -> settings.moveGuideFeed(url, number(value, feeds.indices.toList()))
                             "remove" -> { require(value in setOf("no", "confirm")); if (value == "confirm") settings.removeGuideFeed(url) }
