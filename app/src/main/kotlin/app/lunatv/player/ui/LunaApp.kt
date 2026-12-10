@@ -219,8 +219,9 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         if (innerSettingsBack.dispatch()) return
         val picker = sourcePicker
         if (picker != null) {
+            val wasEditing = sourceVm.editing.value != null
             sourceVm.clear()
-            sourcePicker = if (sourceVm.editing.value != null || picker.source == null) null else picker.copy(source = null)
+            sourcePicker = if (wasEditing || picker.source == null) null else picker.copy(source = null)
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else closeSettings()
     }

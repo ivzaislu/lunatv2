@@ -52,6 +52,16 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db)
 
+    @Test fun maintenanceIdentityProjectionIncludesDisabledSourcesAndIgnoresRenames() = runBlocking {
+        val dao = db.sources()
+        assertEquals(listOf(source.id), dao.observeIds().first())
+        dao.update(SourceRow.from(source.copy(name = "Renamed")))
+        dao.setEnabled(source.id, false)
+        assertEquals(listOf(source.id), dao.observeIds().first())
+        dao.delete(source.id)
+        assertTrue(dao.observeIds().first().isEmpty())
+    }
+
     @Test fun archiveIdIsUsedForBothMarksAndPlaybackWithoutForwardingCrossOriginHeaders() = runBlocking {
         val channel = M3uChannel("Archive", "https://stream.test/live", null, "id", null,
             null, null, mapOf("Authorization" to "Bearer private"),

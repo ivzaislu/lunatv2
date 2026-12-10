@@ -1138,18 +1138,22 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
 
     fun pruneFeeds(keep: Set<String>) {
-        transaction {
-            dao.publishedSources().filter { it.startsWith(EPG_FEED_SCOPE_PREFIX) && it !in keep }.forEach(::retirePublished)
+        val removed = transaction {
+            val ids = dao.publishedSources().filter { it.startsWith(EPG_FEED_SCOPE_PREFIX) && it !in keep }
+            ids.forEach(::retirePublished)
             failures.keys.removeAll { it.startsWith(EPG_FEED_SCOPE_PREFIX) && it !in keep }
+            ids.isNotEmpty()
         }
-        requestCleanup()
+        if (removed) requestCleanup()
     }
 
     fun prune(keep: Set<String>) {
-        transaction {
+        val removed = transaction {
             failures.keys.removeAll { it !in keep && !it.startsWith(EPG_FEED_SCOPE_PREFIX) }
-            dao.publishedSources().filterNot { it in keep || it.startsWith(EPG_FEED_SCOPE_PREFIX) }.forEach(::retirePublished)
+            val ids = dao.publishedSources().filterNot { it in keep || it.startsWith(EPG_FEED_SCOPE_PREFIX) }
+            ids.forEach(::retirePublished)
+            ids.isNotEmpty()
         }
-        requestCleanup()
+        if (removed) requestCleanup()
     }
 }

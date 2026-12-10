@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import app.lunatv.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -79,6 +80,9 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         }
 
     val sources: Flow<List<Source>> = dao.observe().map { rows -> rows.map(SourceRow::model) }
+    // Includes disabled sources: disabling does not delete their cached data.
+    internal val sourceIds: Flow<Set<String>> = dao.observeIds()
+        .map { it.toSet() }.distinctUntilChanged()
 
     /** Settings only read aggregated group metadata, not URLs or a full channel index. */
     internal fun liveGroups(id: String): Flow<List<PlaylistGroup>> = db.catalog().groups(id).map { rows ->

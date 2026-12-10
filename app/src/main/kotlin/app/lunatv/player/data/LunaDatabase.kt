@@ -64,6 +64,8 @@ interface SourceDao {
     suspend fun seriesSource(id: String): MovieSource?
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE, id")
     fun observe(): Flow<List<SourceRow>>
+    @Query("SELECT id FROM sources ORDER BY id")
+    fun observeIds(): Flow<List<String>>
     @Query("SELECT * FROM sources WHERE id = :id")
     suspend fun get(id: String): SourceRow?
     @Query("SELECT * FROM connections WHERE sourceId = :id")

@@ -27,7 +27,7 @@ import kotlinx.coroutines.CancellationException
 
 /** Cache maintenance depends on identities, not presentation metadata or order. */
 internal fun <T, K> Flow<List<T>>.maintenanceKeys(key: (T) -> K): Flow<Set<K>> =
-    map { rows -> rows.mapTo(mutableSetOf<K>(), key).toSet() }.distinctUntilChanged()
+    map<List<T>, Set<K>> { rows -> rows.mapTo(HashSet<K>(), key) }.distinctUntilChanged()
 
 class LunaApplication : Application() {
     private val graphDelegate = lazy { AppGraph(this) }
@@ -112,13 +112,18 @@ class AppGraph(app: Application) {
     private val maintenance = Mutex()
 
     /** Serialize optional disk maintenance, not foreground cache reads or imports. */
-    private suspend fun maintain(action: suspend () -> Unit) {
-        maintenance.withLock {
-            try { action() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Disposable cache; retry on a subsequent maintenance pass. */ }
-        }
+    private suspend fun maintenanceAttempt(action: suspend () -> Unit) {
+        try { action() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Disposable cache; retry on a subsequent maintenance pass. */ }
     }
+    private suspend fun maintain(action: suspend () -> Unit) =
+        maintenance.withLock { maintenanceAttempt(action) }
+
+    // EPG already serializes its own writes. Never hold the unrelated disk
+    // maintenance gate while a long XMLTV import owns the EPG mutex.
+    private suspend fun maintainEpg(action: suspend () -> Unit) =
+        maintenanceAttempt { epgCache.mutex.withLock { action() } }
     /** Never initialize a cache just to discard it. No disk or player teardown. */
     internal fun trimMemory() {
         if (!trimming.compareAndSet(false, true)) return
@@ -177,24 +182,20 @@ class AppGraph(app: Application) {
             delay(3_000)
             // One observer for both source-owned caches. Name/status/order changes
             // do not require disk scans. A failed cleanup does not skip the other.
-            sources.sources.maintenanceKeys { it.id }.collect {
-                maintain { vodCategories.pruneSources(sources.sources.first().map { it.id }.toSet()) }
-                maintain {
-                    epgCache.mutex.withLock {
-                        val keep = sources.sources.first().map { it.id }.toSet()
-                        epgCache.prune(keep + GLOBAL_EPG_SCOPE)
-                    }
+            sources.sourceIds.collect {
+                maintain { vodCategories.pruneSources(sources.sourceIds.first()) }
+                maintainEpg {
+                    val keep = sources.sourceIds.first()
+                    epgCache.prune(keep + GLOBAL_EPG_SCOPE)
                 }
             }
         }
         historyScope.launch {
             delay(3_000)
             settings.guideFeeds.map { it.isEmpty() }.distinctUntilChanged().collect { empty ->
-                if (empty) maintain {
-                    epgCache.mutex.withLock {
-                        // A new feed may have been configured while waiting for an import.
-                        if (settings.guideFeeds.first().isEmpty()) epgCache.clearUnusedGlobal()
-                    }
+                if (empty) maintainEpg {
+                    // A new feed may have been configured while waiting for an import.
+                    if (settings.guideFeeds.first().isEmpty()) epgCache.clearUnusedGlobal()
                 }
             }
         }

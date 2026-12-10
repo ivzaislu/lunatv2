@@ -82,13 +82,19 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
     /** Persist the daily cleanup checkpoint across process restarts.
      * Successful background refresh must never extend the inactivity lifetime. */
     fun pruneIfDue(now: Long): Int {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
+        fun due(db: SQLiteDatabase): Boolean {
             val last = db.rawQuery("SELECT cleaned_at FROM cache_state WHERE id=1", null).use {
                 if (it.moveToFirst()) it.getLong(0) else null
             }
-            if (last != null && now - last in 0L until DAY) {
+            return last == null || now - last !in 0L until DAY
+        }
+        // A frequent process restart must not take a write transaction just
+        // to discover that the persisted daily checkpoint is still fresh.
+        if (!due(readableDatabase)) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (!due(db)) {
                 db.setTransactionSuccessful()
                 return 0
             }
