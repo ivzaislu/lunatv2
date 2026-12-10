@@ -20,12 +20,23 @@ import androidx.compose.ui.unit.dp
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 
 /** A transparent live logo needs no background draw at all. Preserve the
  * existing raised artwork placeholder for non-fading VOD and other images. */
 internal fun Modifier.artworkBackdrop(showBackdrop: Boolean, fadeMillis: Int): Modifier =
     if (showBackdrop && fadeMillis <= 0) background(C.Raised) else this
+
+/** Common result delivery for static and fading images. A canceled request
+ * must not publish a late bitmap; a retained image survives a permitted miss. */
+internal suspend fun <T> deliverArtworkResult(load: suspend () -> T?, retainOnMiss: Boolean,
+                                              deliver: suspend (T?) -> Unit) {
+    val loaded = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    currentCoroutineContext().ensureActive()
+    if (loaded != null || !retainOnMiss) deliver(loaded)
+}
 
 /** No stale bitmap when the request key changes; leaving composition cancels the HTTP call. */
 @Composable
@@ -37,42 +48,51 @@ internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: Con
     // Never leave an old item's bitmap on a different card.
     val visualKey = retainKey ?: requestKey
     var bitmap by remember(visualKey) { mutableStateOf(initial()) }
-    var previous by remember(visualKey) { mutableStateOf<Bitmap?>(null) }
-    val progress = remember(visualKey) { Animatable(1f) }
-    LaunchedEffect(requestKey, retainKey, fadeMillis) {
-        val loaded = try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        if (loaded == null && retainKey != null && retainOnFailure) return@LaunchedEffect
-        if (bitmap === loaded) {
-            if (progress.value < 1f || previous != null) {
-                progress.animateTo(1f, tween(fadeMillis.coerceAtLeast(0)))
-                previous = null
-            }
-            return@LaunchedEffect
-        }
-        if (fadeMillis > 0) {
-            // At most two decoded frames; a new request cancels the animation
-            // but leaves the current pair in place until its replacement is ready.
-            previous = bitmap
-            progress.snapTo(0f)
-            bitmap = loaded
-            progress.animateTo(1f, tween(fadeMillis))
-            previous = null
-        } else {
-            bitmap = loaded
-            previous = null
-        }
-    }
+    val retainOnMiss = retainKey != null && retainOnFailure
     Box(modifier.clip(RoundedCornerShape(4.dp)).artworkBackdrop(showBackdrop, fadeMillis),
         contentAlignment = Alignment.Center) {
-        val old = previous
-        val current = bitmap
-        if (current == null && old == null) placeholder()
-        if (old != null) Image(old.asImageBitmap(), contentDescription = null,
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (current == null) 1f - progress.value else 1f },
-            contentScale = contentScale)
-        if (current != null) Image(current.asImageBitmap(), contentDescription = null,
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (fadeMillis > 0) progress.value else 1f },
-            contentScale = contentScale)
+        if (fadeMillis <= 0) {
+            // Live picons (and other static artwork): one bitmap state, no
+            // previous frame, Animatable or extra opacity graphics layer.
+            LaunchedEffect(requestKey, retainKey, fadeMillis, retainOnMiss) {
+                deliverArtworkResult(load, retainOnMiss) { bitmap = it }
+            }
+            val current = bitmap
+            if (current == null) placeholder()
+            else Image(remember(current) { current.asImageBitmap() }, contentDescription = null,
+                modifier = Modifier.fillMaxSize(), contentScale = contentScale)
+        } else {
+            // Only callers requesting a fade own the animation and old frame.
+            var previous by remember(visualKey) { mutableStateOf<Bitmap?>(null) }
+            val progress = remember(visualKey) { Animatable(1f) }
+            LaunchedEffect(requestKey, retainKey, fadeMillis, retainOnMiss) {
+                deliverArtworkResult(load, retainOnMiss) { loaded ->
+                    if (bitmap === loaded) {
+                        if (progress.value < 1f || previous != null) {
+                            progress.animateTo(1f, tween(fadeMillis))
+                            previous = null
+                        }
+                    } else {
+                        // At most two decoded frames; a new request cancels the
+                        // animation but keeps the pair until its replacement arrives.
+                        previous = bitmap
+                        progress.snapTo(0f)
+                        bitmap = loaded
+                        progress.animateTo(1f, tween(fadeMillis))
+                        previous = null
+                    }
+                }
+            }
+            val old = previous
+            val current = bitmap
+            if (current == null && old == null) placeholder()
+            if (old != null) Image(old.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (current == null) 1f - progress.value else 1f },
+                contentScale = contentScale)
+            if (current != null) Image(current.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = progress.value },
+                contentScale = contentScale)
+        }
     }
 }
 
