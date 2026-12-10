@@ -49,6 +49,28 @@ class PlaylistIndexTest {
         assertEquals(-1, hidden.positionOf(ref))
     }
 
+    @Test fun individualChannelVisibilityPreservesIdentityAndGroupPolicy() {
+        val base = PlaylistIndex.build("one", "g1", listOf(seed(0, group = "News", tvg = "a"),
+            seed(1, group = "News", tvg = "b"), seed(2, group = "Sport", tvg = "c")))
+        val hidden = base.snapshotRows()[1].ref
+        val policy = PlaylistGroupPolicy().setChannelVisible(hidden.stableId, false)
+        val filtered = base.withGroups(policy)
+        assertEquals(2, filtered.count)
+        assertEquals(listOf(1, 1), filtered.groups.map { it.count })
+        assertNull(filtered.find(hidden.stableId))
+        assertEquals(-1, filtered.positionOf(hidden))
+        assertSame(base.snapshotRows()[0].ref, filtered.snapshotRows()[0].ref)
+        val restored = base.withGroups(policy.setChannelVisible(hidden.stableId, true))
+        assertSame(base, restored)
+        val refreshed = PlaylistIndex.build("one", "g2", listOf(seed(0, "Renamed", "News", "b"),
+            seed(1, "Other", "News", "a")))
+        assertEquals(listOf("Other"), refreshed.withGroups(policy).snapshotRows().map { it.title })
+        val blocked = policy.setVisible(base.groups.first().id, false)
+        assertEquals(1, base.withGroups(blocked).count)
+        assertEquals(2, base.withGroups(blocked.setAll(base.groups.map { it.id }, true)).count)
+        assertEquals(3, base.count)
+    }
+
     @Test fun combinedPlaylistsMergeEqualGroupNamesWithoutChangingRefs() {
         val one = PlaylistIndex.build("one", "g1", listOf(seed(0, group = "News", tvg = "same"),
             seed(1, group = "Sport")))

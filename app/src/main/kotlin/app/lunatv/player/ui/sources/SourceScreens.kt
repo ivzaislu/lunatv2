@@ -299,6 +299,10 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         },
                         symbol = "›", enabled = !operationBusy)
                 }
+                if (source.loadLive && source.kind != SourceKind.VPORTAL)
+                    SettingsPageLink(stringResource(R.string.playlist_manage_channels), enabled = !operationBusy && source.enabled) { input ->
+                        PlaylistChannelsScreen(source.id, input)
+                    }
                 if ((source.loadLive && source.kind != SourceKind.VPORTAL) ||
                     (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries)))
                     SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },

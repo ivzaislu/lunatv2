@@ -497,6 +497,8 @@
     <string name="playlist_epg_auto">Automatisch / globale Quellen</string>
     <string name="playlist_epg_configured">Eigene EPG-Quelle</string>
     <string name="playlist_not_set">Nicht angegeben</string>
+    <string name="playlist_manage_channels">Sender verwalten</string>
+    <string name="playlist_hidden_channels">Nur ausgeblendete Sender</string>
     <string name="playlist_manage_groups">Gruppen verwalten</string>
     <string name="playlist_updates">Aktualisierung und Status</string>
     <string name="playlist_update">Senderkatalog aktualisieren</string>

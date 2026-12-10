@@ -117,7 +117,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val key = entry.item.key
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.channel.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val index = reader.index(source)
+                val hidden = graph.settings.playlistGroups.first()[source.sourceId]?.hiddenChannels.orEmpty()
+                val base = reader.index(source)
+                val index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    base.withGroups(PlaylistGroupPolicy(hiddenChannels = hidden))
+                }
                 val rows = index.filtered(null, CatalogQuery())
                 val position = rows.indexOfFirst { it.ref.stableId == key.channel.mediaId }
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
@@ -170,7 +174,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (key.kind != MediaKind.LIVE) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val index = reader.index(source)
+                val hidden = graph.settings.playlistGroups.first()[source.sourceId]?.hiddenChannels.orEmpty()
+                val base = reader.index(source)
+                val index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    base.withGroups(PlaylistGroupPolicy(hiddenChannels = hidden))
+                }
                 val rows = index.filtered(null, CatalogQuery())
                 val position = rows.indexOfFirst { it.ref.stableId == key.mediaId }
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)

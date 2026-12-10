@@ -95,7 +95,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         changed = label(R.string.lan_web_changed), expired = label(R.string.lan_web_expired),
         unavailable = label(R.string.lan_web_unavailable))
     override fun rootSection(section: String): String = when (section.substringBefore('/')) {
-        "source", "policy", "connection", "add", "groups", "group-types", "groupblock", "sourceguide", "advanced" -> "playlists"
+        "source", "policy", "connection", "add", "groups", "group-types", "groupblock", "sourceguide", "advanced", "channels" -> "playlists"
         "feed", "bindings", "mapping" -> "guide"
         "logos" -> "diagnostics"
         else -> section.substringBefore('/')
@@ -105,7 +105,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         return when(p[0]) {
             "add" -> if (p.size == 1) "playlists" else "add"
             "source" -> "playlists"
-            "connection", "sourceguide", "advanced", "group-types" -> "source/${p[1]}"
+            "connection", "sourceguide", "advanced", "group-types", "channels" -> "source/${p[1]}"
             "policy" -> "advanced/${p[1]}"
             "groups" -> "group-types/${p[1]}"
             "groupblock" -> "groups/${p[1]}/${p[2]}/0"
@@ -147,11 +147,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             }
             body.append("</select></label><button class='apply'>${esc(label(R.string.ui_apply))}</button></form>")
         }
-        fun flag(title: String, key: String, current: Boolean) {
+        fun flag(title: String, key: String, current: Boolean, returnQuery: Map<String, String> = emptyMap()) {
             body.append("<form class='toggle-form' method='post' action='/panel/$section'>")
             hidden("form_token", csrf)
             hidden("field", key)
             hidden("value", (!current).toString())
+            returnQuery.forEach { (name, value) -> hidden(name, value) }
             body.append("<button class='toggle' aria-pressed='$current'><span>${esc(title)}</span><span class='switch' aria-hidden='true'></span></button></form>")
         }
         fun numbers(title: String, key: String, current: Int, options: List<Int>) =
@@ -463,7 +464,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             p.size == 3 && p[0] == "remote" && p[1] in setOf("live", "buttons") &&
                 RemoteButton.entries.any { it.name == p[2] && it.liveOnly == (p[1] == "live") } ||
             p.size == 2 && p[0] == "feed" && p[1].matches(Regex("[a-f0-9]{64}")) ||
-            p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "bindings", "logos", "sourceguide", "advanced", "group-types") ||
+            p.size == 2 && p[0] in setOf("source", "policy", "connection", "add", "bindings", "logos", "sourceguide", "advanced", "group-types", "channels") ||
             p.size == 3 && p[0] == "mapping" && p[2].matches(Regex("[a-f0-9]{64}")) ||
             p.size == 4 && p[0] == "groups" && p[3].toIntOrNull()?.let { it in 0..1000 } == true ||
             p.size == 5 && p[0] == "groupblock" && (p[3] == "OTHER" || GroupPrefix.valid(p[3])) &&
@@ -474,7 +475,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     override fun renderQuery(section: String, csrf: String, query: Map<String, String>): String = runBlocking(scope.coroutineContext) {
         withTimeout(7000L) {
             require(validRoute(section))
-            require(query.isEmpty() || section.startsWith("bindings/") || section.startsWith("mapping/"))
+            require(query.isEmpty() || section.startsWith("bindings/") || section.startsWith("mapping/") || section.startsWith("channels/"))
             Page(section, csrf).apply {
                 when (section) {
                     "playlists" -> {
@@ -928,6 +929,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                             else -> context.getString(R.string.epg_source_count, selection.size)
                                         }
                                         link("sourceguide/${s.id}", label(R.string.playlist_epg_sources), value)
+                                        if (s.enabled) link("channels/${s.id}", label(R.string.playlist_manage_channels))
                                     }
                                     val kinds = kinds(s)
                                     if (kinds.isNotEmpty())
@@ -974,6 +976,36 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 link("connection/${s.id}", label(R.string.lan_web_edit_connection))
                                 if (s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
                                     link("policy/${s.id}", label(R.string.tmdb_source_policy))
+                            }
+                            "channels" -> {
+                                require(s.enabled && s.loadLive)
+                                heading(s.name + " · " + label(R.string.playlist_manage_channels))
+                                val catalog = graph.catalogReader.sources.first().firstOrNull { it.sourceId == s.id }
+                                if (catalog == null) info(label(R.string.guide_no_catalog))
+                                else {
+                                    val index = graph.catalogReader.index(catalog)
+                                    val p = policy(s.id, MediaKind.LIVE)
+                                    val q = query["q"].orEmpty().take(120)
+                                    val hidden = query["filter"] == "hidden"
+                                    val page = query["page"]?.toIntOrNull()?.takeIf { it in 0..2000 } ?: 0
+                                    val params = mapOf("q" to q, "filter" to if (hidden) "hidden" else "all")
+                                    searchForm(q)
+                                    queryLink(section, params + ("filter" to if (hidden) "all" else "hidden"),
+                                        label(if (hidden) R.string.epg_binding_channels else R.string.playlist_hidden_channels))
+                                    val names = index.groups.associate { it.id to it.name }
+                                    val rows = index.snapshotRows().asSequence().filter {
+                                        (!hidden || !p.channelVisible(it.ref.stableId)) &&
+                                            (q.isBlank() || it.title.contains(q, ignoreCase = true) ||
+                                                names[it.groupId].orEmpty().contains(q, ignoreCase = true))
+                                    }.drop(page * 50).take(51).toList()
+                                    rows.take(50).forEach { row ->
+                                        flag(row.title + " · " + names[row.groupId].orEmpty(), "channel:${row.ref.stableId}",
+                                            p.channelVisible(row.ref.stableId), params + ("page" to page.toString()))
+                                    }
+                                    if (rows.isEmpty()) info(label(R.string.epg_binding_empty))
+                                    if (page > 0) queryLink(section, params + ("page" to (page - 1).toString()), label(R.string.epg_binding_previous))
+                                    if (rows.size > 50) queryLink(section, params + ("page" to (page + 1).toString()), label(R.string.epg_binding_next))
+                                }
                             }
                             "group-types" -> {
                                 heading(label(R.string.playlist_manage_groups))
@@ -1097,6 +1129,18 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 val old = if (route[0] == "feed") lanGuideFeedUrl(settings.guideFeeds.first(), route[1]) ?: errorValue() else null
                 val url = fields.getValue("url").ifBlank { old.orEmpty() }
                 settings.saveGuideFeed(old, url, fields.getValue("name"))
+                return@withTimeout true
+            }
+            if (route[0] == "channels") {
+                require(fields.keys == setOf("field", "value", "q", "filter", "page"))
+                require(fields.getValue("q").length <= 120 && fields.getValue("filter") in setOf("all", "hidden") &&
+                    fields.getValue("page").toIntOrNull()?.let { it in 0..2000 } == true)
+                val catalog = graph.catalogReader.sources.first().firstOrNull { it.sourceId == route[1] } ?: errorValue()
+                val field = fields.getValue("field")
+                require(field.startsWith("channel:"))
+                val id = field.removePrefix("channel:")
+                require(graph.catalogReader.index(catalog).find(id) != null)
+                settings.updatePlaylistGroups(catalog.sourceId) { it.setChannelVisible(id, boolean(fields.getValue("value"))) }
                 return@withTimeout true
             }
             require(fields.keys == setOf("field", "value"))

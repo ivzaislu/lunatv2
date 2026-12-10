@@ -499,6 +499,8 @@
     <string name="playlist_epg_auto">Автоматически / общие источники</string>
     <string name="playlist_epg_configured">Источник плейлиста</string>
     <string name="playlist_not_set">Не указан</string>
+    <string name="playlist_manage_channels">Управление каналами</string>
+    <string name="playlist_hidden_channels">Только скрытые каналы</string>
     <string name="playlist_manage_groups">Управление группами</string>
     <string name="playlist_updates">Обновление и статус</string>
     <string name="playlist_update">Обновить каталог каналов</string>

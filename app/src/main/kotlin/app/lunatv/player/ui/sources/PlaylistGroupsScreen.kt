@@ -142,6 +142,9 @@ private fun ContentGroupsScreen(source: Source, kind: MediaKind, first: FocusReq
                     SettingRow(stringResource(R.string.playlist_show_new_groups), {
                         update { it.setShowNew(ids, !it.showNew) }
                     }, checked = policy.showNew)
+                    if (live) SettingsPageLink(stringResource(R.string.playlist_manage_channels)) { input ->
+                        PlaylistChannelsScreen(source.id, input)
+                    }
                     SettingsHeading(stringResource(R.string.ui_groups))
                 }
             }
@@ -279,4 +282,75 @@ private fun GroupBlockScreen(prefix: String?, rows: List<GroupRow>, sourceId: St
         }
     }
     LaunchedEffect(Unit) { withFrameNanos {}; runCatching { first.requestFocus() } }
+}
+
+
+/** Read the original immutable index, including hidden rows, so toggling is reversible.
+ * No channel URL or provider call is needed. Retain only one 50-row page. */
+@Composable
+internal fun PlaylistChannelsScreen(sourceId: String, first: FocusRequester) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val catalogs by graph.catalogReader.sources.collectAsStateWithLifecycle(initialValue = null)
+    val source = catalogs?.firstOrNull { it.sourceId == sourceId }
+    val editor = rememberGroupEditor(sourceId, MediaKind.LIVE)
+    val policy = editor.policy
+    var index by remember(source) { mutableStateOf<PlaylistIndex?>(null) }
+    var failed by remember(source) { mutableStateOf(false) }
+    LaunchedEffect(source) {
+        try { index = source?.let { graph.catalogReader.index(it) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    var group by remember(sourceId) { mutableStateOf<String?>(null) }
+    var query by remember(sourceId) { mutableStateOf("") }
+    var hiddenOnly by remember(sourceId) { mutableStateOf(false) }
+    var page by remember(source, group, query, hiddenOnly) { mutableIntStateOf(0) }
+    val base = index
+    val selectedGroup = base?.groups?.firstOrNull { it.id == group }
+    val groups = remember(base) { listOf<PlaylistGroup?>(null) + base?.groups.orEmpty() }
+    val result by produceState<Pair<List<PlaylistListing>, Boolean>?>(null, base, policy?.hiddenChannels, group, query, hiddenOnly, page) {
+        value = null
+        if (base != null && policy != null) value = withContext(Dispatchers.Default) {
+            val needle = query.trim()
+            val rows = base.snapshotRows().asSequence().filter {
+                (group == null || it.groupId == group) &&
+                    (!hiddenOnly || !policy.channelVisible(it.ref.stableId)) &&
+                    (needle.isEmpty() || it.title.contains(needle, ignoreCase = true))
+            }.drop(page * 50).take(51).toList()
+            rows.take(50) to (rows.size > 50)
+        }
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        if (failed || editor.failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, style = T.MenuValue)
+        if (catalogs != null && source == null) Text(stringResource(R.string.guide_no_catalog), color = C.Secondary, style = T.MenuValue)
+        else if (base == null || policy == null) Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
+        else {
+            SettingChoice(stringResource(R.string.ui_groups), groups, selectedGroup,
+                title = { it?.name?.ifBlank { stringResource(R.string.catalog_ungrouped) } ?: stringResource(R.string.playlist_show_all_groups) },
+                modifier = Modifier.focusRequester(first)) { group = it?.id }
+            app.lunatv.player.ui.components.TvEditableField(stringResource(R.string.ui_search), query, { query = it.take(120) })
+            SettingRow(stringResource(R.string.playlist_hidden_channels), { hiddenOnly = !hiddenOnly }, checked = hiddenOnly)
+            val groupNames = remember(base) { base.groups.associate { it.id to it.name } }
+            val loaded = result
+            if (loaded == null) Text(stringResource(R.string.ui_loading), color = C.Secondary)
+            else {
+                if (loaded.first.isEmpty()) Text(stringResource(R.string.epg_binding_empty), color = C.Secondary)
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                    items(loaded.first, key = { it.ref.stableId }) { row ->
+                        SettingRow(row.title, { editor.update { it.setChannelVisible(row.ref.stableId, !policy.channelVisible(row.ref.stableId)) } },
+                            hint = groupNames[row.groupId], checked = policy.channelVisible(row.ref.stableId), channelTitle = true)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    app.lunatv.player.ui.TvButton(stringResource(R.string.epg_binding_previous), { page-- },
+                        Modifier.weight(1f), enabled = page > 0)
+                    app.lunatv.player.ui.TvButton(stringResource(R.string.epg_binding_next), { page++ },
+                        Modifier.weight(1f), enabled = loaded.second)
+                }
+            }
+        }
+    }
+    LaunchedEffect(base != null && policy != null) {
+        if (base != null && policy != null) { withFrameNanos {}; runCatching { first.requestFocus() } }
+    }
 }

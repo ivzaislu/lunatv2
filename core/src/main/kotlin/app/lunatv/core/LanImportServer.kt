@@ -264,6 +264,9 @@ class LanImportServer(
                 section.startsWith("feed/") && fields["field"] == "refresh" -> path
                 section.startsWith("feed/") -> "/panel/guide/feeds"
                 section.startsWith("mapping/") -> "/panel/bindings/" + section.split('/')[1]
+                section.startsWith("channels/") -> path + "?" + listOf("q", "filter", "page").joinToString("&") { key ->
+                    key + "=" + java.net.URLEncoder.encode(fields[key].orEmpty(), "UTF-8")
+                }
                 section.startsWith("source/") && fields["field"] == "delete" && fields["value"] == "confirm" -> "/panel/playlists"
                 else -> path
             }

@@ -109,10 +109,21 @@ class PlaylistIndex private constructor(
     }
     /** Preserve original refs/ordinals; only navigation visibility/order changes. */
     fun withGroups(policy: PlaylistGroupPolicy): PlaylistIndex {
-        if (!policy.restrictsGroups && !policy.alphabetical) return this
+        if (!policy.restrictsGroups && !policy.alphabetical && policy.hiddenChannels.isEmpty()) return this
         val visible = (if (policy.restrictsGroups) groups.filter { policy.visible(it.id, it.name) } else groups)
             .let { if (policy.alphabetical) it.map { row -> row to row.name.lowercase(Locale.ROOT) }
                 .sortedBy { it.second }.map { it.first } else it }
+        if (policy.hiddenChannels.isNotEmpty()) {
+            val ids = visible.mapTo(HashSet()) { it.id }
+            val rows = all.filter { it.groupId in ids && policy.channelVisible(it.ref.stableId) }
+            val buckets = rows.groupBy { it.groupId }
+            val counts = visible.mapNotNull { group ->
+                buckets[group.id]?.size?.let { count ->
+                    if (count == group.count) group else PlaylistGroup(group.id, group.name, count)
+                }
+            }
+            return PlaylistIndex(sourceId, generation, counts, rows, buckets)
+        }
         if (visible == groups) return this
         if (visible.size == groups.size) return PlaylistIndex(sourceId, generation, visible, all, grouped)
         val ids = visible.mapTo(HashSet()) { it.id }
@@ -258,7 +269,13 @@ object GroupPrefix {
 
 data class PlaylistGroupPolicy(val alphabetical: Boolean = false, val showNew: Boolean = true,
                                val overrides: Map<String, Boolean> = emptyMap(),
-                               val disabledPrefixes: Set<String> = emptySet()) {
+                               val disabledPrefixes: Set<String> = emptySet(),
+                               val hiddenChannels: Set<String> = emptySet()) {
+    fun channelVisible(id: String) = id !in hiddenChannels
+    fun setChannelVisible(id: String, visible: Boolean): PlaylistGroupPolicy {
+        require(id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' })
+        return copy(hiddenChannels = if (visible) hiddenChannels - id else hiddenChannels + id)
+    }
     fun visible(id: String) = overrides[id] ?: showNew
     fun visible(id: String, name: String) = visible(id) &&
         (disabledPrefixes.isEmpty() || GroupPrefix.code(name)?.let { it !in disabledPrefixes } != false)

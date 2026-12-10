@@ -92,8 +92,14 @@ class SettingsRepository(context: Context) {
             require(prefixes.length() <= 20_000)
             (0 until prefixes.length()).map { prefixes.getString(it) }.filter(GroupPrefix::valid).toSet()
         }
+        val channels = json.optJSONArray("hiddenChannels")
+        val hidden = if (channels == null) emptySet() else {
+            require(channels.length() <= 20_000)
+            (0 until channels.length()).map { channels.getString(it) }
+                .filter { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }.toSet()
+        }
         PlaylistGroupPolicy(json.optBoolean("alphabetical"), json.optBoolean("showNew", true),
-            overrides.keys().asSequence().associateWith { overrides.getBoolean(it) }, disabled)
+            overrides.keys().asSequence().associateWith { overrides.getBoolean(it) }, disabled, hidden)
     }.getOrDefault(PlaylistGroupPolicy())
 
     internal val playlistGroups = store.data.map { p ->
@@ -109,9 +115,13 @@ class SettingsRepository(context: Context) {
             val next = change(decodeGroupPolicy(p[key]))
             require(next.overrides.size <= 20_000 && next.overrides.keys.all { it.length == 64 })
             require(next.disabledPrefixes.size <= 20_000 && next.disabledPrefixes.all(GroupPrefix::valid))
+            require(next.hiddenChannels.size <= 20_000 && next.hiddenChannels.all {
+                it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
+            })
             p[key] = JSONObject().put("alphabetical", next.alphabetical).put("showNew", next.showNew)
                 .put("overrides", JSONObject(next.overrides))
-                .put("disabledPrefixes", JSONArray(next.disabledPrefixes.sorted())).toString()
+                .put("disabledPrefixes", JSONArray(next.disabledPrefixes.sorted()))
+                .put("hiddenChannels", JSONArray(next.hiddenChannels.sorted())).toString()
         }
     }
 

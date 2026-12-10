@@ -498,6 +498,8 @@
     <string name="playlist_epg_auto">Automatic / global sources</string>
     <string name="playlist_epg_configured">Playlist-specific source</string>
     <string name="playlist_not_set">Not set</string>
+    <string name="playlist_manage_channels">Manage channels</string>
+    <string name="playlist_hidden_channels">Hidden channels only</string>
     <string name="playlist_manage_groups">Manage groups</string>
     <string name="playlist_updates">Updates and status</string>
     <string name="playlist_update">Update channel catalog</string>
