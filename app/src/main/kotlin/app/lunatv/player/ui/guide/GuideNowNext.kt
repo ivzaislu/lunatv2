@@ -3,6 +3,9 @@ package app.lunatv.player.ui.guide
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lunatv.core.GuidePreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -39,21 +42,24 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     var loaded by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) { mutableStateOf(false) }
     var failed by remember(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(service, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
-        while (true) {
-            now = System.currentTimeMillis()
-            try {
-                value = service.nowNext(ref, now)
-                if ((value?.current == null || value?.next == null) && graph.catalogReader.mayHaveNativeGuide(ref)) {
-                    // Debounce zapping: the previous channel's effect is cancelled.
-                    delay(250)
-                    value = service.nowNext(ref, now, warmNative = true) ?: value
-                }
-                failed = false
-                loaded = true
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true; loaded = true }
-            delay(15_000)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(service, lifecycle, ref.sourceId, ref.generation, ref.stableId, ref.ordinal, mapping, feeds, publication) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                try {
+                    value = service.nowNext(ref, now)
+                    if ((value?.current == null || value?.next == null) && graph.catalogReader.mayHaveNativeGuide(ref)) {
+                        // Debounce zapping: the previous channel's effect is cancelled.
+                        delay(250)
+                        value = service.nowNext(ref, now, warmNative = true) ?: value
+                    }
+                    failed = false
+                    loaded = true
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { failed = true; loaded = true }
+                delay(15_000)
+            }
         }
     }
     val data = value
