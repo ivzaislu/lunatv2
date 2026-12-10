@@ -541,10 +541,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     // Access only inside a database transaction; generation keys prevent stale mappings.
     private var aliasKey: Pair<String, String>? = null
     private var aliasIndex: EpgAliasIndex? = null
+    // Numeric diagnostic/test hook: no alias names, IDs or provider data.
+    internal fun aliasIndexReady() = transaction { aliasIndex != null }
     private var aliasOwners: Map<String, Pair<String,String>> = emptyMap()
     private fun index(snapshot: EpgSnapshot): EpgAliasIndex? {
         val key = snapshot.sourceId to snapshot.generation
         if (aliasKey == key) return aliasIndex
+        val started = System.nanoTime()
         val parts = members(snapshot)
         val count = if (parts.isEmpty()) dao.aliasCount(snapshot.sourceId, snapshot.generation)
             else parts.sumOf { dao.aliasCount(it.sourceId, it.generation) }
@@ -561,7 +564,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         aliasIndex = rows?.let(::EpgAliasIndex)
         aliasKey = key
         EpgDiagnostics.event(DiagnosticEvent.EPG_ALIAS_INDEX, DiagnosticField.ENTRIES to count.toLong(),
-            DiagnosticField.SKIPPED to if (aliasIndex == null) 1L else 0L)
+            DiagnosticField.SKIPPED to if (aliasIndex == null) 1L else 0L,
+            DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
         return aliasIndex
     }
 
@@ -573,6 +577,14 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
 
     private fun computeMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
+        // A positive exact/manual match is authoritative. Avoid materializing all
+        // alias rows and normalizing their names before displaying the first channel.
+        // Negative lookups still use the existing complete matcher, including legacy
+        // alias-only rows and manual/ambiguous-match semantics.
+        if (aliasKey != (snapshot.sourceId to snapshot.generation) || aliasIndex == null) {
+            if (manual != null && existsFor(snapshot, manual)) return EpgMatch(manual, EpgMatchKind.MANUAL)
+            if (manual == null && exact != null && existsFor(snapshot, exact)) return EpgMatch(exact, EpgMatchKind.EXACT)
+        }
         val index = index(snapshot)
         // Manifest import guarantees a sentinel for every stored channel. Old merged
         // snapshots may lack one, so keep their exact-ID SQL fallback.

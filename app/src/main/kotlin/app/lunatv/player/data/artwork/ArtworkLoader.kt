@@ -32,7 +32,9 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             usage?.maxBytes ?: 0L, diskHits.get(), networkRequests.get())
     }
     fun trimMemory() { cache.evictAll(); misses.evictAll() }
-    private val permits = Semaphore(3)
+    private val networkPermits = Semaphore(3)
+    // Slow network misses must not occupy the slots needed for cached images.
+    private val localPermits = Semaphore(2)
     // Fixed stripes avoid an unbounded per-URL mutex map. A cancelled caller
     // releases its stripe, so another visible row can retry independently.
     private val stripes = Array(64) { Mutex() }
@@ -96,7 +98,8 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                     ?: if (recentMiss(key)) {
                         diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
                         null
-                    } else permits.withPermit {
+                    } else {
+                    val local = localPermits.withPermit {
                     val saved = withContext(Dispatchers.IO) { disk?.read(diskKey, channelLogo) }
                     if (saved != null) {
                         val decoded = withContext(Dispatchers.IO) { decode(saved.bytes, maxSide) }
@@ -110,7 +113,11 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         }
                         withContext(Dispatchers.IO) { disk?.discard(diskKey, channelLogo) }
                     }
-                    if (cacheOnly) return@withPermit null
+                    null
+                    }
+                    if (local != null) local
+                    else if (cacheOnly) null
+                    else networkPermits.withPermit {
                     networkRequests.incrementAndGet()
                     val fetched = http.fetchResult(url, channelLogo)
                     val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
@@ -133,6 +140,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         })
                     }
                     decoded
+                    }
                 }
             }
             if (bitmap != null) return bitmap

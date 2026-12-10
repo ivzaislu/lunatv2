@@ -19,6 +19,24 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun exactAndManualMatchesDoNotBuildAliasIndexBeforeFirstGuideRead() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin("source")
+                cache.append(listOf(row("source", generation, "Programme")))
+                cache.appendNames(listOf(EpgChannelNameRow("source", generation, "channel", "", "Example Channel")))
+                val snapshot = EpgSnapshot("source", "key", generation, 0, 1000, 100)
+                cache.publish(snapshot) {}
+                assertEquals("channel", cache.resolveChannel(snapshot, "channel", emptyList(), null))
+                assertEquals("channel", cache.resolveChannel(snapshot, null, emptyList(), "channel"))
+                assertFalse(cache.aliasIndexReady())
+                assertEquals("channel", cache.resolveChannel(snapshot, null, listOf("Example Channel"), null))
+                assertTrue(cache.aliasIndexReady())
+                assertNull(cache.resolveChannel(snapshot, "channel", emptyList(), "missing"))
+            }
+    }
+
     @Test fun memoryTrimPreservesPublishedGuideAndMatching() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->
