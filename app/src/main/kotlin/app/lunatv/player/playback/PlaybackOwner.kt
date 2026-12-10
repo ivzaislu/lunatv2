@@ -105,6 +105,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
     fun selectLive(queue: LiveZap, index: Int, preferences: PlaybackPreferences): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
+        if (queue.visibility?.policies != current.queue.visibility?.policies) return false
         val row = queue.rows.getOrNull(index) ?: return false
         if (queue.sourceRows !== current.queue.sourceRows &&
             (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation)) return false
@@ -122,6 +123,7 @@ internal class PlaybackOwner(val session: PlaybackSession,
                       resolveArchive: suspend (PlaylistRef, GuideProgramme) -> PlayableStream): Boolean {
         if (mode != PlaybackMode.FULLSCREEN) return false
         val current = launch?.liveTarget ?: return false
+        if (queue.visibility?.policies != current.queue.visibility?.policies) return false
         val row = queue.rows.getOrNull(index) ?: return false
         if (queue.sourceRows !== current.queue.sourceRows &&
             (row.ref.sourceId != current.ref.sourceId || row.ref.generation != current.ref.generation)) return false

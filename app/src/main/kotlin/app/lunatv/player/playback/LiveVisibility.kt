@@ -15,6 +15,15 @@ import kotlinx.coroutines.withContext
 /** Only policy changes trigger local index work. Keep source generations and
  * the active playback request separate from the replaceable navigation queue. */
 internal suspend fun AppGraph.observeLiveVisibility(owner: PlaybackOwner) {
+    // No additional policy subscription while browsing without a live queue.
+    snapshotFlow { owner.launch?.liveTarget != null || owner.previousLive != null }
+        .collectLatest { hasLive ->
+            if (!hasLive) return@collectLatest
+            observeActiveVisibility(owner)
+        }
+}
+
+private suspend fun AppGraph.observeActiveVisibility(owner: PlaybackOwner) {
     snapshotFlow { owner.launch }.combine(settings.playlistGroups) { launch, policies -> launch to policies }
         .collectLatest { (launch, policies) ->
             owner.invalidatePreviousVisibility(policies)
