@@ -40,8 +40,10 @@ import app.lunatv.player.navigation.Section
 import app.lunatv.player.playback.LiveTarget
 import app.lunatv.player.playback.LiveZap
 import app.lunatv.player.ui.components.LiveLogo
+import app.lunatv.player.ui.components.LiveLogoLookahead
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.guide.halfHourStart
+import app.lunatv.player.ui.guide.mergeVisibleGuideSchedules
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -118,6 +120,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
     val repository = remember(graph, rows) { graph.guideRepository(rows) }
     val channelFocus = remember { FocusRequester() }
     val channelList = rememberLazyListState(initialFirstVisibleItemIndex = activeIndex.coerceAtLeast(0))
+    LiveLogoLookahead(rows, channelList, showLogos && level == LiveLevel.CHANNELS && !epgFocused)
     val openedAt = remember { System.currentTimeMillis() }
     var now by remember { mutableLongStateOf(openedAt) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
@@ -203,23 +206,16 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                             // The clock updates progress locally, not the database key.
                             val start = halfHourStart(now)
                             val window = remember(start) { GuideWindow(start, start + GuideTimeline.WINDOW_MS) }
-                            var schedules by remember(repository, feeds, mappings, revision) {
+                            var schedules by remember(repository, window, feeds, mappings, revision) {
                                 mutableStateOf<List<GuideSchedule>>(emptyList())
                             }
                             LaunchedEffect(repository, refs, window, feeds, mappings, revision) {
                                 try {
-                                    // Visible channels first, even when the current channel is
-                                    // halfway through a large playlist page.
-                                    if (refs.size > 12) {
-                                        val first = (channelList.firstVisibleItemIndex - page).coerceIn(0, refs.lastIndex)
-                                        val visible = refs.subList(first, minOf(refs.size, first + 12))
-                                        val quick = repository.cachedSchedulesForRefs(visible, window)
-                                        if (quick != null) {
-                                            schedules = quick
-                                            val rest = repository.cachedSchedulesForRefs(refs.filterNot { it in visible }, window)
-                                            if (rest != null && repository.cacheRevision.value == revision) schedules = quick + rest
-                                        } else schedules = repository.cachedSchedulesForRefs(refs, window).orEmpty()
-                                    } else schedules = repository.cachedSchedulesForRefs(refs, window).orEmpty()
+                                    val result = repository.cachedVisibleSchedules(refs, channelList.firstVisibleItemIndex - page,
+                                        window) { visible ->
+                                        schedules = mergeVisibleGuideSchedules(schedules, visible, refs)
+                                    }
+                                    if (repository.cacheRevision.value == revision) schedules = result.orEmpty()
                                 } catch (e: CancellationException) { throw e }
                                 catch (_: Exception) { /* Keep already loaded visible schedules. */ }
                             }

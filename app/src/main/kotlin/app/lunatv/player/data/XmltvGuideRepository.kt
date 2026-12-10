@@ -76,17 +76,24 @@ internal class XmltvGuideRepository(
             val partitions = requested.groupBy { it.sourceId to it.generation }
             if (partitions.size > 1) {
                 val result = ArrayList<GuideSchedule>()
+                var available = false
                 for (part in partitions.values) {
-                    result.addAll(cachedSchedulesForRefs(part, window) ?: return@withContext null)
+                    val cached = cachedSchedulesForRefs(part, window) ?: continue
+                    available = true
+                    result.addAll(cached)
                 }
+                if (!available) return@withContext null
                 val byKey = result.associateBy { it.channel }
-                return@withContext GuidePolicy.validate(channels, channels.map { byKey.getValue(it) })
+                return@withContext GuidePolicy.validate(channels, channels.mapNotNull { byKey[it] })
             }
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
                 if (reader.hasNativeGuide(first)) {
-                    val native = requested.map { reader.nativeCached(it, window) ?: return@withContext null }
+                    // A missing native row must not hide cached rows in this
+                    // source, or any XMLTV rows in a combined catalogue.
+                    val native = requested.mapNotNull { reader.nativeCached(it, window) }
+                    if (native.isEmpty()) return@withContext null
                     mutableStatus.value = GuideCacheStatus.READY
                     return@withContext GuidePolicy.validate(channels, native)
                 }
@@ -102,6 +109,28 @@ internal class XmltvGuideRepository(
                 fresh.shiftMinutes != input.shiftMinutes || fresh.names != input.names || fresh.selectedScopes != input.selectedScopes) throw CatalogChanged()
             GuidePolicy.validate(channels, result.second)
         }
+
+    /** Both the grid and the player list consume this local-only page reader.
+     * Publish the visible part first, then the rest; missing rows never block
+     * unrelated cached channels. Keep a single publication version throughout. */
+    suspend fun cachedVisibleSchedules(requested: List<PlaylistRef>, firstVisibleOffset: Int,
+                                       window: GuideWindow,
+                                       onVisible: (List<GuideSchedule>) -> Unit): List<GuideSchedule>? {
+        require(requested.size <= 50)
+        if (requested.size <= 12) return cachedSchedulesForRefs(requested, window)
+        val version = cacheRevision.value
+        val first = firstVisibleOffset.coerceIn(0, requested.lastIndex)
+        val visible = requested.subList(first, minOf(requested.size, first + 12))
+        val firstRows = cachedSchedulesForRefs(visible, window)
+        if (cacheRevision.value != version) return null
+        if (firstRows != null) onVisible(firstRows)
+        val remaining = requested.filterNot { it in visible }
+        val rest = cachedSchedulesForRefs(remaining, window)
+        if (cacheRevision.value != version) return null
+        if (firstRows == null && rest == null) return null
+        val byKey = (firstRows.orEmpty() + rest.orEmpty()).associateBy { it.channel }
+        return requested.mapNotNull { byKey[GuideChannelKey(it.sourceId, it.stableId)] }
+    }
 
     override suspend fun schedules(channels: List<GuideChannelKey>, window: GuideWindow): List<GuideSchedule> =
         withContext(Dispatchers.IO) {

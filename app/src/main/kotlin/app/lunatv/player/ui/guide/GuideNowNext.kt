@@ -44,7 +44,7 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
             now = System.currentTimeMillis()
             try {
                 value = service.nowNext(ref, now)
-                if (value?.current == null || value?.next == null) {
+                if ((value?.current == null || value?.next == null) && graph.catalogReader.mayHaveNativeGuide(ref)) {
                     // Debounce zapping: the previous channel's effect is cancelled.
                     delay(250)
                     value = service.nowNext(ref, now, warmNative = true) ?: value

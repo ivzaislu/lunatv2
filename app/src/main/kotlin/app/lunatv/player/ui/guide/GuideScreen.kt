@@ -56,14 +56,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
-import app.lunatv.player.ui.components.loadLiveLogo
+import app.lunatv.player.ui.components.LiveLogoLookahead
 
-internal fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
-    timeInMillis = now
-    set(Calendar.MINUTE, get(Calendar.MINUTE) / 30 * 30)
-    set(Calendar.SECOND, 0)
-    set(Calendar.MILLISECOND, 0)
-}.timeInMillis
+internal fun halfHourStart(now: Long): Long = GuideTimeline.halfHourStart(now)
+
+/** Bound retained UI rows to the new page while replacing freshly read rows. */
+internal fun mergeVisibleGuideSchedules(old: List<GuideSchedule>, fresh: List<GuideSchedule>,
+                                       refs: List<PlaylistRef>): List<GuideSchedule> {
+    val byKey = (old + fresh).associateBy { it.channel }
+    return refs.mapNotNull { byKey[GuideChannelKey(it.sourceId, it.stableId)] }
+}
 
 private data class GuideCursor(val rowId: String, val rowIndex: Int, val anchorMs: Long)
 private data class GuideRowRead(val window: GuideWindow, val schedule: GuideSchedule?, val complete: Boolean)
@@ -117,25 +119,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         val from = batchStart.coerceIn(0, channels.size)
         channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
     }
-    // Only the next few rows, and only from RAM/disk. Visible rows retain priority
-    // and a scroll or screen change cancels the local warm-up.
-    LaunchedEffect(graph, list, channels, showLogos) {
-        if (!showLogos) return@LaunchedEffect
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-            .collectLatest { last ->
-                if (last < 0) return@collectLatest
-                delay(400)
-                val appearance = graph.settings.appearance.first()
-                if (!appearance.showChannelLogos) return@collectLatest
-                val overrides = graph.settings.playlistLogos.first()
-                for (i in last + 1 until minOf(channels.size, last + 9)) {
-                    val ref = channels[i].ref
-                    try { loadLiveLogo(graph, ref, overrides[ref.sourceId] ?: appearance.channelLogoSource, cacheOnly = true) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { /* local warm-up is optional */ }
-                }
-            }
-    }
+    LiveLogoLookahead(channels, list, showLogos)
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val cacheRevision by repository.cacheRevision.collectAsStateWithLifecycle()
@@ -150,19 +134,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
 
     LaunchedEffect(repository, windowRefs, baseWindow, feeds, mappings, cacheRevision) {
         try {
-            // Publish a small first batch before reading the rest of the 50-row window.
-            // This also avoids waiting for off-screen rows on slower TV storage.
-            if (windowRefs.size > 12) {
-                val first = (list.firstVisibleItemIndex - batchStart).coerceIn(0, windowRefs.lastIndex)
-                val visible = windowRefs.subList(first, minOf(windowRefs.size, first + 12))
-                val quick = repository.cachedSchedulesForRefs(visible, baseWindow)
-                if (quick != null) {
-                    cached = quick
-                    val remaining = windowRefs.filterNot { it in visible }
-                    val rest = repository.cachedSchedulesForRefs(remaining, baseWindow)
-                    if (rest != null && repository.cacheRevision.value == cacheRevision) cached = quick + rest
-                } else cached = repository.cachedSchedulesForRefs(windowRefs, baseWindow)
-            } else cached = repository.cachedSchedulesForRefs(windowRefs, baseWindow)
+            val result = repository.cachedVisibleSchedules(windowRefs, list.firstVisibleItemIndex - batchStart,
+                baseWindow) { visible ->
+                // Keep overlapping rows during a page change; a partial result
+                // must not blank rows that already have a compatible schedule.
+                cached = mergeVisibleGuideSchedules(cached.orEmpty(), visible, windowRefs)
+            }
+            if (repository.cacheRevision.value == cacheRevision) cached = result
         }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadFailed = true }

@@ -245,25 +245,20 @@ internal class EpgService(
             val manual = if (input.shared) mappings.first()[key.mediaId] else null
             if (!input.shared && id == null) return@withContext null
             val fingerprint = input.fingerprint(ref)
-            // Bound lookahead, and permit a near-end snapshot to return its current show.
-            val rawNow = now - input.offsetMs
-            val scope = input.scope(ref)
-            val snapshot = cache.snapshot(scope)?.takeIf {
-                it.fingerprint == fingerprint && rawNow >= it.startMs && rawNow < it.endMs
-            } ?: return@withContext null
-            val end = minOf(rawNow + 24 * 3600000L, snapshot.endMs)
-            val rows = if (input.shared) cache.readResolved(scope, fingerprint, id, input.names[key].orEmpty(), manual, rawNow, end, input.selectedScopes)
-                else cache.readPublished(scope, fingerprint, requireNotNull(id), rawNow, end)
-            val schedule = GuideSchedule(key, rows.map {
-                GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs, it.title, it.description)
-            })
+            val start = GuideTimeline.halfHourStart(now).coerceAtLeast(0)
+            val raw = input.rawWindow(GuideWindow(start, start + GuideTimeline.WINDOW_MS))
+            val rows = cache.readNowNext(input.scope(ref), fingerprint, id, input.names[key].orEmpty(),
+                manual, input.shared, input.selectedScopes, now - input.offsetMs, raw.startMs, raw.endMs)
+                ?: return@withContext null
+            fun programme(row: EpgProgrammeRow?) = row?.let {
+                GuideProgramme(key, it.programmeId, it.startMs + input.offsetMs, it.endMs + input.offsetMs,
+                    it.title, it.description, it.catchupId)
+            }
             currentCoroutineContext().ensureActive()
             val fresh = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { null } ?: return@withContext null
             if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.names != input.names || fresh.shiftMinutes != input.shiftMinutes || fresh.selectedScopes != input.selectedScopes) return@withContext null
-            val current = GuidePolicy.current(schedule, now)
-            val next = GuidePolicy.next(schedule, now)
-            if (current == null && next == null) null else EpgNowNext(current, next)
+            EpgNowNext(programme(rows.first), programme(rows.second))
         }
 
     /** Separate from refresh: no HTTP, no programme reads and no full catalogue index.

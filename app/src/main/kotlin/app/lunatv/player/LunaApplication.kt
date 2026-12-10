@@ -12,6 +12,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import app.lunatv.core.PlaylistListing
 import app.lunatv.core.MediaKind
 import kotlinx.coroutines.delay
@@ -88,6 +91,9 @@ class AppGraph(app: Application) {
     }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }
+    internal val liveLogoSettings: StateFlow<LiveLogoSettings?> by lazy {
+        settings.liveLogoSettings.stateIn(historyScope, SharingStarted.Eagerly, null)
+    }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     internal val lanServer by lazy { LanServerController(app, this, historyScope) }
     private val trimming = java.util.concurrent.atomic.AtomicBoolean()
@@ -111,6 +117,7 @@ class AppGraph(app: Application) {
     init {
         // App-owned, not tied to the settings drawer's composition/lifecycle.
         lanServer
+        liveLogoSettings
         // Warm exactly the default source using local data, never start a network import.
         historyScope.launch {
             try {

@@ -2,15 +2,17 @@ package app.lunatv.player.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.lunatv.core.PlaylistRef
+import app.lunatv.core.PlaylistListing
 import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.LogoOrigin
 import app.lunatv.player.LunaApplication
@@ -20,25 +22,17 @@ import app.lunatv.player.AppGraph
 @Composable
 internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val policyFlow = remember(graph, ref.sourceId) {
-        combine(graph.settings.appearance, graph.settings.playlistLogos) { appearance, overrides ->
-            overrides[ref.sourceId] ?: appearance.channelLogoSource
-        }.distinctUntilChanged()
-    }
-    val policy by policyFlow.collectAsStateWithLifecycle(initialValue = null)
-    val selected = policy ?: run {
+    val state by graph.liveLogoSettings.collectAsStateWithLifecycle()
+    val settings = state ?: run {
         ArtworkImage("logo-settings-loading", modifier, load = { null }, placeholder = placeholder)
         return
     }
+    val selected = settings.policy(ref.sourceId)
     val useEpg = LogoOrigin.EPG in selected.origins
     val publication = if (useEpg) graph.epg.revision.collectAsStateWithLifecycle().value else 0L
-    val feeds = if (useEpg) graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList()).value else emptyList()
-    val mappingFlow = remember(graph, ref.stableId) { graph.settings.guideMappings.map { it[ref.stableId] }.distinctUntilChanged() }
-    val mapping = if (useEpg) mappingFlow.collectAsStateWithLifecycle(initialValue = null).value else null
-    val selectionFlow = remember(graph, ref.sourceId) {
-        graph.settings.playlistGuideSelections.map { it[ref.sourceId] }.distinctUntilChanged()
-    }
-    val selection = if (useEpg) selectionFlow.collectAsStateWithLifecycle(initialValue = null).value else null
+    val feeds = if (useEpg) settings.feeds else emptyList()
+    val mapping = if (useEpg) settings.mappings[ref.stableId] else null
+    val selection = if (useEpg) settings.selections[ref.sourceId] else null
     val visualKey = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, selected, feeds, mapping, selection)
     val key = visualKey + publication
     ArtworkImage(key, modifier, retainKey = visualKey, retainOnFailure = false, load = {
@@ -61,3 +55,35 @@ internal suspend fun loadLiveLogo(graph: AppGraph, ref: PlaylistRef, selected: C
             }
         }
     }
+
+/** Shared, local-only lookahead for both scroll directions and all live list
+ * surfaces. It never queues HTTP, and moving the viewport cancels old work. */
+@Composable
+internal fun LiveLogoLookahead(rows: List<PlaylistListing>, list: LazyListState, enabled: Boolean) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    LaunchedEffect(graph, rows, list, enabled) {
+        if (!enabled) return@LaunchedEffect
+        var previousFirst = -1
+        snapshotFlow {
+            val items = list.layoutInfo.visibleItemsInfo
+            (items.firstOrNull()?.index ?: -1) to (items.lastOrNull()?.index ?: -1)
+        }.collectLatest { (first, last) ->
+            if (first < 0 || last < first) return@collectLatest
+            val forward = first >= previousFirst
+            previousFirst = first
+            delay(150)
+            val settings = graph.liveLogoSettings.value ?: return@collectLatest
+            if (!settings.appearance.showChannelLogos) return@collectLatest
+            for (distance in 1..8) {
+                val indices = if (forward) listOf(last + distance, first - distance)
+                    else listOf(first - distance, last + distance)
+                for (index in indices) {
+                    val ref = rows.getOrNull(index)?.ref ?: continue
+                    try { loadLiveLogo(graph, ref, settings.policy(ref.sourceId), cacheOnly = true) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Optional local lookahead. */ }
+                }
+            }
+        }
+    }
+}

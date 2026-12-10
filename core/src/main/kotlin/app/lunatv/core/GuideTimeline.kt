@@ -10,6 +10,14 @@ data class GuideTimeline(val initialStartMs: Long, private val starts: Map<Strin
         const val WINDOW_MS = 4 * HALF_HOUR
         const val RANGE_MS = 7 * 24 * 60 * 60 * 1000L
 
+        /** Same local half-hour anchor for grid, list and now/next. */
+        fun halfHourStart(now: Long): Long = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            set(java.util.Calendar.MINUTE, get(java.util.Calendar.MINUTE) / 30 * 30)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
         fun focusIndex(cells: List<GuideCell>, anchorMs: Long): Int =
             cells.indexOfFirst { anchorMs >= it.startMs && anchorMs < it.endMs }
                 .let { if (it >= 0) it else if (cells.isNotEmpty() && anchorMs >= cells.last().endMs) cells.lastIndex else 0 }

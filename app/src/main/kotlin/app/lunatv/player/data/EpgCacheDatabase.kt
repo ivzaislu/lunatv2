@@ -68,6 +68,7 @@ internal class EpgRetired(val sourceId: String, val generation: String)
 internal data class EpgMember(val manifest: String, val priority: Int, val sourceId: String, val generation: String,
                               val bindingRevision: String? = null)
 internal data class EpgManifestMatch(val channelId: String, val priority: Int)
+internal data class EpgManifestOwner(val channelId: String, val sourceId: String, val generation: String)
 internal data class EpgStoredStats(val entries: Long, val channels: Int, val firstMs: Long?, val lastMs: Long?)
 
 @Dao
@@ -105,6 +106,10 @@ internal interface EpgCacheDao {
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND n.channelId=:id AND n.normalized='' ORDER BY m.priority LIMIT 1""")
     fun owner(manifest: String, id: String): EpgMember?
+    @Query("""SELECT n.channelId,m.sourceId,m.generation FROM epg_members m JOIN epg_channel_names n
+        ON n.sourceId=m.sourceId AND n.generation=m.generation
+        WHERE m.manifest=:manifest AND n.channelId IN (:ids) AND n.normalized='' ORDER BY m.priority""")
+    fun manifestOwners(manifest: String, ids: List<String>): List<EpgManifestOwner>
     // Suppress aliases of duplicate raw IDs owned by an earlier member.
     @Query("""SELECT n.sourceId,n.generation,n.channelId,n.normalized,n.label,NULL AS iconUrl,m.priority AS feedPriority
         FROM epg_members m JOIN epg_channel_names n ON n.sourceId=m.sourceId AND n.generation=m.generation
@@ -192,6 +197,9 @@ internal interface EpgCacheDao {
         AND channelId = :channel AND startMs < :to AND endMs > :from
         ORDER BY startMs, endMs, programmeId LIMIT 512""")
     fun programmes(source: String, generation: String, channel: String, from: Long, to: Long): List<EpgProgrammeRow>
+    @Query("""SELECT * FROM epg_programmes WHERE sourceId=:source AND generation=:generation AND channelId=:channel
+        AND startMs>=:from AND startMs<:to ORDER BY startMs,endMs,programmeId LIMIT 1""")
+    fun nextProgramme(source: String, generation: String, channel: String, from: Long, to: Long): EpgProgrammeRow?
     @Query("SELECT * FROM epg_programmes WHERE sourceId = :source AND generation = :generation AND channelId IN (:channels) AND startMs < :to AND endMs > :from ORDER BY channelId, startMs, endMs, programmeId LIMIT :limit")
     fun programmeBatch(source: String, generation: String, channels: List<String>, from: Long, to: Long, limit: Int): List<EpgProgrammeRow>
     @Query("DELETE FROM epg_programmes WHERE sourceId = :source AND generation != :keep")
@@ -899,6 +907,30 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         selectedRows(snapshot, id, from, to, selectedScopes)
     }
 
+    /** Now/next shares the grid's normal window instead of reading 24 hours on
+     * every focus/timer change. The indexed one-row fallback handles long shows
+     * and gaps without loading a second large schedule. */
+    fun readNowNext(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,
+                    shared: Boolean, selectedScopes: Set<String>?, now: Long, from: Long, to: Long):
+        Pair<EpgProgrammeRow?, EpgProgrammeRow?>? = transaction {
+        val snapshot = dao.snapshot(scope)?.takeIf {
+            it.fingerprint == fingerprint && now >= it.startMs && now < it.endMs
+        } ?: return@transaction null
+        val id = (if (shared) selectedMatch(snapshot, exact, names, manual, selectedScopes).id else exact)
+            ?: return@transaction null
+        val owner = selectedLocation(snapshot, id, selectedScopes) ?: return@transaction null
+        val start = maxOf(from, snapshot.startMs)
+        val end = minOf(to, snapshot.endMs)
+        if (now !in start until end) return@transaction null
+        val rows = windowRows(owner.first, owner.second, id, start, end)
+        val current = rows.firstOrNull { now >= it.startMs && now < it.endMs }
+        val after = current?.endMs ?: now
+        val limit = minOf(now + 24 * 3600000L, snapshot.endMs)
+        val next = rows.firstOrNull { it.startMs >= after && it.startMs < limit }
+            ?: if (after < limit) dao.nextProgramme(owner.first, owner.second, id, after, limit) else null
+        if (current == null && next == null) null else current to next
+    }
+
     /** Read a complete batch from exactly one published generation; never take import mutex. */
     fun readSchedules(scope: String, fingerprint: String, from: Long, to: Long,
                       keys: List<app.lunatv.core.GuideChannelKey>, input: GuideInput,
@@ -912,9 +944,14 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (input.shared) selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
                 overrides[key.mediaId], input.selectedScopes).id else input.ids[key]
         }
-        val locations = ids.values.filterNotNull().distinct().associateWith { id ->
-            selectedLocation(snapshot, id, input.selectedScopes)
-        }
+        val distinctIds = ids.values.filterNotNull().distinct()
+        val locations = if (input.selectedScopes == null && members(snapshot).isNotEmpty() &&
+            !(aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null)) {
+            // One indexed owner lookup for the complete visible page, not N
+            // independent joins. First member in configured priority owns the ID.
+            dao.manifestOwners(snapshot.generation, distinctIds).distinctBy { it.channelId }
+                .associate { it.channelId to (it.sourceId to it.generation) }
+        } else distinctIds.associateWith { id -> selectedLocation(snapshot, id, input.selectedScopes) }
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
             // Preserve the original per-channel cap even for malformed/dense guide data.

@@ -30,7 +30,13 @@ class ArtworkLoaderTest {
                     .filter { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) != stripe(key) }
                     .distinctBy { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) }.take(2)
                 assertEquals(3, urls.size)
-                repeat(3) { server.enqueue(MockResponse().setResponseCode(404).setHeadersDelay(10, java.util.concurrent.TimeUnit.SECONDS)) }
+                val release = java.util.concurrent.CountDownLatch(1)
+                server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                        release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                        return MockResponse().setResponseCode(404)
+                    }
+                }
                 val disk = ArtworkDiskCache(directory)
                 // Valid 1x1 RGBA PNG fixture, independent of java.desktop and
                 // legacy Robolectric bitmap compression.
@@ -50,9 +56,37 @@ class ArtworkLoaderTest {
                     assertNotNull(cached)
                     assertEquals(3, server.requestCount)
                     assertEquals(1L, loader.cacheUsage().diskHits)
-                } finally { slow.forEach { it.cancel() } }
+                } finally { release.countDown(); slow.awaitAll() }
             }
         } finally { directory.deleteRecursively() }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun scrollingAwayDoesNotRestartAnAdmittedLogoRequestAndReimportReusesBitmap() = runBlocking {
+        MockWebServer().use { server ->
+            val bytes = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg==")
+            val release = java.util.concurrent.CountDownLatch(1)
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    return MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(bytes))
+                }
+            }
+            val loader = ArtworkLoader()
+            val url = server.url("/logo.png").toString()
+            val first = async { loader.load("live:source:one", listOf(url), 128, channelLogo = true) }
+            try {
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (server.requestCount == 0) kotlinx.coroutines.delay(10)
+                }
+                first.cancel()
+            } finally { release.countDown(); first.join() }
+            val cached = loader.load("live:source:two", listOf(url), 128, channelLogo = true, cacheOnly = true)
+            assertNotNull(cached)
+            assertSame(cached, loader.load("live:source:one", listOf(url), 128, channelLogo = true))
+            assertEquals(1, server.requestCount)
+        }
     }
 
     @Test fun concurrentMissingLogosShareOneRequestAndRetryAfterExpiry() = runBlocking {

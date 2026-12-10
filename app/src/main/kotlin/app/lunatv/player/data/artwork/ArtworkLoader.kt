@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.LruCache
 import app.lunatv.core.ArtworkPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
@@ -41,6 +42,12 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
     private val networkStripes = Array(64) { Mutex() }
     private val misses = LruCache<String, Long>(512)
 
+    // The disk identity already excludes the generation for live logos.
+    // Reuse the same decoded bitmap and in-flight request after a reimport.
+    private fun imageScope(scope: String): String =
+        if (scope.startsWith("live:") && scope.count { it == ':' } >= 2)
+            scope.substringBeforeLast(':') else scope
+
     private fun recentMiss(key: String): Boolean {
         val at = misses.get(key) ?: return false
         val age = nowMs() - at
@@ -61,7 +68,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
      */
     fun knownUnavailable(scope: String, raw: String?, maxSide: Int): Boolean {
         val url = ArtworkPolicy.url(raw) ?: return false
-        val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
+        val key = ArtworkPolicy.cacheKey(imageScope(scope), url, maxSide)
         return cached(key, ArtworkPolicy.cacheTtlMs(url)) == null && recentMiss(key)
     }
 
@@ -70,7 +77,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         // A cached lower-priority image is not the final choice while the preferred
         // URL is still unknown. Otherwise it flashes before a successful upgrade.
         for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {
-            val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
+            val key = ArtworkPolicy.cacheKey(imageScope(scope), url, maxSide)
             cached(key, ArtworkPolicy.cacheTtlMs(url))?.let { return it }
             if (!recentMiss(key)) return null
         }
@@ -84,13 +91,11 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         val urls = candidates.mapNotNull(ArtworkPolicy::url).distinct()
         if (urls.isEmpty()) diagnostics.event(origin, LogoEvent.NO_URL)
         for (url in urls) {
-            val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
+            val key = ArtworkPolicy.cacheKey(imageScope(scope), url, maxSide)
             val ttlMs = ArtworkPolicy.cacheTtlMs(url)
             // Live reimports change the catalog generation but not necessarily the icon.
             // Disk reuse stays source-scoped and requires the exact same normalized URL.
-            val diskScope = if (channelLogo && scope.startsWith("live:") && scope.count { it == ':' } >= 2)
-                scope.substringBeforeLast(':') else scope
-            val diskKey = ArtworkPolicy.cacheKey(diskScope, url, maxSide)
+            val diskKey = key
             cached(key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
             if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
             val stripe = (key.hashCode() and Int.MAX_VALUE) % localStripes.size
@@ -126,6 +131,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                     return@withLock null
                 }
                 networkPermits.withPermit {
+                    // Only an already admitted live request may finish after a row
+                    // leaves composition. Queued work remains cancellable. The
+                    // transport bounds the entire request to 12 seconds.
+                    val fetch: suspend () -> Bitmap? = {
                     networkRequests.incrementAndGet()
                     val fetched = http.fetchResult(url, channelLogo)
                     val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
@@ -138,7 +147,17 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                             misses.remove(key)
                             cache.put(key, Cached(decoded, nowMs(), ttlMs))
                             if (fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
-                                fetched.bytes?.let { disk?.write(diskKey, channelLogo, it, fetched.diskTtlMs) }
+                                fetched.bytes?.let { bytes ->
+                                    // Cache the actual small picon rather than a multi-
+                                    // megabyte source image. Keep the smaller lossless
+                                    // raster; preserve HTTP lifetime and disk quota.
+                                    val saved = if (channelLogo && bytes.size > 16 * 1024) {
+                                        val output = java.io.ByteArrayOutputStream()
+                                        if (decoded.compress(Bitmap.CompressFormat.PNG, 100, output) &&
+                                            output.size() in 1 until bytes.size) output.toByteArray() else bytes
+                                    } else bytes
+                                    disk?.write(diskKey, channelLogo, saved, fetched.diskTtlMs)
+                                }
                             }
                         }
                         diagnostics.event(origin, LogoEvent.LOADED)
@@ -152,6 +171,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         })
                     }
                     decoded
+                    }
+                    val result = if (channelLogo) withContext(NonCancellable) { fetch() } else fetch()
+                    currentCoroutineContext().ensureActive()
+                    result
                 }
             }
             if (bitmap != null) return bitmap

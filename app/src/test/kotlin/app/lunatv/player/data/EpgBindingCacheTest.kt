@@ -27,6 +27,25 @@ class EpgBindingCacheTest {
         assertEquals(5L, cache.misses)
     }
 
+    @Test fun alternatingSourcesAndFeedSelectionsDoNotFlushValidEntries() {
+        val cache = EpgBindingCache()
+        var calls = 0
+        fun resolve(revision: String, selection: String?) =
+            cache.resolve("global", revision, "news", listOf("News"), null, selection) {
+                calls++
+                EpgMatch(revision, EpgMatchKind.EXACT)
+            }
+        assertEquals("a", resolve("a", "feed-a").id)
+        assertEquals("b", resolve("b", "feed-b").id)
+        assertEquals("a", resolve("a", "feed-a").id)
+        assertEquals("b", resolve("b", "feed-b").id)
+        assertEquals(2, calls)
+        assertEquals(2L, cache.hits)
+        assertEquals("a-new", resolve("a-new", "feed-a").id)
+        assertEquals("b", resolve("b", "feed-b").id)
+        assertEquals(3, calls)
+    }
+
     @Test fun boundedLruAndOversizedInputs() {
         val cache = EpgBindingCache(maxEntries = 2, maxChars = 100)
         var calls = 0

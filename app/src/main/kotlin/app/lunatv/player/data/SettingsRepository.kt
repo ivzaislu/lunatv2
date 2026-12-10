@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.*
 import app.lunatv.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,6 +14,25 @@ private val Context.lunaSettings by preferencesDataStore(name = "luna_settings")
 
 enum class StartSection { TV, MOVIES, SERIES, SETTINGS }
 internal enum class PlaylistSort { NAME, NAME_DESC, TYPE }
+
+/** The same immutable settings emission is read by many row collectors.
+ * Decode its large JSON/maps once, without caching a previous editable value. */
+private class PreferenceProjection<T>(private val decode: (Preferences) -> T) {
+    private var last: Pair<Preferences, T>? = null
+    @Synchronized fun read(value: Preferences): T {
+        val cached = last
+        if (cached != null && cached.first === value) return cached.second
+        return decode(value).also { last = value to it }
+    }
+}
+
+internal data class LiveLogoSettings(
+    val appearance: AppearancePreferences, val logos: Map<String, ChannelLogoSource>,
+    val feeds: List<String>, val mappings: Map<String, String>, val selections: Map<String, Set<String>>
+) {
+    fun policy(source: String) = logos[source] ?: appearance.channelLogoSource
+    override fun toString() = "LiveLogoSettings(redacted)"
+}
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
@@ -41,13 +61,14 @@ class SettingsRepository(context: Context) {
             p[archiveDisabledKey] = if (enabled) old - id else old + id
         }
     }
-    internal val playlistLogos = store.data.map { p ->
+    private val logoProjection = PreferenceProjection { p ->
         p.asMap().entries.mapNotNull { (key, value) ->
             if (key.name.startsWith(playlistLogoPrefix) && value is String)
                 ChannelLogoSource.entries.firstOrNull { it.name == value }
                     ?.let { key.name.removePrefix(playlistLogoPrefix) to it } else null
         }.toMap()
-    }.distinctUntilChanged()
+    }
+    internal val playlistLogos = store.data.map(logoProjection::read).distinctUntilChanged()
     internal suspend fun setPlaylistLogo(id: String, value: ChannelLogoSource?) {
         require(id.isNotBlank() && id.length <= 128)
         val key = stringPreferencesKey(playlistLogoPrefix + id)
@@ -126,13 +147,14 @@ class SettingsRepository(context: Context) {
     // Nonempty: selected saved feed scopes; no duplicate URLs or downloads.
     private val playlistGuidePrefix = "playlist_guide_v1_"
     private fun playlistGuideKey(id: String) = stringSetPreferencesKey(playlistGuidePrefix + id)
-    internal val playlistGuideSelections = store.data.map { p ->
+    private val selectionProjection = PreferenceProjection { p ->
         p.asMap().entries.mapNotNull { (key, value) ->
             if (key.name.startsWith(playlistGuidePrefix) && value is Set<*>)
                 key.name.removePrefix(playlistGuidePrefix) to value.filterIsInstance<String>().toSet()
             else null
         }.toMap()
-    }.distinctUntilChanged()
+    }
+    internal val playlistGuideSelections = store.data.map(selectionProjection::read).distinctUntilChanged()
     internal suspend fun setPlaylistGuide(id: String, selected: Set<String>?) {
         require(id.isNotBlank() && id.length <= 128)
         store.edit { p ->
@@ -176,7 +198,8 @@ class SettingsRepository(context: Context) {
             (0 until list.length()).asSequence().map { list.getString(it) }
         }.distinct().take(GuideFeeds.MAX_URLS).toList())
     }
-    internal val guideFeeds = store.data.map(::decodeFeeds).distinctUntilChanged()
+    private val feedsProjection = PreferenceProjection(::decodeFeeds)
+    internal val guideFeeds = store.data.map(feedsProjection::read).distinctUntilChanged()
     // Optional display names are independent of URLs, so renaming never changes
     // the cache fingerprint or triggers a download. Existing URLs need no migration.
     private val guideFeedNamesKey = stringPreferencesKey("guide_feed_names_v1")
@@ -267,7 +290,8 @@ class SettingsRepository(context: Context) {
         val json = JSONObject(p[guideMappingsKey] ?: "{}")
         return json.keys().asSequence().associateWith { json.getString(it) }
     }
-    internal val guideMappings = store.data.map(::decodeMappings).distinctUntilChanged()
+    private val mappingProjection = PreferenceProjection(::decodeMappings)
+    internal val guideMappings = store.data.map(mappingProjection::read).distinctUntilChanged()
     internal suspend fun setGuideMapping(mediaId: String, channelId: String?) {
         require(mediaId.length == 64 && mediaId.all { it in '0'..'9' || it in 'a'..'f' })
         require(channelId == null || channelId.isNotBlank() && channelId.length <= 8192)
@@ -321,7 +345,12 @@ class SettingsRepository(context: Context) {
         p[previewAutomaticKey] ?: false, p[previewDelayKey] ?: 1500, p[numbersKey] ?: true,
         p[clockKey] ?: true, p[technicalKey] ?: true,
         OsdLayout(p[osdOrderKey]?.split(',') ?: OsdLayout.DEFAULT_ORDER, p[osdHiddenKey].orEmpty()), ChannelLogoSource.fromStored(p[logoSourceKey])).normalized()
-    val appearance = store.data.map(::decodeAppearance)
+    private val appearanceProjection = PreferenceProjection(::decodeAppearance)
+    val appearance = store.data.map(appearanceProjection::read)
+    internal val liveLogoSettings: Flow<LiveLogoSettings> = store.data.map { p ->
+        LiveLogoSettings(appearanceProjection.read(p), logoProjection.read(p), feedsProjection.read(p),
+            mappingProjection.read(p), selectionProjection.read(p))
+    }.distinctUntilChanged()
     val vodColumns = appearance.map { it.posterColumns }
     suspend fun setVodColumns(value: Int) = updateAppearance { it.copy(posterColumns = value) }
     suspend fun updateAppearance(change: (AppearancePreferences) -> AppearancePreferences) {

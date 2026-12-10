@@ -633,6 +633,63 @@ class CatalogReaderTest {
         }
     }
 
+    @Test fun combinedCatalogueKeepsCachedGuideWhenAnotherSourceHasNoPublication() = runBlocking {
+        val from = XmltvTime.parse("20261206120000")!!
+        val second = Source("second", "Second playlist", SourceKind.M3U)
+        db.sources().insert(SourceRow.from(second))
+        db.sources().insertConnection(ConnectionRow(second.id, "https://list.test/second"))
+        val ticket = publish(listOf(entry(0)))
+        val secondTicket = store.begin(second.id)
+        store.append(secondTicket, listOf(CatalogPayload.entry(secondTicket, 0, entry(1))))
+        store.publish(secondTicket, 1, 0, 0,
+            CatalogPayload.header(M3uHeader(listOf("https://example.test/other.xml"), emptyMap())))
+        val reader = CatalogReader(db, playlistGuide = { if (it == second.id) emptySet() else null }) {
+            listOf("https://example.test/global.xml")
+        }
+        val a = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
+        val b = reader.index(CatalogSource(second.id, second.name, secondTicket.generation, 1)).page(null, 0).single()
+        val cache = EpgCacheStore(epgDb)
+        val window = GuideWindow(from, from + GuideTimeline.WINDOW_MS)
+        val fingerprint = reader.globalGuideInput()!!.fingerprint(null)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", from, "show",
+                window.endMs, "Saved", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, from, window.endMs, from)) {}
+        }
+        val repo = XmltvGuideRepository(reader, emptyList(), cache)
+        assertNull(repo.cachedSchedulesForRefs(listOf(b.ref), window))
+        val schedules = repo.cachedVisibleSchedules(listOf(b.ref, a.ref), 0, window) {}
+        assertEquals(listOf(GuideChannelKey.live(a)), schedules!!.map { it.channel })
+        assertEquals("Saved", schedules.single().programmes.single().title)
+    }
+
+    @Test fun nowNextUsesGridWindowAndFindsNextAfterLongProgramme() = runBlocking {
+        val at = XmltvTime.parse("20261206121200")!!
+        val start = GuideTimeline.halfHourStart(at)
+        val window = GuideWindow(start, start + GuideTimeline.WINDOW_MS)
+        val reader = CatalogReader(db) { listOf("https://example.test/guide.xml") }
+        val ticket = publish(listOf(entry(0)))
+        val row = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
+        val cache = EpgCacheStore(epgDb)
+        val fingerprint = reader.globalGuideInput()!!.fingerprint(null)
+        val later = start + 3 * 3600000L
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", start, "long", later, "Long", null),
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", later, "next", later + 3600000L, "Next", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, start, later + 3600000L, at)) {}
+        }
+        val guide = XmltvGuideRepository(reader, emptyList(), cache)
+        assertNotNull(guide.cachedSchedulesForRefs(listOf(row.ref), window))
+        val hits = cache.windowStats().hits
+        val nowNext = EpgService(reader, cache).nowNext(row.ref, at + 30_000L)!!
+        assertEquals("Long", nowNext.current?.title)
+        assertEquals("Next", nowNext.next?.title)
+        assertEquals(hits + 1, cache.windowStats().hits)
+    }
+
     @Test fun fullscreenLocalWarmupAndReopenedChannelListShareGuideWindow() = runBlocking {
         val at = XmltvTime.parse("20261206121200")!!
         val start = app.lunatv.player.ui.guide.halfHourStart(at)
