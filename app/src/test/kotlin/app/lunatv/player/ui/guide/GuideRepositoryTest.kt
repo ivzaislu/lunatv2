@@ -14,9 +14,10 @@ class GuideRepositoryTest {
         val native = GuideSchedule(key, listOf(GuideProgramme(key, "q", 10, 20, "Different")))
         assertTrue(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, schedule, schedule, true))
         assertTrue(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, null, null, true))
+        assertTrue(canReuseBatchArchiveIndicators(ref, listOf(PlaylistRef("source", "generation", 0, "channel")), window, window, schedule, schedule, true))
         assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, schedule, schedule, false))
         assertFalse(canReuseBatchArchiveIndicators(ref, emptyList(), window, window, schedule, schedule, true))
-        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref.copy(generation = "new")), window, window, schedule, schedule, true))
+        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(PlaylistRef("source", "new", 0, "channel")), window, window, schedule, schedule, true))
         assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), GuideWindow(1L, 7_200_001L), window, schedule, schedule, true))
         assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, native, schedule, true))
     }

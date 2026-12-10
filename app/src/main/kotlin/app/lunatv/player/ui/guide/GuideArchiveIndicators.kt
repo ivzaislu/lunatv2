@@ -15,7 +15,10 @@ internal fun canReuseBatchArchiveIndicators(ref: PlaylistRef, batch: List<Playli
                                              window: GuideWindow, base: GuideWindow,
                                              selected: GuideSchedule?, cached: GuideSchedule?,
                                              complete: Boolean): Boolean =
-    complete && window == base && ref in batch && selected == cached
+    complete && window == base && selected == cached && batch.any {
+        it.sourceId == ref.sourceId && it.generation == ref.generation &&
+            it.ordinal == ref.ordinal && it.stableId == ref.stableId
+    }
 
 /** Asynchronous cache-only capability lookup; never exposes URLs to composables. */
 @Composable
