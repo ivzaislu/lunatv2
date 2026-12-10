@@ -36,6 +36,34 @@ class EpgCacheStoreTest {
             }
     }
 
+    @Test fun preloadReadsOnlySavedCurrentBindingsAndDoesNotCreateMissingOnes() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin(GLOBAL_EPG_SCOPE)
+                cache.append(listOf(row(GLOBAL_EPG_SCOPE, generation, "Programme")))
+                cache.appendNames(listOf(EpgChannelNameRow(GLOBAL_EPG_SCOPE, generation, "channel", "example", "Example")))
+                val snapshot = EpgSnapshot(GLOBAL_EPG_SCOPE, "global", generation, 0, 1000, 100)
+                cache.publish(snapshot) {}
+                val matched = app.lunatv.core.GuideChannelKey("source", "matched")
+                val negative = app.lunatv.core.GuideChannelKey("source", "negative")
+                val unknown = app.lunatv.core.GuideChannelKey("source", "unknown")
+                val input = GuideInput(emptyList(), 0, mapOf(matched to "channel"), shared = true,
+                    names = mapOf(matched to listOf("Example"), negative to listOf("Absent"), unknown to listOf("Unknown")))
+                val version = requireNotNull(cache.bindingPreloadRevision("global", null))
+                assertTrue(cache.warmBindingBatch(version, "global", input, listOf(matched, negative)))
+                val saved = db.epg().bindingCount()
+                cache.trimMemory()
+                assertEquals(2, cache.preloadBindingBatch(version, "global", input, listOf(matched, negative, unknown)))
+                assertEquals(saved, db.epg().bindingCount())
+                assertEquals(0, cache.preloadBindingBatch(version, "global", input, listOf(matched, negative, unknown)))
+                assertNull(cache.preloadBindingBatch("stale", "global", input, listOf(matched)))
+                assertNull(cache.preloadBindingBatch(version, "wrong", input, listOf(matched)))
+                assertEquals("channel", cache.resolveChannel(snapshot, "channel", listOf("Example"), null))
+                assertEquals(saved, db.epg().bindingCount())
+            }
+    }
+
     @Test fun unusedGlobalCleanupDoesNotInvalidateLocalWindows() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

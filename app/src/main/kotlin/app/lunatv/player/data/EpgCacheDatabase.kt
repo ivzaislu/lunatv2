@@ -75,6 +75,8 @@ internal data class EpgStoredStats(val entries: Long, val channels: Int, val fir
 internal interface EpgCacheDao {
     @Query("SELECT * FROM epg_bindings WHERE scope=:scope AND revision=:revision AND inputKey=:key")
     fun binding(scope: String, revision: String, key: String): EpgStoredBinding?
+    @Query("SELECT * FROM epg_bindings WHERE scope=:scope AND revision=:revision AND inputKey IN (:keys)")
+    fun savedBindings(scope: String, revision: String, keys: List<String>): List<EpgStoredBinding>
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun putBinding(row: EpgStoredBinding)
     @Query("DELETE FROM epg_bindings WHERE scope=:scope AND revision!=:revision AND revision NOT LIKE 'selected:%'")
@@ -847,6 +849,16 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             }
         }
     }
+    private fun bindingInputVersion(names: List<String>, manual: String?): String =
+        if (manual == null && names.isNotEmpty()) "epg.binding.input.name.v3" else "epg.binding.input.v1"
+
+    private fun bindingInputKey(version: String, exact: String?, names: List<String>,
+                                manual: String?, selection: String?): String =
+        app.lunatv.core.PlaylistIdentity.digest(version,
+            if (exact == null) "0" else "1", exact.orEmpty(),
+            if (manual == null) "0" else "1", manual.orEmpty(),
+            if (selection == null) "0" else "1", selection.orEmpty(), *names.toTypedArray())
+
     private fun rememberedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                                 scopes: Set<String>?, compute: () -> EpgMatch): EpgMatch {
         val identity = matchingIdentity(snapshot, scopes)
@@ -859,12 +871,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (names.size > 8 || size > 16_384L) return@resolve timedMatch(compute)
             // Change only keys affected by the new suffix rule. Existing direct
             // and unrelated name bindings keep their persisted identity.
-            val version = if (manual == null && names.isNotEmpty())
-                "epg.binding.input.name.v3" else "epg.binding.input.v1"
-            fun inputKey(schema: String) = app.lunatv.core.PlaylistIdentity.digest(schema,
-                if (exact == null) "0" else "1", exact.orEmpty(),
-                if (manual == null) "0" else "1", manual.orEmpty(),
-                if (selection == null) "0" else "1", selection.orEmpty(), *names.toTypedArray())
+            val version = bindingInputVersion(names, manual)
+            fun inputKey(schema: String) = bindingInputKey(schema, exact, names, manual, selection)
             val key = inputKey(version)
             dao.binding(snapshot.sourceId, revision, key)?.let { row ->
                 val kind = EpgMatchKind.entries.firstOrNull { it.name == row.kind }
@@ -886,6 +894,43 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (++bindingWrites % 256 == 1) dao.trimBindings()
             result
         }
+    }
+
+    /** The read-only preload has no alias-size gate or completion-marker dependency.
+     * Only the exact current binding key is eligible; legacy and missing keys
+     * remain on the ordinary lazy resolver. */
+    fun bindingPreloadRevision(fingerprint: String, scopes: Set<String>?): String? = transaction {
+        val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+            ?: return@transaction null
+        if (scopes != null && selectedMembers(snapshot, scopes).isEmpty()) return@transaction null
+        matchingRevision(snapshot, scopes)
+    }
+
+    fun preloadBindingBatch(version: String, fingerprint: String, input: GuideInput,
+                            keys: List<app.lunatv.core.GuideChannelKey>): Int? = transaction {
+        require(keys.size <= 50 && input.shared)
+        val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+            ?: return@transaction null
+        val identity = matchingIdentity(snapshot, input.selectedScopes)
+        if (identity.revision != version ||
+            (input.selectedScopes != null && selectedMembers(snapshot, input.selectedScopes).isEmpty()))
+            return@transaction null
+        val requested = keys.mapNotNull { channel ->
+            val exact = input.ids[channel]
+            val names = input.names[channel].orEmpty()
+            val size = (exact?.length ?: 0).toLong() + names.sumOf { it.length.toLong() }
+            if (names.size > 8 || size > 16_384L) null else
+                bindingInputKey(bindingInputVersion(names, null), exact, names, null, identity.selection) to (exact to names)
+        }.toMap()
+        if (requested.isEmpty()) return@transaction 0
+        var loaded = 0
+        for (row in dao.savedBindings(snapshot.sourceId, version, requested.keys.toList())) {
+            val (exact, names) = requested[row.inputKey] ?: continue
+            val kind = EpgMatchKind.entries.firstOrNull { it.name == row.kind } ?: continue
+            if (bindings.preload(snapshot.sourceId, version, exact, names, null, identity.selection,
+                    EpgMatch(row.channelId, kind))) loaded++
+        }
+        loaded
     }
 
     /** A completed pass is disposable, like the bindings themselves. Its identity

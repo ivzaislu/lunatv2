@@ -177,7 +177,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     LaunchedEffect(graph, lifecycle, startupPending) {
         if (startupPending) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { graph.epg.warmBindingsWhileStarted() }
+            launch { graph.epg.warmBindingsWhileStarted(startupRef?.sourceId) }
             graph.epg.refreshWhileStarted()
         }
     }

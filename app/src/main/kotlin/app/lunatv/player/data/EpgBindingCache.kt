@@ -22,6 +22,21 @@ internal class EpgBindingCache(private val maxEntries: Int = 8192, private val m
         chars = 0
     }
 
+    /** Warm only known results, using spare capacity. Never evict a foreground
+     * hit or count a speculative read as a demand hit/miss. */
+    fun preload(scope: String, revision: String, exact: String?, names: List<String>, manual: String?,
+                selection: String?, match: EpgMatch): Boolean {
+        val keyChars = scope.length.toLong() + revision.length + (selection?.length ?: 0) +
+            (exact?.length ?: 0) + (manual?.length ?: 0) + names.sumOf { it.length.toLong() }
+        if (names.size > 8 || keyChars > 16_384L || keyChars > maxChars) return false
+        val key = Key(scope, revision, exact, names.toList(), manual, selection)
+        val weight = keyChars + (match.id?.length ?: 0) + 32
+        if (values.containsKey(key) || values.size >= maxEntries || chars + weight > maxChars) return false
+        values[key] = Entry(match, weight)
+        chars += weight
+        return true
+    }
+
     fun resolve(scope: String, revision: String, exact: String?, names: List<String>, manual: String?,
                 selection: String? = null, compute: () -> EpgMatch): EpgMatch {
         // A combined catalogue can alternate among different feed selections.

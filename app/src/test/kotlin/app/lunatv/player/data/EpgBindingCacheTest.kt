@@ -64,6 +64,27 @@ class EpgBindingCacheTest {
         assertEquals(0, cache.size)
     }
 
+    @Test fun preloadUsesOnlySpareCapacityAndDoesNotCountAsDemand() {
+        val cache = EpgBindingCache(maxEntries = 2, maxChars = 1000)
+        val missing = EpgMatch(null, EpgMatchKind.MISSING)
+        val exact = EpgMatch("id", EpgMatchKind.EXACT)
+        cache.resolve("scope", "rev", "hot", emptyList(), null) { exact }
+        assertTrue(cache.preload("scope", "rev", "cold", listOf("News"), null, null, missing))
+        assertFalse(cache.preload("scope", "rev", "extra", emptyList(), null, null, exact))
+        assertFalse(cache.preload("scope", "rev", "cold", listOf("News"), null, null, exact))
+        assertEquals(0L, cache.hits)
+        assertEquals(1L, cache.misses)
+        assertEquals("id", cache.resolve("scope", "rev", "hot", emptyList(), null) { error("evicted") }.id)
+        assertEquals(EpgMatchKind.MISSING, cache.resolve("scope", "rev", "cold", listOf("News"), null) {
+            error("not preloaded")
+        }.kind)
+        assertEquals("manual", cache.resolve("scope", "rev", "cold", listOf("News"), "manual") {
+            EpgMatch("manual", EpgMatchKind.MANUAL)
+        }.id)
+        cache.clear()
+        assertEquals(0, cache.size)
+    }
+
     @Test fun mutableCallerNamesCannotCorruptKey() {
         val cache = EpgBindingCache()
         val names = mutableListOf("first")

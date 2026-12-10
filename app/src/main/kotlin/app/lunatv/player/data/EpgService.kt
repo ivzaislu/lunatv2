@@ -372,11 +372,12 @@ internal class EpgService(
     /** Separate from refresh: no HTTP, no programme reads and no full catalogue index.
      * A completed source/version is skipped after process restart and after
      * schedule-only refresh. The UI can use the same persistent cache immediately. */
-    suspend fun warmBindingsWhileStarted() = withContext(Dispatchers.IO) {
+    suspend fun warmBindingsWhileStarted(preferredSourceId: String? = null) = withContext(Dispatchers.IO) {
         // An incomplete optional warm pass must not restart on every schedule
         // publication of the same matching revision. No persistent false
         // completion marker: lazy matching always remains available.
         val attempted = LinkedHashSet<Triple<String, String, String>>()
+        val preloaded = LinkedHashSet<Triple<String, String, String>>()
         sources.map { it.bindingWarmSources() }.distinctUntilChanged()
             .combine(revision) { catalogs, published -> catalogs to published }
             .combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }
@@ -385,6 +386,15 @@ internal class EpgService(
                 // Leave cold playback and the first visible guide read alone.
                 delay(5_000)
                 val deadline = System.nanoTime() + 8_000_000_000L
+                // Prefer the startup/resumed channel's source. With no startup
+                // channel use the first published source, not every catalogue.
+                val preferred = preferredSourceId ?: sources.first().firstOrNull()?.sourceId
+                val target = catalogs.firstOrNull { it.sourceId == preferred }
+                if (target != null) {
+                    try { preloadSourceBindings(target, minOf(deadline, System.nanoTime() + 2_500_000_000L), preloaded) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Ordinary demand lookup remains authoritative. */ }
+                }
                 for (source in catalogs) {
                     currentCoroutineContext().ensureActive()
                     if (System.nanoTime() >= deadline) break
@@ -393,6 +403,48 @@ internal class EpgService(
                     catch (_: Exception) { /* Lazy read path remains available. */ }
                 }
             }
+    }
+
+    /** Read ready automatic bindings only, even when full matching is too costly.
+     * A small bounded first slice, no programme rows, no new matches or writes.
+     * Manual overrides have independent keys and remain on the lazy path. */
+    private suspend fun preloadSourceBindings(source: CatalogSource, deadline: Long,
+                                              attempted: MutableSet<Triple<String, String, String>>) {
+        if (source.entries <= 0) return
+        fun ref(ordinal: Int) = PlaylistRef(source.sourceId, source.generation, ordinal, "epg-preload-$ordinal")
+        val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
+        val fingerprint = probe.fingerprint(null)
+        val scopes = probe.selectedScopes
+        if (!cache.mutex.tryLock()) return
+        val version = try { cache.bindingPreloadRevision(fingerprint, scopes) }
+            finally { cache.mutex.unlock() } ?: return
+        val identity = Triple(source.sourceId, source.generation, version)
+        if (!attempted.add(identity)) return
+        if (attempted.size > 256) attempted.remove(attempted.first())
+        val started = System.nanoTime()
+        var scanned = 0
+        var loaded = 0
+        val limit = minOf(source.entries, 2_000)
+        try {
+            while (scanned < limit && System.nanoTime() < deadline) {
+                currentCoroutineContext().ensureActive()
+                val batch = (scanned until minOf(scanned + 50, limit)).map(::ref)
+                val input = reader.guideInput(batch)?.takeIf {
+                    it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
+                } ?: break
+                if (System.nanoTime() >= deadline || !cache.mutex.tryLock()) break
+                val count = try {
+                    cache.preloadBindingBatch(version, fingerprint, input, batch.map { GuideChannelKey(it.sourceId, it.stableId) })
+                } finally { cache.mutex.unlock() } ?: break
+                loaded += count
+                scanned += batch.size
+                if (scanned < limit) delay(25)
+            }
+        } finally {
+            EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_PRELOAD, DiagnosticField.CHANNELS to limit.toLong(),
+                DiagnosticField.SCANNED to scanned.toLong(), DiagnosticField.CACHE_HITS to loaded.toLong(),
+                DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+        }
     }
 
     private suspend fun warmSourceBindings(source: CatalogSource, deadline: Long,
