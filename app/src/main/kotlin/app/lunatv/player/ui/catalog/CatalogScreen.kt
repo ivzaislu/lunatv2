@@ -255,8 +255,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                     Text(stringResource(R.string.ui_start_preview), color = C.Secondary, fontSize = 12.sp)
                                 }
                             }) else null,
-                            sourceLabel = listOfNotNull(state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists),
-                                state.groups.firstOrNull { it.id == state.groupId }?.name).joinToString("  ·  "),
+                            sourceLabel = state.groups.firstOrNull { it.id == state.groupId }?.name.orEmpty(),
                             returnToNow = returnToNow, refreshRequest = refreshRequest)
                     }
                 }
