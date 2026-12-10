@@ -19,10 +19,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.MediaKind
+import app.lunatv.core.SourceKind
+import app.lunatv.core.ArchiveHistoryItem
+import app.lunatv.core.WatchProgress
 import app.lunatv.player.R
 import app.lunatv.player.data.LibraryEntry
 import app.lunatv.player.data.LibrarySnapshot
-import app.lunatv.player.data.ArchiveHistoryEntry
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.*
@@ -47,15 +49,24 @@ private enum class LibraryFilter(val label: Int) {
     fun includesArchive() = this == ALL || this == TV || this == ARCHIVE
 }
 
+internal enum class FavoriteCategory(val label: Int) {
+    TV(R.string.nav_tv), ARCHIVE(R.string.library_archive), MOVIES(R.string.nav_movies),
+    SERIES(R.string.nav_series), VPORTAL(R.string.source_vportal)
+}
+internal fun favoriteCategory(kind: MediaKind, sourceKind: SourceKind?): FavoriteCategory =
+    if (kind == MediaKind.LIVE) FavoriteCategory.TV
+    else if (sourceKind == SourceKind.VPORTAL) FavoriteCategory.VPORTAL
+    else if (kind == MediaKind.MOVIE) FavoriteCategory.MOVIES else FavoriteCategory.SERIES
+
 private sealed interface LibraryDisplayRow {
     val key: String
     val timestamp: Long
     data class Regular(val entry: LibraryEntry, override val timestamp: Long) : LibraryDisplayRow {
         override val key get() = "regular:" + entry.item.key.digest
     }
-    data class Archive(val entry: ArchiveHistoryEntry) : LibraryDisplayRow {
-        override val key get() = "archive:" + entry.item.key.digest
-        override val timestamp get() = entry.watchedAt
+    data class Archive(val item: ArchiveHistoryItem, val progress: WatchProgress,
+                       override val timestamp: Long) : LibraryDisplayRow {
+        override val key get() = "archive:" + item.key.digest
     }
 }
 
@@ -68,9 +79,14 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val state by flow.collectAsStateWithLifecycle(initialValue = VodLoad.Loading)
     var confirm by remember(favorite) { mutableStateOf(false) }
     var filter by rememberSaveable(favorite) { mutableStateOf(LibraryFilter.ALL) }
-    var context by remember(favorite, filter) { mutableStateOf<ContextTarget<LibraryEntry>?>(null) }
+    var category by rememberSaveable { mutableStateOf(FavoriteCategory.TV) }
+    val kinds = if (favorite) {
+        val loaded by vm.sourceKinds.collectAsStateWithLifecycle(initialValue = null)
+        loaded
+    } else emptyMap()
+    var context by remember(favorite, filter, category) { mutableStateOf<ContextTarget<LibraryEntry>?>(null) }
     val first = remember(favorite) { FocusRequester() }
-    val list = remember(favorite, filter) { LazyListState() }
+    val list = remember(favorite, filter, category) { LazyListState() }
     DisposableEffect(vm, favorite) { onDispose { vm.cancelLaunch() } }
     val series by vm.series.collectAsStateWithLifecycle()
     val position by vm.position.collectAsStateWithLifecycle()
@@ -78,6 +94,19 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val route = series.takeIf { favorite }
     val drawer = LocalLeftDrawer.current
     HideCompactNavigation(route != null || confirm || context != null)
+    val favoriteSnapshot = (state as? VodLoad.Ready)?.data?.takeIf { favorite && kinds != null }
+    val categoryRows = if (favorite) FavoriteCategory.entries.map { type ->
+        val count = favoriteSnapshot?.let { snapshot ->
+            if (type == FavoriteCategory.ARCHIVE) snapshot.archiveFavorites.size
+            else snapshot.entries.count { it.favoriteAt != null &&
+                favoriteCategory(it.item.key.kind, kinds?.get(it.item.key.sourceId)) == type }
+        }
+        DrawerCategory(type.name, stringResource(type.label) + (count?.let { " ($it)" } ?: ""))
+    } else emptyList()
+    RegisterDrawerCategories(if (favorite && route == null && !confirm && context == null) DrawerCategories(
+        stringResource(R.string.ui_categories), categoryRows, category.name,
+        { id -> FavoriteCategory.entries.firstOrNull { it.name == id }?.let { category = it } })
+        else null)
     if (route != null) {
         LaunchedEffect(route, availableSeries) {
             if (availableSeries?.contains(route.source) == false) vm.closeSeries()
@@ -108,11 +137,23 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 val all = if (favorite) load.data.entries.filter { it.favoriteAt != null }.sortedByDescending { it.favoriteAt }
                     else load.data.entries.filter { it.watchedAt != null }.sortedByDescending { it.watchedAt }
                 val archives = if (favorite) emptyList() else load.data.archives
-                val rows = (all.filter { filter.includes(it.item.key.kind) }.map {
+                val favoriteArchiveKeys = load.data.archiveFavorites.map { it.item.key }.toSet()
+                val regular = if (favorite) {
+                    if (kinds == null) emptyList() else all.filter {
+                        favoriteCategory(it.item.key.kind, kinds[it.item.key.sourceId]) == category
+                    }
+                } else all.filter { filter.includes(it.item.key.kind) }
+                val archiveRows = if (favorite) {
+                    if (category == FavoriteCategory.ARCHIVE) load.data.archiveFavorites.map {
+                        LibraryDisplayRow.Archive(it.item, it.progress, it.favoriteAt)
+                    } else emptyList()
+                } else if (filter.includesArchive()) archives.map {
+                    LibraryDisplayRow.Archive(it.item, it.progress, it.watchedAt)
+                } else emptyList()
+                val rows = (regular.map {
                     LibraryDisplayRow.Regular(it, (if (favorite) it.favoriteAt else it.watchedAt) ?: 0L)
-                } + if (filter.includesArchive()) archives.map { LibraryDisplayRow.Archive(it) } else emptyList())
-                    .sortedByDescending { it.timestamp }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                } + archiveRows).sortedByDescending { it.timestamp }
+                if (!favorite) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     items(LibraryFilter.entries.filter { !favorite || it != LibraryFilter.ARCHIVE }, key = { it.name }) { type ->
                         val count = all.count { type.includes(it.item.key.kind) } + if (type.includesArchive()) archives.size else 0
@@ -125,7 +166,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         TvButton(stringResource(R.string.ui_clear_history), { confirm = true })
                     }
                 }
-                LaunchedEffect(favorite, drawer?.level != null) {
+                LaunchedEffect(favorite, category, rows.isEmpty(), drawer?.level != null) {
                     if (drawer?.level != null) return@LaunchedEffect
                     repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                 }
@@ -136,29 +177,38 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         TvButton(stringResource(R.string.cancel), { confirm = false })
                     }
                 }
-                if (rows.isEmpty()) Text(stringResource(R.string.ui_library_empty), color = C.Secondary)
+                if (rows.isEmpty()) {
+                    Text(stringResource(if (favorite && kinds == null) R.string.ui_loading else R.string.ui_library_empty), color = C.Secondary)
+                    if (favorite) TvButton(stringResource(R.string.ui_categories), { drawer?.groups() },
+                        Modifier.focusRequester(first).openMenuOnLeft { drawer?.groups() })
+                }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.key }) { row ->
                         if (row is LibraryDisplayRow.Archive) {
-                            val entry = row.entry
-                            val node = remember(entry.item.key) { FocusRequester() }
+                            val item = row.item
+                            val node = remember(item.key) { FocusRequester() }
                             val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                .format(Date(entry.item.key.startMs))
-                            val progress = if (entry.progress.completed) stringResource(R.string.ui_library_watched)
-                                else entry.progress.durationMs?.takeIf { it > 0L }?.let {
+                                .format(Date(item.key.startMs))
+                            val progress = if (row.progress.completed) stringResource(R.string.ui_library_watched)
+                                else row.progress.durationMs?.takeIf { it > 0L }?.let {
                                     stringResource(R.string.ui_library_progress,
-                                        (100.0 * entry.progress.positionMs / it).toInt().coerceIn(0, 100))
+                                        (100.0 * row.progress.positionMs / it).toInt().coerceIn(0, 100))
                                 }
                             val metadata = listOfNotNull(stringResource(R.string.library_archive),
-                                entry.item.channelTitle, date, progress).joinToString(" · ")
+                                item.channelTitle, date, progress).joinToString(" · ")
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SettingRow(entry.item.title.ifBlank { stringResource(R.string.ui_unknown_title) },
-                                    { vm.playArchive(entry, onPlayback) }, Modifier.weight(1f).focusRequester(node).returnFocus()
-                                        .openMenuOnLeft { drawer?.main() },
+                                SettingRow(item.title.ifBlank { stringResource(R.string.ui_unknown_title) },
+                                    { vm.playArchive(item, row.progress, onPlayback) }, Modifier.weight(1f)
+                                        .then(if (favorite && row.key == rows.firstOrNull()?.key) Modifier.focusRequester(first) else Modifier)
+                                        .focusRequester(node).returnFocus()
+                                        .openMenuOnLeft { if (favorite) drawer?.groups() else drawer?.main() },
                                     value = metadata, symbol = "▶")
-                                CompactAction("×", stringResource(R.string.ui_remove), { vm.removeArchive(entry.item.key) })
+                                if (!favorite) CompactAction(if (item.key in favoriteArchiveKeys) "★" else "☆",
+                                    stringResource(if (item.key in favoriteArchiveKeys) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                                    { vm.toggleArchiveFavorite(item.key) })
+                                CompactAction("×", stringResource(R.string.ui_remove), { vm.removeArchive(item.key, favorite) })
                             }
                         } else {
                         val entry = (row as LibraryDisplayRow.Regular).entry
@@ -188,8 +238,10 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingRow(title, ::open, Modifier.weight(1f).focusRequester(node).returnFocus()
-                                .openMenuOnLeft { drawer?.main() }
+                            SettingRow(title, ::open, Modifier.weight(1f)
+                                .then(if (favorite && row.key == rows.firstOrNull()?.key) Modifier.focusRequester(first) else Modifier)
+                                .focusRequester(node).returnFocus()
+                                .openMenuOnLeft { if (favorite) drawer?.groups() else drawer?.main() }
                                 .contextPress(::open) { context = ContextTarget(entry, node) },
                                 value = metadata, symbol = if (canPlay) "▶" else "›", channelTitle = canPlay)
                             CompactAction("×", stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) })
