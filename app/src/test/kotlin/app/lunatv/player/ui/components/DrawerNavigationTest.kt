@@ -3,6 +3,8 @@ package app.lunatv.player.ui.components
 import org.junit.Assert.*
 import org.junit.Test
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import app.lunatv.player.ui.theme.LunaColors
 
 class DrawerNavigationTest {
     private fun model(source: String?) = DrawerCategories("Groups",
@@ -73,6 +75,23 @@ class DrawerNavigationTest {
         assertEquals(main.total - compact.rail, drawerContentShift(main, compact.rail))
         assertTrue(main.total > groups.total)
         assertEquals(DrawerBackAction.OPEN_MAIN, drawerBackAction(null, false))
+    }
+
+    @Test fun railIsLighterWithoutChangingPlaylistOrContentPalette() {
+        assertEquals(Color(0xFF273442), LunaColors.NavigationRail)
+        assertEquals(Color(0xFF1D2631), LunaColors.Navigation)
+        assertEquals(Color(0xFF151B23), LunaColors.Background)
+        assertEquals(Color(0xFF273442), LunaColors.Surface)
+        assertEquals(Color(0xFF344D65), LunaColors.Focus)
+    }
+
+    @Test fun browseContentStartsAtNavigationEdgeInAllStates() {
+        val available = 1000.dp
+        for (level in listOf(null, LeftLevel.GROUPS, LeftLevel.MAIN)) {
+            val widths = drawerWidths(level, true, available)
+            val reserved = drawerWidths(null, true, available).rail
+            assertEquals(widths.total, reserved + drawerContentShift(widths, reserved))
+        }
     }
 
     @Test fun staleNestedScreenCannotRestoreAnotherScreensRail() {

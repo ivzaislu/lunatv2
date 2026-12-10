@@ -6,13 +6,11 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -219,7 +217,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
         val treeTarget = if (motion.targets.tree > 0.dp) motion.targets.tree
             else drawerWidths(LeftLevel.GROUPS, model != null, motion.available).tree
         Row(Modifier.width(railWidth + treeWidth).fillMaxHeight()
-            .clip(RoundedCornerShape(8.dp)).background(C.Navigation)
+            .clipToBounds().background(C.Navigation)
             .testTag("main_drawer")
             .onFocusChanged { menuHasFocus = it.hasFocus }
             .focusProperties { exit = { if (opened) FocusRequester.Cancel else FocusRequester.Default } }
@@ -245,7 +243,10 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
             // The very same rail and icon rows are present in all three states.
             // Fixed child measurement plus clipping makes the labels slide out
             // without compressing the icons during width animation.
-            Box(Modifier.width(railWidth).fillMaxHeight().clipToBounds()) {
+            // The rail is the only lighter zone. The shared browse shell
+            // owns the outside shape; no internal corner, border or spacer.
+            Box(Modifier.width(railWidth).fillMaxHeight()
+                .clipToBounds().background(C.NavigationRail)) {
                 Column(Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
                     .width(railTarget).fillMaxHeight().padding(4.dp),
                     verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
@@ -280,7 +281,8 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
                 }
             }
             if (model != null && treeTarget > 0.dp && (opened || treeWidth > 0.dp)) {
-                Box(Modifier.width(treeWidth).fillMaxHeight().clipToBounds()) {
+                Box(Modifier.width(treeWidth).fillMaxHeight()
+                    .clipToBounds().background(C.Navigation)) {
                     Column(Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
                         .width(treeTarget).fillMaxHeight().padding(D.DrawerPadding),
                         verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
