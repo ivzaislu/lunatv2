@@ -24,6 +24,10 @@ import java.util.concurrent.TimeUnit
 
 data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: VodCategorySummary)
 
+/** Internal cache payload version; not a provider content count. */
+const val VPORTAL_CATEGORY_CLASSIFICATION_KEY = "vportal_classification"
+const val VPORTAL_CATEGORY_CLASSIFICATION_VERSION = 2L
+
 /** Adaptation of the owner's VPortal protocol for LunaTV Kotlin.
  * Uses the existing validated, decrypted connection once; no catalogue cache,
  * background worker, credentials in locators, or new runtime dependency. */
@@ -73,20 +77,23 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             val count = if (reported != null && advertised != null && reported != advertised) null
                 else reported ?: advertised
             counts.add(count)
-            val complete = !more(page) && items.none { it.text("type") == "next" } &&
-                count != null && count == content.size.toLong() && content.none { it.text("type") == "category" }
             val category = VodCategory(id, title, reportedCount = count)
-            // A partial sample cannot prove the other kind is absent. Preserve
-            // uncertain and nested categories for both selectors.
-            if (!complete || content.any { it.text("type") == "stream" } || content.isEmpty()) movies.add(category)
-            if (!complete || content.any { it.text("type") == "multistream" } || content.isEmpty()) series.add(category)
+            val hasMovies = content.any { it.text("type") == "stream" }
+            val hasSeries = content.any { it.text("type") == "multistream" }
+            val hasNested = content.any { it.text("type") == "category" }
+            val unknown = hasNested || (!hasMovies && !hasSeries && count != 0L)
+            // A homogeneous sample is useful evidence of category type even
+            // when the category has more pages. It is not proof of exclusivity.
+            // Keep mixed and unresolved nested categories in both sections.
+            if (hasMovies || unknown) movies.add(category)
+            if (hasSeries || unknown) series.add(category)
         }
         val membership = if (counts.all { it != null }) counts.sumOf { it!! } else null
         return VPortalCategorySummaries(
             VodCategorySummary(movies, mapOf("vod" to explicitKindCount(root, listOf("movies_count", "movie_count", "film_count", "total_movies")),
-                "vportal_memberships" to membership)),
+                "vportal_memberships" to membership, VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)),
             VodCategorySummary(series, mapOf("series" to explicitKindCount(root, listOf("series_count", "total_series")),
-                "vportal_memberships" to membership)))
+                "vportal_memberships" to membership, VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)))
     }
 
     private fun more(data: JsonObject) = listOf("has_more", "hasMore").any { data.text(it) in setOf("true", "1") }

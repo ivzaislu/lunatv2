@@ -57,14 +57,36 @@ class VodCategoryCacheTest {
         } finally { store.close() }
     }
 
+    @Test fun obsoleteVPortalCategoriesRefreshWithoutWaitingForDailyTtl() = runBlocking {
+        val store = VodCategoryStore(RuntimeEnvironment.getApplication(), null)
+        try {
+            val portal = source.copy(kind = SourceKind.VPORTAL.name)
+            val old = VodCategorySummary(listOf(VodCategory("old", "Old")))
+            val fixed = VodCategorySummary(listOf(VodCategory("movie", "Films")),
+                mapOf(VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION))
+            store.access(portal, MediaKind.MOVIE, 1000)
+            store.attempted(portal, MediaKind.MOVIE, 1000)
+            assertTrue(store.write(portal, MediaKind.MOVIE, old, 1000))
+            assertNull(store.read(portal, MediaKind.MOVIE)?.summary)
+            val cache = VodCategoryCache(store, now = { 1100L }, load = { _, _ -> fixed })
+            val states = mutableListOf<VodCategoryCache.State>()
+            cache.observe(listOf(portal), MediaKind.MOVIE).collect { states.add(it) }
+            assertTrue(states.first().summaries.isEmpty())
+            assertEquals(fixed, states.last().summaries[portal.id])
+            assertEquals(fixed, store.read(portal, MediaKind.MOVIE)?.summary)
+        } finally { store.close() }
+    }
+
     @Test fun vportalSummaryUsesExistingStoreAndKeepsBothOnFailedProbe() = runBlocking {
         val store = VodCategoryStore(RuntimeEnvironment.getApplication(), null)
         try {
             val portal = source.copy(kind = SourceKind.VPORTAL.name)
             val kinds = setOf(MediaKind.MOVIE, MediaKind.SERIES)
             val category = VodCategory("category", "Films and series", reportedCount = 300)
-            val both = VPortalCategorySummaries(VodCategorySummary(listOf(category), mapOf("vod" to null, "vportal_memberships" to 300)),
-                VodCategorySummary(listOf(category), mapOf("series" to null, "vportal_memberships" to 300)))
+            val both = VPortalCategorySummaries(VodCategorySummary(listOf(category), mapOf("vod" to null, "vportal_memberships" to 300,
+                VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)),
+                VodCategorySummary(listOf(category), mapOf("series" to null, "vportal_memberships" to 300,
+                    VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)))
             val cache = VodCategoryCache(store, load = { _, _ -> error("Ordinary browse loader") })
             var calls = 0
             assertTrue(cache.refreshVPortal(portal, kinds) { calls++; both })

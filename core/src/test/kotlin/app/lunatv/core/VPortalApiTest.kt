@@ -98,8 +98,11 @@ class VPortalApiTest {
             assertEquals(18124L, result.movies.endpointCounts["vportal_memberships"])
             assertNull(result.movies.endpointCounts["vod"])
             assertNull(result.series.endpointCounts["series"])
-            assertEquals(listOf(13196L, 4928L), result.movies.categories.map { it.reportedCount })
-            assertEquals(result.movies.categories, result.series.categories)
+            assertEquals(listOf(13196L), result.movies.categories.map { it.reportedCount })
+            assertEquals(listOf(4928L), result.series.categories.map { it.reportedCount })
+            assertEquals(listOf("Films"), result.movies.categories.map { it.title })
+            assertEquals(listOf("Shows"), result.series.categories.map { it.title })
+            assertEquals(VPORTAL_CATEGORY_CLASSIFICATION_VERSION, result.movies.endpointCounts[VPORTAL_CATEGORY_CLASSIFICATION_KEY])
             assertFalse(result.toString().contains("Private film"))
             assertFalse(result.toString().contains("temporary"))
             assertEquals(3, server.requestCount)
@@ -116,8 +119,28 @@ class VPortalApiTest {
             val result = requireNotNull(api(server).categorySummaries())
             assertEquals(1L, result.movies.endpointCounts["vod"])
             assertNull(result.movies.endpointCounts["vportal_memberships"])
+            assertEquals(listOf("Films"), result.movies.categories.map { it.title })
             assertEquals(listOf("Unknown"), result.series.categories.map { it.title })
             assertNull(result.series.categories.single().reportedCount)
+        }
+    }
+
+    @Test fun mixedAndNestedCategoriesRemainInBothAndKnownEmptyIsExcluded() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"type":"videoportal","items":[
+                {"type":"category","title":"Mixed","request":{"cmd":"mixed"}},
+                {"type":"category","title":"Nested","request":{"cmd":"nested"}},
+                {"type":"category","title":"Empty","request":{"cmd":"empty"}}]}"""))
+            server.enqueue(response("""{"type":"category","count":20,"items":[
+                {"type":"stream","title":"Film","request":{"cmd":"play","id":"f"}},
+                {"type":"multistream","title":"Show","request":{"cmd":"show","id":"s"}},
+                {"type":"next","request":{"offset":2}}]}"""))
+            server.enqueue(response("""{"type":"category","items":[{"type":"category","title":"Child","request":{"cmd":"child"}}]}"""))
+            server.enqueue(response("""{"type":"category","count":0,"items":[]}"""))
+            val result = requireNotNull(api(server).categorySummaries())
+            assertEquals(listOf("Mixed", "Nested"), result.movies.categories.map { it.title })
+            assertEquals(result.movies.categories, result.series.categories)
+            assertEquals(4, server.requestCount)
         }
     }
 

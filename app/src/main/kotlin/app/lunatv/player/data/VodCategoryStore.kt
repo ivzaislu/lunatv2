@@ -7,6 +7,9 @@ import android.database.sqlite.SQLiteOpenHelper
 import app.lunatv.core.MediaKind
 import app.lunatv.core.VodCategory
 import app.lunatv.core.VodCategorySummary
+import app.lunatv.core.SourceKind
+import app.lunatv.core.VPORTAL_CATEGORY_CLASSIFICATION_KEY
+import app.lunatv.core.VPORTAL_CATEGORY_CLASSIFICATION_VERSION
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,7 +40,12 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
                 if (it.isNull(0)) null else decode(it.getString(0)), it.getLong(1), it.getLong(2))
         }
 
-    fun read(source: MovieSource, kind: MediaKind): Entry? = read(readableDatabase, source, kind)
+    private fun obsoleteVPortal(source: MovieSource, entry: Entry?): Boolean =
+        source.kind == SourceKind.VPORTAL.name && entry?.summary != null &&
+            entry.summary.endpointCounts[VPORTAL_CATEGORY_CLASSIFICATION_KEY] != VPORTAL_CATEGORY_CLASSIFICATION_VERSION
+
+    fun read(source: MovieSource, kind: MediaKind): Entry? =
+        read(readableDatabase, source, kind).let { if (obsoleteVPortal(source, it)) Entry(null, 0L, 0L) else it }
 
     /** Only actual screen access touches accessed_at. A changed connection revision
      * replaces the old row; a stale refresh can no longer update it. */
@@ -52,9 +60,15 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
                     put("source_id", source.id); put("kind", kind.name); put("revision", source.revision)
                     putNull("payload"); put("updated_at", 0L); put("accessed_at", now); put("attempt_at", 0L)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
-            } else db.update("summaries", ContentValues().apply { put("accessed_at", now) }, EXACT, args(source, kind))
+            } else db.update("summaries", ContentValues().apply {
+                put("accessed_at", now)
+                if (obsoleteVPortal(source, existing)) {
+                    putNull("payload"); put("updated_at", 0L); put("attempt_at", 0L)
+                }
+            }, EXACT, args(source, kind))
             db.setTransactionSuccessful()
-            return existing ?: Entry(null, 0L, 0L)
+            return if (obsoleteVPortal(source, existing)) Entry(null, 0L, 0L)
+                else existing ?: Entry(null, 0L, 0L)
         } finally { db.endTransaction() }
     }
 

@@ -728,16 +728,20 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             ?: images)
     } ?: card?.item ?: targetItem.copy(enrichment = null)
     val listed = selected.copy(enrichment = null)
-    val discoverSeasons = !repository.deferSeasonDiscovery(target) || expanded
-    val seasonLoad = loadVod(repository, target, seasonRevision, restoreFocusAllowed, searchFocused, discoverSeasons) {
-        if (target.kind != MediaKind.SERIES || !restoreFocusAllowed || searchFocused || !discoverSeasons) emptyList()
+    val discoverSeasons = target.kind == MediaKind.SERIES && restoreFocusAllowed && !searchFocused
+    val deferredProvider = repository.deferSeasonDiscovery(target)
+    val seasonLoad = loadVod(repository, target, seasonRevision, discoverSeasons, targetItem.providerRoute) {
+        if (!discoverSeasons) emptyList()
         else {
-            delay(300)
+            // VPortal may need to traverse the selected series. A longer stable
+            // focus debounce cancels work during fast grid navigation. Opening
+            // actions reuses the same load instead of starting it again.
+            delay(if (deferredProvider) 800L else 300L)
             repository.seasons(targetItem).distinctBy { it.number }.sortedBy { it.number }
         }
     }
     val seasonCount = (seasonLoad as? VodLoad.Ready)?.data?.size
-        ?.takeIf { target.kind == MediaKind.SERIES && restoreFocusAllowed && !searchFocused }
+        ?.takeIf { discoverSeasons }
 
     // Repair a selected card only after confirmed provider image failures.
     // Do not probe a backdrop ahead of the visible posters in the grid pass.
