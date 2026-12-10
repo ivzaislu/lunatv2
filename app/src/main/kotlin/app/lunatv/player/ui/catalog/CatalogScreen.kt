@@ -68,9 +68,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
     val drawer = LocalLeftDrawer.current
     fun openGroups() { drawer?.groups() }
-    val favoritesFlow = remember(libraryVm) { libraryVm.entries.map { rows ->
-        rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
-    }.catch { emit(emptySet()) } }
+    val favoritesFlow = remember(graph) { graph.library.liveFavoriteKeys.catch { emit(emptySet()) } }
     val favorites by favoritesFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val libraryError by libraryVm.error.collectAsStateWithLifecycle()
     DisposableEffect(vm, owner) {

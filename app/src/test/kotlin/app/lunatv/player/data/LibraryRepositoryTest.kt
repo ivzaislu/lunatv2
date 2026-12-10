@@ -15,6 +15,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class LibraryRepositoryTest {
+    @Test fun liveFavoriteProjectionsExcludeHistoryAndVodAndRespectSourceIdentity() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("source", "Source", SourceKind.XTREAM)
+            val other = Source("other", "Other", SourceKind.XTREAM)
+            db.sources().insert(SourceRow.from(source))
+            db.sources().insert(SourceRow.from(other))
+            val repository = LibraryRepository(db)
+            val live = LibraryItem(LibraryKey(source.id, MediaKind.LIVE, "channel"), "Live")
+            val duplicate = LibraryItem(LibraryKey(other.id, MediaKind.LIVE, "channel"), "Other live")
+            val movie = LibraryItem(LibraryKey(source.id, MediaKind.MOVIE, "channel"), "Movie")
+            repository.record(live, WatchProgress(), 100L)
+            repository.toggle(movie)
+            assertFalse(repository.favorite(live.key).first())
+            assertTrue(repository.favorite(movie.key).first())
+            assertTrue(repository.liveFavoriteKeys.first().isEmpty())
+            repository.toggle(live)
+            assertTrue(repository.favorite(live.key).first())
+            assertFalse(repository.favorite(duplicate.key).first())
+            assertEquals(setOf(live.key), repository.liveFavoriteKeys.first())
+            repository.clearHistory()
+            assertEquals(setOf(live.key), repository.liveFavoriteKeys.first())
+            repository.toggle(duplicate)
+            assertEquals(setOf(live.key, duplicate.key), repository.liveFavoriteKeys.first())
+            db.sources().delete(source.id)
+            assertEquals(setOf(duplicate.key), repository.liveFavoriteKeys.first())
+            assertFalse(repository.favorite(live.key).first())
+            repository.toggle(duplicate)
+            assertTrue(repository.liveFavoriteKeys.first().isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun startupUsesMostRecentWatchedLiveChannelNotFavoritesOrVod() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {

@@ -4,6 +4,7 @@ import androidx.room.*
 import app.lunatv.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -16,8 +17,15 @@ class LibraryRow(val sourceId: String, val kind: String, val mediaKey: String,
     val favoriteAt: Long?, val watchedAt: Long?) {
     override fun toString() = "LibraryRow(redacted)"
 }
+data class LiveFavoriteIdentity(val sourceId: String, val mediaId: String, val mediaKey: String) {
+    override fun toString() = "LiveFavoriteIdentity(redacted)"
+}
 @Dao
 interface LibraryDao {
+    @Query("SELECT sourceId, mediaId, mediaKey FROM library_entries WHERE kind = 'LIVE' AND favoriteAt IS NOT NULL")
+    fun observeLiveFavoriteIdentities(): kotlinx.coroutines.flow.Flow<List<LiveFavoriteIdentity>>
+    @Query("SELECT EXISTS(SELECT 1 FROM library_entries WHERE sourceId = :source AND kind = :kind AND mediaKey = :key AND mediaId = :mediaId AND favoriteAt IS NOT NULL)")
+    fun observeFavorite(source: String, kind: String, key: String, mediaId: String): kotlinx.coroutines.flow.Flow<Boolean>
     @Query("SELECT * FROM library_entries ORDER BY watchedAt DESC, favoriteAt DESC, sourceId, mediaKey")
     fun observe(): kotlinx.coroutines.flow.Flow<List<LibraryRow>>
     @Query("SELECT * FROM library_entries WHERE kind = 'LIVE' AND watchedAt IS NOT NULL ORDER BY watchedAt DESC, rowid DESC LIMIT 1")
@@ -75,6 +83,15 @@ internal class LibraryRepository(private val db: LunaDatabase,
             rows.filter { it.kind == archiveKind && it.watchedAt != null }.mapNotNull(::decodeArchive))
     }.flowOn(Dispatchers.IO)
     val entries = snapshots.map { it.entries }
+    // TV consumers do not need titles, playback progress or archive JSON.
+    val liveFavoriteKeys = dao.observeLiveFavoriteIdentities().map { rows ->
+        rows.mapNotNull { row ->
+            runCatching { LibraryKey(row.sourceId, MediaKind.LIVE, row.mediaId) }
+                .getOrNull()?.takeIf { it.digest == row.mediaKey }
+        }.toSet()
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    fun favorite(key: LibraryKey) = dao.observeFavorite(key.sourceId, key.kind.name, key.digest, key.mediaId)
+        .distinctUntilChanged()
     suspend fun lastLive(): LibraryKey? = withContext(Dispatchers.IO) { dao.lastLive()?.let(::decode)?.item?.key }
 
     /** One indexed row for playback resume, rather than decoding all history and favorites. */

@@ -157,16 +157,17 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
             } finally { archiveSwitchBusy = false }
         }
     }
-    val favoriteKeys = remember(graph) { graph.library.entries.map { rows ->
-        rows.filter { it.favoriteAt != null }.map { it.item.key }.toSet()
-    }.catch { emit(emptySet()) } }
-    val favorites by favoriteKeys.collectAsStateWithLifecycle(initialValue = emptySet())
     val item = launch.libraryItem?.takeIf { launch.request.kind == app.lunatv.core.PlaybackKind.LIVE }
+    // Reset the displayed value when zapping; VOD/archive need no subscription.
+    val isFavorite = if (item == null) false else key(item.key) {
+        val favorite = remember(graph, item.key) { graph.library.favorite(item.key).catch { emit(false) } }
+        favorite.collectAsStateWithLifecycle(initialValue = false).value
+    }
     var favoriteBusy by remember { mutableStateOf(false) }
     PlayerSurface(session, prefs, info = launch.info, onOpenSettings = onOpenSettings,
         liveTarget = live, onSelectLive = { queue, index -> owner.selectLive(queue, index, prefs) }, onNavigate = onNavigate,
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
-        isFavorite = item != null && item.key in favorites,
+        isFavorite = isFavorite,
         appearance = appearance,
         archiveProgramme = currentProgramme,
         archiveNeighbours = neighbours,
