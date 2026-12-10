@@ -23,5 +23,8 @@ internal fun seriesRepository(source: MovieSource, sources: SourceRepository,
         SourceKind.STALKER.name -> StalkerSeriesRepository(source.id, source.revision,
             session = { sources.stalkerSeriesSession(source) },
             validate = { sources.checkSeriesSource(source) }, savedSeries = savedSeries)
+        SourceKind.VPORTAL.name -> VPortalSeriesRepository(source.id, source.revision,
+            session = { sources.vportalVodSession(source, MediaKind.SERIES) },
+            validate = { sources.checkSeriesSource(source) }, savedSeries = savedSeries)
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }

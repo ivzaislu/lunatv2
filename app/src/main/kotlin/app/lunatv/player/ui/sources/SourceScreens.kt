@@ -318,7 +318,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                     (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries)))
                     SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
                         focusFor("groups"), symbol = "›")
-                if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
+                if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL))
                 SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
                     focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
                         stringResource(R.string.nav_tv).takeIf { source.loadLive },

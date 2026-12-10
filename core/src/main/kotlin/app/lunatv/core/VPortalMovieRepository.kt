@@ -15,7 +15,8 @@ class VPortalMovieRepository(
     private val revision: String,
     private val session: suspend () -> VPortalApi,
     private val validate: suspend () -> Unit = {},
-    private val titleHint: String? = null
+    private val titleHint: String? = null,
+    private val catalogKind: MediaKind = MediaKind.MOVIE
 ) : PlayableVodRepository {
     override val supportsSearch = true
     override val searchRequiresAll = true
@@ -25,7 +26,8 @@ class VPortalMovieRepository(
 
     private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
     private fun incomplete(): Nothing = throw ProviderException(ProviderFailure.INCOMPLETE)
-    private fun movie(kind: MediaKind) { if (kind != MediaKind.MOVIE) throw ProviderException(ProviderFailure.UNSUPPORTED) }
+    init { require(catalogKind == MediaKind.MOVIE || catalogKind == MediaKind.SERIES) }
+    private fun movie(kind: MediaKind) { if (kind != catalogKind) throw ProviderException(ProviderFailure.UNSUPPORTED) }
     private fun key(key: VodKey) { movie(key.kind); require(key.sourceId == sourceId) }
     private fun JsonObject.text(name: String): String? =
         get(name)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
@@ -62,7 +64,10 @@ class VPortalMovieRepository(
     }
     override suspend fun categorySummary(kind: MediaKind): VodCategorySummary {
         movie(kind)
-        return request { it.categorySummaries()?.movies ?: incomplete() }
+        return request { api ->
+            val summary = api.categorySummaries() ?: incomplete()
+            if (catalogKind == MediaKind.SERIES) summary.series else summary.movies
+        }
     }
 
     private data class Task(val route: String, val category: String?, val depth: Int, val consumed: Long = 0)
@@ -105,7 +110,7 @@ class VPortalMovieRepository(
             throw ProviderException(ProviderFailure.UNSUPPORTED)
         val search = query.text.trim()
         require(search.length <= 256 && search.none(Char::isISOControl))
-        val scope = PlaylistIdentity.digest("vportal.movie.page.v1", sourceId, revision, categoryId.orEmpty(), search)
+        val scope = PlaylistIdentity.digest("vportal.movie.page.v1", sourceId, revision, catalogKind.name, categoryId.orEmpty(), search)
         return request { api ->
             val start = if (search.isNotEmpty()) emptyList() else roots(api).filter { categoryId == null || it.id == categoryId }
             if (search.isEmpty() && categoryId != null && start.isEmpty()) incomplete()
@@ -154,7 +159,8 @@ class VPortalMovieRepository(
                 }
                 if (pending.size > 32) incomplete()
                 if (content.any { it.text("type") !in setOf("category", "stream", "multistream") }) invalid()
-                val items = content.filter { it.text("type") == "stream" }.map { row ->
+                val wantedType = if (catalogKind == MediaKind.SERIES) "multistream" else "stream"
+                val items = content.filter { it.text("type") == wantedType }.map { row ->
                     item(api, row, page, route, task.category)
                 }
                 if (items.map { it.key }.distinct().size != items.size) incomplete()
@@ -167,7 +173,7 @@ class VPortalMovieRepository(
         }
     }
 
-    private fun continuation(api: VPortalApi, current: JsonObject, supplied: JsonObject, count: Int): JsonObject {
+    internal fun continuation(api: VPortalApi, current: JsonObject, supplied: JsonObject, count: Int): JsonObject {
         val out = api.checkedRoute(current)
         val next = api.checkedRoute(supplied)
         for ((name, value) in next.entrySet()) {
@@ -194,11 +200,13 @@ class VPortalMovieRepository(
         // Exact playback routes distinguish variants. Direct rows with IDs
         // use ID+title, without one remain scoped to their original category.
         val id = when {
+            catalogKind == MediaKind.SERIES -> PlaylistIdentity.digest("vportal.series.request.v1", api.canonicalRoute(itemRequest ?: invalid()))
             itemRequest != null -> PlaylistIdentity.digest("vportal.movie.request.v1", api.canonicalRoute(itemRequest))
             explicit != null -> PlaylistIdentity.digest("vportal.movie.direct.v1", explicit, title)
             else -> PlaylistIdentity.digest("vportal.movie.scoped.v1", category.orEmpty(), title, api.canonicalRoute(route))
         }
-        val locator = api.movieLocator(row, route, category.orEmpty()).opaque
+        val locator = if (catalogKind == MediaKind.SERIES) api.canonicalRoute(itemRequest ?: invalid())
+            else api.movieLocator(row, route, category.orEmpty()).opaque
         if (locator.length > 16_384) incomplete()
         val poster = listOf("img","imglr","image","poster","icon").firstNotNullOfOrNull { row.text(it) }
             ?: page.text("img") ?: page.text("imglr")
@@ -206,7 +214,7 @@ class VPortalMovieRepository(
             year = row.text("year")?.toIntOrNull()?.takeIf { it in 1800..2200 },
             poster = api.artworkUrl(poster), rating = row.text("rating")?.toDoubleOrNull()?.takeIf { it in 0.0..10.0 },
             genres = row.text("genre")?.take(1000)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty())
-        return VodItem(VodKey(sourceId, MediaKind.MOVIE, id), title, metadata, categoryId = category, providerRoute = locator)
+        return VodItem(VodKey(sourceId, catalogKind, id), title, metadata, categoryId = category, providerRoute = locator)
     }
 
     /** The provider has not exposed a separate verified descriptive endpoint.
@@ -223,7 +231,7 @@ class VPortalMovieRepository(
         var cursor: PageCursor? = null
         var match: VodItem? = null
         repeat(8) {
-            val page = queryPage(MediaKind.MOVIE, null, VodQuery(text = hint), cursor)
+            val page = queryPage(catalogKind, null, VodQuery(text = hint), cursor)
             for (item in page.items.filter { it.key == key }) {
                 if (match != null) incomplete()
                 match = item

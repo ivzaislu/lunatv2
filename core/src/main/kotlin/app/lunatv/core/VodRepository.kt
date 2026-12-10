@@ -28,6 +28,9 @@ interface VodCatalogRepository {
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
     val searchRequiresAll: Boolean get() = false
+    /** Some providers must traverse a selected series to discover season headers. */
+    val deferSeasonDiscovery: Boolean get() = false
+    fun deferSeasonDiscovery(key: VodKey): Boolean = deferSeasonDiscovery
     val supportsYearFilter: Boolean get() = false
     suspend fun categories(kind: MediaKind): List<VodCategory>
     /** Default providers expose categories without a reliable cheap count. */
@@ -41,6 +44,7 @@ interface VodCatalogRepository {
     suspend fun details(key: VodKey): VodItem
     suspend fun details(item: VodItem): VodItem = details(item.key)
     suspend fun seasons(series: VodKey): List<VodSeason>
+    suspend fun seasons(series: VodItem): List<VodSeason> = seasons(series.key)
     suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage
 }
 

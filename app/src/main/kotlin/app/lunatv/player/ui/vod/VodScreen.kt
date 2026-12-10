@@ -419,7 +419,12 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         listOf(DrawerCategory(null, stringResource(R.string.ui_all))) + categoryRows.map { DrawerCategory(it.id, it.title) },
         category, { id ->
             session.categoryInitialized = true
-            if (category != id) { category = id; restore = null }
+            if (category != id) {
+                if (id != null && repository.searchRequiresAll && query.text.isNotBlank()) {
+                    searchDraft = ""; query = query.copy(text = "")
+                }
+                category = id; restore = null
+            }
         },
         loading = categoryLoad == VodLoad.Loading, failed = categoryLoad == VodLoad.Failed || cachedCategoryFailed,
         retry = { revision++ },
@@ -428,7 +433,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         else null)
     if (key != null) {
         VodDetails(repository, key, playAction,
-            position = viewport.episodePosition, onPosition = { viewport.episodePosition = it })
+            position = viewport.episodePosition, onPosition = { viewport.episodePosition = it },
+            listedItem = feed.items.firstOrNull { it.key == key })
         return
     }
 
@@ -722,11 +728,12 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             ?: images)
     } ?: card?.item ?: targetItem.copy(enrichment = null)
     val listed = selected.copy(enrichment = null)
-    val seasonLoad = loadVod(repository, target, seasonRevision, restoreFocusAllowed, searchFocused) {
-        if (target.kind != MediaKind.SERIES || !restoreFocusAllowed || searchFocused) emptyList()
+    val discoverSeasons = !repository.deferSeasonDiscovery(target) || expanded
+    val seasonLoad = loadVod(repository, target, seasonRevision, restoreFocusAllowed, searchFocused, discoverSeasons) {
+        if (target.kind != MediaKind.SERIES || !restoreFocusAllowed || searchFocused || !discoverSeasons) emptyList()
         else {
             delay(300)
-            repository.seasons(target).distinctBy { it.number }.sortedBy { it.number }
+            repository.seasons(targetItem).distinctBy { it.number }.sortedBy { it.number }
         }
     }
     val seasonCount = (seasonLoad as? VodLoad.Ready)?.data?.size
@@ -1037,9 +1044,12 @@ private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String?
 @Composable
 internal fun VodDetails(repository: VodCatalogRepository, key: VodKey, onPlay: ((VodKey) -> Unit)?,
                         position: VodEpisodePosition? = null,
-                        onPosition: ((VodEpisodePosition) -> Unit)? = null) {
+                        onPosition: ((VodEpisodePosition) -> Unit)? = null,
+                        listedItem: VodItem? = null) {
     var revision by remember(repository, key) { mutableIntStateOf(0) }
-    val load = loadVod(repository, key, revision) { VodPagePolicy.details(key, repository.details(key)) }
+    val load = loadVod(repository, key, revision, listedItem) {
+        VodPagePolicy.details(key, if (listedItem != null) repository.details(listedItem) else repository.details(key))
+    }
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val tmdb by graph.tmdb.preferences.collectAsStateWithLifecycle(initialValue = null)
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -1159,7 +1169,9 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                            seriesItem: VodItem? = null, onPartInfo: ((VodPartInfo) -> Unit)? = null,
                            onReady: (Boolean) -> Unit) {
     var revision by remember(repository, series) { mutableIntStateOf(0) }
-    val load = sharedLoad ?: loadVod(repository, series, revision) { repository.seasons(series) }
+    val load = sharedLoad ?: loadVod(repository, series, revision) {
+        if (seriesItem != null) repository.seasons(seriesItem) else repository.seasons(series)
+    }
     val ready = load is VodLoad.Ready && load.data.isNotEmpty()
     SideEffect { onReady(ready) }
     DisposableEffect(Unit) { onDispose { onReady(false) } }

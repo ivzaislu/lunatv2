@@ -1,0 +1,56 @@
+package app.lunatv.core
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+
+class VPortalSeriesRepositoryTest {
+    private fun MockWebServer.reply(json: String) = enqueue(MockResponse().setBody(json))
+    private fun repository(server: MockWebServer, saved: VodItem? = null): VPortalSeriesRepository {
+        val api = VPortalApi(Connection(server.url("/").toString(), portalKey = "secret"))
+        return VPortalSeriesRepository("source", "revision", { api }, savedSeries = saved)
+    }
+
+    @Test fun distinctSeasonRoutesKeepTheirOwnKeysAndLoadOnlySelectedSeries() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","count":2,"items":[
+                {"type":"multistream","fid":"shared","title":"Show Season 1","request":{"cmd":"season","fid":"shared","season":1}},
+                {"type":"multistream","fid":"shared","title":"Show Season 2","request":{"cmd":"season","fid":"shared","season":2}}]}""")
+            val series = repo.queryPage(MediaKind.SERIES, null, VodQuery(text = "Show"), null).items
+            assertEquals(2, series.size)
+            assertNotEquals(series[0].key, series[1].key)
+            assertEquals(1, server.requestCount)
+            server.reply("""{"type":"multistream","items":[{"type":"stream","fid":"e7","title":"Episode 7","request":{"cmd":"play","fid":"e7"}},{"type":"stream","fid":"e8","title":"Another episode","request":{"cmd":"play","fid":"e8"}}]}""")
+            assertEquals(listOf(2), repo.seasons(series[1]).map { it.number })
+            val episodes = repo.episodes(series[1].key, 2, null).items
+            assertEquals(listOf(7, 8), episodes.map { it.episode })
+            assertTrue(episodes.all { it.parentSeriesId == series[1].key.mediaId })
+            assertEquals(2, server.requestCount)
+            assertEquals(episodes[1], SeriesEpisodeQueue(repo).next(episodes[0]))
+            server.reply("""{"type":"stream","url":"https://stream.test/fresh"}""")
+            assertEquals("https://stream.test/fresh", repo.resolve(episodes[0]).url)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun nestedSeasonsAndEpisodeContinuationPreserveScope() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
+            server.reply("""{"type":"category","items":[{"type":"multistream","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+            val series = repo.page(MediaKind.SERIES, null, null).items.single()
+            server.reply("""{"type":"multistream","items":[{"type":"category","title":"Season 2","request":{"cmd":"season","fid":"s","season":2}}]}""")
+            server.reply("""{"type":"category","count":2,"items":[{"type":"stream","title":"Episode 1","request":{"cmd":"play","fid":"e1"}},{"type":"next","request":{"offset":1}}]}""")
+            server.reply("""{"type":"category","count":2,"items":[{"type":"stream","title":"Episode 2","url":"https://stream.test/expired","fid":"e2"}]}""")
+            assertEquals(listOf(2), repo.seasons(series).map { it.number })
+            val episodes = repo.episodes(series.key, 2, null).items
+            assertEquals(listOf(1, 2), episodes.map { it.episode })
+            assertFalse(episodes[1].providerRoute!!.contains("expired"))
+            assertEquals(5, server.requestCount)
+            assertEquals(episodes[0], repo.details(episodes[0].key))
+        }
+    }
+}

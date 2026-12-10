@@ -15,6 +15,8 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     val restrictedGroups = parts.any { it is VisibleVodRepository && it.restricted }
     override val supportsSearch = parts.all { it.supportsSearch }
     override val searchRequiresAll = parts.any { it.searchRequiresAll }
+    override val deferSeasonDiscovery = parts.any { it.deferSeasonDiscovery }
+    override fun deferSeasonDiscovery(key: VodKey) = part(key).deferSeasonDiscovery(key)
     override val supportsYearFilter = parts.all { it.supportsYearFilter }
     override val supportsTmdb = parts.any { it.supportsTmdb }
     override fun supportsTmdb(key: VodKey): Boolean =
@@ -116,6 +118,7 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     override suspend fun details(key: VodKey) = VodPagePolicy.details(key, part(key).details(key))
     override suspend fun details(item: VodItem) = VodPagePolicy.details(item.key, part(item.key).details(item))
     override suspend fun seasons(series: VodKey) = part(series).seasons(series)
+    override suspend fun seasons(series: VodItem) = part(series.key).seasons(series)
     override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?) =
         VodPagePolicy.episodes(series, season, part(series).episodes(series, season, cursor))
     override suspend fun resolve(key: VodKey) = part(key).resolve(key)
