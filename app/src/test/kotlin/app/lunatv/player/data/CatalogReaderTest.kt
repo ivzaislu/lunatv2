@@ -662,6 +662,62 @@ class CatalogReaderTest {
         }
     }
 
+    @Test fun disabledSharedFeedsChangePriorityWithoutRedownloadingOrLosingAssignments() = runBlocking {
+        val a = "https://example.test/first.xml"
+        val b = "https://example.test/second.xml"
+        var config = GuideFeedConfiguration(listOf(a, b))
+        var selected: Set<String>? = null
+        val ticket = publish(listOf(entry(0)), CatalogPayload.header(M3uHeader(
+            listOf("https://example.test/provider.xml"), emptyMap())))
+        val reader = CatalogReader(db, playlistGuide = { selected }, feedConfiguration = { config })
+        val ref = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single().ref
+        val cache = EpgCacheStore(epgDb)
+        val epg = EpgService(reader, cache)
+        val repo = XmltvGuideRepository(reader, emptyList(), cache)
+        val now = GuideTimeline.halfHourStart(System.currentTimeMillis())
+        val window = GuideWindow(now, now + GuideTimeline.WINDOW_MS)
+        val scopes = listOf(a, b).map(::epgFeedScope)
+        val generations = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            scopes.mapIndexed { i, scope ->
+                val generation = cache.begin(scope)
+                cache.append(listOf(EpgProgrammeRow(scope, generation, "id-0", now, "show",
+                    window.endMs, "Feed $i", null)))
+                cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "id-0", "", "Channel 0")))
+                cache.publish(EpgSnapshot(scope, scope, generation, now - 3_600_000L,
+                    window.endMs + 3_600_000L, now), notify = false) {}
+                generation
+            }
+        }
+        suspend fun title() = repo.cachedSchedulesForRefs(listOf(ref), window)
+            ?.singleOrNull()?.programmes?.singleOrNull()?.title
+        epg.reconcileSavedFeeds()
+        assertEquals("Feed 0", title())
+        config = config.copy(disabledScopes = setOf(scopes[0]))
+        epg.reconcileSavedFeeds()
+        assertEquals("Feed 1", title())
+        selected = setOf(scopes[0])
+        assertNull(reader.guideConfiguration(ref))
+        assertFalse(reader.allowsNativeGuideFallback(ref))
+        selected = null
+        config = config.copy(disabledScopes = scopes.toSet())
+        epg.reconcileSavedFeeds()
+        assertNull(reader.globalGuideInput())
+        assertNull(reader.guideConfiguration(ref))
+        assertFalse(reader.allowsNativeGuideFallback(ref))
+        assertNull(title())
+        assertEquals(GuideCacheStatus.NO_SOURCE, epg.refreshFeed(a))
+        assertEquals(2, epg.feedUpdates().size)
+        selected = emptySet()
+        assertEquals(listOf("https://example.test/provider.xml"), reader.guideConfiguration(ref)?.urls)
+        selected = setOf(scopes[0])
+        config = config.copy(disabledScopes = setOf(scopes[1]))
+        epg.reconcileSavedFeeds()
+        assertEquals("Feed 0", title())
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            assertEquals(generations, scopes.map { cache.snapshot(it)?.generation })
+        }
+    }
+
     @Test fun combinedCatalogueKeepsCachedGuideWhenAnotherSourceHasNoPublication() = runBlocking {
         val from = XmltvTime.parse("20261206120000")!!
         val second = Source("second", "Second playlist", SourceKind.M3U)

@@ -342,7 +342,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
 private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val settings = graph.settings
-    val feeds by settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
+    val feedConfiguration by settings.guideFeedConfiguration.collectAsStateWithLifecycle(initialValue = null)
+    val feeds = feedConfiguration?.saved
     val feedNames by settings.guideFeedNames.collectAsStateWithLifecycle(initialValue = emptyMap())
     val selections by settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = null)
     val selection = selections?.get(source.id)
@@ -382,7 +383,9 @@ private fun PlaylistGuideScreen(source: Source, onShift: () -> Unit, back: () ->
                     val next = selection.orEmpty().filter { candidate -> urls.any { epgFeedScope(it) == candidate } }.toSet()
                     settings.setPlaylistGuide(source.id, if (active) next - id else next + id)
                 }
-            }, value = url, playlistEnabled = active, enabled = ready && !saving)
+            }, value = url,
+                hint = if (url !in feedConfiguration?.active.orEmpty()) stringResource(R.string.source_disabled) else null,
+                playlistEnabled = active, enabled = ready && !saving)
         }
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {

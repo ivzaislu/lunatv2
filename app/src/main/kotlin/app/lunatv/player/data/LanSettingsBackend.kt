@@ -925,7 +925,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "sourceguide" -> {
                                 require(s.loadLive && s.kind in supportedKinds)
                                 heading(label(R.string.playlist_epg_sources))
-                                val feeds = settings.guideFeeds.first()
+                                val configuration = settings.guideFeedConfiguration.first()
+                                val feeds = configuration.saved
                                 val names = settings.guideFeedNames.first()
                                 val selection = settings.playlistGuideSelections.first()[s.id]
                                 field(label(R.string.playlist_epg_sources), "guideMode",
@@ -935,7 +936,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                         if (feeds.isEmpty()) emptyList() else listOf("SELECTED" to label(R.string.playlist_saved_epg)))
                                 if (!selection.isNullOrEmpty()) feeds.forEachIndexed { index, url ->
                                     val key = epgFeedScope(url)
-                                    flag(context.getString(R.string.guide_feed_item, index + 1, guideFeedDisplayName(url, names)),
+                                    val name = guideFeedDisplayName(url, names)
+                                    val title = if (url in configuration.active) name else "$name · ${label(R.string.source_disabled)}"
+                                    flag(context.getString(R.string.guide_feed_item, index + 1, title),
                                         "guide:$key", selection.contains(key))
                                 }
                                 link("guide/feeds", label(R.string.guide_manage_sources))

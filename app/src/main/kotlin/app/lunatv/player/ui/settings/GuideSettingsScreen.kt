@@ -65,7 +65,8 @@ internal fun GuideImportStatus(detailed: Boolean = false) {
 internal fun GuideSettingsScreen() {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
-    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val configuration by graph.settings.guideFeedConfiguration.collectAsStateWithLifecycle(initialValue = null)
+    val feeds = configuration?.active.orEmpty()
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
@@ -106,7 +107,7 @@ internal fun GuideSettingsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingsPageLink(stringResource(R.string.guide_manage_sources), Modifier.focusRequester(first),
-            value = stringResource(R.string.epg_source_count, feeds.size)) { input ->
+            value = stringResource(R.string.epg_source_count, configuration?.saved?.size ?: 0)) { input ->
             GuideFeedsScreen(input)
         }
         SettingRow(stringResource(R.string.guide_auto_refresh), { change { it.copy(automaticRefresh = !it.automaticRefresh) } },
