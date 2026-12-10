@@ -266,6 +266,55 @@ internal class EpgService(
             if (current == null && next == null) null else EpgNowNext(current, next)
         }
 
+    /** Separate from refresh: no HTTP, no programme reads and no full catalogue index.
+     * A completed source/version is skipped after process restart and after
+     * schedule-only refresh. The UI can use the same persistent cache immediately. */
+    suspend fun warmBindingsWhileStarted() = withContext(Dispatchers.IO) {
+        sources.combine(revision) { catalogs, published -> catalogs to published }
+            .combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }
+            .distinctUntilChanged().collectLatest { (catalogs, _, urls) ->
+                if (urls.isEmpty()) return@collectLatest
+                // Leave cold playback and the first visible guide read alone.
+                delay(5_000)
+                for (source in catalogs) {
+                    currentCoroutineContext().ensureActive()
+                    try { warmSourceBindings(source) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Lazy read path remains available. */ }
+                }
+            }
+    }
+
+    private suspend fun warmSourceBindings(source: CatalogSource) {
+        // Synthetic keys are used only for the existing metadata projection.
+        // Automatic matches are keyed by actual ID/names, not these ordinal keys.
+        // Manual overrides use a separate exact input key on their normal read path.
+        fun ref(ordinal: Int) = PlaylistRef(source.sourceId, source.generation, ordinal, "epg-warm-$ordinal")
+        val probe = reader.guideInput(listOf(ref(0)))?.takeIf { it.shared } ?: return
+        val fingerprint = probe.fingerprint(null)
+        val scopes = probe.selectedScopes
+        val version = cache.pendingBindingPass(source, fingerprint, scopes) ?: return
+        val started = System.nanoTime()
+        var offset = 0
+        while (offset < source.entries) {
+            currentCoroutineContext().ensureActive()
+            val batch = (offset until minOf(offset + 50, source.entries)).map(::ref)
+            val input = reader.guideInput(batch)?.takeIf {
+                it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
+            } ?: return
+            val keys = batch.map { GuideChannelKey(it.sourceId, it.stableId) }
+            if (!cache.warmBindingBatch(version, fingerprint, input, keys)) return
+            offset += batch.size
+            // Yield between small database transactions, not while holding one.
+            delay(25)
+        }
+        val fresh = reader.guideInput(listOf(ref(0))) ?: return
+        if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
+        if (cache.completeBindingPass(source, version, fingerprint, scopes))
+            EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
+                DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+    }
+
     suspend fun refreshWhileStarted() = withContext(Dispatchers.IO) {
         val repository = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
         reader.sources.retryWhen { cause, _ ->

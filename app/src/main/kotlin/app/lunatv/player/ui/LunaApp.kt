@@ -179,7 +179,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         }
     }
     LaunchedEffect(graph, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { graph.epg.refreshWhileStarted() }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch { graph.epg.warmBindingsWhileStarted() }
+            graph.epg.refreshWhileStarted()
+        }
     }
     DisposableEffect(owner, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->

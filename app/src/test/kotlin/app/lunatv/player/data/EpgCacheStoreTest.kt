@@ -19,6 +19,56 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun completedWarmPassSurvivesMemoryTrimAndScheduleRefresh() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val url = "https://example.test/guide"
+                val scope = epgFeedScope(url)
+                val source = CatalogSource("playlist", "Playlist", "catalog-one", 2)
+                val matched = app.lunatv.core.GuideChannelKey(source.sourceId, "epg-warm-0")
+                val missing = app.lunatv.core.GuideChannelKey(source.sourceId, "epg-warm-1")
+                val input = GuideInput(listOf(url), 0, emptyMap(), shared = true,
+                    names = mapOf(matched to listOf("Example Channel"), missing to listOf("Unknown")))
+                val fingerprint = input.fingerprint(null)
+                fun publish(title: String, alias: String, at: Long): EpgSnapshot {
+                    val generation = cache.begin(scope)
+                    cache.append(listOf(row(scope, generation, title)))
+                    cache.appendNames(listOf(
+                        EpgChannelNameRow(scope, generation, "channel", "", "channel"),
+                        EpgChannelNameRow(scope, generation, "channel",
+                            app.lunatv.core.GuideChannelNames.normalize(alias), alias)))
+                    val feed = EpgSnapshot(scope, scope, generation, 0, 1000, at,
+                        bindingRevision = cache.bindingRevision(scope, generation) {})
+                    cache.publish(feed, notify = false) {}
+                    return cache.publishManifest(fingerprint, listOf(0 to feed)) {}
+                }
+                publish("Old show", "Example Channel", 100)
+                val version = requireNotNull(cache.pendingBindingPass(source, fingerprint, null))
+                assertTrue(cache.warmBindingBatch(version, fingerprint, input, listOf(matched, missing)))
+                // Do not mark an interrupted pass complete.
+                assertEquals(version, cache.pendingBindingPass(source, fingerprint, null))
+                assertTrue(cache.completeBindingPass(source, version, fingerprint, null))
+                assertNull(cache.pendingBindingPass(source, fingerprint, null))
+                assertEquals(3, db.epg().bindingCount())
+                cache.trimMemory()
+                assertFalse(cache.aliasIndexReady())
+                publish("New show", "Example Channel", 200)
+                assertNull(cache.pendingBindingPass(source, fingerprint, null))
+                assertEquals("New show", cache.readResolved(GLOBAL_EPG_SCOPE, fingerprint, null,
+                    listOf("Example Channel"), null, 100, 200).single().title)
+                assertTrue(cache.readResolved(GLOBAL_EPG_SCOPE, fingerprint, null,
+                    listOf("Unknown"), null, 100, 200).isEmpty())
+                assertFalse(cache.aliasIndexReady())
+                assertNotNull(cache.pendingBindingPass(source.copy(generation = "catalog-two"), fingerprint, null))
+                assertNotNull(cache.pendingBindingPass(source, fingerprint, setOf(scope)))
+                publish("Third show", "Different Channel", 300)
+                assertNotNull(cache.pendingBindingPass(source, fingerprint, null))
+                assertFalse(cache.warmBindingBatch(version, fingerprint, input, listOf(matched)))
+                assertFalse(cache.completeBindingPass(source, version, fingerprint, null))
+            }
+    }
+
     @Test fun savedBindingsSurviveProcessReopenAndScheduleOnlyRefresh() {
         val context = RuntimeEnvironment.getApplication()
         val name = "epg-binding-" + UUID.randomUUID() + ".db"

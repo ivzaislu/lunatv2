@@ -671,6 +671,50 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
     }
 
+    /** A completed pass is disposable, like the bindings themselves. Its identity
+     * is independent of programme publication, but includes the catalogue revision
+     * and selected feed set. Missing/evicted individual entries still resolve safely. */
+    private fun warmKey(source: CatalogSource, scopes: Set<String>?): String =
+        app.lunatv.core.PlaylistIdentity.digest("epg.warm.pass.v1", source.sourceId, source.generation,
+            source.entries.toString(), if (scopes == null) "all" else "selected", *scopes.orEmpty().sorted().toTypedArray())
+
+    fun pendingBindingPass(source: CatalogSource, fingerprint: String, scopes: Set<String>?): String? =
+        transaction {
+            val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+                ?: return@transaction null
+            if (scopes != null && selectedMembers(snapshot, scopes).isEmpty()) return@transaction null
+            val version = matchingRevision(snapshot)
+            if (dao.binding(GLOBAL_EPG_SCOPE, version, warmKey(source, scopes))?.kind == "WARM_COMPLETE")
+                null else version
+        }
+
+    /** Only match metadata, never read programme windows or acquire the import mutex.
+     * Each batch is atomic; a schedule-only publication leaves the pass valid. */
+    fun warmBindingBatch(version: String, fingerprint: String, input: GuideInput,
+                         keys: List<app.lunatv.core.GuideChannelKey>): Boolean = transaction {
+        require(keys.size <= 50 && input.shared)
+        val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf {
+            it.fingerprint == fingerprint && matchingRevision(it) == version
+        } ?: return@transaction false
+        if (input.selectedScopes != null && selectedMembers(snapshot, input.selectedScopes).isEmpty())
+            return@transaction false
+        keys.forEach { key ->
+            selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(), null, input.selectedScopes)
+        }
+        true
+    }
+
+    fun completeBindingPass(source: CatalogSource, version: String, fingerprint: String,
+                            scopes: Set<String>?): Boolean = transaction {
+        val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf {
+            it.fingerprint == fingerprint && matchingRevision(it) == version
+        } ?: return@transaction false
+        if (scopes != null && selectedMembers(snapshot, scopes).isEmpty()) return@transaction false
+        dao.putBinding(EpgStoredBinding(GLOBAL_EPG_SCOPE, version, warmKey(source, scopes), null, "WARM_COMPLETE"))
+        if (++bindingWrites % 256 == 1) dao.trimBindings()
+        true
+    }
+
     private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch =
         rememberedMatch(snapshot, exact, names, manual, null) { computeMatch(snapshot, exact, names, manual) }
 
