@@ -55,7 +55,15 @@ class AppGraph(app: Application) {
             xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
             stalkerCheck = { id -> sources.stalkerSession(id).validateAccess(refresh = true) },
             stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } },
-            vportalCheck = { connection -> VPortalApi(connection).validateAccess() })
+            vportalCheck = { connection -> VPortalApi(connection).validateAccess() },
+            vportalSummary = { source, connection ->
+                val kinds = buildSet {
+                    if (source.loadMovies) add(MediaKind.MOVIE)
+                    if (source.loadSeries) add(MediaKind.SERIES)
+                }
+                val expected = sources.vportalSummarySource(source.id, kinds.first())
+                vodCategories.refreshVPortal(expected, kinds) { VPortalApi(connection).categorySummaries() }
+            })
         SourceOperations(scope, checks, { sources.sources.first() }, { source, _ ->
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
             PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
@@ -96,10 +104,7 @@ class AppGraph(app: Application) {
             val repository = if (kind == MediaKind.SERIES) seriesRepository(source, sources)
                 else movieRepository(source, sources)
             repository.categorySummary(kind)
-        }, verify = { source, kind ->
-            if (kind == MediaKind.SERIES) sources.checkSeriesSource(source)
-            else sources.checkMovieSource(source)
-        })
+        }, verify = sources::checkVodSummarySource)
     }
     internal val historyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     val settings by lazy { SettingsRepository(app) }

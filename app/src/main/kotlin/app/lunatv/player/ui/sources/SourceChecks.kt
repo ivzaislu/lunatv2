@@ -87,7 +87,8 @@ internal class SourceCheckController(
     private val xtreamCheck: (suspend (Connection) -> Unit)? = null,
     private val stalkerCheck: (suspend (String) -> Unit)? = null,
     private val stalkerImport: (suspend (String) -> PlaylistCounts)? = null,
-    private val vportalCheck: (suspend (Connection) -> Unit)? = null
+    private val vportalCheck: (suspend (Connection) -> Unit)? = null,
+    private val vportalSummary: (suspend (Source, Connection) -> Boolean)? = null
 ) {
     private val mutable = MutableStateFlow<Map<String, SourceCheck>>(emptyMap())
     val states = mutable.asStateFlow()
@@ -145,8 +146,16 @@ internal class SourceCheckController(
                     checkNotNull(xtreamCheck).invoke(saved.second)
                     SourceCheck(CheckPhase.VERIFIED)
                 } else if (source.kind == SourceKind.VPORTAL && mode == CheckMode.CHECK) {
-                    checkNotNull(vportalCheck).invoke(saved.second)
-                    SourceCheck(CheckPhase.VERIFIED)
+                    val summary = vportalSummary
+                    if (summary == null) {
+                        checkNotNull(vportalCheck).invoke(saved.second)
+                        SourceCheck(CheckPhase.VERIFIED)
+                    } else {
+                        // A valid root with incomplete category samples still
+                        // verifies access; keep previous counts and report that.
+                        val complete = summary(saved.first, saved.second)
+                        SourceCheck(CheckPhase.VERIFIED, detail = if (complete) null else "VPORTAL_SUMMARY_INCOMPLETE")
+                    }
                 } else {
                     val counts = operation(saved.second)
                     SourceCheck(if (counts.partial || counts.skipped > 0 || counts.unsupported > 0) CheckPhase.PARTIAL

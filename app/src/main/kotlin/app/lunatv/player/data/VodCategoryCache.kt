@@ -66,6 +66,25 @@ internal class VodCategoryCache(
         }
     }.flowOn(Dispatchers.IO)
 
+    /** VPortal root summary is shared across movie/series; publish both from
+     * the same measurement and existing store, not two network traversals.
+     * Called by the explicit source check while browse integration is staged. */
+    suspend fun refreshVPortal(source: MovieSource, kinds: Set<MediaKind>,
+                              loadBoth: suspend () -> VPortalCategorySummaries?): Boolean =
+        withContext(Dispatchers.IO) {
+            require(source.kind == SourceKind.VPORTAL.name && kinds.isNotEmpty())
+            refresh.withLock {
+                for (kind in kinds) verify(source, kind)
+                for (kind in kinds) {
+                    store.access(source, kind, now())
+                    store.attempted(source, kind, now())
+                }
+                val both = loadBoth() ?: return@withLock false
+                for (kind in kinds) verify(source, kind)
+                store.writeVPortal(source, kinds, both, now())
+            }
+        }
+
     /** Read counters for the settings list without network or extending the 30-day lifetime. */
     suspend fun peek(sources: List<MovieSource>): Map<String, Pair<VodCategorySummary?, VodCategorySummary?>> =
         withContext(Dispatchers.IO) {

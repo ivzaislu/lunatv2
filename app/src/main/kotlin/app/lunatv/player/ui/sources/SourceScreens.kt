@@ -100,7 +100,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
     // Use the repository's existing name order. No sort setting in the playlist menu.
     val ordered = sources
     val revisions by graph.sources.summarySources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val counts by produceState<Map<String, Pair<VodCategorySummary?, VodCategorySummary?>>>(emptyMap(), revisions, selected) {
+    val counts by produceState<Map<String, Pair<VodCategorySummary?, VodCategorySummary?>>>(emptyMap(), revisions, selected, checks) {
         value = graph.vodCategories.peek(revisions)
     }
     val first = remember { FocusRequester() }
@@ -132,6 +132,17 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         val parts = mutableListOf<String>()
         if (source.loadLive) parts.add(stringResource(R.string.playlist_channels, saved?.entries?.toString() ?: "—"))
         val pair = counts[source.id]
+        if (source.kind == SourceKind.VPORTAL) {
+            val movieCount = pair?.first?.endpointCounts?.get("vod")
+            val seriesCount = pair?.second?.endpointCounts?.get("series")
+            val memberships = (if (source.loadMovies) pair?.first else pair?.second)
+                ?.endpointCounts?.get("vportal_memberships")
+            if (source.loadMovies && movieCount != null) parts.add(stringResource(R.string.playlist_movies, movieCount.toString()))
+            if (source.loadSeries && seriesCount != null) parts.add(stringResource(R.string.playlist_series, seriesCount.toString()))
+            if (memberships != null || parts.isEmpty())
+                parts.add(stringResource(R.string.vportal_memberships, memberships?.toString() ?: "—"))
+            return parts.joinToString(" · ")
+        }
         if (source.loadMovies && source.kind != SourceKind.M3U) {
             // Stalker VOD includes legacy series; never mislabel the raw count as films.
             val raw = pair?.first?.endpointCounts?.get("vod")
@@ -342,6 +353,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         }
                     }), color = C.Text, style = T.MenuLabel)
                 }
+                if (check?.detail == "VPORTAL_SUMMARY_INCOMPLETE")
+                    Text(stringResource(R.string.vportal_summary_incomplete), color = C.Secondary, style = T.MenuValue)
                 if (saved?.partial == true) Text(stringResource(R.string.playlist_partial_hint), color = C.Secondary, style = T.MenuValue)
                 ErrorLine(error)
                 SettingsConfirmLink(stringResource(R.string.delete_source), stringResource(R.string.delete_source), {

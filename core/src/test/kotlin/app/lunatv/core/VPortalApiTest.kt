@@ -89,6 +89,50 @@ class VPortalApiTest {
         }
     }
 
+    @Test fun categorySummaryReadsOnlyRootAndSamplesAndDoesNotInventKindTotals() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}},{"type":"category","title":"Shows","request":{"cmd":"shows"}}]}"""))
+            server.enqueue(response("""{"type":"category","count":13196,"items":[{"type":"stream","title":"Private film","url":"https://stream.test/temporary"},{"type":"next","request":{"offset":1}}]}"""))
+            server.enqueue(response("""{"type":"category","count":4928,"items":[{"type":"multistream","title":"Private show","request":{"cmd":"show"}},{"type":"next","request":{"offset":1}}]}"""))
+            val result = requireNotNull(api(server).categorySummaries())
+            assertEquals(18124L, result.movies.endpointCounts["vportal_memberships"])
+            assertNull(result.movies.endpointCounts["vod"])
+            assertNull(result.series.endpointCounts["series"])
+            assertEquals(listOf(13196L, 4928L), result.movies.categories.map { it.reportedCount })
+            assertEquals(result.movies.categories, result.series.categories)
+            assertFalse(result.toString().contains("Private film"))
+            assertFalse(result.toString().contains("temporary"))
+            assertEquals(3, server.requestCount)
+            assertEquals(100, json(server.takeRequest().body.readUtf8()).get("limit").asInt)
+            repeat(2) { assertEquals(10, json(server.takeRequest().body.readUtf8()).get("limit").asInt) }
+        }
+    }
+
+    @Test fun unknownCountAndExplicitCompleteKindsAreConservative() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"type":"videoportal","movies_count":1,"items":[{"type":"category","title":"Films","request":{"cmd":"films"}},{"type":"category","title":"Unknown","request":{"cmd":"unknown"}}]}"""))
+            server.enqueue(response("""{"type":"category","count":1,"items":[{"type":"stream","title":"Film","url":"https://stream.test/movie"}]}"""))
+            server.enqueue(response("""{"type":"category","items":[{"type":"multistream","title":"Show","request":{"cmd":"show"}}]}"""))
+            val result = requireNotNull(api(server).categorySummaries())
+            assertEquals(1L, result.movies.endpointCounts["vod"])
+            assertNull(result.movies.endpointCounts["vportal_memberships"])
+            assertEquals(listOf("Unknown"), result.series.categories.map { it.title })
+            assertNull(result.series.categories.single().reportedCount)
+        }
+    }
+
+    @Test fun incompleteRootOrFailedSampleDoesNotPublishSummary() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"type":"videoportal","items":[{"type":"next","request":{"offset":1}}]}"""))
+            assertNull(api(server).categorySummaries())
+            assertEquals(1, server.requestCount)
+            server.enqueue(response("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}}]}"""))
+            server.enqueue(MockResponse().setResponseCode(404))
+            assertNull(api(server).categorySummaries())
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun cancellationInterruptsOutstandingHttpCall() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))

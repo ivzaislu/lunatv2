@@ -57,6 +57,26 @@ class VodCategoryCacheTest {
         } finally { store.close() }
     }
 
+    @Test fun vportalSummaryUsesExistingStoreAndKeepsBothOnFailedProbe() = runBlocking {
+        val store = VodCategoryStore(RuntimeEnvironment.getApplication(), null)
+        try {
+            val portal = source.copy(kind = SourceKind.VPORTAL.name)
+            val kinds = setOf(MediaKind.MOVIE, MediaKind.SERIES)
+            val category = VodCategory("category", "Films and series", reportedCount = 300)
+            val both = VPortalCategorySummaries(VodCategorySummary(listOf(category), mapOf("vod" to null, "vportal_memberships" to 300)),
+                VodCategorySummary(listOf(category), mapOf("series" to null, "vportal_memberships" to 300)))
+            val cache = VodCategoryCache(store, load = { _, _ -> error("Ordinary browse loader") })
+            var calls = 0
+            assertTrue(cache.refreshVPortal(portal, kinds) { calls++; both })
+            assertEquals(1, calls)
+            assertEquals(both.movies, store.read(portal, MediaKind.MOVIE)?.summary)
+            assertEquals(both.series, store.read(portal, MediaKind.SERIES)?.summary)
+            assertFalse(cache.refreshVPortal(portal, kinds) { null })
+            assertEquals(both.movies, cache.peek(listOf(portal))[portal.id]?.first)
+            assertEquals(both.series, cache.peek(listOf(portal))[portal.id]?.second)
+        } finally { store.close() }
+    }
+
     @Test fun cleanupUsesAccessNotRefreshAndRevisionCannotResurrectOldRow() {
         val store = VodCategoryStore(RuntimeEnvironment.getApplication(), null)
         try {

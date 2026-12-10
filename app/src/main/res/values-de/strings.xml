@@ -666,4 +666,6 @@
     <string name="diag_epg_retired">Nicht abgeschlossene oder alte Generationen</string>
     <string name="diag_epg_auto_vacuum">SQLite-auto_vacuum-Modus (0 / 1 / 2)</string>
     <string name="diag_epg_disk_available">Freier Speicherplatz</string>
+    <string name="vportal_memberships">Kategorieeinträge: %1$s</string>
+    <string name="vportal_summary_incomplete">Portalzugriff geprüft; Kategorieanzahlen konnten nicht aktualisiert werden. Vorherige Daten bleiben erhalten.</string>
 </resources>

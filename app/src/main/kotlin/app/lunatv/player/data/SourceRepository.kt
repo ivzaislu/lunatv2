@@ -106,6 +106,15 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     }
 
     internal val summarySources = dao.summarySources()
+    internal suspend fun vportalSummarySource(id: String, kind: MediaKind): MovieSource =
+        dao.vportalSummarySource(id, kind == MediaKind.MOVIE) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+
+    internal suspend fun checkVodSummarySource(expected: MovieSource, kind: MediaKind) {
+        if (expected.kind == SourceKind.VPORTAL.name) {
+            if (vportalSummarySource(expected.id, kind) != expected) throw ProviderException(ProviderFailure.UNSUPPORTED)
+        } else if (kind == MediaKind.SERIES) checkSeriesSource(expected)
+        else checkMovieSource(expected)
+    }
     internal val movieSources = dao.movieSources()
     internal val seriesSources = dao.seriesSources()
 

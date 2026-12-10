@@ -667,4 +667,6 @@
     <string name="diag_epg_retired">Pending staging or retired generations</string>
     <string name="diag_epg_auto_vacuum">SQLite auto_vacuum mode (0 / 1 / 2)</string>
     <string name="diag_epg_disk_available">Available storage</string>
+    <string name="vportal_memberships">Category entries: %1$s</string>
+    <string name="vportal_summary_incomplete">Portal access verified; category counts could not be refreshed. Previous data is retained.</string>
 </resources>

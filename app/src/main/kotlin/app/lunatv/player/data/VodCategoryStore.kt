@@ -79,6 +79,27 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
         } finally { db.endTransaction() }
     }
 
+    /** The two VPortal summaries describe the same root probe. Keep them
+     * atomic, with the same revision and timestamp; do not resurrect old rows. */
+    fun writeVPortal(source: MovieSource, kinds: Set<MediaKind>,
+                     both: app.lunatv.core.VPortalCategorySummaries, now: Long): Boolean {
+        require(kinds.isNotEmpty() && kinds.all { it == MediaKind.MOVIE || it == MediaKind.SERIES })
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (kind in kinds) {
+                val existing = read(db, source, kind) ?: return false
+                val summary = if (kind == MediaKind.MOVIE) both.movies else both.series
+                if (db.update("summaries", ContentValues().apply {
+                        if (existing.summary != summary) put("payload", encode(summary))
+                        put("updated_at", now)
+                    }, EXACT, args(source, kind)) != 1) return false
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally { db.endTransaction() }
+    }
+
     /** Persist the daily cleanup checkpoint across process restarts.
      * Successful background refresh must never extend the inactivity lifetime. */
     fun pruneIfDue(now: Long): Int {
@@ -130,7 +151,8 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
         private fun encode(summary: VodCategorySummary): String {
             val rows = JSONArray()
             for (category in summary.categories) rows.put(JSONObject().put("id", category.id)
-                .put("title", category.title).put("parent", category.parentId ?: JSONObject.NULL))
+                .put("title", category.title).put("parent", category.parentId ?: JSONObject.NULL)
+                .apply { category.reportedCount?.let { put("count", it) } })
             val counts = JSONObject()
             for ((endpoint, count) in summary.endpointCounts) counts.put(endpoint, count ?: JSONObject.NULL)
             return JSONObject().put("categories", rows).put("counts", counts).toString()
@@ -145,7 +167,8 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
             val categories = (0 until rows.length()).map { i ->
                 val row = rows.getJSONObject(i)
                 VodCategory(row.getString("id"), row.getString("title"),
-                    if (row.isNull("parent")) null else row.getString("parent"))
+                    if (row.isNull("parent")) null else row.getString("parent"),
+                    if (row.isNull("count")) null else row.getLong("count"))
             }
             val counts = root.getJSONObject("counts")
             require(counts.length() <= 8)

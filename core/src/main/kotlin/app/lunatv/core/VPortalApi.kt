@@ -22,6 +22,8 @@ import java.io.StringReader
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: VodCategorySummary)
+
 /** Adaptation of the owner's VPortal protocol for LunaTV Kotlin.
  * Uses the existing validated, decrypted connection once; no catalogue cache,
  * background worker, credentials in locators, or new runtime dependency. */
@@ -30,6 +32,66 @@ class VPortalApi(connection: Connection) {
 
     /** One cheap root probe. Access verified does not mean catalogue imported. */
     suspend fun validateAccess() { catalogueResponse(read(JsonObject()), root = true) }
+
+    /** A root probe plus at most one small sample per advertised category.
+     * Root access failures throw; an incomplete category measurement is null.
+     * Never follow catalogue continuations or persist sample titles/routes. */
+    suspend fun categorySummaries(): VPortalCategorySummaries? {
+        val root = catalogue(JsonObject().apply { addProperty("limit", 100) }, root = true)
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(30_000L) { summarizeCategories(root) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: ProviderException) { null }
+    }
+
+    private suspend fun summarizeCategories(root: JsonObject): VPortalCategorySummaries {
+        val rows = root.array("items") ?: invalid()
+        val categories = rows.map { it.asJsonObject }.filterNot { it.text("type") in setOf("search", "filter") }
+        if (categories.size > 100 || categories.any { it.text("type") != "category" } ||
+            more(root))
+            throw ProviderException(ProviderFailure.INCOMPLETE)
+        val movies = ArrayList<VodCategory>()
+        val series = ArrayList<VodCategory>()
+        val ids = HashSet<String>()
+        val counts = ArrayList<Long?>()
+        for (row in categories) {
+            currentCoroutineContext().ensureActive()
+            val title = row.text("title")?.takeIf { it.length <= 512 && it.none(Char::isISOControl) } ?: invalid()
+            val route = checkedRoute(row.obj("request") ?: invalid()).apply { addProperty("limit", 10) }
+            val id = identity(row, "")
+            if (!ids.add(id)) invalid()
+            val page = catalogue(route)
+            val items = page.array("items")!!.map { it.asJsonObject }
+            val content = items.filterNot { it.text("type") in setOf("search", "filter", "next") }
+            if (content.any { it.text("type") !in setOf("stream", "multistream", "category") }) invalid()
+            val advertised = reportedCount(row)
+            val reported = reportedCount(page)
+            val count = if (reported != null && advertised != null && reported != advertised) null
+                else reported ?: advertised
+            counts.add(count)
+            val complete = !more(page) && items.none { it.text("type") == "next" } &&
+                count != null && count == content.size.toLong() && content.none { it.text("type") == "category" }
+            val category = VodCategory(id, title, reportedCount = count)
+            // A partial sample cannot prove the other kind is absent. Preserve
+            // uncertain and nested categories for both selectors.
+            if (!complete || content.any { it.text("type") == "stream" } || content.isEmpty()) movies.add(category)
+            if (!complete || content.any { it.text("type") == "multistream" } || content.isEmpty()) series.add(category)
+        }
+        val membership = if (counts.all { it != null }) counts.sumOf { it!! } else null
+        return VPortalCategorySummaries(
+            VodCategorySummary(movies, mapOf("vod" to explicitKindCount(root, listOf("movies_count", "movie_count", "film_count", "total_movies")),
+                "vportal_memberships" to membership)),
+            VodCategorySummary(series, mapOf("series" to explicitKindCount(root, listOf("series_count", "total_series")),
+                "vportal_memberships" to membership)))
+    }
+
+    private fun more(data: JsonObject) = listOf("has_more", "hasMore").any { data.text(it) in setOf("true", "1") }
+    private fun reportedCount(data: JsonObject): Long? =
+        explicitKindCount(data, listOf("count", "total", "total_items", "total_count"))
+    private fun explicitKindCount(data: JsonObject, names: List<String>): Long? {
+        val values = names.filter(data::has).map { data.text(it)?.toLongOrNull()?.takeIf { n -> n in 0..1_000_000_000L } }
+        return values.distinct().singleOrNull()
+    }
 
     /** Single root/category/continuation request; route obtained from this provider.
      * Higher-level catalogue adapter will own cursor scope and category summaries. */

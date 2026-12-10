@@ -668,4 +668,6 @@
     <string name="diag_epg_retired">Незавершённые или устаревшие поколения</string>
     <string name="diag_epg_auto_vacuum">Режим SQLite auto_vacuum (0 / 1 / 2)</string>
     <string name="diag_epg_disk_available">Свободное место на накопителе</string>
+    <string name="vportal_memberships">Записей в категориях: %1$s</string>
+    <string name="vportal_summary_incomplete">Доступ к порталу проверен, но счётчики категорий не обновлены. Предыдущие данные сохранены.</string>
 </resources>

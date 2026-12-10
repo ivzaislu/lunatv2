@@ -1,7 +1,10 @@
 package app.lunatv.core
 
 /** A source-scoped catalog. Consumers must not infer availability from metadata. */
-data class VodCategory(val id: String, val title: String, val parentId: String? = null)
+data class VodCategory(val id: String, val title: String, val parentId: String? = null,
+                       val reportedCount: Long? = null) {
+    init { require(reportedCount == null || reportedCount >= 0) }
+}
 
 /** Small provider summary, never a catalogue scan. Endpoint counts describe
  * raw rows, not necessarily unique films or series. Null means unknown.
