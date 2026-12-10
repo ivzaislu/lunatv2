@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.*
@@ -108,6 +109,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val initial = remember(startRow, startIndex, opening) { GuideCursor(startRow, startIndex, opening.second) }
     var cursor by remember(repository, initial) { mutableStateOf(initial) }
     var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
+    // While replacing a row's programme nodes, incidental spatial focus must
+    // not override the explicit D-pad destination.
+    var horizontalTarget by remember(repository, initial) { mutableStateOf<GuideCursor?>(null) }
     var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }
     var header by remember(repository) { mutableStateOf<GuideHeader?>(null) }
     val selectedWindow = windowFor(cursor.rowId)
@@ -168,12 +172,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         rememberArchiveIndicators(graph.catalogReader, windowRefs, cached.orEmpty(), now, cacheRevision)
         else emptyMap()
 
-    fun target(rowIndex: Int, anchorMs: Long) {
+    fun target(rowIndex: Int, anchorMs: Long, horizontal: Boolean = false) {
         val rowId = channels.getOrNull(rowIndex)?.ref?.stableId ?: return
         val w = visibleWindow(windowFor(rowId))
         val next = GuideCursor(rowId, rowIndex, anchorMs.coerceIn(w.startMs, w.endMs - 1))
         cursor = next
         pending = next
+        horizontalTarget = next.takeIf { horizontal }
     }
     LaunchedEffect(returnToNow, repository) {
         if (handledReset != returnToNow) {
@@ -377,6 +382,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val nodes = remember(row.ref) { mutableListOf<FocusRequester>() }
                 while (nodes.size < cells.size) nodes.add(FocusRequester())
                 var hasCellFocus by remember(row.ref) { mutableStateOf(false) }
+                var focusedCellIndex by remember(row.ref) { mutableIntStateOf(-1) }
                 val isSelected = cursor.rowId == rowId
                 val request = pending?.takeIf { it.rowId == rowId }
                 LaunchedEffect(isSelected, read) {
@@ -389,8 +395,12 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         if (pending == request) {
                             repeat(6) {
                                 if (pending != request) return@LaunchedEffect
-                                if (runCatching { nodes[index].requestFocus() }.isSuccess) {
-                                    if (read.complete && pending == request) pending = null
+                                runCatching { nodes[index].requestFocus() }
+                                if (hasCellFocus && focusedCellIndex == index) {
+                                    if (read.complete && pending == request) {
+                                        pending = null
+                                        horizontalTarget = null
+                                    }
                                     return@LaunchedEffect
                                 }
                                 withFrameNanos {}
@@ -402,7 +412,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 LaunchedEffect(cells, windowFocused) {
                     if (isSelected && hasCellFocus && request == null && windowFocused) {
                         withFrameNanos {}
-                        runCatching { nodes[GuideTimeline.focusIndex(cells, cursor.anchorMs)].requestFocus() }
+                        if (cursor.rowId == rowId && pending == null)
+                            runCatching { nodes[GuideTimeline.focusIndex(cells, cursor.anchorMs)].requestFocus() }
                     }
                 }
 
@@ -444,6 +455,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             val node = nodes[index]
                             fun focusCell() {
                                 val awaiting = pending
+                                // Focus can transiently land on another row when a
+                                // programme disappears during asynchronous layout.
+                                if (horizontalTarget?.rowId?.let { it != rowId } == true) return
                                 val anchor = if (awaiting?.rowId == rowId) awaiting.anchorMs
                                     else if (cursor.rowId == rowId && cursor.anchorMs in cell.startMs until cell.endMs) cursor.anchorMs
                                     else if (live) now else cell.startMs + cell.durationMs / 2
@@ -463,7 +477,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                             val context = if (onContext != null) Modifier.contextPress(choose) { onContext(row, node) } else Modifier
                             Button(onClick = choose,
                                 modifier = Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs)
-                                    .height(rowHeight).padding(horizontal = 1.dp).focusRequester(node).then(context).returnFocus()
+                                    .height(rowHeight).padding(horizontal = 1.dp).focusRequester(node)
+                                    // Explicit D-pad navigation owns horizontal movement.
+                                    // Never let Compose's spatial search jump to another row.
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                    }.then(context).returnFocus()
                                     .testTag("programme_" + rowId + "_" + index)
                                     .onPreviewKeyEvent { event ->
                                         val direction = when (event.key) {
@@ -480,11 +500,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                         // Up from the first row can reach the shell's menu/settings.
                                         if (direction == 0 && (vertical == 0 || nextRow == null)) return@onPreviewKeyEvent false
                                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                                            if (direction != 0 && horizontalTarget?.rowId?.let { it != rowId } == true)
+                                                return@onPreviewKeyEvent true
                                             if (direction != 0) {
                                                 val adjacent = (index + direction).takeIf { it in cells.indices }?.let(nodes::get)
                                                 if (adjacent != null) {
-                                                    pending = null
-                                                    adjacent.requestFocus()
+                                                    val nextCell = cells[index + direction]
+                                                    target(rowIndex, nextCell.startMs + nextCell.durationMs / 2, horizontal = true)
                                                 } else if (embedded && direction < 0 && rowWindow.startMs == baseWindow.startMs) {
                                                     // Left from the live boundary opens categories, never archive.
                                                     pending = null
@@ -495,7 +517,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                                     if (next != timeline) {
                                                         timeline = next
                                                         val w = visibleWindow(windowFor(rowId))
-                                                        target(rowIndex, if (direction > 0) w.startMs else w.endMs - 1)
+                                                        target(rowIndex, if (direction > 0) w.startMs else w.endMs - 1, horizontal = true)
                                                     }
                                                 }
                                             } else if (nextRow != null) {
@@ -505,7 +527,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                             }
                                         }
                                         true
-                                    }.onFocusChanged { if (it.isFocused) focusCell() }.lunaFocusFrame(),
+                                    }.onFocusChanged {
+                                        if (it.isFocused) { focusedCellIndex = index; focusCell() }
+                                        else if (focusedCellIndex == index) focusedCellIndex = -1
+                                    }.lunaFocusFrame(),
                                 colors = if (videoOverlay) ButtonDefaults.colors(
                                     containerColor = if (live) programmeLive else programmeBase,
                                     contentColor = C.Text, focusedContainerColor = C.Focus,

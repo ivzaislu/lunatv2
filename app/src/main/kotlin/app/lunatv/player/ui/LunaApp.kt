@@ -186,7 +186,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     DisposableEffect(owner, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) owner.stop()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> owner.suspendForBackground()
+                Lifecycle.Event.ON_START -> owner.resumeFromBackground()
+                else -> Unit
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); owner.release() }

@@ -701,15 +701,19 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
             if (ids.size == 1) return EpgMatch(ids.single(), EpgMatchKind.FOLDED_ID)
         }
-        val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
-        if (normalized.isNotEmpty()) for (part in parts) {
-            val ids = dao.matchNames(part.sourceId, part.generation, normalized).filter {
-                selectedLocation(snapshot, it, scopes) == (part.sourceId to part.generation)
+        fun byNames(normalized: List<String>, kind: EpgMatchKind): EpgMatch {
+            if (normalized.isNotEmpty()) for (part in parts) {
+                val ids = dao.matchNames(part.sourceId, part.generation, normalized).filter {
+                    selectedLocation(snapshot, it, scopes) == (part.sourceId to part.generation)
+                }
+                if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
+                if (ids.size == 1) return EpgMatch(ids.single(), kind)
             }
-            if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
-            if (ids.size == 1) return EpgMatch(ids.single(), EpgMatchKind.NAME)
+            return EpgMatch(null, EpgMatchKind.MISSING)
         }
-        return EpgMatch(null, EpgMatchKind.MISSING)
+        val strict = byNames(names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct(), EpgMatchKind.NAME)
+        if (strict.kind != EpgMatchKind.MISSING) return strict
+        return byNames(names.flatMap(GuideChannelNames::origFallbackKeys).distinct(), EpgMatchKind.RELAXED)
     }
     private fun selectedRows(snapshot: EpgSnapshot, id: String, from: Long, to: Long, scopes: Set<String>?) =
         selectedLocation(snapshot, id, scopes)?.let { (scope, generation) ->
@@ -782,7 +786,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             // credentials in the persisted key. Negative results are equally reusable.
             val size = (exact?.length ?: 0).toLong() + (manual?.length ?: 0) + names.sumOf { it.length.toLong() }
             if (names.size > 8 || size > 16_384L) return@resolve compute()
-            val key = app.lunatv.core.PlaylistIdentity.digest("epg.binding.input.v1",
+            // Change only keys affected by the new suffix rule. Existing direct
+            // and unrelated name bindings keep their persisted identity.
+            val version = if (manual == null && names.any { GuideChannelNames.origFallbackKeys(it).isNotEmpty() })
+                "epg.binding.input.orig.v2" else "epg.binding.input.v1"
+            val key = app.lunatv.core.PlaylistIdentity.digest(version,
                 if (exact == null) "0" else "1", exact.orEmpty(),
                 if (manual == null) "0" else "1", manual.orEmpty(),
                 if (selection == null) "0" else "1", selection.orEmpty(), *names.toTypedArray())
@@ -801,7 +809,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
      * is independent of programme publication, but includes the catalogue revision
      * and selected feed set. Missing/evicted individual entries still resolve safely. */
     private fun warmKey(source: CatalogSource, scopes: Set<String>?): String =
-        app.lunatv.core.PlaylistIdentity.digest("epg.warm.pass.v1", source.sourceId, source.generation,
+        app.lunatv.core.PlaylistIdentity.digest("epg.warm.pass.orig.v2", source.sourceId, source.generation,
             source.entries.toString(), if (scopes == null) "all" else "selected", *scopes.orEmpty().sorted().toTypedArray())
 
     fun pendingBindingPass(source: CatalogSource, fingerprint: String, scopes: Set<String>?): String? =
@@ -876,14 +884,18 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                     .filter { dao.owner(snapshot.generation, it)?.priority == part.priority }.takeIf { it.isNotEmpty() } }.orEmpty()
             if (ids.size == 1 && exists(ids.single())) return EpgMatch(ids.single(), EpgMatchKind.FOLDED_ID)
         }
-        val normalized = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
-        val ids = if (normalized.isEmpty()) emptyList() else if (members(snapshot).isEmpty())
-            dao.matchNames(snapshot.sourceId, snapshot.generation, normalized) else dao.manifestMatches(snapshot.generation, normalized).let { matches ->
-                matches.filter { it.priority == matches.firstOrNull()?.priority }.map { it.channelId }
-            }
-        if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
-        val id = ids.singleOrNull()?.takeIf(::exists)
-        return EpgMatch(id, if (id == null) EpgMatchKind.MISSING else EpgMatchKind.NAME)
+        fun byNames(normalized: List<String>, kind: EpgMatchKind): EpgMatch {
+            val ids = if (normalized.isEmpty()) emptyList() else if (members(snapshot).isEmpty())
+                dao.matchNames(snapshot.sourceId, snapshot.generation, normalized) else dao.manifestMatches(snapshot.generation, normalized).let { matches ->
+                    matches.filter { it.priority == matches.firstOrNull()?.priority }.map { it.channelId }
+                }
+            if (ids.size > 1) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
+            val id = ids.singleOrNull()?.takeIf(::exists)
+            return EpgMatch(id, if (id == null) EpgMatchKind.MISSING else kind)
+        }
+        val strict = byNames(names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct(), EpgMatchKind.NAME)
+        if (strict.kind != EpgMatchKind.MISSING) return strict
+        return byNames(names.flatMap(GuideChannelNames::origFallbackKeys).distinct(), EpgMatchKind.RELAXED)
     }
 
     fun coverage(snapshot: EpgSnapshot): EpgCoverage = transaction {

@@ -46,6 +46,35 @@ class EpgCacheStoreTest {
             }
     }
 
+    @Test fun origFallbackReplacesLegacyNegativeBindingWithoutReimport() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val scope = epgFeedScope("https://example.test/guide")
+                val generation = cache.begin(scope)
+                cache.append(listOf(row(scope, generation, "Film")))
+                cache.appendNames(listOf(EpgChannelNameRow(scope, generation, "channel", "", "channel"),
+                    EpgChannelNameRow(scope, generation, "channel", "viju tv1000", "Viju TV1000")))
+                val feed = EpgSnapshot(scope, scope, generation, 0, 1000, 100,
+                    bindingRevision = cache.bindingRevision(scope, generation) {})
+                cache.publish(feed, notify = false) {}
+                val manifest = cache.publishManifest("global", listOf(0 to feed)) {}
+                val source = CatalogSource("playlist", "TV", "g", 1)
+                val revision = requireNotNull(cache.pendingBindingPass(source, "global", null))
+                val names = listOf("Viju TV1000 orig")
+                val oldKey = app.lunatv.core.PlaylistIdentity.digest("epg.binding.input.v1",
+                    "0", "", "0", "", "0", "", *names.toTypedArray())
+                db.epg().putBinding(EpgStoredBinding(GLOBAL_EPG_SCOPE, revision, oldKey, null, "MISSING"))
+                assertEquals("channel", cache.resolveChannel(manifest, null, names, null))
+                assertEquals("Film", cache.readResolved(GLOBAL_EPG_SCOPE, "global", null, names, null,
+                    100, 200, setOf(scope)).single().title)
+                cache.trimMemory()
+                assertEquals("channel", cache.resolveChannel(manifest, null, names, null))
+                assertFalse(cache.aliasIndexReady())
+                assertEquals(manifest.generation, cache.snapshot(GLOBAL_EPG_SCOPE)?.generation)
+            }
+    }
+
     @Test fun memberMetadataMigrationPreservesPublishedMember() {
         val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
             androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication())

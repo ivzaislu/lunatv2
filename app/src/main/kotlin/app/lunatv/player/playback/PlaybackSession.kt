@@ -32,6 +32,7 @@ class PlaybackSession(
     private var job: Job? = null
     private var generation = 0L
     private var released = false
+    private var backgroundSuspended = false
     private var launch: PlaybackLaunch? = null
     private var lastPosition: Long? = null
     private var archiveOffsetMs = 0L
@@ -61,6 +62,7 @@ class PlaybackSession(
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
+        backgroundSuspended = false
         rememberedTracks.clear()
         recoveredAudioPreferences = null
         this.launch = launch
@@ -206,7 +208,30 @@ class PlaybackSession(
         }
     }
 
-    fun retryNow() { if (!released) launch?.let { connect(it) } }
+    /** Close the decoder and network in the background, retaining only the
+     * existing LIVE request/selection intent in RAM. Re-resolve on foreground. */
+    internal fun suspendLiveForBackground(): Boolean {
+        if (released || launch?.request?.kind != PlaybackKind.LIVE) return false
+        if (backgroundSuspended) return true
+        if (mutable.value.stage == ConnectionStage.FINISHED) return false
+        backgroundSuspended = true
+        generation++
+        job?.cancel()
+        job = null
+        watchdog = null
+        invalidateTrackRestore()
+        engine.stop()
+        mutable.value = SessionState(ConnectionStage.RESOLVING, PlaybackState(kind = PlaybackKind.LIVE))
+        return true
+    }
+
+    internal fun resumeLiveFromBackground() {
+        if (released || !backgroundSuspended) return
+        backgroundSuspended = false
+        launch?.takeIf { it.request.kind == PlaybackKind.LIVE }?.let(::connect)
+    }
+
+    fun retryNow() { if (!released && !backgroundSuspended) launch?.let { connect(it) } }
     fun pause() { if (mutable.value.stage == ConnectionStage.ACTIVE) { watchdog?.reset(); engine.pause() } }
     fun resume() { if (mutable.value.stage == ConnectionStage.ACTIVE) engine.resume() }
     fun seekTo(ms: Long) {
@@ -340,6 +365,7 @@ class PlaybackSession(
     }
 
     fun stop() {
+        backgroundSuspended = false
         generation++
         job?.cancel()
         job = null

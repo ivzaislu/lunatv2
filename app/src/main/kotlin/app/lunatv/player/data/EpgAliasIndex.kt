@@ -63,6 +63,11 @@ internal class EpgAliasIndex(rows: List<EpgChannelNameRow>) {
         if (result.kind != EpgMatchKind.MISSING) return result
         val raw = lookup(rawNames, normalized, EpgMatchKind.NAME)
         if (raw.kind != EpgMatchKind.MISSING) return raw
+        val withoutOrig = names.flatMap(GuideChannelNames::origFallbackKeys)
+        val original = lookup(strict, withoutOrig, EpgMatchKind.RELAXED)
+        if (original.kind != EpgMatchKind.MISSING) return original
+        val originalRaw = lookup(rawNames, withoutOrig, EpgMatchKind.RELAXED)
+        if (originalRaw.kind != EpgMatchKind.MISSING) return originalRaw
         val sameQuality = lookup(quality, names.flatMap { GuideChannelNames.qualityKeys(it) }, EpgMatchKind.RELAXED)
         if (sameQuality.kind != EpgMatchKind.MISSING) return sameQuality
         return lookup(relaxed, names.flatMap { GuideChannelNames.relaxedKeys(it) }, EpgMatchKind.RELAXED)

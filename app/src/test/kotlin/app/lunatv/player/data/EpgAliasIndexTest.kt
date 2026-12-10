@@ -6,6 +6,21 @@ import org.junit.Test
 class EpgAliasIndexTest {
     private fun row(id: String, label: String) = EpgChannelNameRow("global", "generation", id,
         app.lunatv.core.GuideChannelNames.normalize(label), label)
+    @Test fun standaloneOrigFallbackPreservesStrictNamesAndAmbiguity() {
+        val rows = listOf(row("viju", "Viju TV1000"), row("news", "News HD"),
+            row("shift", "News +2"), row("original", "Original"))
+        val index = EpgAliasIndex(rows)
+        assertEquals(EpgMatch("viju", EpgMatchKind.RELAXED), index.names(listOf("Viju TV1000 orig")))
+        assertEquals(EpgMatch("viju", EpgMatchKind.RELAXED), index.names(listOf("RU: Viju TV1000 (ORIG)")))
+        assertEquals(EpgMatch("news", EpgMatchKind.RELAXED), index.names(listOf("News orig")))
+        assertEquals(EpgMatchKind.MISSING, index.names(listOf("News +3 orig")).kind)
+        assertEquals(EpgMatchKind.MISSING, index.names(listOf("Originalorig")).kind)
+        assertEquals(EpgMatch("explicit", EpgMatchKind.NAME),
+            EpgAliasIndex(rows + row("explicit", "Viju TV1000 orig")).names(listOf("Viju TV1000 orig")))
+        assertEquals(EpgMatchKind.AMBIGUOUS,
+            EpgAliasIndex(rows + row("duplicate", "Viju TV1000")).names(listOf("Viju TV1000 orig")).kind)
+    }
+
     @Test fun resolvesQualityAndPrefixOnlyWhenUnique() {
         val index = EpgAliasIndex(listOf(row("one", "Первый канал"), row("two", "Россия 24"),
             row("three", "News HD"), row("four", "News FHD")))

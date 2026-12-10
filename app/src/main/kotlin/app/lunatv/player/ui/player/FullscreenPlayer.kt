@@ -69,9 +69,9 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
         window?.addFlags(keep)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                // The root lifecycle owner suspends/resumes the session once.
+                // This observer owns only the display-mode lease.
                 refresh?.restore()
-                // Lifecycle exit is not a user Back action; do not keep playing in preview.
-                owner.stop()
             }
         }
         lifecycle.addObserver(observer)

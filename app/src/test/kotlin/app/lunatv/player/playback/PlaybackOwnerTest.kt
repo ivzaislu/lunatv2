@@ -38,6 +38,44 @@ class PlaybackOwnerTest {
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
 
+    @Test fun fullscreenLiveReturnsFromBackgroundWithoutLosingChannelOrQueue() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session) { _, _ -> }
+        var resolves = 0
+        val queue = LiveZap(listOf(row(0), row(1)), "TV", {
+            resolves++
+            PlayableStream("https://example.test/live/" + it.ordinal)
+        })
+        try {
+            val launch = queue.launch(1, PlaybackPreferences())!!
+            owner.open(launch, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            assertEquals(1, resolves)
+            owner.suspendForBackground()
+            owner.suspendForBackground()
+            advanceTimeBy(30000); runCurrent()
+            assertEquals(1, resolves)
+            assertEquals(PlayPhase.IDLE, engine.state.value.phase)
+            assertSame(launch, owner.launch)
+            assertEquals(PlaybackMode.FULLSCREEN, owner.mode)
+            owner.resumeFromBackground()
+            owner.resumeFromBackground()
+            runCurrent()
+            assertEquals(2, resolves)
+            assertSame(queue, owner.launch?.liveTarget?.queue)
+            assertEquals("id1", owner.launch?.liveTarget?.ref?.stableId)
+            assertEquals(PlayPhase.PLAYING, engine.state.value.phase)
+            owner.suspendForBackground()
+            owner.stop()
+            owner.resumeFromBackground()
+            runCurrent()
+            assertEquals(2, resolves)
+            assertNull(owner.launch)
+        } finally { owner.release() }
+    }
+
     @Test fun episodeQueueAdvancesOnlyOnNaturalEndAndStopsAtSeasonBoundary() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

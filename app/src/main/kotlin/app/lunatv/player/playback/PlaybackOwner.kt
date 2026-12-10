@@ -139,6 +139,24 @@ internal class PlaybackOwner(val session: PlaybackSession,
         return true
     }
 
+    /** Lifecycle exit is distinct from Back/Stop. Keep the existing fullscreen
+     * live queue, but never keep its stream, retries or decoder running offscreen. */
+    fun suspendForBackground() {
+        if (mode == PlaybackMode.FULLSCREEN && launch?.liveTarget != null &&
+            launch?.request?.kind == PlaybackKind.LIVE) {
+            // Observe the last sample before stopping: the PLAYING history event
+            // may not have reached the ordinary collector yet.
+            observe(session.state.value)
+            if (session.suspendLiveForBackground()) return
+        }
+        stop()
+    }
+
+    fun resumeFromBackground() {
+        if (mode == PlaybackMode.FULLSCREEN && launch?.liveTarget != null &&
+            launch?.request?.kind == PlaybackKind.LIVE) session.resumeLiveFromBackground()
+    }
+
     fun closePreview() { if (mode == PlaybackMode.PREVIEW) stop() }
     // StateFlow delivery is asynchronous. A switch/Back can happen before the
     // history collector observes the most recent session sample.

@@ -8,6 +8,16 @@ import java.util.Locale
 object GuideChannelNames {
     private val separators = Regex("[^\\p{L}\\p{N}+]+")
     private val quality = Regex("(?:\\s+(?:hd|fhd|uhd|sd|4k|8k|hevc|h264|h265|1080p|720p|2160p))+(?:\\s+orig)?$")
+    private val orig = Regex("\\s+orig$")
+    /** Only a separate trailing provider tag, never part of a channel name.
+     * Keep strict matching first; do not strip language, region or shift. */
+    fun origFallbackKeys(value: String): List<String> {
+        if (shift.containsMatchIn(value)) return emptyList()
+        return forms(value, playlist = true).mapNotNull { form ->
+            val suffix = orig.find(form) ?: return@mapNotNull null
+            form.substring(0, suffix.range.first).trim().takeIf { it.length >= 2 }
+        }.distinct()
+    }
     private val hd = setOf("hd", "fhd", "1080p", "720p")
     private val uhd = setOf("uhd", "4k", "2160p")
     private fun forms(value: String, playlist: Boolean): List<String> {
@@ -42,7 +52,9 @@ object GuideChannelNames {
      * Remove explicit provider prefix tags only on the playlist side.
      */
     fun relaxedKeys(value: String, playlist: Boolean = true): List<String> {
-        return forms(value, playlist).flatMap { form -> listOf(form, form.replace(quality, "").trim()) }
+        val originals = forms(value, playlist)
+        val variants = if (playlist) originals + origFallbackKeys(value) else originals
+        return variants.flatMap { form -> listOf(form, form.replace(quality, "").trim()) }
             .map { it.replace(" ", "") }.filter { it.length >= 2 }.distinct()
     }
     /** Textual provider ID, never a numeric opaque ID, URL or signed token.
@@ -55,7 +67,7 @@ object GuideChannelNames {
         return Normalizer.normalize(raw, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
             .filter { it !in " ._" }.takeIf { it.isNotEmpty() }
     }
-    fun searchHint(value: String): String = normalize(value.replaceFirst(prefix, "")).replace(quality, "").trim()
+    fun searchHint(value: String): String = normalize(value.replaceFirst(prefix, "")).replace(orig, "").replace(quality, "").trim()
 }
 class XmltvChannel(val id: String, val names: List<String>, val icon: String? = null) {
     override fun toString() = "XmltvChannel(redacted)"
