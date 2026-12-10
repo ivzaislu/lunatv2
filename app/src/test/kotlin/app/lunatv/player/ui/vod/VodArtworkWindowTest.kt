@@ -144,6 +144,23 @@ class VodArtworkWindowTest {
         assertEquals(14, vodRowStart(15))
     }
 
+    @Test fun completeGridCardDoesNotRequestMissingPreviewText() {
+        val row = rows[0].copy(providerMetadata = VodMetadata(
+            poster = "https://example.test/poster.png", rating = 7.5))
+        assertTrue(needsVodPreviewDetails(row))
+        assertFalse(needsVodGridDetails(row, null, true))
+        assertFalse(needsVodGridDetails(row, TmdbEnrichmentPolicy(), true))
+        val preferPoster = TmdbEnrichmentPolicy(modes = mapOf(TmdbField.POSTER to TmdbFieldMode.PREFER))
+        assertTrue(needsVodGridDetails(row, preferPoster, true))
+        assertTrue(needsVodGridDetails(row, TmdbEnrichmentPolicy(), true, setOf(TmdbField.POSTER)))
+        assertFalse(needsVodGridDetails(row, preferPoster.copy(enabled = false), true))
+        val withoutRating = row.copy(providerMetadata = row.providerMetadata.copy(rating = null))
+        assertFalse(needsVodGridDetails(withoutRating, TmdbEnrichmentPolicy(), false))
+        assertTrue(needsVodGridDetails(withoutRating, TmdbEnrichmentPolicy(), true))
+        val withoutPoster = row.copy(providerMetadata = row.providerMetadata.copy(poster = null))
+        assertTrue(needsVodGridDetails(withoutPoster, null, false))
+    }
+
     @Test fun onlyIncompletePreviewRequiresProviderDetails() {
         val complete = rows[0].copy(providerMetadata = VodMetadata(overview = "Plot", year = 2023,
             runtimeMinutes = 100, rating = 8.0, genres = listOf("Drama"), cast = listOf("Actor"),

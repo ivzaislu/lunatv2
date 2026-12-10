@@ -98,7 +98,20 @@ internal fun vodNextRowItems(rows: List<VodItem>, rowStart: Int): List<VodItem> 
 internal fun vodRowStart(index: Int): Int =
     if (index < 0) -1 else index / VOD_POSTER_COLUMNS * VOD_POSTER_COLUMNS
 
-/** Only the selected row can trigger a detailed provider request. */
+private val gridArtworkFields = setOf(TmdbField.TITLE, TmdbField.POSTER)
+private val gridRatingFields = gridArtworkFields + TmdbField.RATING
+
+/** Only fields rendered on every card justify eager metadata work. */
+internal fun vodGridFields(showRating: Boolean): Set<TmdbField> =
+    if (showRating) gridRatingFields else gridArtworkFields
+
+internal fun needsVodGridDetails(item: VodItem, tmdb: TmdbEnrichmentPolicy?, showRating: Boolean,
+                                 unavailable: Set<TmdbField> = emptySet()): Boolean =
+    ArtworkPolicy.url(item.providerMetadata.poster) == null ||
+        (showRating && item.providerMetadata.rating?.let { it.isFinite() && it in 0.0..10.0 } != true) ||
+        tmdb?.needsLookup(item, vodGridFields(showRating), unavailable) == true
+
+/** Full preview data is necessary only after stable focus, not for each poster. */
 internal fun needsVodPreviewDetails(item: VodItem): Boolean {
     val a = item.enrichment
     val b = item.providerMetadata

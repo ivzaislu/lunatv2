@@ -528,8 +528,13 @@ private fun RetryVod(modifier: Modifier = Modifier, retry: () -> Unit) {
     }
 }
 
-private data class PreparedVodCard(val catalog: VodItem, val item: VodItem, val detailsChecked: Boolean) {
+private data class PreparedVodCard(val catalog: VodItem, val item: VodItem,
+                                   val detailsChecked: Boolean, val metadataChecked: Boolean) {
     fun matches(row: VodItem): Boolean = catalog == row
+}
+
+private data class FocusedVodInfo(val catalog: VodItem, val at: Long, val item: VodItem) {
+    fun fresh(row: VodItem, now: Long) = catalog == row && now - at in 0L until 600_000L
 }
 
 @Composable
@@ -551,7 +556,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val policyMap = remember(policies, repository.sourceIds) {
         policies?.let { values -> repository.sourceIds.associateWith { values[it] ?: TmdbEnrichmentPolicy() } }
     }
-    val prepared = remember(grid, active, policyMap, locale) { mutableStateMapOf<VodKey, PreparedVodCard>() }
+    val prepared = remember(grid, active, policyMap, locale, appearance.showRating) { mutableStateMapOf<VodKey, PreparedVodCard>() }
     val artworkConfig = remember(grid, active, policyMap, locale) { Any() }
     val configReady = !repository.supportsTmdb || (prefs != null && policyMap != null)
     fun policy(key: VodKey): TmdbEnrichmentPolicy = policyMap?.get(key.sourceId) ?: TmdbEnrichmentPolicy()
@@ -576,9 +581,9 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     // Eligible provider artwork renders independently of optional metadata.
     // A row change cancels obsolete work; horizontal focus movement does not.
     val latestIndex by rememberUpdatedState(targetIndex)
-    val preparedAt = remember(grid, active, policyMap, locale) { mutableMapOf<VodKey, Long>() }
+    val preparedAt = remember(grid, active, policyMap, locale, appearance.showRating) { mutableMapOf<VodKey, Long>() }
     val requestedRow = vodRowStart(targetIndex)
-    LaunchedEffect(grid, rows, artworkConfig, configReady, restoreFocusAllowed, searchFocused, expanded, requestedRow) {
+    LaunchedEffect(grid, rows, artworkConfig, configReady, restoreFocusAllowed, searchFocused, expanded, requestedRow, appearance.showRating) {
         if (!configReady || !restoreFocusAllowed || searchFocused) return@LaunchedEffect
         val now = android.os.SystemClock.elapsedRealtime()
         val window = vodPreparationIndices(rows.size, targetIndex).map { rows[it].key }.toSet()
@@ -599,12 +604,16 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             completed.add(row.key)
             val rule = policy(row.key)
             val mayEnrich = active != null && repository.supportsTmdb(row.key) && policyMap != null && rule.enabled
-            // Do not fetch a large series-info response for every off-screen
-            // series. Movies can prepare their bounded detail response ahead.
+            // The grid needs title, poster and optionally rating. Full preview
+            // details are deferred unless the card itself needs provider data or
+            // strict TMDB matching; keep large series-info requests near focus.
             val near = index == current || kotlin.math.abs(index - current) == 1 ||
                 index == vodVerticalTarget(current, rows.size, true, false) ||
                 index == vodVerticalTarget(current, rows.size, false, false)
-            val needDetail = needsVodPreviewDetails(row) || (mayEnrich && rule.needsLookup(row))
+            val initialUnavailable = if (mayEnrich)
+                graph.artwork.failedProviderArtwork(row, rule, probeBackdrop = false, backgroundVod = true)
+            else emptySet()
+            val needDetail = needsVodGridDetails(row, rule.takeIf { mayEnrich }, appearance.showRating, initialUnavailable)
             val detail = if (needDetail && (row.key.kind == MediaKind.MOVIE || near)) {
                 withTimeoutOrNull(1800L) {
                     try {
@@ -614,16 +623,23 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 }
             } else null
             val merged = row.withPreviewDetails(detail).copy(enrichment = null)
-            val unavailable = if (mayEnrich)
+            val unavailable = if (mayEnrich && (merged.providerMetadata.poster != row.providerMetadata.poster ||
+                    merged.providerMetadata.backdrop != row.providerMetadata.backdrop))
                 graph.artwork.failedProviderArtwork(merged, rule, probeBackdrop = false, backgroundVod = true)
-            else emptySet()
-            val lookup = if (mayEnrich && active != null && rule.needsLookup(merged, unavailable = unavailable))
+            else initialUnavailable
+            val lookup = if (mayEnrich && active != null &&
+                rule.needsLookup(merged, vodGridFields(appearance.showRating), unavailable))
                 withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale, rule) }
             else null
             val item = merged.copy(enrichment = if (mayEnrich)
                 rule.select(merged, lookup?.metadata, unavailable) else null)
+            val fullNeedsDetail = needDetail || needsVodPreviewDetails(row) ||
+                (mayEnrich && rule.needsLookup(row, unavailable = initialUnavailable))
+            val fullNeedsLookup = mayEnrich && rule.needsLookup(merged, unavailable = unavailable)
             ensureActive()
-            prepared[row.key] = PreparedVodCard(row, item, !needDetail || detail != null)
+            prepared[row.key] = PreparedVodCard(row, item,
+                detailsChecked = !fullNeedsDetail || detail != null,
+                metadataChecked = !fullNeedsLookup || lookup != null)
             graph.tmdb.diagnostics.applied(row.key.sourceId, item.enrichment.appliedFields(),
                 item.enrichment.fallbackFields(unavailable))
             preparedAt[row.key] = android.os.SystemClock.elapsedRealtime()
@@ -637,46 +653,64 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
 
     // Titles and eligible provider posters do not wait for prepared metadata.
     val card = prepared[target]?.takeIf { it.matches(targetItem) }
-    // A series prepared from a list row may still need the larger series-info
-    // response. Fetch only after a stable focus, and keep the published poster
-    // snapshot unchanged. Reuse verified detail results while they are fresh.
-    val extraInfo = remember(grid, artworkConfig) { mutableStateMapOf<VodKey, Pair<Long, VodItem>>() }
-    LaunchedEffect(target, card, artworkConfig, restoreFocusAllowed, searchFocused) {
-        if (card == null || card.detailsChecked || target.kind != MediaKind.SERIES ||
+    // Fetch omitted details only after stable focus, for movies and series.
+    // Reuse a completed grid detail response; never re-request it just because
+    // TMDB text was deferred. A changed catalogue row invalidates the result.
+    val extraInfo = remember(grid, artworkConfig, appearance.showRating) { mutableStateMapOf<VodKey, FocusedVodInfo>() }
+    LaunchedEffect(target, card?.catalog, card?.detailsChecked, card?.metadataChecked,
+        artworkConfig, appearance.showRating, restoreFocusAllowed, searchFocused) {
+        val current = card ?: return@LaunchedEffect
+        if ((current.detailsChecked && current.metadataChecked) ||
             !restoreFocusAllowed || searchFocused) return@LaunchedEffect
         val now = android.os.SystemClock.elapsedRealtime()
-        if (extraInfo[target]?.let { now - it.first in 0L until 600_000L } == true) return@LaunchedEffect
+        if (extraInfo[target]?.fresh(targetItem, now) == true) return@LaunchedEffect
         delay(300)
-        val detail = withTimeoutOrNull(1800L) {
+        val detail = if (!current.detailsChecked) withTimeoutOrNull(1800L) {
             try {
                 withContext(Dispatchers.IO) { VodPagePolicy.details(target, repository.details(target)) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
-        } ?: return@LaunchedEffect
-        val merged = targetItem.withPreviewDetails(detail).copy(enrichment = null)
+        } else null
+        val merged = current.item.withPreviewDetails(detail).copy(enrichment = null)
         val rule = policy(target)
-        val unavailable = if (active != null && allowTmdbArtwork && repository.supportsTmdb(target) && policyMap != null && rule.enabled)
-            graph.artwork.failedProviderArtwork(merged, rule) else emptySet()
-        val result = if (active != null && allowTmdbArtwork && repository.supportsTmdb(target) && policyMap != null &&
-            rule.needsLookup(merged, unavailable = unavailable))
-            withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale, rule) }?.metadata else null
+        val mayEnrich = active != null && allowTmdbArtwork && repository.supportsTmdb(target) &&
+            policyMap != null && rule.enabled
+        // The grid/selected artwork repair owns the image probes; metadata
+        // enrichment only observes completed failures, not another HTTP load.
+        val unavailable = if (mayEnrich)
+            graph.artwork.failedProviderArtwork(merged, rule, probePoster = false, probeBackdrop = false)
+        else emptySet()
+        val result = if (mayEnrich && active != null &&
+            (!current.metadataChecked || detail != null) && rule.needsLookup(merged, unavailable = unavailable))
+            withTimeoutOrNull(1800L) { graph.tmdb.lookup(merged, active, locale, rule) }
+        else null
         ensureActive()
-        val enrichment = if (active != null && policyMap != null && repository.supportsTmdb(target))
-            rule.select(merged, result, unavailable) else null
-        extraInfo[target] = android.os.SystemClock.elapsedRealtime() to merged.copy(enrichment = enrichment)
-        graph.tmdb.diagnostics.applied(target.sourceId, enrichment.appliedFields(), enrichment.fallbackFields(unavailable))
+        val enrichment = if (mayEnrich) {
+            if (result != null) rule.select(merged, result.metadata, unavailable)
+            else if (detail == null) current.item.enrichment else null
+        } else null
+        // A timeout is not a successful detail result: do not memoize it as
+        // complete for ten minutes. A subsequent focus may retry.
+        if (!current.detailsChecked && detail == null) return@LaunchedEffect
+        if (mayEnrich && !current.metadataChecked && rule.needsLookup(merged, unavailable = unavailable) &&
+            result == null) return@LaunchedEffect
+        extraInfo[target] = FocusedVodInfo(targetItem, android.os.SystemClock.elapsedRealtime(),
+            merged.copy(enrichment = enrichment))
+        if (result != null)
+            graph.tmdb.diagnostics.applied(target.sourceId, enrichment.appliedFields(), enrichment.fallbackFields(unavailable))
         while (extraInfo.size > 16) {
-            val oldest = extraInfo.minByOrNull { it.value.first }?.key ?: break
+            val oldest = extraInfo.minByOrNull { it.value.at }?.key ?: break
             extraInfo.remove(oldest)
         }
     }
     val selected = extraInfo[target]?.takeIf {
-        android.os.SystemClock.elapsedRealtime() - it.first in 0L until 600_000L
-    }?.second?.let { detail ->
-        // Late series-info improves text, but prepared image decisions stay authoritative.
+        it.fresh(targetItem, android.os.SystemClock.elapsedRealtime())
+    }?.item?.let { detail ->
+        // Late text/backdrop enrichment must not replace the grid's published
+        // poster choice. Selected repair may already have resolved a backdrop.
         val images = card?.item?.enrichment
         detail.copy(enrichment = detail.enrichment?.copy(
-            poster = images?.poster, backdrop = images?.backdrop)
+            poster = images?.poster, backdrop = images?.backdrop ?: detail.enrichment.backdrop)
             ?: images)
     } ?: card?.item ?: targetItem.copy(enrichment = null)
     val listed = selected.copy(enrichment = null)
@@ -761,7 +795,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 backgroundVod = true, prefetch = true)
         }
     }
-    val backdropItem = card?.item ?: selected
+    val backdropItem = selected
     val backdropUrls = listOf(backdropItem.enrichment?.backdrop, backdropItem.providerMetadata.backdrop)
         .mapNotNull(ArtworkPolicy::url).distinct().ifEmpty {
             listOf(selected.enrichment?.backdrop, selected.providerMetadata.backdrop).mapNotNull(ArtworkPolicy::url).distinct()
