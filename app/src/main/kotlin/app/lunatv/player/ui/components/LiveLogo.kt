@@ -29,11 +29,11 @@ internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Compos
     val versions by graph.liveLogoVersions.collectAsStateWithLifecycle()
     val version = versions[ref.sourceId]?.takeIf { it.generation == ref.generation }
     val settings = state ?: run {
-        ArtworkImage("logo-settings-loading", modifier, load = { null }, placeholder = placeholder)
+        ArtworkImage("logo-settings-loading", modifier, load = { null }, showBackdrop = false, placeholder = placeholder)
         return
     }
     if (version == null) {
-        ArtworkImage("logo-catalog-loading", modifier, load = { null }, placeholder = placeholder)
+        ArtworkImage("logo-catalog-loading", modifier, load = { null }, showBackdrop = false, placeholder = placeholder)
         return
     }
     val selected = settings.policy(ref.sourceId)
@@ -43,7 +43,7 @@ internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Compos
     ArtworkImage(request, modifier, retainKey = request.copy(publication = 0L), retainOnFailure = false,
         initial = { graph.artwork.cachedLive(request) }, load = {
             loadLiveLogo(graph, ref, selected, request = request)
-        }, placeholder = placeholder)
+        }, showBackdrop = false, placeholder = placeholder)
 }
 
 private fun logoRequest(ref: PlaylistRef, selected: ChannelLogoSource, settings: LiveLogoSettings,

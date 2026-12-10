@@ -16,6 +16,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -483,7 +487,11 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
                 else -> null
             }
             if (message == null) BufferingSpinner(Modifier.align(Alignment.Center))
-            else Text(message, Modifier.align(Alignment.Center).background(C.Surface.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(18.dp), color = C.Text, fontSize = 18.sp)
+            // No separate rectangular plate over a connecting/retrying stream.
+            // A small text shadow keeps the status readable over a retained frame.
+            else Text(message, Modifier.align(Alignment.Center).padding(18.dp),
+                color = C.Text, fontSize = 18.sp, textAlign = TextAlign.Center,
+                style = TextStyle(shadow = Shadow(Color.Black, Offset(1f, 1f), 3f)))
         }
         if (error) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {

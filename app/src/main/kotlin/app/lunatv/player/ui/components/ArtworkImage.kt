@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,12 +22,17 @@ import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
+/** A transparent live logo needs no background draw at all. Preserve the
+ * existing raised artwork placeholder for non-fading VOD and other images. */
+internal fun Modifier.artworkBackdrop(showBackdrop: Boolean, fadeMillis: Int): Modifier =
+    if (showBackdrop && fadeMillis <= 0) background(C.Raised) else this
+
 /** No stale bitmap when the request key changes; leaving composition cancels the HTTP call. */
 @Composable
 internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
                           load: suspend () -> Bitmap?, retainKey: Any? = null,
                           initial: () -> Bitmap? = { null }, retainOnFailure: Boolean = true,
-                          fadeMillis: Int = 0, placeholder: @Composable () -> Unit = {}) {
+                          fadeMillis: Int = 0, showBackdrop: Boolean = true, placeholder: @Composable () -> Unit = {}) {
     // Retention is opt-in and scoped to the same media identity and configuration.
     // Never leave an old item's bitmap on a different card.
     val visualKey = retainKey ?: requestKey
@@ -58,7 +62,7 @@ internal fun ArtworkImage(requestKey: Any, modifier: Modifier, contentScale: Con
             previous = null
         }
     }
-    Box(modifier.clip(RoundedCornerShape(4.dp)).background(if (fadeMillis > 0) Color.Transparent else C.Raised),
+    Box(modifier.clip(RoundedCornerShape(4.dp)).artworkBackdrop(showBackdrop, fadeMillis),
         contentAlignment = Alignment.Center) {
         val old = previous
         val current = bitmap
