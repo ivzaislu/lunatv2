@@ -138,6 +138,16 @@ internal interface EpgCacheDao {
         LIMIT 2""")
     fun selectedMemberMatches(manifest: String, priority: Int, scopes: List<String>, names: List<String>): List<String>
 
+    @Query("""SELECT DISTINCT n.channelId,m.priority FROM epg_members m JOIN epg_channel_names n
+        ON n.sourceId=m.sourceId AND n.generation=m.generation
+        WHERE m.manifest=:manifest AND m.sourceId IN (:scopes) AND n.normalized IN (:names)
+        AND NOT EXISTS (SELECT 1 FROM epg_members earlier JOIN epg_channel_names e
+          ON e.sourceId=earlier.sourceId AND e.generation=earlier.generation
+          WHERE earlier.manifest=m.manifest AND earlier.priority<m.priority
+            AND earlier.sourceId IN (:scopes) AND e.channelId=n.channelId AND e.normalized='')
+        ORDER BY m.priority LIMIT 2""")
+    fun selectedManifestMatches(manifest: String, scopes: List<String>, names: List<String>): List<EpgManifestMatch>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun retire(row: EpgRetired)
     @Query("DELETE FROM epg_retired WHERE sourceId = :source AND generation = :generation")
@@ -700,6 +710,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun computeSelectedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                                      scopes: Set<String>): EpgMatch {
         val parts = selectedMembers(snapshot, scopes)
+        if (parts.isEmpty()) return EpgMatch(null,
+            if (manual != null) EpgMatchKind.INVALID_MANUAL else EpgMatchKind.MISSING)
         fun exists(id: String) = selectedLocation(snapshot, id, scopes) != null
         if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
             else EpgMatch(null, EpgMatchKind.INVALID_MANUAL)
@@ -725,20 +737,20 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 val ids = dao.matchNames(snapshot.sourceId, snapshot.generation, keys)
                 return when (ids.size) {
                     0 -> EpgMatch(null, EpgMatchKind.MISSING)
-                    1 -> EpgMatch(ids.single(), kind)
+                    1 -> ids.single().takeIf { existsFor(snapshot, it) }?.let { EpgMatch(it, kind) }
+                        ?: EpgMatch(null, EpgMatchKind.MISSING)
                     else -> EpgMatch(null, EpgMatchKind.AMBIGUOUS)
                 }
             }
-            var ambiguous = false
-            for (part in parts) {
+            val matches = dao.selectedManifestMatches(snapshot.generation, scopes, keys)
+            val first = matches.firstOrNull() ?: return EpgMatch(null, EpgMatchKind.MISSING)
+            if (matches.count { it.priority == first.priority } == 1) return EpgMatch(first.channelId, kind)
+            if (skipAmbiguous) for (part in parts) {
+                if (part.priority <= first.priority) continue
                 val ids = dao.selectedMemberMatches(snapshot.generation, part.priority, scopes, keys)
                 if (ids.size == 1) return EpgMatch(ids.single(), kind)
-                if (ids.size > 1) {
-                    if (!skipAmbiguous) return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
-                    ambiguous = true
-                }
             }
-            return EpgMatch(null, if (ambiguous) EpgMatchKind.AMBIGUOUS else EpgMatchKind.MISSING)
+            return EpgMatch(null, EpgMatchKind.AMBIGUOUS)
         }
         val strict = names.map(GuideChannelNames::normalize).filter { it.isNotEmpty() }.distinct()
         val byName = tier(strict, EpgMatchKind.NAME, skipAmbiguous = strict.size == 1)
