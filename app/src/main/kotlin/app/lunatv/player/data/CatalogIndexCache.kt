@@ -78,8 +78,11 @@ internal class CatalogIndexCache(private val directory: File?, private val ramLi
         synchronized(ramLock) {
             entries.keys.filter { keep == null || it !in keep }.forEach { bytes -= entries.remove(it)!!.bytes }
         }
-        if (keep != null) directory?.listFiles()?.filter { it.name.endsWith(".idx") }?.forEach { file ->
-            if (keep.none { file.name == filename(it.first) }) AtomicFile(file).delete()
+        if (keep != null) {
+            val names = keep.mapTo(HashSet<String>()) { filename(it.first) }
+            directory?.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".idx") && file.name !in names) AtomicFile(file).delete()
+            }
         }
     }
 
