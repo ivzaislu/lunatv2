@@ -85,6 +85,20 @@ class EpgBindingCacheTest {
         assertEquals(0, cache.size)
     }
 
+    @Test fun preloadHasConservativeTwoMiBAdmissionBudget() {
+        val cache = EpgBindingCache()
+        val match = EpgMatch("id", EpgMatchKind.EXACT)
+        val name = "x".repeat(10_000)
+        var accepted = 0
+        repeat(150) { i ->
+            if (cache.preload("scope", "rev", "id-$i", listOf(name), null, null, match)) accepted++
+        }
+        assertTrue(accepted in 1 until 150)
+        assertEquals(accepted, cache.size)
+        assertEquals(0L, cache.misses)
+        assertEquals("id", cache.resolve("scope", "rev", "new", listOf(name), null) { match }.id)
+    }
+
     @Test fun mutableCallerNamesCannotCorruptKey() {
         val cache = EpgBindingCache()
         val names = mutableListOf("first")

@@ -31,7 +31,12 @@ internal class EpgBindingCache(private val maxEntries: Int = 8192, private val m
         if (names.size > 8 || keyChars > 16_384L || keyChars > maxChars) return false
         val key = Key(scope, revision, exact, names.toList(), manual, selection)
         val weight = keyChars + (match.id?.length ?: 0) + 32
-        if (values.containsKey(key) || values.size >= maxEntries || chars + weight > maxChars) return false
+        // Conservative estimated total cache weight for speculative admission only:
+        // two bytes per character-weight unit plus per-entry object/map overhead.
+        // This is an estimate, not Android heap instrumentation. Demand limits stay unchanged.
+        val estimatedBytes = (chars + weight) * 2 + (values.size.toLong() + 1) * 256
+        if (values.containsKey(key) || values.size >= maxEntries || chars + weight > maxChars ||
+            estimatedBytes > 2L * 1024 * 1024) return false
         values[key] = Entry(match, weight)
         chars += weight
         return true
