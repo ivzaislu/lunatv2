@@ -819,12 +819,24 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 heading(label(R.string.epg_binding_manager) + " · " + source.name)
                                 val filter = query["filter"]?.let { choice(it, EpgIssueFilter.entries) } ?: EpgIssueFilter.ALL
                                 val q = query["q"].orEmpty().take(120)
-                                val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 && n % 4 == 0 } ?: errorValue() } ?: 0
+                                val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 } ?: errorValue() } ?: 0
                                 searchForm(q, filter)
-                                val result = graph.epg.bindingIssues(source, filter, q, start, maxPages = 4)
+                                val result = try {
+                                    kotlinx.coroutines.withTimeout(4_500L) { graph.epg.bindingIssues(source, filter, q, start) }
+                                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                                    info(label(R.string.ui_load_failed))
+                                    queryLink(section, mapOf("q" to q, "filter" to filter.name, "page" to start.toString()),
+                                        label(R.string.catalog_reload))
+                                    return@apply
+                                } catch (_: CatalogChanged) {
+                                    info(label(R.string.ui_load_failed))
+                                    queryLink(section, mapOf("q" to q, "filter" to filter.name, "page" to start.toString()),
+                                        label(R.string.catalog_reload))
+                                    return@apply
+                                }
                                 if (result == null) info(label(R.string.epg_no_published_cache))
                                 else {
-                                    info(context.getString(R.string.epg_binding_page, start / 4 + 1, result.rows.size, result.checked))
+                                    info(context.getString(R.string.epg_binding_page, start + 1, result.rows.size, result.checked))
                                     if (result.rows.isEmpty()) info(label(R.string.epg_binding_empty))
                                     result.rows.forEach { issue ->
                                         val reason = when (issue.match.kind) {
@@ -837,7 +849,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                             issue.row.title.take(160) + " · " + issueLabel(reason))
                                     }
                                     val params = mapOf("q" to q, "filter" to filter.name)
-                                    if (start > 0) queryLink(section, params + ("page" to (start - 4).coerceAtLeast(0).toString()),
+                                    if (start > 0) queryLink(section, params + ("page" to (start - 1).coerceAtLeast(0).toString()),
                                         label(R.string.epg_binding_previous))
                                     result.nextPage?.let { queryLink(section, params + ("page" to it.toString()),
                                         label(R.string.epg_binding_next)) }

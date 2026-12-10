@@ -52,6 +52,34 @@ class CatalogReaderTest {
     }
     private fun reader() = CatalogReader(db)
 
+    @Test fun bindingIssuePagesAreBoundedEvenWhenFilterFindsNothing() = runBlocking {
+        val url = "https://example.test/guide.xml"
+        val reader = CatalogReader(db) { listOf(url) }
+        val ticket = publish((0 until 61).map { entry(it) })
+        val catalog = reader.sources.first().single()
+        assertEquals(ticket.generation, catalog.generation)
+        val cache = EpgCacheStore(epgDb)
+        val fingerprint = requireNotNull(reader.globalGuideInput()).fingerprint(null)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "unrelated", 100, "show", 200, "Show", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, 0, 1000, 100)) {}
+        }
+        val epg = EpgService(reader, cache)
+        val first = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.ALL, "does not exist"))
+        assertEquals(25, first.checked)
+        assertTrue(first.rows.isEmpty())
+        assertEquals(1, first.nextPage)
+        val second = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.MISSING, "", 1))
+        assertEquals(25, second.checked)
+        assertEquals(25, second.rows.size)
+        assertEquals(2, second.nextPage)
+        val last = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.ALL, "", 2))
+        assertEquals(11, last.checked)
+        assertEquals(11, last.rows.size)
+        assertNull(last.nextPage)
+    }
+
     @Test fun maintenanceIdentityProjectionIncludesDisabledSourcesAndIgnoresRenames() = runBlocking {
         val dao = db.sources()
         assertEquals(listOf(source.id), dao.observeIds().first())

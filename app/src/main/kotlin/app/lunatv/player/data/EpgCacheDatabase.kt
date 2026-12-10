@@ -128,20 +128,20 @@ internal interface EpgCacheDao {
         ORDER BY m.priority LIMIT 2""")
     fun manifestMatches(manifest: String, names: List<String>): List<EpgManifestMatch>
     // Filter ownership BEFORE LIMIT, relative to the playlist's selected feeds.
-    @Query("""SELECT DISTINCT n.channelId FROM epg_members m JOIN epg_channel_names n
+    @Query("""SELECT DISTINCT n.channelId FROM epg_members m CROSS JOIN epg_channel_names n
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND m.priority=:priority AND n.normalized IN (:names)
-        AND NOT EXISTS (SELECT 1 FROM epg_members earlier JOIN epg_channel_names e
+        AND NOT EXISTS (SELECT 1 FROM epg_members earlier CROSS JOIN epg_channel_names e
           ON e.sourceId=earlier.sourceId AND e.generation=earlier.generation
           WHERE earlier.manifest=m.manifest AND earlier.priority<m.priority
             AND earlier.sourceId IN (:scopes) AND e.channelId=n.channelId AND e.normalized='')
         LIMIT 2""")
     fun selectedMemberMatches(manifest: String, priority: Int, scopes: List<String>, names: List<String>): List<String>
 
-    @Query("""SELECT DISTINCT n.channelId,m.priority FROM epg_members m JOIN epg_channel_names n
+    @Query("""SELECT DISTINCT n.channelId,m.priority FROM epg_members m CROSS JOIN epg_channel_names n
         ON n.sourceId=m.sourceId AND n.generation=m.generation
         WHERE m.manifest=:manifest AND m.sourceId IN (:scopes) AND n.normalized IN (:names)
-        AND NOT EXISTS (SELECT 1 FROM epg_members earlier JOIN epg_channel_names e
+        AND NOT EXISTS (SELECT 1 FROM epg_members earlier CROSS JOIN epg_channel_names e
           ON e.sourceId=earlier.sourceId AND e.generation=earlier.generation
           WHERE earlier.manifest=m.manifest AND earlier.priority<m.priority
             AND earlier.sourceId IN (:scopes) AND e.channelId=n.channelId AND e.normalized='')

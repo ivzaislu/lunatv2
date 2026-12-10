@@ -98,13 +98,13 @@ internal class EpgService(
         EpgMatchingReport(results, coverage)
     }
 
-    /** Scan only the selected catalog, using the same matching and overlap logic
-     * as the audit. Stop at a batch boundary to bound retained results (<=249).
-     * No downloads or modifications are performed here.
-     */
+    /** Inspect a small, fixed catalogue slice even when the filter finds no
+     * results. The next page is the next catalogue slice, not the next 200 issues.
+     * Searching by channel title happens before any EPG matching or coverage read.
+     * No downloads are performed here. */
     suspend fun bindingIssues(source: CatalogSource, filter: EpgIssueFilter, query: String,
-                              startPage: Int = 0, maxPages: Int = Int.MAX_VALUE): EpgIssuePage? = withContext(Dispatchers.IO) {
-        require(startPage >= 0 && maxPages > 0)
+                              startPage: Int = 0): EpgIssuePage? = withContext(Dispatchers.IO) {
+        require(startPage >= 0)
         val global = reader.globalGuideInput() ?: return@withContext null
         val fingerprint = global.fingerprint(null)
         val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
@@ -112,31 +112,28 @@ internal class EpgService(
         val overrides = mappings.first()
         if (source !in sources.first()) throw CatalogChanged()
         val index = reader.index(source)
-        val found = ArrayList<EpgBindingIssue>(249)
+        val pageSize = 25
+        val rows = index.page(null, startPage, pageSize)
         val needle = query.trim().take(120)
-        var page = startPage
-        var checked = 0
+        val candidates = if (needle.isEmpty()) rows else rows.filter { it.title.contains(needle, ignoreCase = true) }
+        val found = ArrayList<EpgBindingIssue>(candidates.size)
         val now = System.currentTimeMillis()
-        while (found.size < 200 && page - startPage < maxPages) {
+        // Release the database between small groups, even on a cold binding cache.
+        for (batch in candidates.chunked(5)) {
             currentCoroutineContext().ensureActive()
-            val rows = index.page(null, page)
-            if (rows.isEmpty()) break
-            val input = reader.guideInput(rows.map { it.ref }) ?: return@withContext null
+            val input = reader.guideInput(batch.map { it.ref }) ?: return@withContext null
             if (!input.shared) return@withContext null
             if (input.fingerprint(null) != fingerprint) throw CatalogChanged()
-            cache.matchingStats(snapshot, rows.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
-                val row = rows[i]
-                if (filter.accepts(match, available) &&
-                    (needle.isEmpty() || row.title.contains(needle, ignoreCase = true)))
-                    found.add(EpgBindingIssue(row, match, available))
+            cache.matchingStats(snapshot, batch.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
+                if (filter.accepts(match, available)) found.add(EpgBindingIssue(batch[i], match, available))
             }
-            checked += rows.size
-            page++
+            kotlinx.coroutines.yield()
         }
         if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
             reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
             mappings.first() != overrides) throw CatalogChanged()
-        EpgIssuePage(found, page.takeIf { index.page(null, it).isNotEmpty() }, checked)
+        val next = (startPage + 1).takeIf { rows.size == pageSize && index.page(null, it, pageSize).isNotEmpty() }
+        EpgIssuePage(found, next, rows.size)
     }
 
     /** Metadata-only lookup of a current, shared-guide channel. */
