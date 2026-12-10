@@ -75,7 +75,7 @@ internal fun mergeVisibleGuideSchedules(old: List<GuideSchedule>, fresh: List<Gu
     return refs.mapNotNull { byKey[GuideChannelKey(it.sourceId, it.stableId)] }
 }
 
-private data class GuideCursor(val rowId: String, val rowIndex: Int, val anchorMs: Long)
+internal data class GuideCursor(val rowId: String, val rowIndex: Int, val anchorMs: Long)
 private data class GuideRowRead(val window: GuideWindow, val schedule: GuideSchedule?, val complete: Boolean)
 private data class GuideHeader(val rowId: String, val read: GuideRowRead)
 
@@ -111,7 +111,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         if (anchor == null) original to now
         else original.openAt(startRow, anchor, halfHourStart(anchor))
     }
-    var timeline by remember(opening) { mutableStateOf(opening.first) }
+    val timelineState = remember(opening) { mutableStateOf(opening.first) }
+    var timeline by timelineState
     val liveStart = halfHourStart(now)
     val defaultStart = if (embedded) liveStart else timeline.initialStartMs
     val baseWindow = remember(defaultStart) { GuideWindow(defaultStart, defaultStart + GuideTimeline.WINDOW_MS) }
@@ -121,9 +122,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         if (embedded) timeline.visibleWindow(window, now) else window
     // The cursor carries its actual position in this filtered/ordered list, not the provider ordinal.
     val initial = remember(startRow, startIndex, opening) { GuideCursor(startRow, startIndex, opening.second) }
-    var cursor by remember(repository, initial) { mutableStateOf(initial) }
-    var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
-    var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }
+    val cursorState = remember(repository, initial) { mutableStateOf(initial) }
+    var cursor by cursorState
+    val pendingState = remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
+    var pending by pendingState
+    var archiveNoticeFor by remember(repository, initial) { mutableStateOf<GuideCursor?>(null) }
     var header by remember(repository) { mutableStateOf<GuideHeader?>(null) }
     val selectedWindow = windowFor(cursor.rowId)
     val selectedVisibleWindow = visibleWindow(selectedWindow)
@@ -188,6 +191,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         val rowId = channels.getOrNull(rowIndex)?.ref?.stableId ?: return
         val w = visibleWindow(windowFor(rowId))
         val next = GuideCursor(rowId, rowIndex, anchorMs.coerceIn(w.startMs, w.endMs - 1))
+        if (cursor != next) archiveNoticeFor = null
         cursor = next
         pending = next.takeIf { moveFocus }
     }
@@ -246,14 +250,18 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.SHORT) }
     val time = { value: Long -> formatter.format(Date(value)) }
     val date = { value: Long -> dateFormatter.format(Date(value)) }
-    val selectedRead = header?.takeIf { it.rowId == cursor.rowId && it.read.window == selectedWindow }?.read
-        ?: if (selectedWindow == baseWindow) {
-            val schedule = selectedRow?.let { schedules[GuideChannelKey.live(it)] }
-            GuideRowRead(baseWindow, schedule, cacheReadComplete)
-        } else null
-    val display = selectedRead?.schedule?.let {
-        GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
-    }
+    // The full-screen inline description uses its own row cells, not a second
+    // header computation. Other layouts keep the existing header semantics.
+    val selectedRead = if (inlineDetails) null else
+        header?.takeIf { it.rowId == cursor.rowId && it.read.window == selectedWindow }?.read
+            ?: if (selectedWindow == baseWindow) {
+                val schedule = selectedRow?.let { schedules[GuideChannelKey.live(it)] }
+                GuideRowRead(baseWindow, schedule, cacheReadComplete)
+            } else null
+    val headerCells = if (!inlineDetails) remember(selectedVisibleWindow, selectedRead?.schedule) {
+        selectedRead?.schedule?.let { GuidePolicy.cells(selectedVisibleWindow, it) }.orEmpty()
+    } else emptyList()
+    val display = headerCells.getOrNull(GuideTimeline.focusIndex(headerCells, cursor.anchorMs))?.programme
     val selectedArchiveIds = if (!inlineDetails && !embedded && selectedRow != null) {
         val key = GuideChannelKey.live(selectedRow)
         if (canReuseBatchArchiveIndicators(selectedRow.ref, windowRefs, selectedWindow, baseWindow,
@@ -304,7 +312,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     }
                     if (!embedded && display.id in selectedArchiveIds && display.endMs <= now)
                         Text("↶ " + stringResource(R.string.guide_archive_available), color = C.Accent, fontSize = 11.sp)
-                    if (archiveNotice && display.endMs <= now) {
+                    if (archiveNoticeFor == cursor && display.endMs <= now) {
                         val message = if (onArchive == null || selectedRow == null) R.string.guide_archive_pending
                         else archiveDiagnosticMessage(graph.catalogReader, selectedRow.ref, display, now, cacheRevision)
                         Text(stringResource(message), color = secondary, fontSize = 11.sp)
@@ -346,7 +354,12 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             itemsIndexed(channels, key = { _, row -> row.ref.stableId }) { rowIndex, row ->
                 val rowId = row.ref.stableId
                 val channel = GuideChannelKey.live(row)
-                val rowWindow = windowFor(rowId)
+                val rowWindow by remember(timelineState, rowId, embedded, liveStart) {
+                    derivedStateOf(structuralEqualityPolicy()) {
+                        val value = timelineState.value
+                        if (embedded) value.liveWindow(rowId, liveStart) else value.window(rowId)
+                    }
+                }
                 val shownWindow = visibleWindow(rowWindow)
                 val shifted = rowWindow != baseWindow
                 val manual = mappings[rowId]
@@ -395,15 +408,25 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val cells = remember(shownWindow, read.schedule) { GuidePolicy.cells(shownWindow, read.schedule) }
                 // One stable focus target per channel, independent of programme data.
                 val node = remember(row.ref) { FocusRequester() }
-                var hasCellFocus by remember(row.ref) { mutableStateOf(false) }
-                val isSelected = cursor.rowId == rowId
-                val request = pending?.takeIf { it.rowId == rowId }
-                val selectedCell = if (isSelected) GuideTimeline.focusIndex(cells, cursor.anchorMs) else -1
+                val hasCellFocusState = remember(row.ref) { mutableStateOf(false) }
+                var hasCellFocus by hasCellFocusState
+                val isSelected by remember(cursorState, rowId) {
+                    derivedStateOf(structuralEqualityPolicy()) { cursorState.value.rowId == rowId }
+                }
+                val request by remember(pendingState, rowId) {
+                    derivedStateOf(structuralEqualityPolicy()) { pendingState.value?.takeIf { it.rowId == rowId } }
+                }
+                val selectedCell = remember(cursorState, rowId, cells) {
+                    derivedStateOf(structuralEqualityPolicy()) {
+                        guideSelectedCell(cursorState.value, rowId, cells)
+                    }
+                }
                 fun focusRow() {
                     val awaiting = pending
                     if (awaiting != null && awaiting.rowId != rowId) return
                     if (cursor.rowId != rowId) {
                         val anchor = now.coerceIn(shownWindow.startMs, shownWindow.endMs - 1)
+                        archiveNoticeFor = null
                         cursor = GuideCursor(rowId, rowIndex, anchor)
                     }
                     if (awaiting?.rowId == rowId) pending = null
@@ -417,20 +440,20 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     when {
                         now in cell.startMs until cell.endMs -> onWatch(row)
                         entry != null && entry.endMs <= now && entry.id in rowArchiveIds && onArchive != null -> onArchive(row, entry)
-                        !embedded && entry != null && entry.endMs <= now -> archiveNotice = true
+                        !embedded && entry != null && entry.endMs <= now -> archiveNoticeFor = cursor
                         else -> Unit
                     }
                 }
                 val choose = { chooseCell(GuideTimeline.focusIndex(cells, cursor.anchorMs)) }
-                LaunchedEffect(isSelected, read) {
-                    if (isSelected) header = GuideHeader(rowId, read)
+                if (!inlineDetails && isSelected) LaunchedEffect(rowId, read) {
+                    if (cursorState.value.rowId == rowId) header = GuideHeader(rowId, read)
                 }
                 LaunchedEffect(request, windowFocused) {
                     if (request != null && windowFocused) {
                         withFrameNanos {}
                         repeat(6) {
                             if (pending != request) return@LaunchedEffect
-                            runCatching { node.requestFocus() }
+                            if (!hasCellFocus) runCatching { node.requestFocus() }
                             if (hasCellFocus) {
                                 if (pending == request) pending = null
                                 return@LaunchedEffect
@@ -524,38 +547,27 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                              val entry = cell.programme
                              val live = now in cell.startMs until cell.endMs
                              val archived = entry != null && entry.endMs <= now && entry.id in rowArchiveIds
-                             val highlighted = isSelected && index == selectedCell && hasCellFocus && windowFocused
-                             val select = {
-                                 target(rowIndex, cell.startMs + cell.durationMs / 2, moveFocus = !hasCellFocus)
-                                 chooseCell(index)
-                             }
-                             val tap by rememberUpdatedState(select)
-                             Row(Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs)
-                                 .height(rowHeight).padding(horizontal = 1.dp)
-                                 .background(if (highlighted) C.Focus else if (live) programmeLive else programmeBase, D.ButtonShape)
-                                 .lunaFrame(D.ButtonShape, highlighted)
-                                 .testTag("programme_" + rowId + "_" + index)
-                                 .semantics {
-                                     selected = highlighted
-                                     onClick { tap(); true }
+                             GuideProgrammeCell(
+                                 modifier = Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs),
+                                 rowId = rowId, index = index, rowHeight = rowHeight,
+                                 selectedCell = selectedCell, hasCellFocus = hasCellFocusState,
+                                 windowFocused = windowFocused, live = live, archived = archived,
+                                 programmeBase = programmeBase, programmeLive = programmeLive,
+                                 title = entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
+                                 fontSize = programmeFontSize,
+                                 onSelect = {
+                                     target(rowIndex, cell.startMs + cell.durationMs / 2, moveFocus = !hasCellFocus)
+                                     chooseCell(index)
                                  }
-                                 .pointerInput(rowId, index) { detectTapGestures { tap() } }
-                                 .padding(3.dp), verticalAlignment = Alignment.CenterVertically,
-                                 horizontalArrangement = Arrangement.Center) {
-                                 if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
-                                     modifier = Modifier.padding(end = 3.dp))
-                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
-                                     color = C.Text, fontSize = programmeFontSize, lineHeight = 16.sp,
-                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                             }
+                             )
                          }
                      }
                  }
                 if (inlineDetails && isSelected) {
                     // Use the focused row's actual cells rather than an asynchronous
                     // header snapshot; loading/empty descriptions keep the same height.
-                    val entry = cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme
-                    val notice = if (archiveNotice && entry != null && entry.endMs <= now) {
+                    val entry = cells.getOrNull(selectedCell.value)?.programme
+                    val notice = if (archiveNoticeFor == cursor && entry != null && entry.endMs <= now) {
                         if (onArchive == null) R.string.guide_archive_pending
                         else archiveDiagnosticMessage(graph.catalogReader, row.ref, entry, now, cacheRevision)
                     } else if (entry != null && entry.endMs <= now && entry.id in rowArchiveIds)
@@ -593,5 +605,40 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 }
             }
         }
+    }
+}
+
+/** Each cell observes only its own highlight; moving horizontally does not
+ * invalidate every programme cell solely because the cursor changed. */
+@Composable
+private fun GuideProgrammeCell(modifier: Modifier, rowId: String, index: Int,
+                               rowHeight: androidx.compose.ui.unit.Dp,
+                               selectedCell: State<Int>, hasCellFocus: State<Boolean>,
+                               windowFocused: Boolean, live: Boolean, archived: Boolean,
+                               programmeBase: androidx.compose.ui.graphics.Color,
+                               programmeLive: androidx.compose.ui.graphics.Color,
+                               title: String, fontSize: androidx.compose.ui.unit.TextUnit,
+                               onSelect: () -> Unit) {
+    val highlighted by remember(selectedCell, hasCellFocus, index, windowFocused) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            selectedCell.value == index && hasCellFocus.value && windowFocused
+        }
+    }
+    val tap by rememberUpdatedState(onSelect)
+    Row(modifier.height(rowHeight).padding(horizontal = 1.dp)
+        .background(if (highlighted) C.Focus else if (live) programmeLive else programmeBase, D.ButtonShape)
+        .lunaFrame(D.ButtonShape, highlighted)
+        .testTag("programme_" + rowId + "_" + index)
+        .semantics {
+            selected = highlighted
+            onClick { tap(); true }
+        }
+        .pointerInput(rowId, index) { detectTapGestures { tap() } }
+        .padding(3.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
+            modifier = Modifier.padding(end = 3.dp))
+        Text(title, color = C.Text, fontSize = fontSize, lineHeight = 16.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
