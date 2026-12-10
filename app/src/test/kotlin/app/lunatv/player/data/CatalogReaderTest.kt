@@ -870,6 +870,100 @@ class CatalogReaderTest {
             assertTrue(guide.cachedSchedules(keys, window)!![0].programmes.isEmpty())
         }
     }
+    @Test fun automaticXtreamGuideReadsAndFreshnessChecksDoNotOpenCredentials() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            val endpoint = server.url("/").toString()
+            db.sources().update(SourceRow.from(source.copy(kind = SourceKind.XTREAM)))
+            db.sources().updateConnection(ConnectionRow(source.id, endpoint, revision = "connection-one"))
+            val ticket = store.begin(source.id, SourceKind.XTREAM)
+            store.append(ticket, listOf(CatalogPayload.entry(ticket, 0, entry(0))))
+            store.publish(ticket, 1, 0, 0)
+            val catalog = CatalogSource(source.id, source.name, ticket.generation, 1)
+            var opens = 0
+            val reader = CatalogReader(db, openXtreamConnection = { row ->
+                opens++
+                Connection(row.endpoint, "user", "password")
+            })
+            val row = reader.index(catalog).page(null, 0).single()
+            val ref = row.ref
+            val input = reader.guideInput(listOf(ref))!!
+            assertTrue(input.authenticatedXmltv)
+            assertEquals("connection-one", input.automaticRevision)
+            assertTrue(input.urls.isEmpty())
+            assertEquals(0, opens)
+            val window = GuideWindow(from, from + 7200000L)
+            val cache = EpgCacheStore(epgDb)
+            val repo = XmltvGuideRepository(reader, emptyList(), cache) { from }
+            val service = EpgService(reader, cache)
+            assertNull(repo.cachedSchedulesForRefs(listOf(ref), window))
+            assertNull(service.nowNext(ref, from))
+            assertEquals(0, opens)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""<tv>
+                <channel id="id-0"><icon src="https://img.test/logo.png"/></channel>
+                <programme channel="id-0" start="20261206120000" stop="20261206130000"><title>Current</title></programme>
+                <programme channel="id-0" start="20261206130000" stop="20261206140000"><title>Next</title></programme>
+            </tv>"""))
+            assertEquals(GuideCacheStatus.READY, repo.refreshSource(catalog))
+            assertEquals(1, opens)
+            assertEquals(1, server.requestCount)
+            repeat(3) {
+                assertEquals("Current", repo.cachedSchedulesForRefs(listOf(ref), window)!!.single().programmes.first().title)
+                assertEquals("Next", service.nowNext(ref, from)?.next?.title)
+                assertEquals(from, service.lastUpdated(catalog))
+                service.channelIcon(ref)
+                assertTrue(reader.guideStillCurrent(ref, input))
+                assertEquals(GuideCacheStatus.READY, repo.refreshSource(catalog))
+            }
+            assertEquals(1, opens)
+            assertEquals(1, server.requestCount)
+            db.sources().updateConnection(ConnectionRow(source.id, endpoint, revision = "connection-two"))
+            assertFalse(reader.guideStillCurrent(ref, input))
+            assertNull(repo.cachedSchedulesForRefs(listOf(ref), window))
+            assertNull(service.nowNext(ref, from))
+            assertEquals(1, opens)
+        }
+    }
+
+    @Test fun legacyAutomaticSnapshotIsAdoptedWithoutDownloadingOrRewritingProgrammes() = runBlocking {
+        val from = XmltvTime.parse("20261206120000")!!
+        val endpoint = "https://provider.test"
+        db.sources().update(SourceRow.from(source.copy(kind = SourceKind.XTREAM)))
+        db.sources().updateConnection(ConnectionRow(source.id, endpoint, revision = "connection-one"))
+        val ticket = store.begin(source.id, SourceKind.XTREAM)
+        store.append(ticket, listOf(CatalogPayload.entry(ticket, 0, entry(0))))
+        store.publish(ticket, 1, 0, 0)
+        val catalog = CatalogSource(source.id, source.name, ticket.generation, 1)
+        val connection = Connection(endpoint, "user", "password")
+        var opens = 0
+        fun reader() = CatalogReader(db, openXtreamConnection = { opens++; connection })
+        val ref = reader().index(catalog).page(null, 0).single().ref
+        val oldInput = GuideInput(listOf(XtreamApi(connection).xmltvUrl()), 0, emptyMap(), authenticatedXmltv = true)
+        val oldFingerprint = oldInput.fingerprint(ref)
+        val window = GuideWindow(from, from + 7200000L)
+        val cache = EpgCacheStore(epgDb)
+        val generation = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(source.id)
+            cache.append(listOf(EpgProgrammeRow(source.id, generation, "id-0", from, "show", window.endMs, "Saved", null)))
+            cache.publish(EpgSnapshot(source.id, oldFingerprint, generation, from, window.endMs, from)) {}
+            generation
+        }
+        val first = reader()
+        val repo = XmltvGuideRepository(first, emptyList(), cache)
+        assertEquals("Saved", repo.cachedSchedulesForRefs(listOf(ref), window)!!.single().programmes.single().title)
+        assertEquals(1, opens)
+        // New reader/store simulates losing all in-memory configuration and migration state.
+        val reopened = reader()
+        val reopenedCache = EpgCacheStore(epgDb)
+        val after = XmltvGuideRepository(reopened, emptyList(), reopenedCache)
+        assertEquals("Saved", after.cachedSchedulesForRefs(listOf(ref), window)!!.single().programmes.single().title)
+        assertEquals(1, opens)
+        val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reopenedCache.snapshot(source.id)!! }
+        assertEquals(generation, snapshot.generation)
+        assertEquals(from, snapshot.loadedMs)
+        assertEquals(reopened.guideInput(listOf(ref))!!.fingerprint(ref), snapshot.fingerprint)
+    }
+
     @Test fun explicitPlaylistGuideSelectionPreservesSharedCacheAndProviderChoice() = runBlocking {
         val header = JSONObject().put("epgUrls", org.json.JSONArray(listOf("https://provider.test/epg.xml"))).toString()
         val ticket = publish(listOf(entry(0)), header)

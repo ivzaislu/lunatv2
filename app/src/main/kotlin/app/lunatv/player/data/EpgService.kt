@@ -61,7 +61,7 @@ internal class EpgService(
         val coverage = cache.coverage(snapshot)
         for (source in catalogs) {
             currentCoroutineContext().ensureActive()
-            val probe = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+            val probe = reader.guideConfiguration(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe"))
             if (probe?.shared != true) continue
             val index = reader.index(source)
             var stats = EpgMatchingStats()
@@ -146,8 +146,10 @@ internal class EpgService(
         val input = reader.guideInput(listOf(ref)) ?: return@withContext null
         val key = GuideChannelKey(ref.sourceId, ref.stableId)
         val override = if (input.shared) mappings.first()[key.mediaId] else null
-        cache.channelIcon(input.scope(ref), input.fingerprint(ref), input.ids[key], input.names[key].orEmpty(), override,
+        reader.prepareGuideSnapshot(cache, ref, input)
+        val icon = cache.channelIcon(input.scope(ref), input.fingerprint(ref), input.ids[key], input.names[key].orEmpty(), override,
             input.shared, input.selectedScopes)
+        if (!reader.guideStillCurrent(ref, input)) null else icon
     }
 
     suspend fun channelMetadata(ref: PlaylistRef): Pair<String?, List<String>>? = withContext(Dispatchers.IO) {
@@ -189,7 +191,7 @@ internal class EpgService(
             val repo = XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             var result = if (reader.globalGuideInput() != null) repo.refreshGlobal(force = true) else GuideCacheStatus.NO_SOURCE
             for (source in sources.first()) {
-                val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+                val input = reader.guideConfiguration(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe"))
                 if (input?.shared != false) continue
                 val status = repo.refreshSource(source, force = true)
                 if (status == GuideCacheStatus.STALE || result != GuideCacheStatus.STALE && status == GuideCacheStatus.READY)
@@ -225,7 +227,8 @@ internal class EpgService(
 
     suspend fun lastUpdated(source: CatalogSource): Long? = withContext(Dispatchers.IO) {
         val ref = PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")
-        val input = reader.guideInput(listOf(ref)) ?: return@withContext null
+        val input = reader.guideConfiguration(ref) ?: return@withContext null
+        reader.prepareGuideSnapshot(cache, ref, input)
         cache.snapshot(input.scope(ref))?.takeIf { it.fingerprint == input.fingerprint(ref) }?.loadedMs
     }
 
@@ -245,6 +248,7 @@ internal class EpgService(
             val manual = if (input.shared) mappings.first()[key.mediaId] else null
             if (!input.shared && id == null) return@withContext null
             val fingerprint = input.fingerprint(ref)
+            reader.prepareGuideSnapshot(cache, ref, input)
             val start = GuideTimeline.halfHourStart(now).coerceAtLeast(0)
             val raw = input.rawWindow(GuideWindow(start, start + GuideTimeline.WINDOW_MS))
             val rows = cache.readNowNext(input.scope(ref), fingerprint, id, input.names[key].orEmpty(),
@@ -255,9 +259,9 @@ internal class EpgService(
                     it.title, it.description, it.catchupId)
             }
             currentCoroutineContext().ensureActive()
-            val fresh = try { reader.guideInput(listOf(ref)) }
-            catch (_: CatalogChanged) { null } ?: return@withContext null
-            if (fresh.fingerprint(ref) != fingerprint || fresh.ids != input.ids || fresh.names != input.names || fresh.shiftMinutes != input.shiftMinutes || fresh.selectedScopes != input.selectedScopes) return@withContext null
+            val current = try { reader.guideStillCurrent(ref, input) }
+            catch (_: CatalogChanged) { false }
+            if (!current) return@withContext null
             EpgNowNext(programme(rows.first), programme(rows.second))
         }
 
@@ -285,7 +289,7 @@ internal class EpgService(
         // Automatic matches are keyed by actual ID/names, not these ordinal keys.
         // Manual overrides use a separate exact input key on their normal read path.
         fun ref(ordinal: Int) = PlaylistRef(source.sourceId, source.generation, ordinal, "epg-warm-$ordinal")
-        val probe = reader.guideInput(listOf(ref(0)))?.takeIf { it.shared } ?: return
+        val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
         val fingerprint = probe.fingerprint(null)
         val scopes = probe.selectedScopes
         val version = cache.pendingBindingPass(source, fingerprint, scopes) ?: return
@@ -303,7 +307,7 @@ internal class EpgService(
             // Yield between small database transactions, not while holding one.
             delay(25)
         }
-        val fresh = reader.guideInput(listOf(ref(0))) ?: return
+        val fresh = reader.guideConfiguration(ref(0)) ?: return
         if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
         if (cache.completeBindingPass(source, version, fingerprint, scopes))
             EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
@@ -339,7 +343,7 @@ internal class EpgService(
                 for (source in sources) {
                     currentCoroutineContext().ensureActive()
                     try {
-                        val input = reader.guideInput(listOf(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe")))
+                        val input = reader.guideConfiguration(PlaylistRef(source.sourceId, source.generation, 0, "epg-source-probe"))
                         if (input?.shared == false) repository.refreshSource(source)
                     }
                     catch (e: CancellationException) { throw e }

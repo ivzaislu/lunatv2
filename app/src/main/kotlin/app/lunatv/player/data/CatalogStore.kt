@@ -37,6 +37,11 @@ class CatalogEntryRow(
     override fun toString() = "CatalogEntryRow(redacted)"
 }
 
+/** Validated publication and non-secret guide configuration in a single projection. */
+class CatalogGuideSourceRow(val kind: String, val entries: Int, val revision: String,
+                            val epgShiftMinutes: Int, val epgUrl: String, val headerJson: String?) {
+    override fun toString() = "CatalogGuideSourceRow(redacted)"
+}
 class CatalogGuideRow(val ordinal: Int, val title: String, val tvgId: String?, val tvgName: String?)
 class CatalogLogoRow(val ordinal: Int, val logo: String?)
 
@@ -70,6 +75,11 @@ interface CatalogDao {
     fun logoEntry(id: String, generation: String, ordinal: Int): CatalogLogoRow?
     @Query("SELECT ordinal,title,tvgId,tvgName FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
     fun guideEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogGuideRow>
+    @Query("""SELECT s.kind,r.entries,c.revision,c.epgShiftMinutes,c.epgUrl,r.headerJson
+        FROM sources s JOIN catalog_runs r ON r.sourceId=s.id JOIN connections c ON c.sourceId=s.id
+        WHERE s.id=:id AND s.enabled=1 AND s.loadLive=1 AND s.kind IN ('M3U','XTREAM','STALKER')
+        AND r.publishedGeneration=:generation AND r.entries BETWEEN 1 AND 100000""")
+    fun guideSource(id: String, generation: String): CatalogGuideSourceRow?
     @Query("SELECT ordinal,url,catchupType,catchupSource,catchupDays,catchupCorrection FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
     fun archiveEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogArchiveRow>
     @Query("SELECT DISTINCT tvgId FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND tvgId IS NOT NULL")

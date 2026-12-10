@@ -191,6 +191,8 @@ internal interface EpgCacheDao {
     fun snapshot(source: String): EpgSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun putSnapshot(snapshot: EpgSnapshot)
+    @Query("UPDATE epg_snapshots SET fingerprint=:next WHERE sourceId=:source AND generation=:generation AND fingerprint=:previous")
+    fun adoptFingerprint(source: String, generation: String, previous: String, next: String): Int
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun append(rows: List<EpgProgrammeRow>)
     @Query("""SELECT * FROM epg_programmes WHERE sourceId = :source AND generation = :generation
@@ -311,6 +313,31 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         return directory
     }
     fun snapshot(source: String) = dao.snapshot(source)
+
+    private val legacyIdentityLock = Mutex()
+    private data class LegacyIdentity(val source: String, val generation: String, val previous: String, val next: String)
+    private val checkedLegacyIdentities = android.util.LruCache<LegacyIdentity, Boolean>(64)
+
+    /** Old automatic Xtream snapshots used a hash of the authenticated URL.
+     * Upgrade only a verified exact match, without replacing schedule rows.
+     * An already upgraded/current/missing snapshot never invokes the callback. */
+    suspend fun adoptLegacyAutomatic(source: String, next: String, legacyFingerprint: suspend () -> String) {
+        require(next.startsWith("auto:v1:"))
+        fun candidate() = dao.snapshot(source)?.takeUnless { it.fingerprint.startsWith("auto:") }
+        val old = candidate() ?: return
+        val key = LegacyIdentity(source, old.generation, old.fingerprint, next)
+        if (checkedLegacyIdentities.get(key) != null) return
+        legacyIdentityLock.withLock {
+            val current = candidate() ?: return@withLock
+            val check = LegacyIdentity(source, current.generation, current.fingerprint, next)
+            if (checkedLegacyIdentities.get(check) != null) return@withLock
+            // Do not hold a DB transaction or the import mutex across credential access.
+            if (legacyFingerprint() == current.fingerprint) transaction {
+                dao.adoptFingerprint(source, current.generation, current.fingerprint, next)
+            }
+            checkedLegacyIdentities.put(check, true)
+        }
+    }
     // Staging is immutable at this point; caller holds import mutex. Single read query,
     // not a long write transaction, and no counting on the publication path afterwards.
     fun storedStats(source: String, generation: String) = dao.storedStats(source, generation)
@@ -444,7 +471,25 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         checkActive()
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    private fun matchingRevision(snapshot: EpgSnapshot, scopes: Set<String>? = null): String {
+    // One identity per publication and feed selection, rather than SHA-256
+    // and member filtering on every already cached channel match.
+    private data class MatchRevisionKey(val source: String, val generation: String, val fingerprint: String,
+                                        val metadata: String?, val scopes: Set<String>?)
+    private data class MatchIdentity(val revision: String, val selection: String?)
+    private val matchIdentities = android.util.LruCache<MatchRevisionKey, MatchIdentity>(64)
+    private fun matchingIdentity(snapshot: EpgSnapshot, scopes: Set<String>?): MatchIdentity {
+        val key = MatchRevisionKey(snapshot.sourceId, snapshot.generation, snapshot.fingerprint,
+            snapshot.bindingRevision, scopes)
+        matchIdentities.get(key)?.let { return it }
+        val value = MatchIdentity(computeMatchingRevision(snapshot, scopes),
+            scopes?.let { app.lunatv.core.PlaylistIdentity.digest("epg.selection.v1", *it.sorted().toTypedArray()) })
+        matchIdentities.put(key.copy(scopes = scopes?.toSet()), value)
+        return value
+    }
+    private fun matchingRevision(snapshot: EpgSnapshot, scopes: Set<String>? = null): String =
+        matchingIdentity(snapshot, scopes).revision
+
+    private fun computeMatchingRevision(snapshot: EpgSnapshot, scopes: Set<String>?): String {
         if (scopes != null) {
             // Relative order of selected members matters, not changes to excluded feeds.
             // The member records refer to the published generations, never to a newer
@@ -550,10 +595,30 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         return snapshot
     }
 
+    private data class OwnerKey(val generation: String, val id: String, val scopes: Set<String>?)
+    private data class OwnerValue(val location: Pair<String, String>?)
+    private val owners = object : android.util.LruCache<OwnerKey, OwnerValue>(256 * 1024) {
+        override fun sizeOf(key: OwnerKey, value: OwnerValue): Int = 128 + 2 * (
+            key.generation.length + key.id.length + key.scopes.orEmpty().sumOf { it.length + 16 } +
+                (value.location?.first?.length ?: 0) + (value.location?.second?.length ?: 0))
+    }
+    internal fun ownerCacheHits(): Int = owners.hitCount()
+
     private fun location(snapshot: EpgSnapshot, id: String): Pair<String,String>? =
         if (members(snapshot).isEmpty()) snapshot.sourceId to snapshot.generation
         else if (aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null) aliasOwners[id]
-        else dao.owner(snapshot.generation, id)?.let { it.sourceId to it.generation }
+        else rememberedOwner(snapshot, id, null) {
+            dao.owner(snapshot.generation, id)?.let { it.sourceId to it.generation }
+        }
+
+    private fun rememberedOwner(snapshot: EpgSnapshot, id: String, scopes: Set<String>?,
+                                compute: () -> Pair<String, String>?): Pair<String, String>? {
+        val key = OwnerKey(snapshot.generation, id, scopes)
+        owners.get(key)?.let { return it.location }
+        val value = compute()
+        owners.put(key.copy(scopes = scopes?.toSet()), OwnerValue(value))
+        return value
+    }
 
     // Icon URLs already live in XMLTV metadata. Retain only recently resolved
     // URLs (including absent icons), never create a second persistent URL store.
@@ -577,6 +642,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         transaction {
             bindings.clear()
             icons.evictAll()
+            owners.evictAll()
+            matchIdentities.evictAll()
             aliasKey = null
             aliasIndex = null
             aliasOwners = emptyMap()
@@ -601,9 +668,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     private fun selectedLocation(snapshot: EpgSnapshot, id: String, scopes: Set<String>?): Pair<String, String>? =
         if (scopes == null) location(snapshot, id)
-        else selectedMembers(snapshot, scopes).firstOrNull {
-            dao.hasChannel(it.sourceId, it.generation, id)
-        }?.let { it.sourceId to it.generation }
+        else rememberedOwner(snapshot, id, scopes) {
+            selectedMembers(snapshot, scopes).firstOrNull {
+                dao.hasChannel(it.sourceId, it.generation, id)
+            }?.let { it.sourceId to it.generation }
+        }
 
     private fun selectedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                               scopes: Set<String>?): EpgMatch {
@@ -700,8 +769,9 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private var bindingWrites = 0
     private fun rememberedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                                 scopes: Set<String>?, compute: () -> EpgMatch): EpgMatch {
-        val revision = matchingRevision(snapshot, scopes)
-        val selection = scopes?.let { app.lunatv.core.PlaylistIdentity.digest("epg.selection.v1", *it.sorted().toTypedArray()) }
+        val identity = matchingIdentity(snapshot, scopes)
+        val revision = identity.revision
+        val selection = identity.selection
         return bindings.resolve(snapshot.sourceId, revision, exact, names, manual, selection) {
             // Hash inputs, preserving null/empty distinction and name order. No URL or
             // credentials in the persisted key. Negative results are equally reusable.
@@ -949,8 +1019,22 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             !(aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null)) {
             // One indexed owner lookup for the complete visible page, not N
             // independent joins. First member in configured priority owns the ID.
-            dao.manifestOwners(snapshot.generation, distinctIds).distinctBy { it.channelId }
-                .associate { it.channelId to (it.sourceId to it.generation) }
+            val result = HashMap<String, Pair<String, String>?>()
+            val missing = distinctIds.filter { id ->
+                val saved = owners.get(OwnerKey(snapshot.generation, id, null))
+                if (saved != null) result[id] = saved.location
+                saved == null
+            }
+            if (missing.isNotEmpty()) {
+                val loaded = dao.manifestOwners(snapshot.generation, missing).distinctBy { it.channelId }
+                    .associate { it.channelId to (it.sourceId to it.generation) }
+                missing.forEach { id ->
+                    val owner = loaded[id]
+                    result[id] = owner
+                    owners.put(OwnerKey(snapshot.generation, id, null), OwnerValue(owner))
+                }
+            }
+            result
         } else distinctIds.associateWith { id -> selectedLocation(snapshot, id, input.selectedScopes) }
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
@@ -986,6 +1070,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun retirePublished(source: String) {
         bindings.clear()
         icons.evictAll()
+        owners.evictAll()
+        matchIdentities.evictAll()
         visibleWindows.clear()
         dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
         dao.deleteSnapshot(source)
