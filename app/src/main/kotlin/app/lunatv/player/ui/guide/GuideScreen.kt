@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
@@ -72,6 +73,7 @@ private data class GuideCursor(val rowId: String, val rowIndex: Int, val anchorM
 private data class GuideRowRead(val window: GuideWindow, val schedule: GuideSchedule?, val complete: Boolean)
 private data class GuideHeader(val rowId: String, val read: GuideRowRead)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, onClose: () -> Unit,
                          onWatch: (PlaylistListing) -> Unit, repository: XmltvGuideRepository,
