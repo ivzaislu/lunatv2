@@ -372,11 +372,14 @@
     <string name="guide_no_information">Keine Informationen</string>
     <string name="epg_binding_manager">Senderzuordnungen</string>
     <string name="epg_binding_manager_hint">Fehlende oder mehrdeutige EPG-Zuordnungen prüfen und korrigieren.</string>
+    <string name="epg_binding_channels">Alle Sender</string>
+    <string name="epg_binding_matched">Automatisch zugeordnet</string>
+    <string name="epg_binding_page_hint">Die Namenssuche erfasst die gesamte Wiedergabeliste. Pro Seite werden bis zu 25 Sender geprüft; eine leere Filterseite bedeutet nicht, dass die gesamte Liste fehlerfrei ist.</string>
     <string name="epg_binding_all">Alle Probleme</string>
     <string name="epg_binding_missing">Keine Zuordnung</string>
     <string name="epg_binding_ambiguous">Mehrdeutige Zuordnung</string>
     <string name="epg_binding_invalid">Ungültige manuelle Zuordnung</string>
-    <string name="epg_binding_no_programme">Keine Sendungen in den nächsten 24 Stunden</string>
+    <string name="epg_binding_no_programme">Keine Sendungen im aktuellen EPG-Zeitfenster</string>
     <string name="epg_binding_manual">Manuelle Zuordnungen</string>
     <string name="epg_binding_filter">Filter</string>
     <string name="epg_binding_page">Seite %1$d · %2$d Ergebnisse · %3$d Sender geprüft</string>

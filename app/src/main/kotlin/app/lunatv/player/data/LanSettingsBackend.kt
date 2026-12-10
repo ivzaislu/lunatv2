@@ -436,6 +436,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         return label(title) + (state.counts?.let { " · ${it.entries}" } ?: "")
     }
     private fun issueLabel(filter: EpgIssueFilter) = label(when (filter) {
+        EpgIssueFilter.ALL_CHANNELS -> R.string.epg_binding_channels
         EpgIssueFilter.ALL -> R.string.epg_binding_all
         EpgIssueFilter.MISSING -> R.string.epg_binding_missing
         EpgIssueFilter.AMBIGUOUS -> R.string.epg_binding_ambiguous
@@ -444,9 +445,12 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         EpgIssueFilter.MANUAL -> R.string.epg_binding_manual
     })
     private suspend fun bindingSources(): List<CatalogSource> {
-        if (settings.activeGuideFeeds.first().isEmpty()) return emptyList()
+        val active = settings.activeGuideFeeds.first().map(::epgFeedScope).toSet()
+        if (active.isEmpty()) return emptyList()
         val selections = settings.playlistGuideSelections.first()
-        return graph.epg.sources.first().filter { selections[it.sourceId]?.isEmpty() != true }
+        return graph.epg.sources.first().filter { source ->
+            selections[source.sourceId]?.any { it in active } != false
+        }
     }
     private suspend fun bindingSource(id: String): CatalogSource =
         bindingSources().firstOrNull { it.sourceId == id } ?: errorValue()
@@ -817,10 +821,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "bindings" -> {
                                 val source = bindingSource(parts[1])
                                 heading(label(R.string.epg_binding_manager) + " · " + source.name)
-                                val filter = query["filter"]?.let { choice(it, EpgIssueFilter.entries) } ?: EpgIssueFilter.ALL
+                                val filter = query["filter"]?.let { choice(it, EpgIssueFilter.entries) } ?: EpgIssueFilter.ALL_CHANNELS
                                 val q = query["q"].orEmpty().take(120)
                                 val start = query["page"]?.let { it.toIntOrNull()?.takeIf { n -> n in 0..100_000 } ?: errorValue() } ?: 0
                                 searchForm(q, filter)
+                                info(label(R.string.epg_binding_page_hint))
                                 val result = try {
                                     kotlinx.coroutines.withTimeout(4_500L) { graph.epg.bindingIssues(source, filter, q, start) }
                                 } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
@@ -839,14 +844,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                     info(context.getString(R.string.epg_binding_page, start + 1, result.rows.size, result.checked))
                                     if (result.rows.isEmpty()) info(label(R.string.epg_binding_empty))
                                     result.rows.forEach { issue ->
-                                        val reason = when (issue.match.kind) {
-                                            EpgMatchKind.MISSING -> EpgIssueFilter.MISSING
-                                            EpgMatchKind.AMBIGUOUS -> EpgIssueFilter.AMBIGUOUS
-                                            EpgMatchKind.INVALID_MANUAL -> EpgIssueFilter.INVALID_MANUAL
-                                            else -> if (issue.hasProgramme) EpgIssueFilter.MANUAL else EpgIssueFilter.NO_PROGRAMME
-                                        }
                                         link("mapping/${source.sourceId}/${issue.row.ref.stableId}",
-                                            issue.row.title.take(160) + " · " + issueLabel(reason))
+                                            issue.row.title.take(160) + " · " + label(issue.statusRes()),
+                                            issue.match.id?.take(120))
                                     }
                                     val params = mapOf("q" to q, "filter" to filter.name)
                                     if (start > 0) queryLink(section, params + ("page" to (start - 1).coerceAtLeast(0).toString()),
@@ -860,11 +860,18 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 val row = graph.epg.bindingRow(source, parts[2]) ?: errorValue()
                                 heading(row.title.take(160))
                                 link("bindings/${source.sourceId}", label(R.string.epg_binding_manager))
+                                graph.epg.channelMetadata(row.ref)?.let { (id, names) ->
+                                    info("tvg-id: " + (id?.take(160) ?: "—"))
+                                    info("tvg-name / title: " + names.distinct().joinToString(" · ").take(240))
+                                }
+                                graph.epg.bindingStatus(row)?.let { issue ->
+                                    info(label(issue.statusRes()) + " · " + (issue.match.id?.take(120) ?: "—"))
+                                }
                                 val current = settings.guideMappings.first()[row.ref.stableId]
                                 if (current != null) info(context.getString(R.string.guide_mapping_selected, current.take(120)))
                                 val q = query["q"]?.take(120) ?: GuideChannelNames.searchHint(row.title).take(120)
                                 searchForm(q)
-                                val choices = graph.epg.searchChannels(q)
+                                val choices = graph.epg.searchChannels(q, row.ref)
                                 if (choices.isEmpty()) info(label(R.string.guide_mapping_empty))
                                 mappingForm(row, current, q, choices)
                             }
@@ -1053,7 +1060,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 val id = if (value == "auto") null else {
                     require(value.startsWith("id:"))
                     value.removePrefix("id:").also { id ->
-                        require(id.isNotBlank() && graph.epg.searchChannels(q).any { it.channelId == id })
+                        require(id.isNotBlank() && graph.epg.searchChannels(q, row.ref).any { it.channelId == id })
                     }
                 }
                 settings.setGuideMapping(row.ref.stableId, id)

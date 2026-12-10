@@ -50,7 +50,7 @@ internal class EpgChannelNameRow(val sourceId: String, val generation: String,
 internal class EpgStoredBinding(val scope: String, val revision: String, val inputKey: String,
                                 val channelId: String?, val kind: String)
 
-internal class EpgChannelChoice(val channelId: String, val label: String) {
+internal class EpgChannelChoice(val channelId: String, val label: String, val feedScope: String? = null) {
     override fun toString() = "EpgChannelChoice(redacted)"
 }
 
@@ -1016,11 +1016,12 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
     fun matchingStats(snapshot: EpgSnapshot, keys: List<app.lunatv.core.GuideChannelKey>,
                       input: GuideInput, overrides: Map<String, String>, now: Long,
+                      coverageMs: Long = 24 * 3600000L,
                       inspect: ((Int, EpgMatch, Boolean) -> Unit)? = null): EpgMatchingStats = transaction {
         verifySnapshot(snapshot)
         var result = EpgMatchingStats()
         val from = now - input.offsetMs
-        val to = from + 24 * 3600000L
+        val to = from + coverageMs
         val hitsBefore = bindings.hits
         val missesBefore = bindings.misses
         val matches = keys.map { key -> selectedMatch(snapshot, input.ids[key], input.names[key].orEmpty(),
@@ -1079,15 +1080,23 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
         return null
     }
-    fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
+    fun searchChannels(scope: String, fingerprint: String, query: String,
+                       selectedScopes: Set<String>? = null): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
         val normalized = GuideChannelNames.normalize(query)
         val raw = query.trim().take(512).lowercase(java.util.Locale.ROOT)
         val parts = members(snapshot)
-        val results = if (parts.isEmpty()) dao.searchNames(scope, snapshot.generation, normalized, raw)
-            else parts.flatMap { part -> dao.searchNames(part.sourceId, part.generation, normalized, raw)
-                .filter { dao.owner(snapshot.generation, it.channelId)?.priority == part.priority } }
-        results.distinctBy { it.channelId }.take(100).map { EpgChannelChoice(it.channelId, it.name ?: it.fallback) }
+        if (parts.isEmpty()) {
+            if (selectedScopes != null) return@transaction emptyList()
+            return@transaction dao.searchNames(scope, snapshot.generation, normalized, raw)
+                .map { EpgChannelChoice(it.channelId, it.name ?: it.fallback) }
+        }
+        val allowed = if (selectedScopes == null) parts else parts.filter { it.sourceId in selectedScopes }
+        allowed.asSequence().flatMap { part ->
+            dao.searchNames(part.sourceId, part.generation, normalized, raw).asSequence()
+                .filter { selectedLocation(snapshot, it.channelId, selectedScopes) == (part.sourceId to part.generation) }
+                .map { EpgChannelChoice(it.channelId, it.name ?: it.fallback, part.sourceId) }
+        }.distinctBy { it.channelId }.take(100).toList()
     }
     fun readResolved(scope: String, fingerprint: String, exact: String?, names: List<String>, manual: String?,
                      from: Long, to: Long, selectedScopes: Set<String>? = null): List<EpgProgrammeRow> = transaction {

@@ -372,11 +372,14 @@
     <string name="guide_no_information">Нет информации</string>
     <string name="epg_binding_manager">Привязки каналов</string>
     <string name="epg_binding_manager_hint">Проверка и исправление отсутствующих и неоднозначных привязок EPG.</string>
+    <string name="epg_binding_channels">Все каналы</string>
+    <string name="epg_binding_matched">Привязан автоматически</string>
+    <string name="epg_binding_page_hint">Поиск по названию работает по всему плейлисту. На странице проверяется до 25 каналов; пустая страница фильтра не означает отсутствие проблем во всём плейлисте.</string>
     <string name="epg_binding_all">Все проблемы</string>
     <string name="epg_binding_missing">Нет совпадения</string>
     <string name="epg_binding_ambiguous">Неоднозначное совпадение</string>
     <string name="epg_binding_invalid">Недействительная ручная привязка</string>
-    <string name="epg_binding_no_programme">Нет передач в ближайшие 24 часа</string>
+    <string name="epg_binding_no_programme">Нет передач в текущем окне телегида</string>
     <string name="epg_binding_manual">Ручные привязки</string>
     <string name="epg_binding_filter">Фильтр</string>
     <string name="epg_binding_page">Страница %1$d · результатов %2$d · проверено каналов %3$d</string>

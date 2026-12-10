@@ -30,19 +30,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 private fun EpgIssueFilter.label() = when (this) {
+    EpgIssueFilter.ALL_CHANNELS -> R.string.epg_binding_channels
     EpgIssueFilter.ALL -> R.string.epg_binding_all
     EpgIssueFilter.MISSING -> R.string.epg_binding_missing
     EpgIssueFilter.AMBIGUOUS -> R.string.epg_binding_ambiguous
     EpgIssueFilter.INVALID_MANUAL -> R.string.epg_binding_invalid
     EpgIssueFilter.NO_PROGRAMME -> R.string.epg_binding_no_programme
     EpgIssueFilter.MANUAL -> R.string.epg_binding_manual
-}
-
-private fun EpgBindingIssue.label() = when (match.kind) {
-    EpgMatchKind.MISSING -> R.string.epg_binding_missing
-    EpgMatchKind.AMBIGUOUS -> R.string.epg_binding_ambiguous
-    EpgMatchKind.INVALID_MANUAL -> R.string.epg_binding_invalid
-    else -> if (hasProgramme) R.string.epg_binding_manual else R.string.epg_binding_no_programme
 }
 
 @Composable
@@ -54,13 +48,13 @@ internal fun GuideBindingsScreen(first: FocusRequester) {
     // Manual XMLTV binding is only supported for playlists using shared feeds.
     // Provider-only playlists must not report a misleading missing global cache.
     val sources = if (feeds.isEmpty()) emptyList() else catalogs.filter {
-        selections[it.sourceId]?.isEmpty() != true
+        selections[it.sourceId]?.let { selected -> feeds.any { epgFeedScope(it) in selected } } != false
     }
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     var sourceId by remember { mutableStateOf<String?>(null) }
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: sources.firstOrNull()
-    var filter by remember { mutableStateOf(EpgIssueFilter.ALL) }
+    var filter by remember { mutableStateOf(EpgIssueFilter.ALL_CHANNELS) }
     var query by remember { mutableStateOf("") }
     var pages by remember(source, filter, query, feeds, publication, selections) { mutableStateOf(listOf(0)) }
     var retry by remember { mutableIntStateOf(0) }
@@ -100,6 +94,7 @@ internal fun GuideBindingsScreen(first: FocusRequester) {
             SettingsPageLink(stringResource(R.string.epg_check_matching)) { input ->
                 GuideMatchingScreen(input, detailed = false)
             }
+            Text(stringResource(R.string.epg_binding_page_hint), color = C.Secondary, style = T.MenuValue)
             SettingChoice(stringResource(R.string.epg_binding_filter), EpgIssueFilter.entries, filter,
                 { stringResource(it.label()) }) { filter = it }
             TvEditableField(stringResource(R.string.ui_search), query, { query = it.take(512) })
@@ -120,7 +115,7 @@ internal fun GuideBindingsScreen(first: FocusRequester) {
                             val restore = returnIndex?.coerceIn(0, page.rows.lastIndex)
                             SettingsPageLink(issue.row.title.ifBlank { stringResource(R.string.catalog_channel, issue.row.ref.ordinal + 1) },
                                 if (index == restore) Modifier.focusRequester(itemFocus) else Modifier,
-                                value = stringResource(issue.label()), hint = issue.match.id?.take(160),
+                                value = stringResource(issue.statusRes()), hint = issue.match.id?.take(160),
                                 channelTitle = true) { _ ->
                                 val navigator = LocalSettingsPages.current
                                 val currentPage = remember { navigator.stack.last() }

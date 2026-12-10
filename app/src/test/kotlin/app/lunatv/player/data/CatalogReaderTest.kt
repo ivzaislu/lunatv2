@@ -84,6 +84,35 @@ class CatalogReaderTest {
         assertNull(last.nextPage)
     }
 
+    @Test fun bindingManagerShowsMatchedChannelsAndDetectsGapsInCurrentWindow() = runBlocking {
+        val url = "https://example.test/guide.xml"
+        val reader = CatalogReader(db) { listOf(url) }
+        publish((0 until 3).map { entry(it) })
+        val catalog = reader.sources.first().single()
+        val cache = EpgCacheStore(epgDb)
+        val fingerprint = requireNotNull(reader.globalGuideInput()).fingerprint(null)
+        val now = GuideTimeline.halfHourStart(System.currentTimeMillis())
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", now, "current", now + GuideTimeline.WINDOW_MS, "Current", null),
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-1", now + 6 * 3600000L, "later", now + 7 * 3600000L, "Later", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, now, now + 24 * 3600000L, now)) {}
+        }
+        val epg = EpgService(reader, cache)
+        val all = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.ALL_CHANNELS, ""))
+        assertEquals(3, all.rows.size)
+        assertTrue(all.rows[0].hasProgramme)
+        assertEquals(EpgMatchKind.EXACT, all.rows[1].match.kind)
+        assertFalse(all.rows[1].hasProgramme)
+        assertEquals(EpgMatchKind.MISSING, all.rows[2].match.kind)
+        val problems = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.ALL, ""))
+        assertEquals(listOf("Channel 1", "Channel 2"), problems.rows.map { it.row.title })
+        val single = requireNotNull(epg.bindingIssues(catalog, EpgIssueFilter.ALL_CHANNELS, "Channel 0"))
+        assertEquals("id-0", single.rows.single().match.id)
+        assertEquals(single.rows.single(), epg.bindingStatus(single.rows.single().row))
+    }
+
     @Test fun maintenanceIdentityProjectionIncludesDisabledSourcesAndIgnoresRenames() = runBlocking {
         val dao = db.sources()
         assertEquals(listOf(source.id), dao.observeIds().first())

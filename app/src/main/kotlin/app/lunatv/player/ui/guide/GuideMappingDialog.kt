@@ -21,6 +21,8 @@ import app.lunatv.core.PlaylistListing
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.R
 import app.lunatv.player.data.EpgChannelChoice
+import app.lunatv.player.data.EpgBindingIssue
+import app.lunatv.player.data.statusRes
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.sources.Field
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -49,24 +51,31 @@ internal fun GuideMappingContent(row: PlaylistListing, compact: Boolean = true,
                                  onBusy: (Boolean) -> Unit = {}, onClose: () -> Unit) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var query by remember(row.ref) { mutableStateOf(app.lunatv.core.GuideChannelNames.searchHint(row.title)) }
-    var choices by remember(row.ref, query, feeds, publication) { mutableStateOf<List<EpgChannelChoice>?>(null) }
+    var choices by remember(row.ref, query, feeds, publication, selections) { mutableStateOf<List<EpgChannelChoice>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val current = mappings[row.ref.stableId]
-    var metadata by remember(row.ref, feeds) { mutableStateOf<Pair<String?, List<String>>?>(null) }
-    LaunchedEffect(row.ref, feeds) {
+    var metadata by remember(row.ref, feeds, selections) { mutableStateOf<Pair<String?, List<String>>?>(null) }
+    var status by remember(row.ref, feeds, selections, publication, current) { mutableStateOf<EpgBindingIssue?>(null) }
+    LaunchedEffect(row.ref, feeds, selections, publication, current) {
+        status = try { graph.epg.bindingStatus(row) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+    LaunchedEffect(row.ref, feeds, selections) {
         metadata = try { graph.epg.channelMetadata(row.ref) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
     }
-    LaunchedEffect(query, feeds, publication) {
+    LaunchedEffect(row.ref, query, feeds, publication, selections) {
         delay(200)
-        try { choices = graph.epg.searchChannels(query); failed = false }
+        try { choices = graph.epg.searchChannels(query, row.ref); failed = false }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { choices = emptyList(); failed = true }
     }
@@ -89,6 +98,10 @@ internal fun GuideMappingContent(row: PlaylistListing, compact: Boolean = true,
             metadata?.let { info ->
                 Text("tvg-id: " + (info.first?.take(160) ?: "—"), color = C.Secondary, fontSize = 12.sp)
                 Text("tvg-name / title: " + info.second.distinct().joinToString(" · ").take(240), color = C.Secondary, fontSize = 12.sp)
+            }
+            status?.let { issue ->
+                Text(stringResource(issue.statusRes()) + " · " + (issue.match.id?.take(120) ?: "—"),
+                    color = C.Secondary, fontSize = 12.sp)
             }
             if (current != null) Text(stringResource(R.string.guide_mapping_selected, current.take(120)), color = C.Secondary, fontSize = 12.sp)
             if (feeds.isEmpty()) Text(stringResource(R.string.guide_mapping_need_global), color = C.Secondary, fontSize = 13.sp)

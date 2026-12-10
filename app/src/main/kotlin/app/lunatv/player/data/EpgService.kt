@@ -130,7 +130,9 @@ internal class EpgService(
                     .take(pageSize + 1).toList()
             val candidates = window.take(pageSize)
             val found = ArrayList<EpgBindingIssue>(candidates.size)
-            val now = System.currentTimeMillis()
+            val now = GuideTimeline.halfHourStart(System.currentTimeMillis())
+            // The issue manager describes the current grid window. The separate
+            // full matching audit still reports its original 24-hour coverage.
             // Release the database between small groups, even on a cold binding cache.
             for (batch in candidates.chunked(5)) {
                 currentCoroutineContext().ensureActive()
@@ -138,7 +140,8 @@ internal class EpgService(
                 if (!input.shared) return@withContext null
                 if (input.fingerprint(null) != fingerprint) throw CatalogChanged()
                 trace.step(EpgWorkPhase.SQL, processed)
-                cache.matchingStats(snapshot, batch.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
+                cache.matchingStats(snapshot, batch.map(GuideChannelKey::live), input, overrides, now,
+                    coverageMs = GuideTimeline.WINDOW_MS) { i, match, available ->
                     if (filter.accepts(match, available)) found.add(EpgBindingIssue(batch[i], match, available))
                 }
                 processed += batch.size
@@ -188,9 +191,30 @@ internal class EpgService(
         input.ids[key] to input.names[key].orEmpty()
     }
 
-    suspend fun searchChannels(query: String): List<EpgChannelChoice> = withContext(Dispatchers.IO) {
-        val input = reader.globalGuideInput() ?: return@withContext emptyList()
-        cache.searchChannels(GLOBAL_EPG_SCOPE, input.fingerprint(null), query)
+    suspend fun bindingStatus(row: PlaylistListing): EpgBindingIssue? = withContext(Dispatchers.IO) {
+        val input = reader.guideInput(listOf(row.ref))?.takeIf { it.shared } ?: return@withContext null
+        val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == input.fingerprint(null) }
+            ?: return@withContext null
+        var issue: EpgBindingIssue? = null
+        val now = GuideTimeline.halfHourStart(System.currentTimeMillis())
+        cache.matchingStats(snapshot, listOf(GuideChannelKey.live(row)), input, mappings.first(), now,
+            coverageMs = GuideTimeline.WINDOW_MS) { _, match, available ->
+            issue = EpgBindingIssue(row, match, available)
+        }
+        issue.takeIf { reader.guideStillCurrent(row.ref, input) }
+    }
+
+    suspend fun searchChannels(query: String, ref: PlaylistRef? = null): List<EpgChannelChoice> = withContext(Dispatchers.IO) {
+        val input = if (ref == null) reader.globalGuideInput()
+            else reader.guideConfiguration(ref)?.takeIf { it.shared }
+        if (input == null) return@withContext emptyList()
+        val hosts = input.urls.associate { epgFeedScope(it) to guideFeedHost(it) }
+        val choices = cache.searchChannels(GLOBAL_EPG_SCOPE, input.fingerprint(null), query, input.selectedScopes)
+        if (ref != null && !reader.guideStillCurrent(ref, input)) return@withContext emptyList()
+        choices.map { choice ->
+            val host = hosts[choice.feedScope]
+            EpgChannelChoice(choice.channelId, if (host == null) choice.label else "${choice.label} · $host", choice.feedScope)
+        }
     }
 
     suspend fun refresh(source: CatalogSource): GuideCacheStatus =

@@ -36,8 +36,9 @@ internal data class EpgMatchingReport(val playlists: List<EpgPlaylistMatching>, 
 
 
 internal enum class EpgIssueFilter {
-    ALL, MISSING, AMBIGUOUS, INVALID_MANUAL, NO_PROGRAMME, MANUAL;
+    ALL_CHANNELS, ALL, MISSING, AMBIGUOUS, INVALID_MANUAL, NO_PROGRAMME, MANUAL;
     fun accepts(match: EpgMatch, hasProgramme: Boolean): Boolean = when (this) {
+        ALL_CHANNELS -> true
         ALL -> match.id == null || !hasProgramme
         MISSING -> match.kind == EpgMatchKind.MISSING
         AMBIGUOUS -> match.kind == EpgMatchKind.AMBIGUOUS
@@ -48,3 +49,15 @@ internal enum class EpgIssueFilter {
 }
 internal data class EpgBindingIssue(val row: app.lunatv.core.PlaylistListing, val match: EpgMatch, val hasProgramme: Boolean)
 internal data class EpgIssuePage(val rows: List<EpgBindingIssue>, val nextPage: Int?, val checked: Int)
+
+/** Same reason in TV and LAN, including ordinary successful automatic matches. */
+internal fun EpgBindingIssue.statusRes(): Int = when (match.kind) {
+    EpgMatchKind.MISSING -> app.lunatv.player.R.string.epg_binding_missing
+    EpgMatchKind.AMBIGUOUS -> app.lunatv.player.R.string.epg_binding_ambiguous
+    EpgMatchKind.INVALID_MANUAL -> app.lunatv.player.R.string.epg_binding_invalid
+    else -> when {
+        !hasProgramme -> app.lunatv.player.R.string.epg_binding_no_programme
+        match.kind == EpgMatchKind.MANUAL -> app.lunatv.player.R.string.epg_binding_manual
+        else -> app.lunatv.player.R.string.epg_binding_matched
+    }
+}
