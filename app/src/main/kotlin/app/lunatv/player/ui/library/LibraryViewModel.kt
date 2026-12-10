@@ -34,7 +34,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         fun visible(key: LibraryKey) = key.kind != MediaKind.LIVE ||
             policies[key.sourceId]?.channelVisible(key.mediaId) != false
         snapshot.copy(entries = snapshot.entries.filter { visible(it.item.key) },
-            archives = snapshot.archives.filter { visible(it.item.key.channel) })
+            archives = snapshot.archives.filter {
+                val channel = it.item.key.channel
+                policies[channel.sourceId]?.channelVisible(channel.mediaId) != false
+            })
     }
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
