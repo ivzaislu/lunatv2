@@ -4,6 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,8 +41,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
@@ -46,8 +50,7 @@ import app.lunatv.player.data.XmltvGuideRepository
 import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.ui.components.contextPress
 import app.lunatv.player.ui.components.returnFocus
-import app.lunatv.player.ui.theme.lunaFocusFrame
-import app.lunatv.player.ui.theme.lunaButtonColors
+import app.lunatv.player.ui.theme.lunaFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
 import java.text.DateFormat
@@ -111,9 +114,6 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val initial = remember(startRow, startIndex, opening) { GuideCursor(startRow, startIndex, opening.second) }
     var cursor by remember(repository, initial) { mutableStateOf(initial) }
     var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
-    // While replacing a row's programme nodes, incidental spatial focus must
-    // not override the explicit D-pad destination.
-    var horizontalTarget by remember(repository, initial) { mutableStateOf<GuideCursor?>(null) }
     var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }
     var header by remember(repository) { mutableStateOf<GuideHeader?>(null) }
     val selectedWindow = windowFor(cursor.rowId)
@@ -174,19 +174,19 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         rememberArchiveIndicators(graph.catalogReader, windowRefs, cached.orEmpty(), now, cacheRevision)
         else emptyMap()
 
-    fun target(rowIndex: Int, anchorMs: Long, horizontal: Boolean = false) {
+    var guideHasFocus by remember { mutableStateOf(false) }
+    fun target(rowIndex: Int, anchorMs: Long, moveFocus: Boolean = true) {
         val rowId = channels.getOrNull(rowIndex)?.ref?.stableId ?: return
         val w = visibleWindow(windowFor(rowId))
         val next = GuideCursor(rowId, rowIndex, anchorMs.coerceIn(w.startMs, w.endMs - 1))
         cursor = next
-        pending = next
-        horizontalTarget = next.takeIf { horizontal }
+        pending = next.takeIf { moveFocus }
     }
     LaunchedEffect(returnToNow, repository) {
         if (handledReset != returnToNow) {
             handledReset = returnToNow
             timeline = timeline.at(cursor.rowId, halfHourStart(now))
-            target(cursor.rowIndex, now)
+            target(cursor.rowIndex, now, moveFocus = !guideHasFocus)
         }
     }
     LaunchedEffect(pending?.rowId, pending?.rowIndex) {
@@ -226,7 +226,6 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val channelFontSize = 14.sp
     val programmeFontSize = 13.sp
     val rulerFontSize = 13.sp
-    var guideHasFocus by remember { mutableStateOf(false) }
     // Only the player guide uses translucent containers. Never fade the text,
     // focus outline or logos with a parent alpha modifier.
     val secondary = if (videoOverlay) C.Text else C.Secondary
@@ -381,46 +380,53 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         listOfNotNull(read.schedule), now, cacheRevision)[channel].orEmpty()
                     else archiveIds[channel].orEmpty()
                 val cells = remember(shownWindow, read.schedule) { GuidePolicy.cells(shownWindow, read.schedule) }
-                val nodes = remember(row.ref) { mutableListOf<FocusRequester>() }
-                while (nodes.size < cells.size) nodes.add(FocusRequester())
+                // One stable focus target per channel, independent of programme data.
+                val node = remember(row.ref) { FocusRequester() }
                 var hasCellFocus by remember(row.ref) { mutableStateOf(false) }
-                var focusedCellIndex by remember(row.ref) { mutableIntStateOf(-1) }
                 val isSelected = cursor.rowId == rowId
                 val request = pending?.takeIf { it.rowId == rowId }
+                val selectedCell = if (isSelected) GuideTimeline.focusIndex(cells, cursor.anchorMs) else -1
+                fun focusRow() {
+                    val awaiting = pending
+                    if (awaiting != null && awaiting.rowId != rowId) return
+                    if (cursor.rowId != rowId) {
+                        val anchor = now.coerceIn(shownWindow.startMs, shownWindow.endMs - 1)
+                        cursor = GuideCursor(rowId, rowIndex, anchor)
+                    }
+                    if (awaiting?.rowId == rowId) pending = null
+                    onChannelFocus(row)
+                }
+                fun chooseCell(index: Int) {
+                    val cell = cells.getOrNull(index) ?: return
+                    val entry = cell.programme
+                    if (cursor.rowId != rowId || cursor.anchorMs !in cell.startMs until cell.endMs)
+                        target(rowIndex, cell.startMs + cell.durationMs / 2, moveFocus = !hasCellFocus)
+                    when {
+                        now in cell.startMs until cell.endMs -> onWatch(row)
+                        entry != null && entry.endMs <= now && entry.id in rowArchiveIds && onArchive != null -> onArchive(row, entry)
+                        !embedded && entry != null && entry.endMs <= now -> archiveNotice = true
+                        else -> Unit
+                    }
+                }
+                val choose = { chooseCell(GuideTimeline.focusIndex(cells, cursor.anchorMs)) }
                 LaunchedEffect(isSelected, read) {
                     if (isSelected) header = GuideHeader(rowId, read)
                 }
-                LaunchedEffect(request, cells, read.complete, windowFocused) {
+                LaunchedEffect(request, windowFocused) {
                     if (request != null && windowFocused) {
-                        val index = GuideTimeline.focusIndex(cells, request.anchorMs)
                         withFrameNanos {}
-                        if (pending == request) {
-                            repeat(6) {
-                                if (pending != request) return@LaunchedEffect
-                                runCatching { nodes[index].requestFocus() }
-                                if (hasCellFocus && focusedCellIndex == index) {
-                                    if (read.complete && pending == request) {
-                                        pending = null
-                                        horizontalTarget = null
-                                    }
-                                    return@LaunchedEffect
-                                }
-                                withFrameNanos {}
+                        repeat(6) {
+                            if (pending != request) return@LaunchedEffect
+                            runCatching { node.requestFocus() }
+                            if (hasCellFocus) {
+                                if (pending == request) pending = null
+                                return@LaunchedEffect
                             }
+                            withFrameNanos {}
                         }
                     }
                 }
-                // Restore the logical time position if actual programmes replace a loading gap.
-                LaunchedEffect(cells, windowFocused) {
-                    if (isSelected && hasCellFocus && request == null && windowFocused) {
-                        withFrameNanos {}
-                        if (cursor.rowId == rowId && pending == null)
-                            runCatching { nodes[GuideTimeline.focusIndex(cells, cursor.anchorMs)].requestFocus() }
-                    }
-                }
 
-                // The row frame is visual only: the programme remains the sole focus target.
-                // Draw above the child backgrounds without changing the guide's column widths.
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth().then(if (isSelected) Modifier.border(
                     width = 1.5.dp, color = C.Accent, shape = RoundedCornerShape(5.dp)) else Modifier),
@@ -443,113 +449,95 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                         }
                         if (isFavorite(row)) Text("★", color = C.Accent, fontSize = 12.sp)
                     }
-                    Row(Modifier.weight(1f).onFocusChanged { hasCellFocus = it.hasFocus }.focusGroup().drawWithContent {
-                        drawContent()
-                        if (now in shownWindow.startMs until shownWindow.endMs) {
-                            val x = size.width * ((now - shownWindow.startMs).toDouble() / shownWindow.durationMs).toFloat()
-                            drawLine(C.Accent, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-                        }
-                    }) {
-                        cells.forEachIndexed { index, cell ->
-                            val entry = cell.programme
-                            val live = now in cell.startMs until cell.endMs
-                            val archived = entry != null && entry.endMs <= now && entry.id in rowArchiveIds
-                            val node = nodes[index]
-                            fun focusCell() {
-                                val awaiting = pending
-                                // Focus can transiently land on another row when a
-                                // programme disappears during asynchronous layout.
-                                if (horizontalTarget?.rowId?.let { it != rowId } == true) return
-                                val anchor = if (awaiting?.rowId == rowId) awaiting.anchorMs
-                                    else if (cursor.rowId == rowId && cursor.anchorMs in cell.startMs until cell.endMs) cursor.anchorMs
-                                    else if (live) now else cell.startMs + cell.durationMs / 2
-                                cursor = GuideCursor(rowId, rowIndex, anchor)
-                                if (awaiting != null && awaiting.rowId != rowId) pending = null
-                                onChannelFocus(row)
-                            }
-                            val choose = {
-                                focusCell()
-                                when {
-                                    live -> onWatch(row)
-                                    archived && entry != null && onArchive != null -> onArchive(row, entry)
-                                    !embedded && entry != null && entry.endMs <= now -> archiveNotice = true
-                                    else -> Unit
-                                }
-                            }
-                            val context = if (onContext != null) Modifier.contextPress(choose) { onContext(row, node) } else Modifier
-                            Button(onClick = choose,
-                                modifier = Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs)
-                                    .height(rowHeight).padding(horizontal = 1.dp).focusRequester(node)
-                                    // Explicit D-pad navigation owns horizontal movement.
-                                    // Never let Compose's spatial search jump to another row.
-                                    .focusProperties {
-                                        left = FocusRequester.Cancel
-                                        right = FocusRequester.Cancel
-                                    }.then(context).returnFocus()
-                                    .testTag("programme_" + rowId + "_" + index)
-                                    .onPreviewKeyEvent { event ->
-                                        val direction = when (event.key) {
-                                            Key.DirectionLeft -> -1
-                                            Key.DirectionRight -> 1
-                                            else -> 0
-                                        }
-                                        val vertical = when (event.key) {
-                                            Key.DirectionUp -> -1
-                                            Key.DirectionDown -> 1
-                                            else -> 0
-                                        }
-                                        val nextRow = channels.getOrNull(rowIndex + vertical)
-                                        // Up from the first row can reach the shell's menu/settings.
-                                        if (direction == 0 && (vertical == 0 || nextRow == null)) return@onPreviewKeyEvent false
-                                        if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                                            if (direction != 0 && horizontalTarget?.rowId?.let { it != rowId } == true)
-                                                return@onPreviewKeyEvent true
-                                            if (direction != 0) {
-                                                val adjacent = (index + direction).takeIf { it in cells.indices }?.let(nodes::get)
-                                                if (adjacent != null) {
-                                                    val nextCell = cells[index + direction]
-                                                    target(rowIndex, nextCell.startMs + nextCell.durationMs / 2, horizontal = true)
-                                                } else if (embedded && direction < 0 && rowWindow.startMs == baseWindow.startMs) {
-                                                    // Left from the live boundary opens categories, never archive.
-                                                    pending = null
-                                                    onGroups?.invoke()
-                                                } else {
-                                                    val next = if (embedded) timeline.livePage(rowId, direction, liveStart)
-                                                        else timeline.page(rowId, direction)
-                                                    if (next != timeline) {
-                                                        timeline = next
-                                                        val w = visibleWindow(windowFor(rowId))
-                                                        target(rowIndex, if (direction > 0) w.startMs else w.endMs - 1, horizontal = true)
-                                                    }
-                                                }
-                                            } else if (nextRow != null) {
-                                                val nextWindow = visibleWindow(windowFor(nextRow.ref.stableId))
-                                                val offset = (cursor.anchorMs - shownWindow.startMs).coerceIn(0, shownWindow.durationMs - 1)
-                                                target(rowIndex + vertical, nextWindow.startMs + offset)
-                                            }
-                                        }
-                                        true
-                                    }.onFocusChanged {
-                                        if (it.isFocused) { focusedCellIndex = index; focusCell() }
-                                        else if (focusedCellIndex == index) focusedCellIndex = -1
-                                    }.lunaFocusFrame(),
-                                colors = if (videoOverlay) ButtonDefaults.colors(
-                                    containerColor = if (live) programmeLive else programmeBase,
-                                    contentColor = C.Text, focusedContainerColor = C.Focus,
-                                    focusedContentColor = C.Text, pressedContainerColor = C.Focus,
-                                    pressedContentColor = C.Text) else lunaButtonColors(selected = live),
-                                shape = ButtonDefaults.shape(shape = D.ButtonShape),
-        border = app.lunatv.player.ui.theme.lunaButtonBorder(),
-                                scale = ButtonDefaults.scale(focusedScale = 1f), contentPadding = PaddingValues(3.dp)) {
-                                if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
-                                    modifier = Modifier.padding(end = 3.dp))
-                                Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
-                                    color = C.Text, fontSize = programmeFontSize, lineHeight = 16.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
+                    Row(Modifier.weight(1f).focusRequester(node)
+                         .focusProperties {
+                             left = FocusRequester.Cancel
+                             right = FocusRequester.Cancel
+                         }
+                         .returnFocus()
+                         .onFocusChanged {
+                             hasCellFocus = it.isFocused
+                             if (it.isFocused) focusRow()
+                         }
+                         .contextPress(choose) { if (onContext != null) onContext(row, node) else choose() }
+                         .testTag("guide_row_" + rowId)
+                         .onPreviewKeyEvent { event ->
+                             val direction = when (event.key) {
+                                 Key.DirectionLeft -> -1
+                                 Key.DirectionRight -> 1
+                                 else -> 0
+                             }
+                             val vertical = when (event.key) {
+                                 Key.DirectionUp -> -1
+                                 Key.DirectionDown -> 1
+                                 else -> 0
+                             }
+                             val nextRow = channels.getOrNull(rowIndex + vertical)
+                             if (direction == 0 && (vertical == 0 || nextRow == null)) return@onPreviewKeyEvent false
+                             if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                                 if (pending?.rowId?.let { it != rowId } == true) return@onPreviewKeyEvent true
+                                 if (direction != 0) {
+                                     val index = GuideTimeline.focusIndex(cells, cursor.anchorMs)
+                                     val adjacent = cells.getOrNull(index + direction)
+                                     if (adjacent != null) {
+                                         target(rowIndex, adjacent.startMs + adjacent.durationMs / 2, moveFocus = false)
+                                     } else if (embedded && direction < 0 && rowWindow.startMs == baseWindow.startMs) {
+                                         pending = null
+                                         onGroups?.invoke()
+                                     } else {
+                                         val next = if (embedded) timeline.livePage(rowId, direction, liveStart)
+                                             else timeline.page(rowId, direction)
+                                         if (next != timeline) {
+                                             timeline = next
+                                             val w = visibleWindow(windowFor(rowId))
+                                             target(rowIndex, if (direction > 0) w.startMs else w.endMs - 1, moveFocus = false)
+                                         }
+                                     }
+                                 } else if (nextRow != null) {
+                                     val nextWindow = visibleWindow(windowFor(nextRow.ref.stableId))
+                                     val offset = (cursor.anchorMs - shownWindow.startMs).coerceIn(0, shownWindow.durationMs - 1)
+                                     target(rowIndex + vertical, nextWindow.startMs + offset)
+                                 }
+                             }
+                             true
+                         }.focusable().drawWithContent {
+                             drawContent()
+                             if (now in shownWindow.startMs until shownWindow.endMs) {
+                                 val x = size.width * ((now - shownWindow.startMs).toDouble() / shownWindow.durationMs).toFloat()
+                                 drawLine(C.Accent, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                             }
+                         }) {
+                         cells.forEachIndexed { index, cell ->
+                             val entry = cell.programme
+                             val live = now in cell.startMs until cell.endMs
+                             val archived = entry != null && entry.endMs <= now && entry.id in rowArchiveIds
+                             val highlighted = isSelected && index == selectedCell && hasCellFocus && windowFocused
+                             val select = {
+                                 target(rowIndex, cell.startMs + cell.durationMs / 2, moveFocus = !hasCellFocus)
+                                 chooseCell(index)
+                             }
+                             val tap by rememberUpdatedState(select)
+                             Row(Modifier.weight(cell.durationMs.toFloat() / shownWindow.durationMs)
+                                 .height(rowHeight).padding(horizontal = 1.dp)
+                                 .background(if (highlighted) C.Focus else if (live) programmeLive else programmeBase, D.ButtonShape)
+                                 .lunaFrame(D.ButtonShape, highlighted)
+                                 .testTag("programme_" + rowId + "_" + index)
+                                 .semantics {
+                                     selected = highlighted
+                                     onClick { tap(); true }
+                                 }
+                                 .pointerInput(rowId, index) { detectTapGestures { tap() } }
+                                 .padding(3.dp), verticalAlignment = Alignment.CenterVertically,
+                                 horizontalArrangement = Arrangement.Center) {
+                                 if (archived) Text("↶", color = C.Accent, fontSize = 14.sp,
+                                     modifier = Modifier.padding(end = 3.dp))
+                                 Text(entry?.title ?: if (!read.complete) "…" else stringResource(R.string.guide_no_information),
+                                     color = C.Text, fontSize = programmeFontSize, lineHeight = 16.sp,
+                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
+                             }
+                         }
+                     }
+                 }
                 if (inlineDetails && isSelected) {
                     // Use the focused row's actual cells rather than an asynchronous
                     // header snapshot; loading/empty descriptions keep the same height.
