@@ -49,6 +49,31 @@ class CatalogBrowserTest {
         assertEquals(2, loads)
     }
 
+    @Test fun hidingChannelReloadsSameGenerationAndRestoresWithoutChangingOthers() = runTest {
+        val available = source(count = 5)
+        val base = index(available)
+        val hidden = base.snapshotRows()[1].ref
+        var policy = PlaylistGroupPolicy()
+        val browser = CatalogBrowser(this) { base.withGroups(policy) }
+        browser.sources(listOf(available))
+        browser.activate()
+        advanceUntilIdle()
+        assertEquals(5, browser.state.value.resultCount)
+        policy = policy.setChannelVisible(hidden.stableId, false)
+        browser.sources(listOf(available), reloadPolicies = true)
+        advanceUntilIdle()
+        assertEquals(4, browser.state.value.resultCount)
+        assertFalse(browser.state.value.allRows.any { it.ref.stableId == hidden.stableId })
+        assertEquals(-1, browser.positionOf(hidden))
+        browser.deactivate()
+        policy = policy.setChannelVisible(hidden.stableId, true)
+        browser.sources(listOf(available), reloadPolicies = true)
+        browser.activate()
+        advanceUntilIdle()
+        assertEquals(5, browser.state.value.resultCount)
+        assertTrue(browser.positionOf(hidden) >= 0)
+    }
+
     @Test fun emptySourcesAreDistinguishedFromStartup() = runTest {
         val browser = CatalogBrowser(this) { index(it) }
         assertFalse(browser.state.value.sourcesLoaded)

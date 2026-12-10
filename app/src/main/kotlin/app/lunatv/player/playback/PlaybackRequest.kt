@@ -56,5 +56,8 @@ class PlaybackLaunch(val request: PlaybackRequest, val preferences: PlaybackPref
         archiveInitialOffsetMs = initialOffsetMs
         archiveNativeResumeMs = nativeResumeMs
     }
+    internal fun withLiveTarget(target: LiveTarget) =
+        PlaybackLaunch(request, preferences, info, libraryItem, target, archiveProgramme,
+            resolveArchiveSegment, archiveInitialOffsetMs, archiveNativeResumeMs)
     override fun toString() = "PlaybackLaunch(redacted)"
 }

@@ -28,7 +28,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val library = graph.library
     private val reader = graph.catalogReader
     val entries = library.entries
-    val snapshots = library.snapshots
+    // Keep saved favorites/history intact; hidden live channels should not be
+    // displayed as selectable rows until explicitly restored in settings.
+    val snapshots = library.snapshots.combine(graph.settings.playlistGroups) { snapshot, policies ->
+        fun visible(key: LibraryKey) = key.kind != MediaKind.LIVE ||
+            policies[key.sourceId]?.channelVisible(key.mediaId) != false
+        snapshot.copy(entries = snapshot.entries.filter { visible(it.item.key) },
+            archives = snapshot.archives.filter { visible(it.item.key.channel) })
+    }
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
     private val mutableSeries = MutableStateFlow<LibrarySeriesRoute?>(null)
@@ -117,10 +124,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val key = entry.item.key
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.channel.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val hidden = graph.settings.playlistGroups.first()[source.sourceId]?.hiddenChannels.orEmpty()
+                val visibility = LiveQueueVisibility(listOf(source), emptyMap(), useGroups = false)
+                    .updated(graph.settings.playlistGroups.first())
                 val base = reader.index(source)
                 val index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    base.withGroups(PlaylistGroupPolicy(hiddenChannels = hidden))
+                    base.withGroups(visibility.policies.getValue(source.sourceId))
                 }
                 val rows = index.filtered(null, CatalogQuery())
                 val position = rows.indexOfFirst { it.ref.stableId == key.channel.mediaId }
@@ -135,7 +143,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     } ?: original
                 val capability = reader.resolveArchiveSegment(rows[position].ref, programme, 0L)
                 val preferences = graph.settings.playback.first()
-                val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index)
+                val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index, visibility = visibility)
                 val next = queue.archiveLaunch(position, programme, preferences,
                     segmentResolver = { ref, item, offset -> reader.resolveArchiveSegment(ref, item, offset) },
                     resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek, serverSeekStepMs = capability.serverSeekStepMs) { ref, item ->
@@ -174,16 +182,17 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (key.kind != MediaKind.LIVE) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                val hidden = graph.settings.playlistGroups.first()[source.sourceId]?.hiddenChannels.orEmpty()
+                val visibility = LiveQueueVisibility(listOf(source), emptyMap(), useGroups = false)
+                    .updated(graph.settings.playlistGroups.first())
                 val base = reader.index(source)
                 val index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    base.withGroups(PlaylistGroupPolicy(hiddenChannels = hidden))
+                    base.withGroups(visibility.policies.getValue(source.sourceId))
                 }
                 val rows = index.filtered(null, CatalogQuery())
                 val position = rows.indexOfFirst { it.ref.stableId == key.mediaId }
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val preferences = graph.settings.playback.first()
-                LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index).launch(position, preferences)?.let(launch)
+                LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index, visibility = visibility).launch(position, preferences)?.let(launch)
                 mutableError.value = false
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { mutableError.value = true }

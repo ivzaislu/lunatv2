@@ -339,7 +339,7 @@ internal fun PlaylistChannelsScreen(sourceId: String, first: FocusRequester) {
                 if (loaded.first.isEmpty()) Text(stringResource(R.string.epg_binding_empty), color = C.Secondary)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                     items(loaded.first, key = { it.ref.stableId }) { row ->
-                        SettingRow(row.title, { editor.update { it.setChannelVisible(row.ref.stableId, !policy.channelVisible(row.ref.stableId)) } },
+                        SettingRow(row.title, { editor.update { it.setChannelVisible(row.ref.stableId, !it.channelVisible(row.ref.stableId)) } },
                             hint = groupNames[row.groupId], checked = policy.channelVisible(row.ref.stableId), channelTitle = true)
                     }
                 }

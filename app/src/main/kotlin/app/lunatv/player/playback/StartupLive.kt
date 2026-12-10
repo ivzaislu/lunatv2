@@ -22,7 +22,8 @@ internal suspend fun AppGraph.prepareStartupLive(onSelected: (PlaylistRef) -> Un
         val position = rows.indexOfFirst { it.ref.stableId == key.mediaId }
         if (position < 0) null
         else LiveZap(rows, source.name, reader::resolve, groups = index.groups,
-            onRefSelected = onSelected, sourceIndex = index) to position
+            onRefSelected = onSelected, sourceIndex = index,
+            visibility = LiveQueueVisibility(listOf(source), emptyMap()).updated(mapOf(source.sourceId to policy))) to position
     } ?: return null
     return prepared.first.launch(prepared.second, preferences)
 }

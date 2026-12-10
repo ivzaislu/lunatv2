@@ -52,6 +52,22 @@ internal class PlaybackOwner(val session: PlaybackSession,
         }
     }
 
+    /** Only replace navigation, never the running request/history tracker.
+     * If the playing channel is itself hidden, close it rather than keeping
+     * an invisible channel as a zap target. A late result must not close a new launch. */
+    internal fun applyVisibility(expected: PlaybackLaunch, target: LiveTarget?) {
+        if (launch !== expected) return
+        val current = expected.liveTarget ?: return
+        if (target == null) { stop(); return }
+        require(current.sameChannel(target))
+        launch = expected.withLiveTarget(target)
+    }
+
+    internal fun invalidatePreviousVisibility(policies: Map<String, PlaylistGroupPolicy>) {
+        val old = previousLive?.queue?.visibility ?: return
+        if (old.updated(policies) != old) previousLive = null
+    }
+
     fun observe(state: SessionState) {
         if (mode == PlaybackMode.FULLSCREEN) {
             val now = nowMs()

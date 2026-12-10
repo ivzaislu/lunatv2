@@ -38,6 +38,47 @@ class PlaybackOwnerTest {
     private fun row(i: Int, generation: String = "g") =
         PlaylistListing(PlaylistRef("source", generation, i, "id$i"), "Channel $i", null, "group")
 
+    @Test fun visibilityRebasesActiveQueueWithoutRestartAndStopsIfCurrentHidden() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = Engine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val owner = PlaybackOwner(session) { _, _ -> }
+        val base = PlaylistIndex.build("source", "g", (0..3).map {
+            PlaylistSeed(it, "Channel $it", "Group", null, "tvg-$it", "key-$it")
+        })
+        val catalog = app.lunatv.player.data.CatalogSource("source", "TV", "g", 4)
+        val initial = LiveQueueVisibility(listOf(catalog), emptyMap()).updated(emptyMap())
+        val refs = base.snapshotRows().map { it.ref }
+        val queue = LiveZap(base.snapshotRows(), "TV", {
+            PlayableStream("https://example.test/live/" + it.ordinal)
+        }, groups = base.groups, sourceIndex = base, visibility = initial)
+        try {
+            val first = queue.launch(1, PlaybackPreferences())!!
+            owner.open(first, PlaybackMode.FULLSCREEN)
+            runCurrent()
+            val hidden = PlaylistGroupPolicy().setChannelVisible(refs[0].stableId, false)
+            val policy = initial.updated(mapOf("source" to hidden))
+            owner.applyVisibility(first, queue.reproject(base.withGroups(hidden), policy, refs[1]))
+            val refreshed = requireNotNull(owner.launch)
+            assertSame(first.request, refreshed.request)
+            assertEquals(1, engine.streams.size)
+            assertEquals(0, refreshed.liveTarget!!.index)
+            assertEquals(listOf(1, 2, 3), refreshed.liveTarget!!.queue.rows.map { it.ref.ordinal })
+            owner.applyVisibility(first, null)
+            assertSame(refreshed, owner.launch)
+            // Re-enable from original catalogue, not the already filtered queue.
+            owner.applyVisibility(refreshed, refreshed.liveTarget!!.queue.reproject(base, initial, refs[1]))
+            val restored = requireNotNull(owner.launch)
+            assertEquals(4, restored.liveTarget!!.queue.rows.size)
+            assertEquals(1, engine.streams.size)
+            val hideCurrent = hidden.setChannelVisible(refs[1].stableId, false)
+            owner.applyVisibility(restored, restored.liveTarget!!.queue.reproject(base.withGroups(hideCurrent),
+                initial.updated(mapOf("source" to hideCurrent)), refs[1]))
+            assertNull(owner.launch)
+            assertEquals(PlayPhase.IDLE, engine.state.value.phase)
+        } finally { owner.release() }
+    }
+
     @Test fun fullscreenLiveReturnsFromBackgroundWithoutLosingChannelOrQueue() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

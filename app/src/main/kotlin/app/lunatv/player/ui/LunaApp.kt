@@ -29,6 +29,7 @@ import app.lunatv.player.playback.PlaybackMode
 import app.lunatv.player.playback.PlaybackSession
 import app.lunatv.player.playback.Media3Engine
 import app.lunatv.player.playback.prepareStartupLive
+import app.lunatv.player.playback.observeLiveVisibility
 import app.lunatv.core.PlaylistRef
 import kotlinx.coroutines.withTimeoutOrNull
 import app.lunatv.player.LunaApplication
@@ -192,6 +193,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         onDispose { lifecycle.removeObserver(observer); owner.release() }
     }
     LaunchedEffect(owner) { owner.session.state.collect { owner.observe(owner.session.state.value) } }
+    LaunchedEffect(graph, owner, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            graph.observeLiveVisibility(owner)
+        }
+    }
     val currentPlayback = owner.launch
     val fullscreen = owner.mode == PlaybackMode.FULLSCREEN && currentPlayback != null
     val prefs by graph.settings.playback.collectAsStateWithLifecycle(initialValue = null)

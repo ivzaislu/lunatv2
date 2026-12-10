@@ -14,6 +14,7 @@ import app.lunatv.player.playback.PlaybackInfo
 import app.lunatv.player.playback.PlaybackLaunch
 import app.lunatv.player.playback.PlaybackRequest
 import app.lunatv.player.playback.LiveZap
+import app.lunatv.player.playback.LiveQueueVisibility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -81,6 +82,8 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
         if (index < 0 || rows.getOrNull(index)?.ref !== row.ref) return null
         val sourceIndex = browser.sourceIndex(row.ref.sourceId, row.ref.generation) ?: return null
         val all = sourceIndex.snapshotRows()
+        val visibility = LiveQueueVisibility(snapshot.sources.filter { snapshot.sourceId == null || it.sourceId == snapshot.sourceId },
+            emptyMap(), snapshot.query).updated(groupPolicies)
         val queue = preparedQueue?.takeIf { it.rows === rows && it.sourceRows === all &&
             it.groups === snapshot.groups && it.groupId == snapshot.groupId } ?: run {
             // Validate a new immutable navigation snapshot off the UI thread.
@@ -88,11 +91,12 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
                 LiveZap(rows, source.name, reader::resolve,
                     groups = snapshot.groups, sourceRows = all, groupId = snapshot.groupId,
                     sourceNames = snapshot.sources.associate { it.sourceId to it.name },
-                    onRefSelected = browser::playbackFocus, sourceIndex = sourceIndex)
+                    onRefSelected = browser::playbackFocus, sourceIndex = sourceIndex, visibility = visibility)
             }
             val latest = state.value
             if (latest.allRows !== rows || latest.groups !== snapshot.groups ||
                 latest.sources != snapshot.sources || latest.groupId != snapshot.groupId ||
+                visibility.updated(groupPolicies) != visibility ||
                 browser.sourceIndex(row.ref.sourceId, row.ref.generation) !== sourceIndex) return null
             preparedQueue = prepared
             prepared
