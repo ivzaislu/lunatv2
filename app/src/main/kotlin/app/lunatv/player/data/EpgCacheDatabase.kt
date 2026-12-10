@@ -1122,6 +1122,21 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         requestCleanup()
     }
 
+    /** Automatic maintenance for an empty configured global feed list.
+     * Unlike explicit Clear, a no-op must not invalidate visible schedules. Caller holds mutex. */
+    fun clearUnusedGlobal() {
+        val removed = transaction {
+            failures.keys.removeAll { it == GLOBAL_EPG_SCOPE || it.startsWith(EPG_FEED_SCOPE_PREFIX) }
+            val ids = dao.publishedSources().filter { it == GLOBAL_EPG_SCOPE || it.startsWith(EPG_FEED_SCOPE_PREFIX) }
+            ids.forEach(::retirePublished)
+            ids.isNotEmpty()
+        }
+        if (removed) {
+            changed()
+            requestCleanup()
+        }
+    }
+
     fun pruneFeeds(keep: Set<String>) {
         transaction {
             dao.publishedSources().filter { it.startsWith(EPG_FEED_SCOPE_PREFIX) && it !in keep }.forEach(::retirePublished)
