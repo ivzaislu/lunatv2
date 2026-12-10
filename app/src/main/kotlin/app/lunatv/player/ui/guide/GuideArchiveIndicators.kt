@@ -3,9 +3,19 @@ package app.lunatv.player.ui.guide
 import androidx.compose.runtime.*
 import app.lunatv.core.GuideChannelKey
 import app.lunatv.core.GuideSchedule
+import app.lunatv.core.GuideWindow
 import app.lunatv.core.PlaylistRef
 import app.lunatv.player.data.CatalogReader
 import kotlinx.coroutines.CancellationException
+
+/** The header can reuse the visible batch only for the same published
+ * channel, window and schedule. An empty result is authoritative too.
+ * A shifted row or a different native response needs its own lookup. */
+internal fun canReuseBatchArchiveIndicators(ref: PlaylistRef, batch: List<PlaylistRef>,
+                                             window: GuideWindow, base: GuideWindow,
+                                             selected: GuideSchedule?, cached: GuideSchedule?,
+                                             complete: Boolean): Boolean =
+    complete && window == base && ref in batch && selected == cached
 
 /** Asynchronous cache-only capability lookup; never exposes URLs to composables. */
 @Composable

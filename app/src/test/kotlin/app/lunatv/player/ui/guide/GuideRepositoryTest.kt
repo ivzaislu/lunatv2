@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuideRepositoryTest {
+    @Test fun archiveHeaderReusesOnlyMatchingCompletedBatch() {
+        val ref = PlaylistRef("source", "generation", 0, "channel")
+        val key = GuideChannelKey("source", "channel")
+        val window = GuideWindow(0L, 7_200_000L)
+        val schedule = GuideSchedule(key, listOf(GuideProgramme(key, "p", 10, 20, "Programme")))
+        val native = GuideSchedule(key, listOf(GuideProgramme(key, "q", 10, 20, "Different")))
+        assertTrue(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, schedule, schedule, true))
+        assertTrue(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, null, null, true))
+        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, schedule, schedule, false))
+        assertFalse(canReuseBatchArchiveIndicators(ref, emptyList(), window, window, schedule, schedule, true))
+        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref.copy(generation = "new")), window, window, schedule, schedule, true))
+        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), GuideWindow(1L, 7_200_001L), window, schedule, schedule, true))
+        assertFalse(canReuseBatchArchiveIndicators(ref, listOf(ref), window, window, native, schedule, true))
+    }
+
     @Test fun mergingVisiblePageKeepsOverlappingRowsAndDropsOldOnes() {
         val refs = (0..3).map { PlaylistRef("source", "generation", it, "channel-$it") }
         fun schedule(i: Int, title: String): GuideSchedule {

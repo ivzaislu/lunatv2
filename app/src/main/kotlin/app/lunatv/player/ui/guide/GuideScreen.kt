@@ -41,6 +41,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.LunaApplication
@@ -91,7 +94,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            now = System.currentTimeMillis()
+            while (true) { delay(30_000); now = System.currentTimeMillis() }
+        }
+    }
     val startIndex = remember(channels, initialId) {
         if (initialId == null) 0 else channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0)
     }
@@ -245,10 +254,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val display = selectedRead?.schedule?.let {
         GuidePolicy.cells(selectedVisibleWindow, it).let { cells -> cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme }
     }
-    val selectedArchiveIds = if (!inlineDetails && !embedded && selectedRow != null)
-        rememberArchiveIndicators(graph.catalogReader, listOf(selectedRow.ref),
-            listOfNotNull(selectedRead?.schedule), now, cacheRevision)[GuideChannelKey.live(selectedRow)].orEmpty()
-        else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
+    val selectedArchiveIds = if (!inlineDetails && !embedded && selectedRow != null) {
+        val key = GuideChannelKey.live(selectedRow)
+        if (canReuseBatchArchiveIndicators(selectedRow.ref, windowRefs, selectedWindow, baseWindow,
+                selectedRead?.schedule, schedules[key], cacheReadComplete))
+            archiveIds[key].orEmpty()
+        else rememberArchiveIndicators(graph.catalogReader, listOf(selectedRow.ref),
+            listOfNotNull(selectedRead?.schedule), now, cacheRevision)[key].orEmpty()
+    } else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
 
