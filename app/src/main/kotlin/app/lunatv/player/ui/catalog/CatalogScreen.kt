@@ -189,7 +189,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     HideCompactNavigation(searching || contextTarget != null || mappingRow != null || guideTarget != null)
     // An ordinary filtered/preview catalogue is still the root: Back opens
     // main navigation without clearing its category or stopping the preview.
-    BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = searching && drawer?.level == null) { searching = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.sourcesLoaded) {
             Text(stringResource(R.string.catalog_loading), color = C.Secondary)

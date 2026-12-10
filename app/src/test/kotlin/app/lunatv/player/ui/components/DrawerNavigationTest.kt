@@ -50,6 +50,21 @@ class DrawerNavigationTest {
         assertNull(drawer.level)
     }
 
+    @Test fun fullMenuBackCallsExitEvenAfterSourceProviderChanges() {
+        val drawer = LeftDrawerState()
+        val provider: () -> DrawerCategories? = { model("a") }
+        drawer.register(provider)
+        drawer.groups()
+        drawer.back { fail("playlist Back must expand main") }
+        drawer.unregister(provider)
+        assertEquals(LeftLevel.MAIN, drawer.level)
+        var exits = 0
+        drawer.back { exits++ }
+        assertEquals(1, exits)
+        // The exit path must not collapse the drawer and re-enter root Back.
+        assertEquals(LeftLevel.MAIN, drawer.level)
+    }
+
     @Test fun withoutSourceTreeLeftOpensMainDirectly() {
         val drawer = LeftDrawerState()
         drawer.groups()

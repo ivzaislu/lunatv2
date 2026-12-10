@@ -1,7 +1,6 @@
 package app.lunatv.player.ui.components
 
 import android.view.KeyEvent as NativeKey
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
@@ -175,8 +174,7 @@ private fun Section.iconResource(): Int = when (this) {
 @Composable
 internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerMotion,
                       hasVPortal: Boolean = false, enabled: Boolean = true,
-                      label: @Composable (Section) -> String, onSelect: (Section) -> Unit,
-                      onExitApplication: () -> Unit = {}) {
+                      label: @Composable (Section) -> String, onSelect: (Section) -> Unit) {
     val level = drawer.level
     val opened = level != null && enabled
     val expanded = opened && level == LeftLevel.MAIN
@@ -202,10 +200,6 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
     fun dismiss(selection: Section? = null) {
         drawer.close()
         if (selection != null) onSelect(selection)
-    }
-    // Composed after the catalogue's BackHandler in the same Activity.
-    BackHandler(enabled = opened) {
-        drawer.back(onExitApplication)
     }
 
     Box(Modifier.fillMaxHeight()) {

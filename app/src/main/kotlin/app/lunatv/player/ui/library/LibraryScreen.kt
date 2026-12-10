@@ -82,7 +82,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         LaunchedEffect(route, availableSeries) {
             if (availableSeries?.contains(route.source) == false) vm.closeSeries()
         }
-        BackHandler { vm.closeSeries() }
+        BackHandler(enabled = drawer?.level == null) { vm.closeSeries() }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (error) {
                 Text(stringResource(R.string.ui_library_error), color = C.Secondary)
@@ -95,7 +95,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         }
         return
     }
-    BackHandler(enabled = confirm) { confirm = false }
+    BackHandler(enabled = confirm && drawer?.level == null) { confirm = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (error) {
             Text(stringResource(R.string.ui_library_error), color = C.Secondary)

@@ -244,10 +244,24 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else closeSettings()
     }
-    // Section-specific BackHandlers are composed below and take precedence.
-    // At the browse root Back is a menu fallback for remotes without MENU.
-    BackHandler(enabled = !startupPending && !menuOpen && !settingsOpen && !fullscreen && !busy) {
-        if (nav.choosingSource) vm.back() else drawer.groups()
+    // One stable Activity-level navigation callback for both root and open
+    // menu. Catalogue handlers explicitly opt out while the drawer is open,
+    // so subcomposition/re-registration cannot steal the exit Back.
+    var exiting by remember { mutableStateOf(false) }
+    fun browseBack() {
+        if (exiting) return
+        if (nav.choosingSource && drawer.level == null) vm.back()
+        else drawer.back {
+            exiting = true
+            try {
+                owner.stop()
+            } finally {
+                onExitApplication()
+            }
+        }
+    }
+    BackHandler(enabled = !startupPending && !settingsOpen && !fullscreen && !busy) {
+        browseBack()
     }
 
     BackHandler(enabled = startupPending) { startupPending = false }
@@ -310,6 +324,14 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             .focusRequester(shell)
             .onFocusChanged { state -> shellHasFocus = state.hasFocus; shellIsFocused = state.isFocused }
             .onPreviewKeyEvent { event ->
+                // Some TV remotes deliver a physical BACK to the Compose focus
+                // tree. Consume both phases only while navigation owns Back;
+                // system Back still uses the Activity callback above.
+                if (drawer.level != null && !settingsOpen && !busy &&
+                    event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_BACK) {
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) browseBack()
+                    return@onPreviewKeyEvent true
+                }
                 if (!shellIsFocused || openMenu == null) return@onPreviewKeyEvent false
                 val direction = event.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
                 if (!direction) return@onPreviewKeyEvent false
@@ -353,11 +375,6 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 MainMenu(drawer, nav.section, motion, hasVPortal = hasVPortal,
                     enabled = navigationEnabled,
                     label = { stringResource(it.label()) },
-                    onExitApplication = {
-                        drawer.close()
-                        owner.stop()
-                        onExitApplication()
-                    },
                     onSelect = { section ->
                         if (section == Section.SETTINGS) openSettings()
                         else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
