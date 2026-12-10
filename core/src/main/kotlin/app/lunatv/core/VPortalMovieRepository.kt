@@ -291,15 +291,15 @@ class VPortalMovieRepository(
         throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
     internal data class SeasonRoute(val number: Int, val route: String, val title: String)
-    /** Search only the selected numbered series. Exact base match, reject
-     * competing routes for the same season, never fetch episode pages here. */
+    /** Search only the selected numbered series. Preserve distinct season
+     * routes, deduplicate exact repeats, never fetch episode pages here. */
     internal suspend fun discoverSeasonRoutes(series: VodItem): List<SeasonRoute> = request { api ->
         if (!isGroupedVPortalSeries(series)) incomplete()
         val base = series.providerTitle
         var route = JsonObject().apply {
             addProperty("cmd", "search"); addProperty("query", base); addProperty("limit", 100)
         }
-        val found = sortedMapOf<Int, SeasonRoute>()
+        val found = linkedMapOf<Pair<Int, String>, SeasonRoute>()
         val visited = HashSet<String>()
         var consumed = 0L
         repeat(8) {
@@ -314,8 +314,7 @@ class VPortalMovieRepository(
                 if (VPortalKinds.normalized(numbered.base) != VPortalKinds.normalized(base)) continue
                 val candidate = SeasonRoute(numbered.number, api.canonicalRoute(row.obj("request") ?: invalid()),
                     row.text("title") ?: invalid())
-                val previous = found.putIfAbsent(numbered.number, candidate)
-                if (previous != null && previous.route != candidate.route) incomplete()
+                found.putIfAbsent(numbered.number to candidate.route, candidate)
                 if (found.size > 100 || found.values.sumOf { it.route.length + it.title.length } > 128_000) incomplete()
             }
             val next = rows.filter { it.text("type") == "next" }
@@ -327,7 +326,7 @@ class VPortalMovieRepository(
                 val anchor = series.providerRoute
                 if (anchor != null && found.values.none { it.route == anchor }) incomplete()
                 if (found.isEmpty()) incomplete()
-                return@request found.values.toList()
+                return@request found.values.sortedWith(compareBy<SeasonRoute> { it.number }.thenBy { it.route })
             }
             if (content.isEmpty()) incomplete()
             route = continuation(api, route, next.single().obj("request") ?: invalid(), content.size)

@@ -29,7 +29,8 @@ class VPortalSeriesRepository(
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?) =
         browse.queryPage(kind, categoryId, query, cursor)
 
-    private data class Task(val route: JsonObject, val season: Int?, val depth: Int, val consumed: Long = 0)
+    private data class Task(val route: JsonObject, val season: Int?, val depth: Int, val consumed: Long = 0,
+                            val variant: Int? = null)
     private data class Snapshot(val series: VodItem, val seasons: List<VodSeason>, val episodes: List<VodItem>,
                                 val at: Long = System.nanoTime())
     private val lock = Mutex()
@@ -86,41 +87,51 @@ class VPortalSeriesRepository(
         val grouped = group(series, listed)
         return lock.withLock {
             key(series); validate()
-            val chosen = grouped?.routes?.singleOrNull { it.number == season }
-            if (grouped != null && chosen == null) unsupported()
+            val chosen = grouped?.routes?.filter { it.number == season }.orEmpty()
+            if (grouped != null && chosen.isEmpty()) unsupported()
+            val first = chosen.firstOrNull()
             active?.takeIf { it.series.key == series && System.nanoTime() - it.at in 0L..600_000_000_000L &&
-                (chosen?.route ?: listed?.providerRoute)?.let { route -> route == it.series.providerRoute } != false }?.let { return@withLock it }
+                (first?.route ?: listed?.providerRoute)?.let { route -> route == it.series.providerRoute } != false }?.let { return@withLock it }
             // Do not retain two large selected series while loading the next one.
             val known = listed ?: active?.series?.takeIf { it.key == series }
             active = null
-            val root = if (grouped != null && chosen != null)
-                grouped.series.copy(providerRoute = chosen.route, season = chosen.number)
+            val root = if (grouped != null && first != null)
+                grouped.series.copy(providerRoute = first.route, season = first.number)
                 else if (known?.providerRoute != null) browse.details(known) else browse.details(series)
             val api = session()
-            val value = withTimeoutOrNull(30_000L) { collect(api, root) } ?: incomplete()
-            if (chosen != null && value.episodes.any { it.season != chosen.number }) incomplete()
+            val value = withTimeoutOrNull(30_000L) { collect(api, root, chosen) } ?: incomplete()
+            if (first != null && value.episodes.any { it.season != first.number }) incomplete()
             currentCoroutineContext().ensureActive(); validate()
             active = value
             value
         }
     }
 
-    private suspend fun collect(api: VPortalApi, series: VodItem): Snapshot {
-        val route = api.parseRoute(series.providerRoute ?: unsupported())
-        val initialSeason = series.season ?: number(route, series.providerTitle, true)
-        route.addProperty("limit", 50)
+    private suspend fun collect(api: VPortalApi, series: VodItem,
+                                variants: List<VPortalMovieRepository.SeasonRoute>): Snapshot {
         val pending = ArrayDeque<Task>()
-        pending.add(Task(route, initialSeason, 0))
-        val visited = HashSet<String>()
+        if (variants.isEmpty()) {
+            val route = api.parseRoute(series.providerRoute ?: unsupported())
+            val initialSeason = series.season ?: number(route, series.providerTitle, true)
+            route.addProperty("limit", 50)
+            pending.add(Task(route, initialSeason, 0))
+        } else {
+            variants.forEachIndexed { index, variant ->
+                val route = api.parseRoute(variant.route).apply { addProperty("limit", 50) }
+                pending.add(Task(route, variant.number, 0,
+                    variant = (index + 1).takeIf { variants.size > 1 }))
+            }
+        }
+        val visited = HashSet<Pair<Int?, String>>()
         val episodes = linkedMapOf<VodKey, VodItem>()
         val headers = linkedMapOf<Int, VodSeason>()
-        val sequence = HashMap<Int, Int>()
+        val sequence = HashMap<Pair<Int, Int?>, Int>()
         var weight = 0L
         while (pending.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val task = pending.removeFirst()
             if (visited.size >= 64 || task.depth > 8 || pending.size > 64 ||
-                !visited.add(api.canonicalRoute(task.route))) incomplete()
+                !visited.add(task.variant to api.canonicalRoute(task.route))) incomplete()
             val page = api.catalogue(task.route)
             if (task.depth == 0 && task.consumed == 0L && !isGroupedVPortalSeries(series) &&
                 VPortalKinds.text(task.route, "cmd") == "flick" &&
@@ -136,7 +147,7 @@ class VPortalSeriesRepository(
             if (next.isNotEmpty()) {
                 if (content.isEmpty()) incomplete()
                 pending.addFirst(Task(browse.continuation(api, task.route, next.single().obj("request") ?: incomplete(), content.size),
-                    pageSeason, task.depth, consumed))
+                    pageSeason, task.depth, consumed, task.variant))
             }
             for (row in content) {
                 val title = row.text("title")?.takeIf { it.length <= 512 } ?: incomplete()
@@ -146,11 +157,12 @@ class VPortalSeriesRepository(
                         val season = number(row, title, true) ?: number(child, title, true) ?: pageSeason
                         if (season != null) headers.putIfAbsent(season, VodSeason(season, title))
                         child.addProperty("limit", 50)
-                        pending.addLast(Task(child, season, task.depth + 1))
+                        pending.addLast(Task(child, season, task.depth + 1, variant = task.variant))
                     }
                     "stream" -> {
                         val season = number(row, title, true) ?: pageSeason ?: 1
-                        val episode = number(row, title, false) ?: ((sequence[season] ?: 0) + 1)
+                        val sequenceKey = season to task.variant
+                        val episode = number(row, title, false) ?: ((sequence[sequenceKey] ?: 0) + 1)
                         val explicit = row.text("id") ?: row.text("fid")
                         val itemRequest = row.obj("request")
                         val variant = when {
@@ -166,11 +178,11 @@ class VPortalSeriesRepository(
                             if (previous.providerRoute != locator || previous.providerTitle != title) incomplete()
                             continue
                         }
-                        sequence[season] = maxOf(sequence[season] ?: 0, episode)
+                        sequence[sequenceKey] = maxOf(sequence[sequenceKey] ?: 0, episode)
                         val item = VodItem(key, title, vportalMetadata(api, row, page, MediaKind.EPISODE),
                             categoryId = series.categoryId, parentSeriesId = series.key.mediaId,
                             season = season, episode = episode, providerRoute = locator,
-                            parentSeriesTitle = series.providerTitle)
+                            parentSeriesTitle = series.providerTitle, episodeVariant = task.variant)
                         weight += VodMemoryWeight.item(item)
                         if (episodes.size >= 1024 || weight > 2_000_000L) incomplete()
                         episodes[key] = item
@@ -182,7 +194,9 @@ class VPortalSeriesRepository(
         }
         val numbers = episodes.values.mapNotNull { it.season }.toSet()
         return Snapshot(series, headers.values.filter { it.number in numbers }.sortedBy { it.number },
-            episodes.values.toList())
+            if (variants.size > 1) episodes.values.sortedWith(
+                compareBy<VodItem> { it.episode }.thenBy { it.episodeVariant })
+            else episodes.values.toList())
     }
 
     override suspend fun seasons(series: VodKey): List<VodSeason> {
@@ -192,7 +206,7 @@ class VPortalSeriesRepository(
     }
     override suspend fun seasons(series: VodItem): List<VodSeason> =
         group(series.key, series)?.let { group ->
-            group.routes.map { VodSeason(it.number, partialList = !group.complete) }
+            group.routes.distinctBy { it.number }.map { VodSeason(it.number, partialList = !group.complete) }
         } ?: snapshot(series.key, series).seasons
     override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage {
         val rows = snapshot(series, season = season).episodes.filter { it.season == season }

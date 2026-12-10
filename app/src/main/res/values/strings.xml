@@ -671,4 +671,5 @@
     <string name="vportal_summary_incomplete">Portal access verified; category counts could not be refreshed. Previous data is retained.</string>
     <string name="vportal_cabinet_link">Cabinet link (VPortal)</string>
     <string name="vportal_seasons_partial">Full season list unavailable. Showing the known season.</string>
+    <string name="vportal_episode_variant">%1$s · variant %2$d</string>
 </resources>

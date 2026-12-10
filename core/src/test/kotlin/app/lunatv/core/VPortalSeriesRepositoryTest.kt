@@ -87,6 +87,52 @@ class VPortalSeriesRepositoryTest {
         }
     }
 
+    @Test fun repeatedNumberedSeasonRoutesKeepEveryEpisodeAndContinueWithinVariant() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"сериалы","request":{"cmd":"flicks","fid":2}}]}""")
+            val matches = """{"type":"category","items":[
+                {"type":"multistream","title":"Шоу. Сезон 8.","request":{"cmd":"flick","fid":80}},
+                {"type":"multistream","title":"Шоу. Сезон 10.","request":{"cmd":"flick","fid":100}},
+                {"type":"multistream","title":"Шоу. Сезон 8.","request":{"cmd":"flick","fid":81}},
+                {"type":"multistream","title":"Шоу. Сезон 8.","request":{"cmd":"flick","fid":80}}]}"""
+            server.reply(matches)
+            val series = repo.page(MediaKind.SERIES, null, null).items.single()
+            server.reply(matches)
+            val seasons = repo.seasons(series)
+            assertEquals(listOf(8, 10), seasons.map { it.number })
+            assertTrue(seasons.none { it.partialList })
+            assertEquals(3, server.requestCount)
+            val first = """{"type":"multistream","title":"Шоу. Сезон 8.","items":[
+                {"type":"stream","title":"Серия 1","request":{"cmd":"flick","fid":801}},
+                {"type":"stream","title":"Серия 2","request":{"cmd":"flick","fid":802}}]}"""
+            val second = """{"type":"multistream","title":"Шоу. Сезон 8.","items":[
+                {"type":"stream","title":"Серия 1","request":{"cmd":"flick","fid":811}},
+                {"type":"stream","title":"Серия 2","request":{"cmd":"flick","fid":812}},
+                {"type":"stream","title":"Серия 3","request":{"cmd":"flick","fid":813}}]}"""
+            server.reply(first)
+            server.reply(second)
+            val episodes = repo.episodes(series.key, 8, null).items
+            assertEquals(listOf(1, 1, 2, 2, 3), episodes.map { it.episode })
+            assertEquals(listOf(1, 2, 1, 2, 2), episodes.map { it.episodeVariant })
+            assertEquals(5, episodes.map { it.key }.distinct().size)
+            assertEquals(5, server.requestCount)
+            val queue = SeriesEpisodeQueue(repo)
+            assertEquals(episodes[2], queue.next(episodes[0]))
+            assertEquals(episodes[3], queue.next(episodes[1]))
+            assertEquals(episodes[4], queue.next(episodes[3]))
+            assertNull(queue.next(episodes[2]))
+            assertEquals(episodes[1], repo.details(episodes[1].key))
+            assertEquals(5, server.requestCount)
+            val restored = repository(server, VodItem(series.key, series.providerTitle))
+            server.reply(matches)
+            server.reply(first)
+            server.reply(second)
+            assertEquals(episodes[1].key, restored.details(episodes[1].key).key)
+            assertEquals(8, server.requestCount)
+        }
+    }
+
     @Test fun incompleteSearchKeepsOriginalSeasonWithoutInventingTotal() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

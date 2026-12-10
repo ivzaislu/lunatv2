@@ -1236,6 +1236,11 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
     }
 }
 
+@Composable
+private fun episodeDisplayTitle(episode: VodItem): String =
+    episode.episodeVariant?.let { stringResource(R.string.vportal_episode_variant, episode.title, it) }
+        ?: episode.title
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, seasonRow: VodSeason, onPlay: ((VodKey) -> Unit)?,
@@ -1356,7 +1361,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
     val currentPart = if (focusedItem != null) {
         val provider = focusedItem.providerMetadata
         val extra = focusedItem.enrichment
-        VodPartInfo(focusedLabel ?: seasonLabel, focusedItem.title,
+        VodPartInfo(focusedLabel ?: seasonLabel, episodeDisplayTitle(focusedItem),
             VodMetadata(overview = focusedItem.overview, rating = focusedItem.rating, year = focusedItem.year,
                 runtimeMinutes = extra?.runtimeMinutes ?: provider.runtimeMinutes,
                 cast = extra?.cast?.takeIf { it.isNotEmpty() } ?: provider.cast,
@@ -1434,7 +1439,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                                             .background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 4.dp, vertical = 2.dp))
                                 }
                             }
-                            Text(episode.title, color = C.Text, maxLines = if (playOnSelect) 1 else 2,
+                            Text(episodeDisplayTitle(episode), color = C.Text, maxLines = if (playOnSelect) 1 else 2,
                                 modifier = if (playOnSelect) Modifier.height(20.dp) else Modifier,
                                 overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
                         }
@@ -1442,7 +1447,7 @@ private fun EpisodePage(repository: VodCatalogRepository, series: VodKey, season
                 }
             }
             displayRows.firstOrNull { it.key == selectedEpisode }?.let { episode ->
-                Text(episode.title, color = C.Text)
+                Text(episodeDisplayTitle(episode), color = C.Text)
                 episode.overview?.let { Text(it, color = C.Secondary, fontSize = 13.sp) }
                 TvButton(stringResource(R.string.ui_watch), { onPlay?.invoke(episode.key) },
                     Modifier.focusProperties { up = episodeFocus }, enabled = onPlay != null)

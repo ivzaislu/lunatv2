@@ -46,6 +46,8 @@ data class VodItem(
     val providerRoute: String? = null,
     /** Descriptive hint for recovering a saved episode by its exact parent key. */
     val parentSeriesTitle: String? = null,
+    /** Session-only numbered alternative in a selected provider season; exact key still identifies playback. */
+    val episodeVariant: Int? = null,
 ) {
     val title get() = enrichment?.title?.takeIf(String::isNotBlank)
         ?: providerMetadata.title?.takeIf(String::isNotBlank) ?: providerTitle

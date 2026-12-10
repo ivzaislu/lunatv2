@@ -12,6 +12,7 @@ class SeriesEpisodeQueue(private val repository: VodCatalogRepository) {
         val series = VodKey(after.key.sourceId, MediaKind.SERIES, requireNotNull(after.parentSeriesId))
         val season = requireNotNull(after.season)
         var found = false
+        var variant: Int? = null
         var cursor: PageCursor? = null
         val visited = hashSetOf<String>()
         val keys = hashSetOf<VodKey>()
@@ -22,8 +23,12 @@ class SeriesEpisodeQueue(private val repository: VodCatalogRepository) {
             require(page.items.size <= 1000)
             for (item in page.items) {
                 if (!keys.add(item.key)) continue
-                if (found) return item
-                if (item.key == after.key) found = true
+                if (found && (variant == null ||
+                        item.episodeVariant == variant && item.episode != after.episode)) return item
+                if (item.key == after.key) {
+                    found = true
+                    variant = item.episodeVariant
+                }
             }
             cursor = page.next
             if (cursor != null) require(page.items.isNotEmpty() && visited.add(cursor.opaque))
