@@ -547,6 +547,18 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         else if (aliasKey == (snapshot.sourceId to snapshot.generation) && aliasIndex != null) aliasOwners[id]
         else dao.owner(snapshot.generation, id)?.let { it.sourceId to it.generation }
 
+    // Icon URLs already live in XMLTV metadata. Retain only recently resolved
+    // URLs (including absent icons), never create a second persistent URL store.
+    private data class IconKey(val scope: String, val generation: String, val id: String,
+                               val selectedScopes: Set<String>?, val shared: Boolean)
+    private data class IconValue(val url: String?)
+    private val icons = object : android.util.LruCache<IconKey, IconValue>(256 * 1024) {
+        override fun sizeOf(key: IconKey, value: IconValue): Int = 128 + 2 * (
+            key.scope.length + key.generation.length + key.id.length +
+                key.selectedScopes.orEmpty().sumOf { it.length + 16 } + (value.url?.length ?: 0))
+    }
+    internal fun iconCacheHits(): Int = icons.hitCount()
+
     private val visibleWindows = EpgWindowCache()
     fun windowStats() = visibleWindows.stats()
     fun trimWindows() = visibleWindows.clear()
@@ -556,6 +568,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         if (!db.isOpen) return
         transaction {
             bindings.clear()
+            icons.evictAll()
             aliasKey = null
             aliasIndex = null
             aliasOwners = emptyMap()
@@ -842,11 +855,20 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction null
         val id = (if (shared) selectedMatch(snapshot, exact, names, manual, selectedScopes).id else exact)
             ?: return@transaction null
+        val key = IconKey(scope, snapshot.generation, id, selectedScopes?.toSet(), shared)
+        icons.get(key)?.let { return@transaction it.url }
+        val url = findChannelIcon(snapshot, id, shared, selectedScopes)
+        icons.put(key, IconValue(url))
+        url
+    }
+
+    private fun findChannelIcon(snapshot: EpgSnapshot, id: String, shared: Boolean,
+                                selectedScopes: Set<String>?): String? {
         val owner = selectedLocation(snapshot, id, selectedScopes)
         val primary = app.lunatv.core.ArtworkPolicy.url(owner?.let {
             (source, generation) -> dao.icon(source, generation, id)
         })
-        if (primary != null) return@transaction primary
+        if (primary != null) return primary
         // Schedule ownership stays unchanged. An identical channel ID in another
         // allowed feed can supply a missing icon, without guessing by channel name.
         if (shared) {
@@ -855,10 +877,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             for (part in candidates) {
                 if (owner == (part.sourceId to part.generation)) continue
                 val icon = app.lunatv.core.ArtworkPolicy.url(dao.icon(part.sourceId, part.generation, id))
-                if (icon != null) return@transaction icon
+                if (icon != null) return icon
             }
         }
-        null
+        return null
     }
     fun searchChannels(scope: String, fingerprint: String, query: String): List<EpgChannelChoice> = transaction {
         val snapshot = dao.snapshot(scope)?.takeIf { it.fingerprint == fingerprint } ?: return@transaction emptyList()
@@ -926,6 +948,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     private fun retirePublished(source: String) {
         bindings.clear()
+        icons.evictAll()
         visibleWindows.clear()
         dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
         dao.deleteSnapshot(source)

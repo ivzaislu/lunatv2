@@ -35,9 +35,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
     private val networkPermits = Semaphore(3)
     // Slow network misses must not occupy the slots needed for cached images.
     private val localPermits = Semaphore(2)
-    // Fixed stripes avoid an unbounded per-URL mutex map. A cancelled caller
-    // releases its stripe, so another visible row can retry independently.
-    private val stripes = Array(64) { Mutex() }
+    // Independent stripes: even a hash collision with a slow HTTP request
+    // must not delay a cached image. Same-key work is still coalesced per phase.
+    private val localStripes = Array(64) { Mutex() }
+    private val networkStripes = Array(64) { Mutex() }
     private val misses = LruCache<String, Long>(512)
 
     private fun recentMiss(key: String): Boolean {
@@ -92,42 +93,53 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             val diskKey = ArtworkPolicy.cacheKey(diskScope, url, maxSide)
             cached(key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
             if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
-            val stripe = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
-            val bitmap = stripe.withLock {
-                cached(key, ttlMs)?.also { diagnostics.event(origin, LogoEvent.CACHE_HIT) }
-                    ?: if (recentMiss(key)) {
-                        diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
-                        null
-                    } else {
-                    val local = localPermits.withPermit {
+            val stripe = (key.hashCode() and Int.MAX_VALUE) % localStripes.size
+            val local = localStripes[stripe].withLock {
+                cached(key, ttlMs)?.let {
+                    diagnostics.event(origin, LogoEvent.CACHE_HIT)
+                    return@withLock it
+                }
+                if (recentMiss(key)) return@withLock null
+                localPermits.withPermit {
                     val saved = withContext(Dispatchers.IO) { disk?.read(diskKey, channelLogo) }
-                    if (saved != null) {
-                        val decoded = withContext(Dispatchers.IO) { decode(saved.bytes, maxSide) }
-                        currentCoroutineContext().ensureActive()
-                        if (decoded != null) {
-                            misses.remove(key)
-                            cache.put(key, Cached(decoded, nowMs(), minOf(ttlMs, saved.remainingMs)))
-                            diskHits.incrementAndGet()
-                            diagnostics.event(origin, LogoEvent.DISK_HIT)
-                            return@withPermit decoded
-                        }
-                        withContext(Dispatchers.IO) { disk?.discard(diskKey, channelLogo) }
-                    }
-                    null
-                    }
-                    if (local != null) local
-                    else if (cacheOnly) null
-                    else networkPermits.withPermit {
+                        ?: return@withPermit null
+                    val decoded = withContext(Dispatchers.IO) { decode(saved.bytes, maxSide) }
+                    currentCoroutineContext().ensureActive()
+                    if (decoded != null) {
+                        misses.remove(key)
+                        cache.put(key, Cached(decoded, nowMs(), minOf(ttlMs, saved.remainingMs)))
+                        diskHits.incrementAndGet()
+                        diagnostics.event(origin, LogoEvent.DISK_HIT)
+                    } else withContext(Dispatchers.IO) { disk?.discard(diskKey, channelLogo) }
+                    decoded
+                }
+            }
+            if (local != null) return local
+            if (cacheOnly) continue
+            val bitmap = networkStripes[stripe].withLock {
+                cached(key, ttlMs)?.let {
+                    diagnostics.event(origin, LogoEvent.CACHE_HIT)
+                    return@withLock it
+                }
+                if (recentMiss(key)) {
+                    diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
+                    return@withLock null
+                }
+                networkPermits.withPermit {
                     networkRequests.incrementAndGet()
                     val fetched = http.fetchResult(url, channelLogo)
                     val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
                     currentCoroutineContext().ensureActive()
                     if (decoded != null) {
-                        misses.remove(key)
-                        cache.put(key, Cached(decoded, nowMs(), ttlMs))
-                        // Persist only after the actual raster decoder has accepted it.
-                        if (fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
-                            fetched.bytes?.let { disk?.write(diskKey, channelLogo, it, fetched.diskTtlMs) }
+                        // Serialize publication with local reads, but never hold
+                        // a local stripe across HTTP. A late disk read cannot
+                        // replace a fresh network bitmap or discard its new file.
+                        localStripes[stripe].withLock {
+                            misses.remove(key)
+                            cache.put(key, Cached(decoded, nowMs(), ttlMs))
+                            if (fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
+                                fetched.bytes?.let { disk?.write(diskKey, channelLogo, it, fetched.diskTtlMs) }
+                            }
                         }
                         diagnostics.event(origin, LogoEvent.LOADED)
                     } else {
@@ -140,7 +152,6 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         })
                     }
                     decoded
-                    }
                 }
             }
             if (bitmap != null) return bitmap

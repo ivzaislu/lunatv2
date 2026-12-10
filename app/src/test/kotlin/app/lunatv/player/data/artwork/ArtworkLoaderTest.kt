@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class ArtworkLoaderTest {
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun diskLogoDoesNotWaitForThreeSlowNetworkMisses() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("logo-priority").toFile()
         try {
@@ -23,17 +24,20 @@ class ArtworkLoaderTest {
                 val url = server.url("/cached.png").toString()
                 val key = app.lunatv.core.ArtworkPolicy.cacheKey(scope, url, 128)
                 fun stripe(value: String) = (value.hashCode() and Int.MAX_VALUE) % 64
-                val urls = (0..100).map { server.url("/slow-$it.png").toString() }
+                val candidates = (0..4096).map { server.url("/slow-$it.png").toString() }
+                val collision = candidates.first { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) == stripe(key) }
+                val urls = listOf(collision) + candidates
                     .filter { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) != stripe(key) }
-                    .distinctBy { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) }.take(3)
+                    .distinctBy { stripe(app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128)) }.take(2)
                 assertEquals(3, urls.size)
                 repeat(3) { server.enqueue(MockResponse().setResponseCode(404).setHeadersDelay(10, java.util.concurrent.TimeUnit.SECONDS)) }
                 val disk = ArtworkDiskCache(directory)
-                val image = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+                // Use real PNG bytes rather than the legacy shadow's bitmap compression.
+                val image = java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB)
                 val bytes = java.io.ByteArrayOutputStream().also {
-                    assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    assertTrue(javax.imageio.ImageIO.write(image, "png", it))
                 }.toByteArray()
-                image.recycle()
+                assertNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
                 disk.write(key, true, bytes, 60_000L)
                 val loader = ArtworkLoader(disk = disk)
                 val slow = urls.map { pending -> async { loader.load(scope, listOf(pending), 128, channelLogo = true) } }

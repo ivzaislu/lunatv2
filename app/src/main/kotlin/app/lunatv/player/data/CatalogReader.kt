@@ -28,6 +28,22 @@ internal class CatalogReader(
 ) {
     private val dao = db.catalog()
     private val archiveMarks = ArchiveMarkCache()
+    // A guide read and its picon read share the same immutable catalogue metadata.
+    // The generation is part of the key; source/config validation is never cached.
+    private data class MetadataKey(val sourceId: String, val generation: String, val ordinal: Int)
+    private fun metadataKey(ref: PlaylistRef) = MetadataKey(ref.sourceId, ref.generation, ref.ordinal)
+    private val guideMetadata = object : android.util.LruCache<MetadataKey, CatalogGuideRow>(512 * 1024) {
+        override fun sizeOf(key: MetadataKey, value: CatalogGuideRow): Int = 128 + 2 * (
+            key.sourceId.length + key.generation.length + value.title.length +
+                (value.tvgId?.length ?: 0) + (value.tvgName?.length ?: 0))
+    }
+    private data class LogoMetadata(val url: String?)
+    private val logoMetadata = object : android.util.LruCache<MetadataKey, LogoMetadata>(256 * 1024) {
+        override fun sizeOf(key: MetadataKey, value: LogoMetadata): Int = 128 + 2 * (
+            key.sourceId.length + key.generation.length + (value.url?.length ?: 0))
+    }
+    internal fun guideMetadataHits(): Int = guideMetadata.hitCount()
+    internal fun logoMetadataHits(): Int = logoMetadata.hitCount()
     private val stalkerGuide = StalkerGuideCache(disk = nativeDisk)
     private val nativeSources = NativeGuideSourceCache { id, generation ->
         withContext(Dispatchers.IO) {
@@ -123,6 +139,8 @@ internal class CatalogReader(
     suspend fun trimMemory() = withContext(Dispatchers.IO) {
         stalkerGuide.trimMemory()
         archiveMarks.clear()
+        guideMetadata.evictAll()
+        logoMetadata.evictAll()
         indexCache.trim()
     }
     suspend fun index(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {
@@ -210,7 +228,17 @@ internal class CatalogReader(
                 else global?.urls ?: GuideFeeds.resolve(null, legacy, headerFeeds(run))
             if (urls.isEmpty()) return@transaction null
             require(urls.size <= 32 && urls.all(PlaylistStreamPolicy::validUrl))
-            val metadata = dao.guideEntries(first.sourceId, first.generation, refs.map { it.ordinal }).associateBy { it.ordinal }
+            val metadata = HashMap<Int, CatalogGuideRow>(refs.size)
+            val missing = ArrayList<Int>()
+            for (ref in refs) {
+                if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+                val row = guideMetadata.get(metadataKey(ref))
+                if (row == null) missing.add(ref.ordinal) else metadata[ref.ordinal] = row
+            }
+            if (missing.isNotEmpty()) for (row in dao.guideEntries(first.sourceId, first.generation, missing)) {
+                metadata[row.ordinal] = row
+                guideMetadata.put(MetadataKey(first.sourceId, first.generation, row.ordinal), row)
+            }
             val rows = refs.associate { ref ->
                 GuideChannelKey(ref.sourceId, ref.stableId) to
                     (metadata[ref.ordinal] ?: throw CatalogChanged())
@@ -336,13 +364,15 @@ internal class CatalogReader(
     /** Read the logo on demand, never keep its URL in the channel index. */
     suspend fun logo(ref: PlaylistRef): String? = withContext(Dispatchers.IO) {
         try {
-            val row = transaction {
+            val logo = transaction {
                 val run = validate(ref.sourceId, ref.generation)
                 if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
-                dao.logoEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+                val key = metadataKey(ref)
+                logoMetadata.get(key)?.let { return@transaction it.url }
+                val row = dao.logoEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+                ArtworkPolicy.url(row.logo).also { logoMetadata.put(key, LogoMetadata(it)) }
             }
             currentCoroutineContext().ensureActive()
-            val logo = ArtworkPolicy.url(row.logo)
             transaction { validate(ref.sourceId, ref.generation) }
             logo
         } catch (e: CancellationException) { throw e }

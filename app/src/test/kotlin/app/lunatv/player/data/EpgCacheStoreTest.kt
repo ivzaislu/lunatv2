@@ -400,6 +400,10 @@ class EpgCacheStoreTest {
                 cache.publish(EpgSnapshot("source", "key", first, 0, 1000, 100)) {}
                 assertEquals("https://example.test/one.png",
                     cache.channelIcon("source", "key", null, emptyList(), "channel", true))
+                val hits = cache.iconCacheHits()
+                assertEquals("https://example.test/one.png",
+                    cache.channelIcon("source", "key", "channel", listOf("Different label"), null, true))
+                assertEquals(hits + 1, cache.iconCacheHits())
                 val next = cache.begin("source")
                 cache.append(listOf(row("source", next, "next")))
                 cache.appendNames(listOf(EpgChannelNameRow("source", next, "channel", "", "channel", "https://example.test/two.png")))
@@ -489,6 +493,10 @@ class EpgCacheStoreTest {
                     "channel", emptyList(), null, true))
                 assertNull(cache.channelIcon(GLOBAL_EPG_SCOPE, "global", "channel",
                     emptyList(), null, true, setOf(a.sourceId)))
+                val hits = cache.iconCacheHits()
+                assertNull(cache.channelIcon(GLOBAL_EPG_SCOPE, "global", "channel",
+                    emptyList(), null, true, setOf(a.sourceId)))
+                assertEquals(hits + 1, cache.iconCacheHits())
                 assertEquals("https://b.test/icon.png", cache.channelIcon(GLOBAL_EPG_SCOPE, "global",
                     "channel", emptyList(), null, true, setOf(b.sourceId)))
                 val key = app.lunatv.core.GuideChannelKey("playlist", "channel")

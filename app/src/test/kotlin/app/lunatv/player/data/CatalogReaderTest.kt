@@ -226,8 +226,30 @@ class CatalogReaderTest {
         val row = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0).single()
         assertFalse(row.toString().contains("private"))
         assertEquals("https://img.test/logo.png?token=private", reader.logo(row.ref))
+        val hits = reader.logoMetadataHits()
+        assertEquals("https://img.test/logo.png?token=private", reader.logo(row.ref))
+        assertEquals(hits + 1, reader.logoMetadataHits())
         publish(listOf(entry(1, logo = "https://img.test/other.png")))
         assertNull(reader.logo(row.ref))
+    }
+
+    @Test fun guideMetadataIsSharedByBatchAndSingleChannelReads() = runBlocking {
+        val ticket = publish(listOf(entry(0), entry(1)))
+        val reader = CatalogReader(db) { listOf("https://example.test/guide.xml") }
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+        val refs = rows.map { it.ref }
+        val batch = requireNotNull(reader.guideInput(refs))
+        val hits = reader.guideMetadataHits()
+        val key = GuideChannelKey.live(rows[1])
+        val single = requireNotNull(reader.guideInput(listOf(refs[1])))
+        assertEquals(batch.ids[key], single.ids[key])
+        assertEquals(batch.names[key], single.names[key])
+        assertEquals(hits + 1, reader.guideMetadataHits())
+        reader.trimMemory()
+        assertEquals(batch.ids[key], reader.guideInput(listOf(refs[1]))!!.ids[key])
+        assertEquals(hits + 1, reader.guideMetadataHits())
+        publish(listOf(entry(0)))
+        assertTrue(runCatching { reader.guideInput(refs) }.exceptionOrNull() is CatalogChanged)
     }
 
     @Test fun disabledLiveUnselectedAndSupersededReferencesCannotPlayAnotherEntry() = runBlocking {
