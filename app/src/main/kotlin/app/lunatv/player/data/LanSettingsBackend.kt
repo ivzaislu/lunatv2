@@ -48,20 +48,34 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     override fun revision(section: String): String? = if (validRoute(section) && rootSection(section) in
         setOf("playlists", "playback", "guide", "appearance", "tmdb", "remote")) changes.get().toString() else null
     override fun autoRefresh(section: String): Boolean = section.startsWith("playback") || section == "appearance" ||
-        section.startsWith("remote") || section.startsWith("source/") || section in setOf("playlists", "guide", "guide/bindings")
+        section.startsWith("remote") || section.startsWith("source/") || section in setOf("playlists", "guide", "guide/bindings", "guide/feeds")
     private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
     // EPG already has its own cache import mutex. Playlist operations are app-owned.
     @Volatile private var guideJob: Job? = null
     @Volatile private var guideStatus: String? = null
-    private fun refreshGuide() {
-        require(guideJob?.isActive != true && !graph.epg.manualBusy.value)
-        guideStatus = "RUNNING · " + label(R.string.guide_refresh)
+    @Volatile private var guideTarget: String? = null
+    private fun guideBusy() = guideJob?.isActive == true || graph.epg.manualBusy.value
+    private fun refreshGuide(section: String = "guide", url: String? = null) {
+        require(!guideBusy())
+        guideTarget = section
+        guideStatus = "RUNNING · " + label(R.string.ui_loading)
         guideJob = scope.launch {
-            try { guideStatus = label(graph.epg.refreshAll().messageRes()) }
+            try {
+                val result = when {
+                    url != null -> graph.epg.refreshFeed(url)
+                    section == "guide/feeds" -> graph.epg.refreshSavedFeeds()
+                    else -> graph.epg.refreshAll()
+                }
+                guideStatus = label(result.messageRes())
+            }
             catch (e: CancellationException) { guideStatus = label(R.string.epg_stage_cancel); throw e }
             catch (_: Exception) { guideStatus = label(R.string.ui_load_failed) }
+            finally { changes.incrementAndGet() }
         }
     }
+    private fun feedUpdateLabel(time: Long?): String =
+        time?.let { context.getString(R.string.guide_last_update, app.lunatv.player.ui.settings.guideDate(it)) }
+            ?: label(R.string.guide_no_information)
     private suspend fun startSource(source: Source) = withContext(Dispatchers.Main.immediate) {
         require(operations.start(source))
     }
@@ -371,6 +385,10 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             val status = graph.tmdb.connectionStatus.value
             return if (status == TmdbStatus.CHECKING) "RUNNING · TMDB" else "TMDB · ${status.name}"
         }
+        if (section == "guide/feeds" || section.startsWith("feed/")) {
+            if (guideBusy()) return "RUNNING · " + label(R.string.ui_loading)
+            return guideStatus.takeIf { guideTarget == section || (section == "guide/feeds" && guideTarget?.startsWith("feed/") == true) }
+        }
         if (section == "guide") {
             val p = graph.epg.progress.value
             if (p != null && p.stage in setOf(EpgImportStage.CONNECTING, EpgImportStage.DOWNLOADING,
@@ -384,7 +402,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 return "RUNNING · $title · ${p.feed}/${p.feeds} · ${p.entries}"
             }
             if (graph.epg.manualBusy.value) return "RUNNING · " + label(R.string.ui_loading)
-            return graph.epg.manualResult.value?.let { label(it.messageRes()) } ?: guideStatus
+            if (guideJob?.isActive == true) return "RUNNING · " + label(R.string.ui_loading)
+            return guideStatus.takeIf { guideTarget == "guide" }
+                ?: graph.epg.manualResult.value?.let { label(it.messageRes()) }
         }
         val id = section.takeIf { it.startsWith("source/") }?.substringAfter('/')
         if (section != "playlists" && id == null) return null
@@ -592,16 +612,25 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         heading(label(R.string.guide_manage_sources))
                         val feeds = settings.guideFeeds.first()
                         val names = settings.guideFeedNames.first()
+                        val updated = graph.epg.feedUpdates()
+                        if (feeds.isEmpty()) info(label(R.string.guide_feed_auto))
                         feeds.forEachIndexed { index, url ->
-                            val id = epgFeedScope(url)
-                            link("feed/${lanGuideFeedId(url)}", "${index + 1}. ${names[id] ?: label(R.string.guide_manage_sources)}")
+                            val name = guideFeedDisplayName(url, names)
+                            link("feed/${lanGuideFeedId(url)}",
+                                context.getString(R.string.guide_feed_item, index + 1, name),
+                                "${guideFeedHost(url)} · ${feedUpdateLabel(updated[url])}")
                         }
-                        group(label(R.string.guide_feed_add))
-                        beginForm()
-                        input(label(R.string.source_name), "name", max = 120)
-                        input(label(R.string.guide_feed_url), "url", required = true)
-                        acknowledge()
-                        endForm()
+                        if (feeds.isNotEmpty() && !guideBusy())
+                            action(label(R.string.guide_refresh_saved), "refreshSaved")
+                        progress()
+                        if (!guideBusy() && feeds.size < GuideFeeds.MAX_URLS) {
+                            group(label(R.string.guide_feed_add))
+                            beginForm()
+                            input(label(R.string.source_name), "name", max = 120)
+                            input(label(R.string.guide_feed_url), "url", required = true)
+                            acknowledge()
+                            endForm()
+                        }
                     }
                     "tmdb" -> {
                         heading(label(R.string.settings_tmdb))
@@ -835,17 +864,28 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "feed" -> {
                                 val feeds = settings.guideFeeds.first()
                                 val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
-                                val name = settings.guideFeedNames.first()[epgFeedScope(url)].orEmpty()
-                                heading(name.ifBlank { label(R.string.guide_manage_sources) })
-                                info(label(R.string.lan_web_keep_values))
-                                beginForm()
-                                input(label(R.string.source_name), "name", name, max = 120)
-                                input(label(R.string.guide_feed_url), "url")
-                                acknowledge()
-                                endForm()
-                                field(label(R.string.guide_feed_priority), "position", feeds.indexOf(url).toString(),
-                                    feeds.indices.map { it.toString() to (it + 1).toString() })
-                                confirm(label(R.string.guide_feed_remove), "remove")
+                                val names = settings.guideFeedNames.first()
+                                val name = names[epgFeedScope(url)].orEmpty()
+                                heading(guideFeedDisplayName(url, names))
+                                metric(label(R.string.guide_feed_url), guideFeedHost(url))
+                                info(feedUpdateLabel(graph.epg.feedUpdates()[url]))
+                                metric(label(R.string.guide_feed_order), "${feeds.indexOf(url) + 1} / ${feeds.size}")
+                                progress()
+                                if (!guideBusy()) {
+                                    action(label(R.string.guide_feed_refresh), "refresh")
+                                    info(label(R.string.lan_web_keep_values))
+                                    beginForm()
+                                    input(label(R.string.source_name), "name", name, max = 120)
+                                    input(label(R.string.guide_feed_url), "url")
+                                    acknowledge()
+                                    endForm(label(R.string.guide_feed_save))
+                                    if (feeds.size > 1)
+                                        field(label(R.string.guide_feed_order), "position", feeds.indexOf(url).toString(),
+                                            feeds.indices.map { it.toString() to (it + 1).toString() })
+                                    info(label(R.string.guide_feed_priority))
+                                    info(label(R.string.guide_feed_delete_confirm))
+                                    confirm(label(R.string.guide_feed_remove), "remove")
+                                }
                             }
                             else -> {
                         val s = source(parts[1])
@@ -891,7 +931,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                         if (feeds.isEmpty()) emptyList() else listOf("SELECTED" to label(R.string.playlist_saved_epg)))
                                 if (!selection.isNullOrEmpty()) feeds.forEachIndexed { index, url ->
                                     val key = epgFeedScope(url)
-                                    flag("${index + 1}. ${names[key] ?: label(R.string.guide_manage_sources)}",
+                                    flag(context.getString(R.string.guide_feed_item, index + 1, guideFeedDisplayName(url, names)),
                                         "guide:$key", selection.contains(key))
                                 }
                                 link("guide/feeds", label(R.string.guide_manage_sources))
@@ -1027,7 +1067,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 return@withTimeout true
             }
             if ((section == "guide/feeds" || route[0] == "feed") && fields.keys == setOf("name", "url", "ack")) {
-                require(fields["ack"] == "1")
+                require(fields["ack"] == "1" && !guideBusy())
                 val old = if (route[0] == "feed") lanGuideFeedUrl(settings.guideFeeds.first(), route[1]) ?: errorValue() else null
                 val url = fields.getValue("url").ifBlank { old.orEmpty() }
                 settings.saveGuideFeed(old, url, fields.getValue("name"))
@@ -1073,7 +1113,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 "guide" -> when(field) {
             "automaticRefresh" -> settings.updateGuide { it.copy(automaticRefresh = boolean(value)) }
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
-                    "refresh" -> { require(value in setOf("no", "confirm")); if (value == "confirm") refreshGuide() }
+                    "refresh" -> { require(section == "guide" && value in setOf("no", "confirm")); if (value == "confirm") refreshGuide() }
+                    "refreshSaved" -> {
+                        require(section == "guide/feeds" && value == "confirm" && settings.guideFeeds.first().isNotEmpty())
+                        refreshGuide(section)
+                    }
                     "clear" -> { require(value == "confirm" && guideJob?.isActive != true); graph.epg.clearCache(); guideStatus = label(R.string.guide_cache_cleared) }
                     else -> errorValue()
                 }
@@ -1105,7 +1149,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     if (parts[0] == "feed") {
                         val feeds = settings.guideFeeds.first()
                         val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
+                        require(!guideBusy())
                         when(field) {
+                            "refresh" -> { require(value == "confirm"); refreshGuide(section, url) }
                             "position" -> settings.moveGuideFeed(url, number(value, feeds.indices.toList()))
                             "remove" -> { require(value in setOf("no", "confirm")); if (value == "confirm") settings.removeGuideFeed(url) }
                             else -> errorValue()

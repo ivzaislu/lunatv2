@@ -261,6 +261,7 @@ class LanImportServer(
             val destination = when {
                 section.startsWith("add/") -> "/panel/playlists"
                 section.startsWith("connection/") -> "/panel/source/" + section.substringAfter('/')
+                section.startsWith("feed/") && fields["field"] == "refresh" -> path
                 section.startsWith("feed/") -> "/panel/guide/feeds"
                 section.startsWith("mapping/") -> "/panel/bindings/" + section.split('/')[1]
                 section.startsWith("source/") && fields["field"] == "delete" && fields["value"] == "confirm" -> "/panel/playlists"
