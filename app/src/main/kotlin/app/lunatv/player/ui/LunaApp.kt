@@ -6,12 +6,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.IntOffset
 import app.lunatv.player.ui.components.rememberDrawerMotion
 import app.lunatv.player.ui.components.drawerContentShift
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
@@ -303,7 +302,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 owner.stop()
         })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).clipToBounds().testTag("luna_shell")
+        // A single outside shape and base surface for the rail, playlist
+        // tree and browse content. Adjacent zones share edges at every width.
+        BoxWithConstraints(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding)
+            .clip(D.BrowseShape).background(C.Navigation).testTag("luna_shell")
             .then(remote)
             .focusRequester(shell)
             .onFocusChanged { state -> shellHasFocus = state.hasFocus; shellIsFocused = state.isFocused }
@@ -326,8 +328,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             Box(Modifier.fillMaxSize()
                 .offset { IntOffset(if (drawer.compactVisible || menuOpen)
                     drawerContentShift(motion.widths, reserved).roundToPx() else 0, 0) }
-                .padding(start = if (drawer.compactVisible) reserved + D.PanelGap else 0.dp)
-                .background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
+                .padding(start = reserved)
+                .background(C.Navigation).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
