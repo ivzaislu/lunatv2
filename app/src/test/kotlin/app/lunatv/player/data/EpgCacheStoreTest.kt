@@ -19,6 +19,78 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun memberMetadataMigrationPreservesPublishedMember() {
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication())
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(8) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE epg_members (manifest TEXT NOT NULL, priority INTEGER NOT NULL, sourceId TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(manifest,priority))")
+                        db.execSQL("INSERT INTO epg_members VALUES ('manifest',0,'source','generation')")
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                }).build())
+        try {
+            val database = helper.writableDatabase
+            EpgCacheDatabase.MIGRATION_8_9.migrate(database)
+            database.query("SELECT generation,bindingRevision FROM epg_members").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("generation", it.getString(0))
+                assertTrue(it.isNull(1))
+            }
+        } finally { helper.close() }
+    }
+
+    @Test fun unrelatedFeedChangesKeepSelectedBindingsAndSurvivingExactIds() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val a = epgFeedScope("https://example.test/a")
+                val b = epgFeedScope("https://example.test/b")
+                fun publish(scope: String, id: String, alias: String, title: String): EpgSnapshot {
+                    val generation = cache.begin(scope)
+                    cache.append(listOf(EpgProgrammeRow(scope, generation, id, 100, title, 200, title, null)))
+                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, id, "", id),
+                        EpgChannelNameRow(scope, generation, id,
+                            app.lunatv.core.GuideChannelNames.normalize(alias), alias)))
+                    val snapshot = EpgSnapshot(scope, scope, generation, 0, 1000, 100,
+                        bindingRevision = cache.bindingRevision(scope, generation) {})
+                    cache.publish(snapshot, notify = false) {}
+                    return snapshot
+                }
+                val first = publish(a, "news-a", "News", "A")
+                val second = publish(b, "news-b", "News", "B")
+                val manifest = cache.publishManifest("global", listOf(0 to first, 1 to second)) {}
+                val source = CatalogSource("playlist", "Playlist", "catalog-one", 1)
+                val selected = setOf(a)
+                val version = requireNotNull(cache.pendingBindingPass(source, "global", selected))
+                val key = app.lunatv.core.GuideChannelKey(source.sourceId, "channel")
+                val input = GuideInput(emptyList(), 0, emptyMap(), shared = true,
+                    names = mapOf(key to listOf("News")), selectedScopes = selected)
+                assertTrue(cache.warmBindingBatch(version, "global", input, listOf(key)))
+                assertTrue(cache.completeBindingPass(source, version, "global", selected))
+                assertEquals("news-a", cache.resolveChannel(manifest, "news-a", emptyList(), null))
+                assertEquals("news-b", cache.resolveChannel(manifest, null, emptyList(), "news-b"))
+                assertEquals("news-a", cache.resolveChannel(manifest, null, listOf("News"), null))
+                val third = publish(b, "other-b", "Different", "C")
+                val next = cache.publishManifest("global", listOf(0 to first, 1 to third)) {}
+                cache.trimMemory()
+                assertNull(cache.pendingBindingPass(source, "global", selected))
+                assertEquals(3, db.epg().bindingCount()) // selected match, selected pass, surviving exact
+                assertEquals("news-a", cache.resolveChannel(next, "news-a", emptyList(), null))
+                assertEquals("A", cache.readResolved(GLOBAL_EPG_SCOPE, "global", null,
+                    listOf("News"), null, 100, 200, selected).single().title)
+                assertFalse(cache.aliasIndexReady())
+                assertEquals(3, db.epg().bindingCount())
+                assertNull(cache.resolveChannel(next, null, emptyList(), "news-b"))
+                val fourth = publish(a, "news-a", "Renamed", "D")
+                cache.publishManifest("global", listOf(0 to fourth, 1 to third)) {}
+                assertNotNull(cache.pendingBindingPass(source, "global", selected))
+                assertFalse(cache.warmBindingBatch(version, "global", input, listOf(key)))
+                assertTrue(cache.readResolved(GLOBAL_EPG_SCOPE, "global", null,
+                    listOf("News"), null, 100, 200, selected).isEmpty())
+            }
+    }
+
     @Test fun completedWarmPassSurvivesMemoryTrimAndScheduleRefresh() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

@@ -65,7 +65,8 @@ internal class EpgRetired(val sourceId: String, val generation: String)
 /** The global snapshot is a small manifest over independently published feeds. */
 @Entity(tableName = "epg_members", primaryKeys = ["manifest","priority"],
     indices = [Index(value = ["sourceId","generation"])])
-internal data class EpgMember(val manifest: String, val priority: Int, val sourceId: String, val generation: String)
+internal data class EpgMember(val manifest: String, val priority: Int, val sourceId: String, val generation: String,
+                              val bindingRevision: String? = null)
 internal data class EpgManifestMatch(val channelId: String, val priority: Int)
 internal data class EpgStoredStats(val entries: Long, val channels: Int, val firstMs: Long?, val lastMs: Long?)
 
@@ -75,8 +76,16 @@ internal interface EpgCacheDao {
     fun binding(scope: String, revision: String, key: String): EpgStoredBinding?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun putBinding(row: EpgStoredBinding)
-    @Query("DELETE FROM epg_bindings WHERE scope=:scope AND revision!=:revision")
+    @Query("DELETE FROM epg_bindings WHERE scope=:scope AND revision!=:revision AND revision NOT LIKE 'selected:%'")
     fun pruneBindings(scope: String, revision: String)
+    // Exact/manual positive matches need only the same raw ID, not identical names.
+    @Query("""INSERT OR IGNORE INTO epg_bindings(scope,revision,inputKey,channelId,kind)
+        SELECT b.scope,:next,b.inputKey,b.channelId,b.kind FROM epg_bindings b
+        WHERE b.scope=:scope AND b.revision=:previous AND b.kind IN ('EXACT','MANUAL')
+        AND EXISTS (SELECT 1 FROM epg_members m JOIN epg_channel_names n
+          ON n.sourceId=m.sourceId AND n.generation=m.generation
+          WHERE m.manifest=:manifest AND n.channelId=b.channelId AND n.normalized='')""")
+    fun carryDirectBindings(scope: String, previous: String, next: String, manifest: String)
     @Query("DELETE FROM epg_bindings WHERE scope=:scope")
     fun deleteBindings(scope: String)
     @Query("DELETE FROM epg_bindings WHERE rowid IN (SELECT rowid FROM epg_bindings ORDER BY rowid DESC LIMIT -1 OFFSET 100000)")
@@ -198,10 +207,15 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class, EpgStoredBinding::class], version = 8, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class, EpgStoredBinding::class], version = 9, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
     companion object {
+        val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE epg_members ADD COLUMN bindingRevision TEXT")
+            }
+        }
         val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN bindingRevision TEXT")
@@ -422,9 +436,20 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         checkActive()
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    private fun matchingRevision(snapshot: EpgSnapshot): String =
-        app.lunatv.core.PlaylistIdentity.digest("epg.matching.v1", snapshot.fingerprint,
+    private fun matchingRevision(snapshot: EpgSnapshot, scopes: Set<String>? = null): String {
+        if (scopes != null) {
+            // Relative order of selected members matters, not changes to excluded feeds.
+            // The member records refer to the published generations, never to a newer
+            // feed snapshot that has not yet been published in the manifest.
+            val parts = selectedMembers(snapshot, scopes)
+            if (parts.isNotEmpty()) return "selected:" + app.lunatv.core.PlaylistIdentity.digest(
+                "epg.selected.metadata.v1", *parts.flatMap { member ->
+                    listOf(member.sourceId, member.bindingRevision ?: member.generation)
+                }.toTypedArray())
+        }
+        return app.lunatv.core.PlaylistIdentity.digest("epg.matching.v1", snapshot.fingerprint,
             snapshot.bindingRevision ?: snapshot.generation)
+    }
 
     fun publish(snapshot: EpgSnapshot, notify: Boolean = true, checkActive: () -> Unit) {
         transaction {
@@ -478,7 +503,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             val generation = UUID.randomUUID().toString()
             val rows = feeds.map { (priority, feed) ->
                 check(dao.snapshot(feed.sourceId)?.generation == feed.generation)
-                EpgMember(generation, priority, feed.sourceId, feed.generation)
+                EpgMember(generation, priority, feed.sourceId, feed.generation, feed.bindingRevision)
             }
             val start = feeds.maxOf { it.second.startMs }
             val end = feeds.minOf { it.second.endMs }
@@ -494,14 +519,19 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 feeds.mapNotNull { it.second.firstProgrammeMs }.minOrNull(),
                 feeds.mapNotNull { it.second.lastProgrammeMs }.maxOrNull(),
                 app.lunatv.core.PlaylistIdentity.digest("epg.manifest.metadata.v1", *rows.sortedBy { it.priority }.flatMap { row ->
-                    val feed = requireNotNull(dao.snapshot(row.sourceId))
-                    listOf(row.priority.toString(), row.sourceId, feed.bindingRevision ?: row.generation)
+                    listOf(row.priority.toString(), row.sourceId, row.bindingRevision ?: row.generation)
                 }.toTypedArray()))
             if (old != null) dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putMembers(rows)
             dao.putSnapshot(next)
-            if (old == null || matchingRevision(old) != matchingRevision(next))
-                dao.pruneBindings(GLOBAL_EPG_SCOPE, matchingRevision(next))
+            val nextRevision = matchingRevision(next)
+            val oldRevision = old?.let { matchingRevision(it) }
+            if (oldRevision != nextRevision) {
+                // Carry only direct positives for which the new manifest has the ID.
+                // Never carry fuzzy, ambiguous or missing matches across changed inputs.
+                if (oldRevision != null) dao.carryDirectBindings(GLOBAL_EPG_SCOPE, oldRevision, nextRevision, generation)
+                dao.pruneBindings(GLOBAL_EPG_SCOPE, nextRevision)
+            }
             dao.deleteOtherMembers(generation)
             checkActive()
             updated = true
@@ -649,7 +679,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private var bindingWrites = 0
     private fun rememberedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                                 scopes: Set<String>?, compute: () -> EpgMatch): EpgMatch {
-        val revision = matchingRevision(snapshot)
+        val revision = matchingRevision(snapshot, scopes)
         val selection = scopes?.let { app.lunatv.core.PlaylistIdentity.digest("epg.selection.v1", *it.sorted().toTypedArray()) }
         return bindings.resolve(snapshot.sourceId, revision, exact, names, manual, selection) {
             // Hash inputs, preserving null/empty distinction and name order. No URL or
@@ -683,7 +713,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
                 ?: return@transaction null
             if (scopes != null && selectedMembers(snapshot, scopes).isEmpty()) return@transaction null
-            val version = matchingRevision(snapshot)
+            val version = matchingRevision(snapshot, scopes)
             if (dao.binding(GLOBAL_EPG_SCOPE, version, warmKey(source, scopes))?.kind == "WARM_COMPLETE")
                 null else version
         }
@@ -694,7 +724,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                          keys: List<app.lunatv.core.GuideChannelKey>): Boolean = transaction {
         require(keys.size <= 50 && input.shared)
         val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf {
-            it.fingerprint == fingerprint && matchingRevision(it) == version
+            it.fingerprint == fingerprint && matchingRevision(it, input.selectedScopes) == version
         } ?: return@transaction false
         if (input.selectedScopes != null && selectedMembers(snapshot, input.selectedScopes).isEmpty())
             return@transaction false
@@ -707,7 +737,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     fun completeBindingPass(source: CatalogSource, version: String, fingerprint: String,
                             scopes: Set<String>?): Boolean = transaction {
         val snapshot = dao.snapshot(GLOBAL_EPG_SCOPE)?.takeIf {
-            it.fingerprint == fingerprint && matchingRevision(it) == version
+            it.fingerprint == fingerprint && matchingRevision(it, scopes) == version
         } ?: return@transaction false
         if (scopes != null && selectedMembers(snapshot, scopes).isEmpty()) return@transaction false
         dao.putBinding(EpgStoredBinding(GLOBAL_EPG_SCOPE, version, warmKey(source, scopes), null, "WARM_COMPLETE"))

@@ -58,7 +58,7 @@ class AppGraph(app: Application) {
     internal val catalogReader by catalogReaderDelegate
     private val epgDatabase by lazy {
         Room.databaseBuilder(app, EpgCacheDatabase::class.java, "luna-epg.db")
-            .addMigrations(EpgCacheDatabase.MIGRATION_2_3, EpgCacheDatabase.MIGRATION_3_4, EpgCacheDatabase.MIGRATION_4_5, EpgCacheDatabase.MIGRATION_5_6, EpgCacheDatabase.MIGRATION_6_7, EpgCacheDatabase.MIGRATION_7_8).fallbackToDestructiveMigration().build()
+            .addMigrations(EpgCacheDatabase.MIGRATION_2_3, EpgCacheDatabase.MIGRATION_3_4, EpgCacheDatabase.MIGRATION_4_5, EpgCacheDatabase.MIGRATION_5_6, EpgCacheDatabase.MIGRATION_6_7, EpgCacheDatabase.MIGRATION_7_8, EpgCacheDatabase.MIGRATION_8_9).fallbackToDestructiveMigration().build()
     }
     private val epgImportScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val epgCacheDelegate = lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
