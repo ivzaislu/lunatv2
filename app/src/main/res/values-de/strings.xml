@@ -669,4 +669,5 @@
     <string name="vportal_memberships">Kategorieeinträge: %1$s</string>
     <string name="vportal_summary_incomplete">Portalzugriff geprüft; Kategorieanzahlen konnten nicht aktualisiert werden. Vorherige Daten bleiben erhalten.</string>
     <string name="vportal_cabinet_link">Kabinett-Link (VPortal)</string>
+    <string name="vportal_seasons_partial">Vollständige Staffelliste nicht verfügbar. Bekannte Staffel wird angezeigt.</string>
 </resources>

@@ -671,4 +671,5 @@
     <string name="vportal_memberships">Записей в категориях: %1$s</string>
     <string name="vportal_summary_incomplete">Доступ к порталу проверен, но счётчики категорий не обновлены. Предыдущие данные сохранены.</string>
     <string name="vportal_cabinet_link">Кабинетная ссылка (VPortal)</string>
+    <string name="vportal_seasons_partial">Полный список сезонов недоступен. Показан известный сезон.</string>
 </resources>

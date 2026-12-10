@@ -87,6 +87,35 @@ class VPortalSeriesRepositoryTest {
         }
     }
 
+    @Test fun incompleteSearchKeepsOriginalSeasonWithoutInventingTotal() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"сериалы","request":{"cmd":"flicks","fid":2}}]}""")
+            server.reply("""{"type":"category","count":1,"items":[{"type":"multistream","title":"Шоу. Сезон 10.","request":{"cmd":"flick","fid":10}}]}""")
+            val series = repo.page(MediaKind.SERIES, null, null).items.single()
+            server.reply("""{"type":"category","count":1,"items":[{"type":"multistream","title":"Шоу. Сезон 2.","request":{"cmd":"flick","fid":22}}]}""")
+            val seasons = repo.seasons(series)
+            assertEquals(listOf(10), seasons.map { it.number })
+            assertTrue(seasons.single().partialList)
+            server.reply("""{"type":"multistream","title":"Шоу. Сезон 10.","items":[{"type":"stream","title":"Серия 1","request":{"cmd":"flick","fid":100}}]}""")
+            assertEquals(10, repo.episodes(series.key, 10, null).items.single().season)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun seasonSearchRateLimitDoesNotStartFallbackEpisodeRequests() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"сериалы","request":{"cmd":"flicks","fid":2}}]}""")
+            server.reply("""{"type":"category","count":1,"items":[{"type":"multistream","title":"Шоу. Сезон 10.","request":{"cmd":"flick","fid":10}}]}""")
+            val series = repo.page(MediaKind.SERIES, null, null).items.single()
+            server.enqueue(MockResponse().setResponseCode(429))
+            try { repo.seasons(series); fail("Expected rate limit") }
+            catch (e: ProviderException) { assertEquals(ProviderFailure.RATE_LIMIT, e.reason) }
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun nestedSeasonsAndEpisodeContinuationPreserveScope() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

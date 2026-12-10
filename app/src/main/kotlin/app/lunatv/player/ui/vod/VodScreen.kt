@@ -741,8 +741,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             repository.seasons(targetItem).distinctBy { it.number }.sortedBy { it.number }
         }
     }
-    val seasonCount = (seasonLoad as? VodLoad.Ready)?.data?.size
-        ?.takeIf { discoverSeasons }
+    val seasonCount = (seasonLoad as? VodLoad.Ready)?.data
+        ?.takeIf { discoverSeasons && it.none(VodSeason::partialList) }?.size
 
     // Repair a selected card only after confirmed provider image failures.
     // Do not probe a backdrop ahead of the visible posters in the grid pass.
@@ -1206,6 +1206,8 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
             val seasonList = rememberLazyListState()
             LaunchedEffect(seasons) { seasonList.scrollToItem(seasons.indexOfFirst { it.number == active }.coerceAtLeast(0)) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (seasons.any(VodSeason::partialList))
+                    Text(stringResource(R.string.vportal_seasons_partial), color = C.Secondary, fontSize = 12.sp)
                 LazyRow(modifier = Modifier.fillMaxWidth(), state = seasonList,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = if (inline) PaddingValues(bottom = 6.dp) else PaddingValues(vertical = 3.dp)) {

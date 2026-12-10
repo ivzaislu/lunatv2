@@ -17,7 +17,8 @@ data class VodCategorySummary(val categories: List<VodCategory>,
     }
 }
 data class VodPage(val items: List<VodItem>, val next: PageCursor? = null, val total: Long? = null)
-data class VodSeason(val number: Int, val title: String? = null, val providerMetadata: VodMetadata = VodMetadata())
+data class VodSeason(val number: Int, val title: String? = null, val providerMetadata: VodMetadata = VodMetadata(),
+                     val partialList: Boolean = false)
 
 interface VodCatalogRepository {
     val sourceId: String

@@ -35,7 +35,7 @@ class VPortalSeriesRepository(
     private val lock = Mutex()
     private var active: Snapshot? = null
     private data class Group(val series: VodItem, val routes: List<VPortalMovieRepository.SeasonRoute>,
-                             val at: Long = System.nanoTime())
+                             val complete: Boolean, val at: Long = System.nanoTime())
     private var activeGroup: Group? = null
 
     /** Only selected series' season headers; no episode fetch during focus. */
@@ -52,9 +52,20 @@ class VPortalSeriesRepository(
             return@withLock existing
         active = null
         activeGroup = null
-        val routes = withTimeoutOrNull(20_000L) { browse.discoverSeasonRoutes(candidate) } ?: incomplete()
+        // An incomplete search must not invalidate an exact catalogue route.
+        val discovered = try {
+            withTimeoutOrNull(20_000L) { browse.discoverSeasonRoutes(candidate) }
+                ?: throw ProviderException(ProviderFailure.NETWORK, allowAutomaticRetry = false)
+        } catch (e: ProviderException) {
+            if (!e.allowAutomaticRetry || e.reason !in setOf(ProviderFailure.INCOMPLETE,
+                    ProviderFailure.INVALID_RESPONSE, ProviderFailure.UNSUPPORTED)) throw e
+            null
+        }
+        val routes = discovered ?: listOf(VPortalMovieRepository.SeasonRoute(
+            candidate.season ?: incomplete(), candidate.providerRoute ?: incomplete(), candidate.providerTitle))
+        currentCoroutineContext().ensureActive()
         validate()
-        Group(candidate, routes).also { activeGroup = it }
+        Group(candidate, routes, discovered != null).also { activeGroup = it }
     }
     private fun incomplete(): Nothing = throw ProviderException(ProviderFailure.INCOMPLETE)
     private fun unsupported(): Nothing = throw ProviderException(ProviderFailure.UNSUPPORTED)
@@ -180,7 +191,9 @@ class VPortalSeriesRepository(
         return seasons(known)
     }
     override suspend fun seasons(series: VodItem): List<VodSeason> =
-        group(series.key, series)?.routes?.map { VodSeason(it.number) } ?: snapshot(series.key, series).seasons
+        group(series.key, series)?.let { group ->
+            group.routes.map { VodSeason(it.number, partialList = !group.complete) }
+        } ?: snapshot(series.key, series).seasons
     override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage {
         val rows = snapshot(series, season = season).episodes.filter { it.season == season }
         val scope = PlaylistIdentity.digest("vportal.series.episodes.v1", sourceId, revision,
