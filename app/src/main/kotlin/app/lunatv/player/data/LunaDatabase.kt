@@ -15,7 +15,12 @@ data class SourceRow(
     val loadMovies: Boolean,
     val loadSeries: Boolean,
 ) {
-    fun model() = Source(id, name, SourceKind.valueOf(kind), enabled, loadLive, loadMovies, loadSeries)
+    fun model(): Source {
+        val portal = kind == SourceKind.VPORTAL.name
+        val vod = loadMovies || loadSeries
+        return Source(id, name, SourceKind.valueOf(kind), enabled, loadLive && !portal,
+            if (portal) vod else loadMovies, if (portal) vod else loadSeries)
+    }
     companion object {
         fun from(source: Source) = with(source) {
             SourceRow(id, name, kind.name, enabled, loadLive, loadMovies, loadSeries)
@@ -50,21 +55,25 @@ interface SourceDao {
     fun summarySources(): Flow<List<MovieSource>>
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.id = :id AND s.enabled = 1 AND s.kind = 'VPORTAL'
-        AND ((:movies = 1 AND s.loadMovies = 1) OR (:movies = 0 AND s.loadSeries = 1))""")
+        AND ((:movies = 1 OR :movies = 0) AND (s.loadMovies = 1 OR s.loadSeries = 1))""")
     suspend fun vportalSummarySource(id: String, movies: Boolean): MovieSource?
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')
+        WHERE s.enabled = 1 AND (s.loadMovies = 1 OR (s.kind = 'VPORTAL' AND s.loadSeries = 1)) AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun movieSources(): Flow<List<MovieSource>>
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')""")
+        WHERE s.enabled = 1 AND (s.loadMovies = 1 OR s.loadSeries = 1) AND s.kind = 'VPORTAL'
+        ORDER BY s.name COLLATE NOCASE, s.id""")
+    fun vportalSources(): Flow<List<MovieSource>>
+    @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
+        WHERE s.id = :id AND s.enabled = 1 AND (s.loadMovies = 1 OR (s.kind = 'VPORTAL' AND s.loadSeries = 1)) AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')""")
     suspend fun movieSource(id: String): MovieSource?
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadSeries = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')
+        WHERE s.enabled = 1 AND (s.loadSeries = 1 OR (s.kind = 'VPORTAL' AND s.loadMovies = 1)) AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun seriesSources(): Flow<List<MovieSource>>
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.id = :id AND s.enabled = 1 AND s.loadSeries = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')""")
+        WHERE s.id = :id AND s.enabled = 1 AND (s.loadSeries = 1 OR (s.kind = 'VPORTAL' AND s.loadMovies = 1)) AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')""")
     suspend fun seriesSource(id: String): MovieSource?
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE, id")
     fun observe(): Flow<List<SourceRow>>

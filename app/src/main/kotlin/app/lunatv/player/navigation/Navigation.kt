@@ -1,6 +1,6 @@
 package app.lunatv.player.navigation
 
-enum class Section { TV, MOVIES, SERIES, FAVORITES, HISTORY, SETTINGS }
+enum class Section { TV, MOVIES, SERIES, VPORTAL, FAVORITES, HISTORY, SETTINGS }
 typealias SourceKind = app.lunatv.core.SourceKind
 
 data class Navigation(

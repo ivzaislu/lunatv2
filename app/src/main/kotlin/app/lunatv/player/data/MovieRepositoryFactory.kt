@@ -28,3 +28,11 @@ internal fun seriesRepository(source: MovieSource, sources: SourceRepository,
             validate = { sources.checkSeriesSource(source) }, savedSeries = savedSeries)
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
+
+/** Mixed navigation only; library restoration continues to use exact media kind factories. */
+internal fun movieBrowseRepository(source: MovieSource, sources: SourceRepository): PlayableVodRepository =
+    if (source.kind == SourceKind.VPORTAL.name)
+        VPortalCatalogRepository(source.id, source.revision,
+            session = { sources.vportalVodSession(source, MediaKind.MOVIE) },
+            validate = { sources.checkVodSummarySource(source, MediaKind.MOVIE) })
+    else movieRepository(source, sources)

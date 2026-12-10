@@ -199,6 +199,7 @@ private fun MainMenuRow(section: Section, title: String, selected: Boolean,
         Section.TV -> R.drawable.nav_tv
         Section.MOVIES -> R.drawable.nav_movies
         Section.SERIES -> R.drawable.nav_series
+        Section.VPORTAL -> R.drawable.nav_movies
         Section.FAVORITES -> R.drawable.nav_favorites
         Section.HISTORY -> R.drawable.nav_history
         Section.SETTINGS -> R.drawable.nav_settings

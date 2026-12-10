@@ -61,7 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.data.VodCategoryCache
-import app.lunatv.player.data.movieRepository
+import app.lunatv.player.data.movieBrowseRepository
 import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.messageRes
 import app.lunatv.player.data.VOD_ROOT_POSTER_SIDE
@@ -98,12 +98,17 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
     var demo by rememberSaveable(section) { mutableStateOf(false) }
     val kind = if (section == Section.SERIES) MediaKind.SERIES else MediaKind.MOVIE
     val memory = LocalVodBrowseMemory.current
-    val sourceFlow = if (kind == MediaKind.SERIES) graph.sources.seriesSources else graph.sources.movieSources
+    val portalCatalog = section == Section.VPORTAL
+    val sourceFlow = when {
+        portalCatalog -> graph.sources.vportalSources
+        kind == MediaKind.SERIES -> graph.sources.seriesSources
+        else -> graph.sources.movieSources
+    }
     val loaded by sourceFlow.collectAsStateWithLifecycle(initialValue = null)
     val allPolicies by graph.settings.vodGroupPolicies.collectAsStateWithLifecycle(initialValue = null)
     var selectedId by rememberSaveable(section) { mutableStateOf<String?>("") }
     val drawer = LocalLeftDrawer.current
-    val sources = loaded
+    val sources = loaded?.filter { portalCatalog == (it.kind == SourceKind.VPORTAL.name) }
     if (sources == null || allPolicies == null) {
         Text(stringResource(R.string.ui_loading), color = C.Secondary)
         return
@@ -126,13 +131,13 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
             if (selectedSource == null) {
                 memory?.all(sources, kind, graph.sources, policies) ?: CombinedVodRepository(sources.map { source ->
                     val base = if (kind == MediaKind.SERIES) seriesRepository(source, graph.sources)
-                        else movieRepository(source, graph.sources)
+                        else movieBrowseRepository(source, graph.sources)
                     withVodGroups(base, kind, policies[source.id])
                 }, vodBrowseRevision(allRevision(sources), policies))
             } else {
                 val base = if (kind == MediaKind.SERIES)
                     memory?.series(selectedSource, graph.sources) ?: seriesRepository(selectedSource, graph.sources)
-                else memory?.movies(selectedSource, graph.sources) ?: movieRepository(selectedSource, graph.sources)
+                else memory?.movies(selectedSource, graph.sources) ?: movieBrowseRepository(selectedSource, graph.sources)
                 withVodGroups(base, kind, policies[selectedSource.id])
             }
         }
@@ -178,7 +183,8 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                                     val item = VodPagePolicy.details(key, if (listed != null) repository.details(listed) else repository.details(key))
                                     val progress = graph.library.progress(LibraryKey.vod(key))
                                     val prefs = graph.settings.playback.first()
-                                    if (kind == MediaKind.SERIES) graph.sources.checkSeriesSource(source)
+                                    if (key.kind == MediaKind.EPISODE || key.kind == MediaKind.SERIES)
+                                        graph.sources.checkSeriesSource(source)
                                     else graph.sources.checkMovieSource(source)
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     val resume = progress?.resumeMs ?: 0L
@@ -210,7 +216,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                     })
             }
         }
-    } else if (debug && demo) {
+    } else if (debug && demo && !portalCatalog) {
         val repository = remember(context) { DemoVodRepository(context) }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.ui_demo_banner), color = C.Accent, fontSize = 13.sp)
@@ -227,7 +233,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                 Text(stringResource(R.string.ui_vod_pending), color = C.Secondary, fontSize = 16.sp)
             }
             item { TvButton(stringResource(R.string.playlists), onManage) }
-            if (debug) item { TvButton(stringResource(R.string.ui_demo_open), { demo = true }) }
+            if (debug && !portalCatalog) item { TvButton(stringResource(R.string.ui_demo_open), { demo = true }) }
         }
     }
 }
@@ -273,6 +279,37 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     var selected by session::selected
     var restore by remember(repository, kind) { mutableStateOf<VodKey?>(null) }
     var contextTarget by remember(repository, kind, category, query) { mutableStateOf<ContextTarget<VodItem>?>(null) }
+    val cardScope = rememberCoroutineScope()
+    var cardJob by remember(repository, viewport) { mutableStateOf<Job?>(null) }
+    var cardOpening by remember(repository, viewport) { mutableStateOf<VodKey?>(null) }
+    var cardFailed by remember(repository, viewport) { mutableStateOf(false) }
+    DisposableEffect(repository, viewport) { onDispose { cardJob?.cancel() } }
+    fun openCard(key: VodKey, information: Boolean = false) {
+        val row = feed.items.firstOrNull { it.key == key } ?: return
+        if (cardOpening == key) return
+        cardJob?.cancel()
+        cardFailed = false
+        fun show(item: VodItem) {
+            focused = item.key
+            viewport.closeActions()
+            if (information) { selected = item.key; restore = item.key }
+            else actionsKey = item.key
+        }
+        if (!row.needsKindResolution) { cardOpening = null; show(row); return }
+        cardOpening = key
+        cardJob = cardScope.launch {
+            try {
+                val resolved = withContext(Dispatchers.IO) { repository.openCatalogItem(row) }
+                ensureActive()
+                require(resolved.key.sourceId == row.key.sourceId && !resolved.needsKindResolution)
+                if (feed.items.none { it.key == row.key }) return@launch
+                feed = feed.copy(items = feed.items.map { if (it.key == row.key) resolved else it }.distinctBy { it.key })
+                show(resolved)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { cardFailed = true }
+            finally { if (cardOpening == key) cardOpening = null }
+        }
+    }
     // Real providers first emit the stored snapshot, then refreshed rows. Neither
     // refresh nor retry replaces the repository, viewport, query or grid state.
     var cachedCategoryState by remember(repository, kind) {
@@ -366,7 +403,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         try {
             val cursor = feed.next
             val page = withContext(Dispatchers.IO) {
-                VodPagePolicy.catalog(repository.sourceIds, kind, repository.queryPage(kind, category, query, cursor))
+                VodPagePolicy.catalog(repository.sourceIds, kind, repository.queryPage(kind, category, query, cursor),
+                    repository.mixedCatalog)
             }
             feed = feed.append(cursor, page, allowDuplicateContinuation =
                 repository.allowDuplicateCatalogPages || restrictedGroups && category == null)
@@ -390,6 +428,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     }
 
     fun back() {
+        if (cardOpening != null) { cardJob?.cancel(); cardOpening = null; return }
         if (episodesOpen || actionsKey != null) { viewport.closeActions() }
         else if (selected != null) { restore = selected; selected = null }
         else if (yearPicker) yearPicker = false
@@ -413,6 +452,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         val counts = cachedSummaries[repository.sourceId]?.endpointCounts.orEmpty()
         if ("vod" in counts) parts.add(stringResource(R.string.vod_summary_vod_rows, counts["vod"]?.toString() ?: "—"))
         if ("series" in counts) parts.add(stringResource(R.string.vod_summary_series_rows, counts["series"]?.toString() ?: "—"))
+        if ("vportal_memberships" in counts) parts.add(stringResource(R.string.vportal_memberships,
+            counts["vportal_memberships"]?.toString() ?: "—"))
         parts.joinToString(" · ")
     } else null
     RegisterDrawerCategories(if (key == null && !yearPicker) DrawerCategories(
@@ -456,6 +497,8 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                     modifier = Modifier.width(220.dp))
             }
         }
+        if (cardOpening != null) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 12.sp)
+        if (cardFailed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 12.sp)
         if (!yearPicker) Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!groupRoutesReady) {
                 if (categoryLoad == VodLoad.Failed) RetryVod { revision++ }
@@ -472,9 +515,10 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 }
             } else Column(Modifier.fillMaxSize()) {
                 VodGrid(repository, feed.items, actionsKey ?: focused ?: restore, grid, appearance, Modifier.weight(1f),
-                    onFocus = { focused = it }, onSelect = {
-                        focused = it; viewport.closeActions(); actionsKey = it
-                    },
+                    onFocus = {
+                        if (cardOpening != null && cardOpening != it) cardJob?.cancel()
+                        focused = it
+                    }, onSelect = { openCard(it) },
                     expanded = actionsKey != null, episodesOpen = episodesOpen,
                     episodePosition = viewport.episodePosition, onEpisodePosition = { viewport.episodePosition = it },
                     hasMore = feed.hasMore && !failed,
@@ -502,9 +546,9 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
     val item = target?.item
     ItemContextPanel(item?.title, target?.focus, if (item == null) emptyList() else buildList {
         add(ContextAction(stringResource(R.string.remote_information), {
-            selected = item.key; restore = item.key
+            openCard(item.key, information = true)
         }, false))
-        if (item.key.kind == MediaKind.MOVIE && playAction != null)
+        if (item.key.kind == MediaKind.MOVIE && !item.needsKindResolution && playAction != null)
             add(ContextAction(stringResource(R.string.ui_watch), { playAction.invoke(item.key) }, false))
         if (availableOrders.size > 1) {
             val orders = VodOrder.entries.filter { it in availableOrders }
@@ -617,7 +661,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             val row = rows[index]
             completed.add(row.key)
             val rule = policy(row.key)
-            val mayEnrich = active != null && repository.supportsTmdb(row.key) && policyMap != null && rule.enabled
+            val mayEnrich = !row.needsKindResolution && active != null && repository.supportsTmdb(row.key) && policyMap != null && rule.enabled
             // The grid needs title, poster and optionally rating. Full preview
             // details are deferred unless the card itself needs provider data or
             // strict TMDB matching; keep large series-info requests near focus.
@@ -687,7 +731,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         } else null
         val merged = current.item.withPreviewDetails(detail).copy(enrichment = null)
         val rule = policy(target)
-        val mayEnrich = active != null && allowTmdbArtwork && repository.supportsTmdb(target) &&
+        val mayEnrich = !targetItem.needsKindResolution && active != null && allowTmdbArtwork && repository.supportsTmdb(target) &&
             policyMap != null && rule.enabled
         // The grid/selected artwork repair owns the image probes; metadata
         // enrichment only observes completed failures, not another HTTP load.
@@ -749,7 +793,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     LaunchedEffect(target, card, active, policyMap, locale, restoreFocusAllowed, searchFocused, expanded) {
         val current = card ?: return@LaunchedEffect
         val expected = active ?: return@LaunchedEffect
-        if (!allowTmdbArtwork || !repository.supportsTmdb(target) || policyMap == null || !restoreFocusAllowed || searchFocused || expanded) return@LaunchedEffect
+        if (targetItem.needsKindResolution || !allowTmdbArtwork || !repository.supportsTmdb(target) || policyMap == null || !restoreFocusAllowed || searchFocused || expanded) return@LaunchedEffect
         val rule = policy(target)
         if (!rule.enabled) return@LaunchedEffect
         delay(300)

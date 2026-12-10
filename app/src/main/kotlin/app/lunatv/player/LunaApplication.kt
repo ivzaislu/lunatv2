@@ -102,7 +102,7 @@ class AppGraph(app: Application) {
     internal val vodCategories by lazy {
         VodCategoryCache(VodCategoryStore(app), load = { source, kind ->
             val repository = if (kind == MediaKind.SERIES) seriesRepository(source, sources)
-                else movieRepository(source, sources)
+                else movieBrowseRepository(source, sources)
             repository.categorySummary(kind)
         }, verify = sources::checkVodSummarySource)
     }

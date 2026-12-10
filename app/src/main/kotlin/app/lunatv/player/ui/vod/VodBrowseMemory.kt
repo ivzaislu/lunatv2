@@ -5,7 +5,7 @@ import androidx.compose.runtime.*
 import app.lunatv.core.*
 import app.lunatv.player.data.MovieSource
 import app.lunatv.player.data.SourceRepository
-import app.lunatv.player.data.movieRepository
+import app.lunatv.player.data.movieBrowseRepository
 import app.lunatv.player.data.seriesRepository
 
 /** Session-only UI state. Two catalogs, three recent category/query views each.
@@ -81,7 +81,7 @@ internal class VodBrowseMemory {
     fun movies(source: MovieSource, repository: SourceRepository): PlayableVodRepository {
         activeMovie?.takeIf { it.first == source }?.let { return it.second }
         activeMovie?.let { clear(it.first.id, MediaKind.MOVIE) }
-        return movieRepository(source, repository).also { activeMovie = source to it }
+        return movieBrowseRepository(source, repository).also { activeMovie = source to it }
     }
     fun pruneMovies(available: List<MovieSource>) {
         activeMovie?.takeUnless { it.first in available }?.let { clear(it.first.id, MediaKind.MOVIE) }
@@ -109,7 +109,7 @@ internal class VodBrowseMemory {
         else activeMovie?.let { clear(it.first.id, kind) }
         val parts = sources.map { source ->
             val base = if (kind == MediaKind.SERIES) seriesRepository(source, repository)
-                else movieRepository(source, repository)
+                else movieBrowseRepository(source, repository)
             withVodGroups(base, kind, policies[source.id])
         }
         val value = CombinedVodRepository(parts, vodBrowseRevision(allRevision(sources), policies))

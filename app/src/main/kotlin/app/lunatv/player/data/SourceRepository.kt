@@ -135,6 +135,7 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     }
     internal val movieSources = dao.movieSources()
     internal val seriesSources = dao.seriesSources()
+    internal val vportalSources = dao.vportalSources()
 
     internal suspend fun openMovieSource(expected: MovieSource): Connection = withContext(Dispatchers.IO) {
         if (expected.kind != SourceKind.XTREAM.name) throw ProviderException(ProviderFailure.UNSUPPORTED)

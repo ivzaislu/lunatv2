@@ -103,7 +103,7 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
         try {
             for (kind in kinds) {
                 val existing = read(db, source, kind) ?: return false
-                val summary = if (kind == MediaKind.MOVIE) both.movies else both.series
+                val summary = if (kind == MediaKind.MOVIE) both.combined else both.series
                 if (db.update("summaries", ContentValues().apply {
                         if (existing.summary != summary) put("payload", encode(summary))
                         put("updated_at", now)
