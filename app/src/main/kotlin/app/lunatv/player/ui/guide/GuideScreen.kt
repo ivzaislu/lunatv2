@@ -58,7 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import app.lunatv.player.ui.components.loadLiveLogo
 
-private fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
+internal fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
     timeInMillis = now
     set(Calendar.MINUTE, get(Calendar.MINUTE) / 30 * 30)
     set(Calendar.SECOND, 0)

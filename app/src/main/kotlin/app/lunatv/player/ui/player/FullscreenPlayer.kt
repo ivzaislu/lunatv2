@@ -12,6 +12,11 @@ import app.lunatv.player.playback.*
 import app.lunatv.core.PlaybackSpeedPolicy
 import app.lunatv.player.LunaApplication
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import app.lunatv.core.GuideWindow
+import app.lunatv.core.GuideTimeline
+import app.lunatv.player.ui.guide.halfHourStart
+import app.lunatv.player.ui.components.loadLiveLogo
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
@@ -82,6 +87,32 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
     LaunchedEffect(session, prefs.subtitleLanguage) { session.setSubtitleLanguage(prefs.subtitleLanguage) }
     val live = launch.liveTarget
+    // Do not block the first picture. Prepare only the first visible channel
+    // neighbourhood using the existing shared EPG/artwork caches. No HTTP.
+    LaunchedEffect(live, launch.request.kind) {
+        val target = live ?: return@LaunchedEffect
+        if (launch.request.kind != app.lunatv.core.PlaybackKind.LIVE) return@LaunchedEffect
+        session.state.first { it.playback.phase == PlayPhase.PLAYING }
+        delay(750)
+        if (owner.launch !== launch || owner.mode != PlaybackMode.FULLSCREEN) return@LaunchedEffect
+        try {
+            val rows = target.queue.rows
+            val start = target.index.coerceIn(0, rows.lastIndex)
+            val nearby = rows.subList(start, minOf(rows.size, start + 12))
+            val from = halfHourStart(System.currentTimeMillis())
+            graph.guideRepository(emptyList()).cachedSchedulesForRefs(nearby.map { it.ref },
+                GuideWindow(from, from + GuideTimeline.WINDOW_MS))
+            val policy = settings.appearance.first()
+            if (policy.showChannelLogos) {
+                val overrides = settings.playlistLogos.first()
+                for (row in nearby) {
+                    if (owner.launch !== launch) break
+                    loadLiveLogo(graph, row.ref, overrides[row.ref.sourceId] ?: policy.channelLogoSource, cacheOnly = true)
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Optional local warm-up; player never waits for it. */ }
+    }
     val currentProgramme = launch.archiveProgramme
     val neighbourRepository = remember(graph, live, currentProgramme) {
         if (currentProgramme != null) live?.let { target ->

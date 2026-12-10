@@ -41,6 +41,7 @@ import app.lunatv.player.playback.LiveTarget
 import app.lunatv.player.playback.LiveZap
 import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.ui.guide.GuideScreen
+import app.lunatv.player.ui.guide.halfHourStart
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -107,7 +108,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
     val groups = target.queue.groups
     val group = selectedQueue.groupId
     val activeIndex = remember(selectedQueue, target.ref) {
-        rows.indexOfFirst { it.ref.stableId == target.ref.stableId }
+        if (selectedQueue === target.queue) target.index
+        else rows.indexOfFirst { it.ref.stableId == target.ref.stableId }
     }
     var focusedIndex by remember(selectedQueue, target.ref) { mutableIntStateOf(activeIndex.coerceAtLeast(0)) }
     var epgFocused by remember(selectedQueue) { mutableStateOf(false) }
@@ -193,23 +195,39 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                             val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
                             val revision by repository.cacheRevision.collectAsStateWithLifecycle()
                             val page by remember(channelList) { derivedStateOf { (channelList.firstVisibleItemIndex / 25) * 25 } }
-                            val keys = remember(rows, page) {
+                            val refs = remember(rows, page) {
                                 val start = page.coerceIn(0, rows.size)
-                                rows.subList(start, minOf(rows.size, start + 50)).map(GuideChannelKey::live).distinct()
+                                rows.subList(start, minOf(rows.size, start + 50)).map { it.ref }
                             }
-                            var current by remember(repository, feeds, mappings, revision) {
-                                mutableStateOf<Map<GuideChannelKey, GuideProgramme>>(emptyMap())
+                            // Share the same half-hour-aligned window as the grid.
+                            // The clock updates progress locally, not the database key.
+                            val start = halfHourStart(now)
+                            val window = remember(start) { GuideWindow(start, start + GuideTimeline.WINDOW_MS) }
+                            var schedules by remember(repository, feeds, mappings, revision) {
+                                mutableStateOf<List<GuideSchedule>>(emptyList())
                             }
-                            LaunchedEffect(repository, keys, now, feeds, mappings, revision) {
+                            LaunchedEffect(repository, refs, window, feeds, mappings, revision) {
                                 try {
-                                    val schedules = repository.cachedSchedules(keys, GuideWindow(now, now + 1L))
-                                    current = schedules.orEmpty().mapNotNull { schedule ->
-                                        GuidePolicy.current(schedule, now)?.let { schedule.channel to it }
-                                    }.toMap()
+                                    // Visible channels first, even when the current channel is
+                                    // halfway through a large playlist page.
+                                    if (refs.size > 12) {
+                                        val first = (channelList.firstVisibleItemIndex - page).coerceIn(0, refs.lastIndex)
+                                        val visible = refs.subList(first, minOf(refs.size, first + 12))
+                                        val quick = repository.cachedSchedulesForRefs(visible, window)
+                                        if (quick != null) {
+                                            schedules = quick
+                                            val rest = repository.cachedSchedulesForRefs(refs.filterNot { it in visible }, window)
+                                            if (rest != null && repository.cacheRevision.value == revision) schedules = quick + rest
+                                        } else schedules = repository.cachedSchedulesForRefs(refs, window).orEmpty()
+                                    } else schedules = repository.cachedSchedulesForRefs(refs, window).orEmpty()
                                 } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { current = emptyMap() }
+                                catch (_: Exception) { /* Keep already loaded visible schedules. */ }
                             }
-                            current
+                            remember(schedules, now) {
+                                schedules.mapNotNull { schedule ->
+                                    GuidePolicy.current(schedule, now)?.let { schedule.channel to it }
+                                }.toMap()
+                            }
                         } else emptyMap()
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {

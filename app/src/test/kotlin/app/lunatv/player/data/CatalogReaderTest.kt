@@ -633,6 +633,34 @@ class CatalogReaderTest {
         }
     }
 
+    @Test fun fullscreenLocalWarmupAndReopenedChannelListShareGuideWindow() = runBlocking {
+        val at = XmltvTime.parse("20261206121200")!!
+        val start = app.lunatv.player.ui.guide.halfHourStart(at)
+        assertEquals(start, app.lunatv.player.ui.guide.halfHourStart(at + 30_000L))
+        val window = GuideWindow(start, start + GuideTimeline.WINDOW_MS)
+        val url = "https://example.test/guide.xml"
+        val reader = CatalogReader(db) { listOf(url) }
+        val ticket = publish(listOf(entry(0)))
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0)
+        val refs = rows.map { it.ref }
+        val cache = EpgCacheStore(epgDb)
+        val fingerprint = reader.globalGuideInput()!!.fingerprint(null)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0",
+                start, "programme", window.endMs, "Current show", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, start, window.endMs, at)) {}
+        }
+        // Neither the warm-up nor the panel needs a catalogue-wide reference map.
+        val warm = XmltvGuideRepository(reader, emptyList(), cache)
+        assertEquals("Current show", warm.cachedSchedulesForRefs(refs, window)!!.single().programmes.single().title)
+        val hits = cache.windowStats().hits
+        val reopened = XmltvGuideRepository(reader, emptyList(), cache)
+        val schedule = reopened.cachedSchedulesForRefs(refs, window)!!.single()
+        assertEquals("Current show", GuidePolicy.current(schedule, at + 30_000L)?.title)
+        assertEquals(hits + 1L, cache.windowStats().hits)
+    }
+
     @Test fun cachedGuideReadsPublishedGenerationEvenWhileImportMutexIsHeld() = runBlocking {
         val from = XmltvTime.parse("20261206120000")!!
         val url = "https://example.test/guide.xml"

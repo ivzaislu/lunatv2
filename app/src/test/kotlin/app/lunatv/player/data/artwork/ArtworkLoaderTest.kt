@@ -32,11 +32,10 @@ class ArtworkLoaderTest {
                 assertEquals(3, urls.size)
                 repeat(3) { server.enqueue(MockResponse().setResponseCode(404).setHeadersDelay(10, java.util.concurrent.TimeUnit.SECONDS)) }
                 val disk = ArtworkDiskCache(directory)
-                // Use real PNG bytes rather than the legacy shadow's bitmap compression.
-                val image = java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-                val bytes = java.io.ByteArrayOutputStream().also {
-                    assertTrue(javax.imageio.ImageIO.write(image, "png", it))
-                }.toByteArray()
+                // Valid 1x1 RGBA PNG fixture, independent of java.desktop and
+                // legacy Robolectric bitmap compression.
+                val bytes = java.util.Base64.getDecoder().decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg==")
                 assertNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
                 disk.write(key, true, bytes, 60_000L)
                 val loader = ArtworkLoader(disk = disk)

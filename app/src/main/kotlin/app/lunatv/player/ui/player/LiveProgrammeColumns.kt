@@ -65,7 +65,7 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
     LaunchedEffect(repository, row.ref, window, feeds, overrides[key.mediaId], revision) {
         delay(120)
         try {
-            val result = repository.cachedSchedules(listOf(key), window)
+            val result = repository.cachedSchedulesForRefs(listOf(row.ref), window)
             schedule = result?.singleOrNull()
             read = if (result == null) DayRead.NO_CACHE else DayRead.READY
         } catch (e: CancellationException) { throw e }
