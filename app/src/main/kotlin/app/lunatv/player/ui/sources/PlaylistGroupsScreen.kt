@@ -40,7 +40,7 @@ internal fun PlaylistGroupsScreen(source: Source, back: () -> Unit) {
     SettingsLocalBack(true, back)
     val kinds = buildList {
         if (source.loadLive && source.kind != SourceKind.VPORTAL) add(MediaKind.LIVE)
-        if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER)) {
+        if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL)) {
             if (source.loadMovies) add(MediaKind.MOVIE)
             if (source.loadSeries) add(MediaKind.SERIES)
         }

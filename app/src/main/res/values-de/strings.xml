@@ -668,4 +668,5 @@
     <string name="diag_epg_disk_available">Freier Speicherplatz</string>
     <string name="vportal_memberships">Kategorieeinträge: %1$s</string>
     <string name="vportal_summary_incomplete">Portalzugriff geprüft; Kategorieanzahlen konnten nicht aktualisiert werden. Vorherige Daten bleiben erhalten.</string>
+    <string name="vportal_cabinet_link">Kabinett-Link (VPortal)</string>
 </resources>

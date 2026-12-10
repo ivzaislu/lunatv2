@@ -57,6 +57,44 @@ class LanSourceInputTest {
         bad(SourceKind.VPORTAL, mapOf("ack" to "1"))
     }
 
+    @Test fun vportalCabinetAndManualFieldsUseExistingParser() {
+        val c = LanSourceInput.parse(SourceKind.VPORTAL, mapOf("ack" to "1",
+            "fullLink" to "portal::[key:private-key]https://provider.test/cabinet", "movies" to "1"))
+        assertEquals("https://provider.test/cabinet/", c.endpoint)
+        assertEquals("private-key", c.portalKey)
+        assertFalse(c.toString().contains("private-key"))
+        val edited = LanSourceInput.parse(SourceKind.VPORTAL, mapOf("ack" to "1",
+            "endpoint" to "", "portalKey" to "", "series" to "1"), c)
+        assertEquals(c.endpoint, edited.endpoint)
+        assertEquals(c.portalKey, edited.portalKey)
+        val next = LanSourceInput.parse(SourceKind.VPORTAL, mapOf("ack" to "1",
+            "portalKey" to "replacement", "series" to "1"), c)
+        assertEquals("replacement", next.portalKey)
+        val selection = LanSourceInput.selection(Source.create("Portal", SourceKind.VPORTAL), mapOf("series" to "1"))
+        assertFalse(selection.loadLive)
+        assertFalse(selection.loadMovies)
+        assertTrue(selection.loadSeries)
+    }
+
+    @Test fun vportalRejectsAmbiguousAndLiveOnlyFields() {
+        val previous = Connection("https://provider.test/", portalKey = "secret")
+        val base = mapOf("ack" to "1")
+        for (extra in listOf(mapOf("fullLink" to "portal::[key:new]https://provider.test/", "portalKey" to "other"),
+                mapOf("clear_portalKey" to "1"), mapOf("live" to "1"), mapOf("shift" to "0"),
+                mapOf("format" to "AUTO"), mapOf("epgUrl" to "https://provider.test/guide"),
+                mapOf("endpoint" to "https://provider.test/?key=secret"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                LanSourceInput.parse(SourceKind.VPORTAL, base + extra, previous)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LanSourceInput.selection(Source.create("Portal", SourceKind.VPORTAL), mapOf("live" to "1"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LanSourceInput.selection(Source.create("Portal", SourceKind.VPORTAL), emptyMap())
+        }
+    }
+
     @Test fun contentSelectionReusesProviderRules() {
         val source = Source.create("M3U", SourceKind.M3U)
         val selected = LanSourceInput.selection(source, mapOf("live" to "1", "movies" to "1", "series" to "1"))

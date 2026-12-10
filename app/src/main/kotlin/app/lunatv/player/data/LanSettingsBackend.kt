@@ -49,7 +49,23 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         setOf("playlists", "playback", "guide", "appearance", "tmdb", "remote")) changes.get().toString() else null
     override fun autoRefresh(section: String): Boolean = section.startsWith("playback") || section == "appearance" ||
         section.startsWith("remote") || section.startsWith("source/") || section in setOf("playlists", "guide", "guide/bindings", "guide/feeds")
-    private val supportedKinds = listOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER)
+    private val supportedKinds = SourceKind.entries.toList()
+    private val vodKinds = setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL)
+    private fun supportsLive(source: Source) = source.loadLive && source.kind != SourceKind.VPORTAL
+    private fun supportsVod(source: Source) = source.kind in vodKinds && (source.loadMovies || source.loadSeries)
+
+    /** Read only saved category counts. Category memberships may overlap and
+     * are not unique movie/series totals. No provider requests from rendering. */
+    private fun vportalCounts(source: Source, pair: Pair<VodCategorySummary?, VodCategorySummary?>?): List<String> = buildList {
+        val movies = pair?.first?.endpointCounts?.get("vod")
+        val series = pair?.second?.endpointCounts?.get("series")
+        val memberships = (if (source.loadMovies) pair?.first else pair?.second)
+            ?.endpointCounts?.get("vportal_memberships")
+        if (source.loadMovies && movies != null) add(context.getString(R.string.playlist_movies, movies.toString()))
+        if (source.loadSeries && series != null) add(context.getString(R.string.playlist_series, series.toString()))
+        if (memberships != null || isEmpty())
+            add(context.getString(R.string.vportal_memberships, memberships?.toString() ?: "—"))
+    }
     // EPG already has its own cache import mutex. Playlist operations are app-owned.
     @Volatile private var guideJob: Job? = null
     @Volatile private var guideStatus: String? = null
@@ -77,7 +93,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         time?.let { context.getString(R.string.guide_last_update, app.lunatv.player.ui.settings.guideDate(it)) }
             ?: label(R.string.guide_no_information)
     private suspend fun startSource(source: Source) = withContext(Dispatchers.Main.immediate) {
-        require(operations.start(source))
+        require(operations.start(source, if (supportsLive(source)) CheckMode.IMPORT else CheckMode.CHECK))
     }
     private fun label(id: Int) = context.getString(id)
     override val sections: Map<String, String> get() = linkedMapOf(
@@ -205,7 +221,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             input(label(R.string.source_name), "name", source?.name.orEmpty(), max = 120)
             val keys = LanSourceInput.fields(kind)
             val titles = linkedMapOf(
-                "endpoint" to label(R.string.source_address), "fullLink" to "Xtream URL",
+                "endpoint" to label(R.string.source_address),
+                "fullLink" to if (kind == SourceKind.VPORTAL) label(R.string.vportal_cabinet_link) else "Xtream URL",
+                "portalKey" to label(R.string.portal_key),
                 "username" to label(R.string.source_username), "password" to label(R.string.source_password),
                 "mac" to "MAC", "serial" to "Serial", "deviceId" to "Device ID 1",
                 "deviceId2" to "Device ID 2", "signature" to "Signature", "userAgent" to "User-Agent",
@@ -214,24 +232,26 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 SourceKind.M3U -> setOf("endpoint")
                 SourceKind.XTREAM -> setOf("endpoint", "fullLink", "username", "password")
                 SourceKind.STALKER -> setOf("endpoint", "mac")
-                else -> emptySet()
+                SourceKind.VPORTAL -> setOf("endpoint", "portalKey", "fullLink")
             }
             fun renderFields(fields: Set<String>) = titles.forEach { (key, title) ->
                 if (key in keys && key in fields) {
-                    input(title, key, password = key in setOf("password", "signature"))
+                    input(title, key, password = key in setOf("password", "signature", "portalKey", "fullLink"))
                     if (source != null && LanSourceInput.canClear(kind, key))
                         check(label(R.string.lan_web_clear_field) + ": " + title, "clear_$key")
                 }
             }
             renderFields(primary)
-            body.append("<details><summary>${esc(label(R.string.settings_group_advanced))}</summary>")
-            renderFields(keys - primary)
-            if (kind == SourceKind.XTREAM) select(label(R.string.playlist_stream_format), "format",
-                previous?.liveFormat ?: "AUTO", listOf("AUTO", "TS", "HLS"))
-            input(label(R.string.epg_shift), "shift", (previous?.epgShiftMinutes ?: 0).toString(), max = 5)
-            body.append("</details>")
+            if (kind != SourceKind.VPORTAL) {
+                body.append("<details><summary>${esc(label(R.string.settings_group_advanced))}</summary>")
+                renderFields(keys - primary)
+                if (kind == SourceKind.XTREAM) select(label(R.string.playlist_stream_format), "format",
+                    previous?.liveFormat ?: "AUTO", listOf("AUTO", "TS", "HLS"))
+                input(label(R.string.epg_shift), "shift", (previous?.epgShiftMinutes ?: 0).toString(), max = 5)
+                body.append("</details>")
+            }
             if (kind == SourceKind.M3U) hidden("live", "1") else {
-                check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
+                if (kind != SourceKind.VPORTAL) check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
                 check(label(R.string.nav_movies), "movies", source?.loadMovies ?: true)
                 check(label(R.string.nav_series), "series", source?.loadSeries ?: true)
             }
@@ -356,8 +376,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private fun <E : Enum<E>> choice(v: String, options: List<E>): E = options.firstOrNull { it.name == v } ?: errorValue()
     private suspend fun source(id: String): Source = graph.sources.sources.first().firstOrNull { it.id == id } ?: errorValue()
     private fun kinds(s: Source): List<MediaKind> = buildList {
-        if (s.loadLive && s.kind != SourceKind.VPORTAL) add(MediaKind.LIVE)
-        if (s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER)) {
+        if (supportsLive(s)) add(MediaKind.LIVE)
+        if (s.kind in vodKinds) {
             if (s.loadMovies) add(MediaKind.MOVIE)
             if (s.loadSeries) add(MediaKind.SERIES)
         }
@@ -434,7 +454,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 else -> if (state.mode == CheckMode.IMPORT) R.string.source_import_error else R.string.source_check_error
             }
         }
-        return label(title) + (state.counts?.let { " · ${it.entries}" } ?: "")
+        return label(title) + (state.counts?.let { " · ${it.entries}" } ?: "") +
+            (if (state.detail == "VPORTAL_SUMMARY_INCOMPLETE") " · " + label(R.string.vportal_summary_incomplete) else "")
     }
     private fun issueLabel(filter: EpgIssueFilter) = label(when (filter) {
         EpgIssueFilter.ALL_CHANNELS -> R.string.epg_binding_channels
@@ -495,9 +516,13 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 PlaylistSort.TYPE -> rows.sortedWith(compareBy<Source> { it.kind.name }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
                             }
                         }
+                        val portals = sources.take(200).filter { it.kind == SourceKind.VPORTAL }.map { it.id }.toSet()
+                        val vod = if (portals.isEmpty()) emptyMap() else
+                            graph.vodCategories.peek(graph.sources.summarySources.first().filter { it.id in portals })
                         sources.take(200).forEach { s ->
-                            link("source/${s.id}", s.name, s.kind.name + " · " +
-                                label(if (s.enabled) R.string.source_enabled else R.string.source_disabled))
+                            val detail = listOf(s.kind.name, label(if (s.enabled) R.string.source_enabled else R.string.source_disabled)) +
+                                if (s.kind == SourceKind.VPORTAL) vportalCounts(s, vod[s.id]) else emptyList()
+                            link("source/${s.id}", s.name, detail.joinToString(" · "))
                         }
                         if (sources.isEmpty()) info(label(R.string.diag_no_playlists))
                         if (sources.size > 200) info("Only the first 200 playlists are shown.")
@@ -509,7 +534,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 SourceKind.M3U -> R.string.source_m3u
                                 SourceKind.XTREAM -> R.string.source_xtream
                                 SourceKind.STALKER -> R.string.source_stalker
-                                else -> errorValue()
+                                SourceKind.VPORTAL -> R.string.source_vportal
                             })
                             link("add/${kind.name}", title)
                         }
@@ -751,18 +776,20 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         graph.sources.sources.first().take(200).forEach { source ->
                             val summary = summaries[source.id]
                             group(source.name)
-                            metric(label(R.string.diag_catalog_status), if (summary == null) "—" else
-                                label(if (summary.partial) R.string.playlist_partial_saved else R.string.source_import_done))
+                            if (source.kind != SourceKind.VPORTAL)
+                                metric(label(R.string.diag_catalog_status), if (summary == null) "—" else
+                                    label(if (summary.partial) R.string.playlist_partial_saved else R.string.source_import_done))
                             if (summary != null) {
                                 metric(label(R.string.diag_import_entries), summary.entries.toString())
                                 metric(label(R.string.diag_skipped), summary.skipped.toString())
                                 metric(label(R.string.diag_unsupported), summary.unsupported.toString())
                             }
                             val pair = vod[source.id]
-                            if (source.kind != SourceKind.M3U && source.loadMovies) info(context.getString(
+                            if (source.kind == SourceKind.VPORTAL) vportalCounts(source, pair).forEach(::info)
+                            if (source.kind != SourceKind.M3U && source.kind != SourceKind.VPORTAL && source.loadMovies) info(context.getString(
                                 if (source.kind == SourceKind.STALKER) R.string.vod_summary_vod_rows else R.string.playlist_movies,
                                 pair?.first?.endpointCounts?.get("vod")?.toString() ?: "—"))
-                            if (source.kind != SourceKind.M3U && source.loadSeries) info(context.getString(
+                            if (source.kind != SourceKind.M3U && source.kind != SourceKind.VPORTAL && source.loadSeries) info(context.getString(
                                 if (source.kind == SourceKind.STALKER) R.string.vod_summary_series_rows else R.string.playlist_series,
                                 pair?.second?.endpointCounts?.get("series")?.toString() ?: "—"))
                             importer.progress.value?.takeIf { it.sourceId == source.id }?.let { progress ->
@@ -939,11 +966,15 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "source" -> {
                                 heading(s.name)
                                 info(s.kind.name)
+                                if (s.kind == SourceKind.VPORTAL) {
+                                    val revisions = graph.sources.summarySources.first().filter { it.id == s.id }
+                                    vportalCounts(s, graph.vodCategories.peek(revisions)[s.id]).forEach(::info)
+                                }
                                 flag(label(R.string.playlist_enable), "enabled", s.enabled)
                                 textField(label(R.string.source_name), "name", s.name)
                                 if (s.kind in supportedKinds) {
                                     link("connection/${s.id}", label(R.string.lan_web_edit_connection))
-                                    if (s.loadLive) {
+                                    if (supportsLive(s)) {
                                         val selection = settings.playlistGuideSelections.first()[s.id]
                                         val value = when {
                                             selection == null -> label(R.string.playlist_auto)
@@ -958,7 +989,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                         link(if (kinds.size == 1) "groups/${s.id}/${kinds.single().name}/0" else "group-types/${s.id}",
                                             label(R.string.playlist_manage_groups))
                                     link("advanced/${s.id}", label(R.string.advanced_options))
-                                    if (s.enabled && !operations.busy.value) action(label(if (s.loadLive) R.string.playlist_update else R.string.playlist_check), "refresh")
+                                    if (s.enabled && !operations.busy.value) action(label(if (supportsLive(s)) R.string.playlist_update else R.string.playlist_check), "refresh")
                                     else if (operations.busy.value && !operations.mutating.value && operations.lastSource.value == s.id)
                                         action(label(R.string.cancel), "cancel")
                                 }
@@ -966,7 +997,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 if (!operations.busy.value) confirm(label(R.string.delete_source), "delete")
                             }
                             "sourceguide" -> {
-                                require(s.loadLive && s.kind in supportedKinds)
+                                require(supportsLive(s) && s.kind in supportedKinds)
                                 heading(label(R.string.playlist_epg_sources))
                                 val configuration = settings.guideFeedConfiguration.first()
                                 val feeds = configuration.saved
@@ -989,18 +1020,18 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             "advanced" -> {
                                 require(s.kind in supportedKinds)
                                 heading(label(R.string.advanced_options))
-                                if (s.loadLive) {
+                                if (supportsLive(s)) {
                                     field(label(R.string.settings_logo_source), "logo",
                                         settings.playlistLogos.first()[s.id]?.name ?: "GLOBAL",
                                         listOf("GLOBAL" to label(R.string.playlist_logo_global)) + ChannelLogoSource.entries.map { it.name to enumLabel(it) })
                                     flag(label(R.string.library_archive), "archive", s.id !in settings.archiveDisabled.first())
                                 }
                                 link("connection/${s.id}", label(R.string.lan_web_edit_connection))
-                                if (s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
+                                if (supportsVod(s))
                                     link("policy/${s.id}", label(R.string.tmdb_source_policy))
                             }
                             "channels" -> {
-                                require(s.enabled && s.loadLive)
+                                require(s.enabled && supportsLive(s))
                                 heading(s.name + " · " + label(R.string.playlist_manage_channels))
                                 val catalog = graph.catalogReader.sources.first().firstOrNull { it.sourceId == s.id }
                                 if (catalog == null) info(label(R.string.guide_no_catalog))
@@ -1034,7 +1065,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 kinds(s).forEach { kind -> link("groups/${s.id}/${kind.name}/0", kindLabel(kind)) }
                             }
                             "policy" -> {
-                                require(s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
+                                require(supportsVod(s))
                                 heading(s.name + " · TMDB")
                                 val p = graph.tmdb.sourcePolicies.first()[s.id] ?: TmdbEnrichmentPolicy()
                                 flag(label(R.string.tmdb_enable), "enabled", p.enabled)
@@ -1276,11 +1307,11 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                     settings.removePlaylistGroups(s.id)
                                 }
                             }
-                            "archive" -> { require(parts[0] == "advanced" && s.loadLive); settings.setArchiveEnabled(s.id, boolean(value)) }
-                            "logo" -> { require(parts[0] == "advanced" && s.loadLive); settings.setPlaylistLogo(s.id,
+                            "archive" -> { require(parts[0] == "advanced" && supportsLive(s)); settings.setArchiveEnabled(s.id, boolean(value)) }
+                            "logo" -> { require(parts[0] == "advanced" && supportsLive(s)); settings.setPlaylistLogo(s.id,
                                 if (value == "GLOBAL") null else choice(value, ChannelLogoSource.entries)) }
                             "guideMode" -> {
-                                require(parts[0] == "sourceguide" && s.loadLive && s.kind in supportedKinds)
+                                require(parts[0] == "sourceguide" && supportsLive(s) && s.kind in supportedKinds)
                                 when (value) {
                                     "AUTO" -> settings.setPlaylistGuide(s.id, null)
                                     "PROVIDER" -> settings.setPlaylistGuide(s.id, emptySet())
@@ -1294,7 +1325,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 }
                             }
                             else -> {
-                                require(parts[0] == "sourceguide" && s.loadLive && s.kind in supportedKinds && field.startsWith("guide:"))
+                                require(parts[0] == "sourceguide" && supportsLive(s) && s.kind in supportedKinds && field.startsWith("guide:"))
                                 val key = field.removePrefix("guide:")
                                 val available = settings.guideFeeds.first().map(::epgFeedScope).toSet()
                                 require(key in available)
@@ -1303,7 +1334,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             }
                         }
                         "policy" -> {
-                            require(s.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (s.loadMovies || s.loadSeries))
+                            require(supportsVod(s))
                             if (field == "enabled") graph.tmdb.updateSourcePolicy(s.id) { it.copy(enabled = boolean(value)) }
                             else if (field == "resetPolicy") { require(value == "confirm"); graph.tmdb.updateSourcePolicy(s.id) { TmdbEnrichmentPolicy() } }
                             else {

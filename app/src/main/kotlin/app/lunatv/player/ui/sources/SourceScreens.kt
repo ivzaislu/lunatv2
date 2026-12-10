@@ -316,7 +316,7 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         PlaylistChannelsScreen(source.id, input)
                     }
                 if ((source.loadLive && source.kind != SourceKind.VPORTAL) ||
-                    (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER) && (source.loadMovies || source.loadSeries)))
+                    (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL) && (source.loadMovies || source.loadSeries)))
                     SettingRow(stringResource(R.string.playlist_manage_groups), { onChild(PlaylistSettingsChild.GROUPS) },
                         focusFor("groups"), symbol = "›")
                 if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL))

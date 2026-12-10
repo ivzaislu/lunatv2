@@ -53,6 +53,33 @@ class SourceOperationsTest {
         assertFalse(coordinator.busy.value)
     }
 
+    @Test fun vportalUsesSharedExplicitCheckAndNeverLiveImport() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val portal = Source("portal", "Portal", SourceKind.VPORTAL)
+        val saved = Connection("https://provider.test/", portalKey = "secret")
+        var probes = 0
+        val controller = SourceCheckController(this, { portal to saved }, { error("Live import") },
+            vportalCheck = { error("Separate probe") },
+            vportalSummary = { source, connection ->
+                assertEquals(portal, source)
+                assertSame(saved, connection)
+                probes++
+                false
+            })
+        val coordinator = SourceOperations(this, controller, { listOf(portal) },
+            { _, _ -> error("Live import") }, dispatcher)
+        assertFalse(coordinator.start(portal, CheckMode.IMPORT))
+        assertTrue(coordinator.start(portal))
+        runCurrent()
+        assertEquals(1, probes)
+        assertEquals(CheckPhase.VERIFIED, coordinator.states.value[portal.id]?.phase)
+        assertEquals("VPORTAL_SUMMARY_INCOMPLETE", coordinator.states.value[portal.id]?.detail)
+        assertFalse(coordinator.busy.value)
+        assertTrue(coordinator.updateAll())
+        runCurrent()
+        assertEquals(1, probes)
+    }
+
     @Test fun batchIsSequentialAndSkipsDisabledSources() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val calls = mutableListOf<String>()
