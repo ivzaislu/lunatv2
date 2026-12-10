@@ -55,6 +55,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
             }
         }
     }
+    fun restore(ref: PlaylistRef) = browser.restore(ref.sourceId, ref.stableId)
     fun activate() = browser.activate()
     fun cancelLaunch() { launchJob?.cancel() }
     fun deactivate() { launchJob?.cancel(); browser.deactivate() }

@@ -342,6 +342,9 @@ class SettingsRepository(context: Context) {
             p[osdHiddenKey] = next.osdLayout.hidden
         }
     }
+    private val resumeLiveKey = booleanPreferencesKey("start_last_live_v1")
+    internal val resumeLastLive = store.data.map { it[resumeLiveKey] ?: true }.distinctUntilChanged()
+    internal suspend fun setResumeLastLive(enabled: Boolean) { store.edit { it[resumeLiveKey] = enabled } }
     private val start = stringPreferencesKey("start_section")
     val startSection = store.data.map { prefs ->
         StartSection.entries.firstOrNull { it.name == prefs[start] } ?: StartSection.TV
@@ -445,6 +448,7 @@ class SettingsRepository(context: Context) {
     internal suspend fun resetPlaybackSettings() {
         store.edit { p ->
             writePlayback(p, decode(p).resetPlaybackOnly().normalized())
+            p.remove(resumeLiveKey)
             p.remove(previewKey)
             p.remove(previewAutomaticKey)
             p.remove(previewDelayKey)

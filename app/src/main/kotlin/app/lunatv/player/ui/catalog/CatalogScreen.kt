@@ -56,7 +56,8 @@ private fun PlaylistRef?.sameChannel(other: PlaylistRef?): Boolean =
 
 @Composable
 internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
-                           vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
+                           vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel(),
+                           initialLive: PlaylistRef? = null, onInitialLiveConsumed: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
     val settings = graph.settings
@@ -72,7 +73,11 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     }.catch { emit(emptySet()) } }
     val favorites by favoritesFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val libraryError by libraryVm.error.collectAsStateWithLifecycle()
-    DisposableEffect(vm, owner) { vm.activate(); onDispose { owner.closePreview(); vm.deactivate() } }
+    DisposableEffect(vm, owner) {
+        if (initialLive != null) { vm.restore(initialLive); onInitialLiveConsumed() }
+        vm.activate()
+        onDispose { owner.closePreview(); vm.deactivate() }
+    }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
     var sourceMenuFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
     var returnToNow by remember { mutableIntStateOf(0) }

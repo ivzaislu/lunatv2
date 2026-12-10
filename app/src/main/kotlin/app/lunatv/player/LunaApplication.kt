@@ -114,6 +114,8 @@ class AppGraph(app: Application) {
         // Warm exactly the default source using local data, never start a network import.
         historyScope.launch {
             try {
+                // Startup playback owns the selected source. Do not warm a second large index.
+                if (settings.resumeLastLive.first() && library.lastLive() != null) return@launch
                 val available = catalogReader.sources.first()
                 val sort = settings.playlistSort.first()
                 val first = if (sort == PlaylistSort.NAME_DESC) available.maxByOrNull { it.name.lowercase(java.util.Locale.ROOT) } else available.firstOrNull()

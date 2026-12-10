@@ -15,6 +15,20 @@ class CatalogBrowserTest {
         (0 until source.entries).map { PlaylistSeed(it, "Channel $it", if (it % 2 == 0) "Even" else null,
             null, "tvg-$it", "key-$it") })
 
+    @Test fun startupRestoresNonDefaultSourceAndChannelBeforeSourceDiscovery() = runTest {
+        val first = source("first")
+        val second = source("second")
+        val id = index(second).page(null, 1).first().ref.stableId
+        val browser = CatalogBrowser(this) { index(it) }
+        browser.restore(second.sourceId, id)
+        browser.activate()
+        browser.sources(listOf(first, second))
+        advanceUntilIdle()
+        assertEquals(second.sourceId, browser.state.value.sourceId)
+        assertEquals(id, browser.state.value.focusedId)
+        assertEquals(1, browser.state.value.page)
+    }
+
     @Test fun initialSourcesAndPoliciesTriggerOneLoadAndLaterPolicyChangeReloads() = runTest {
         var loads = 0
         val browser = CatalogBrowser(this) { loads++; delay(100); index(it) }

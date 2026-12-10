@@ -195,6 +195,7 @@
     <string name="ui_episode">S%1$d · Folge %2$d</string>
     <string name="ui_page_number">Seite %1$d</string>
     <string name="ui_catalog_total">Gesamt: %1$d</string>
+    <string name="start_last_live">Letzten Sender beim Start wiedergeben</string>
     <string name="ui_loading">Wird geladen…</string>
     <string name="ui_load_failed">Inhalt konnte nicht geladen werden.</string>
     <string name="ui_vod_empty">Keine Einträge in diesem Bereich.</string>

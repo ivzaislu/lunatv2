@@ -30,6 +30,7 @@ internal fun PlaybackSettingsScreen() {
     val context = LocalContext.current
     val settings = (context.applicationContext as LunaApplication).graph.settings
     val saved by settings.playback.collectAsStateWithLifecycle(initialValue = null)
+    val resumeLive by settings.resumeLastLive.collectAsStateWithLifecycle(initialValue = true)
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf(false) }
@@ -88,6 +89,13 @@ internal fun PlaybackSettingsScreen() {
                 AudioDecoder.SYSTEM -> R.string.decoder_system
                 AudioDecoder.SOFTWARE -> R.string.decoder_audio_software
             }) }) { value -> change { it.copy(audioDecoder = value) } }
+        SettingRow(stringResource(R.string.start_last_live), {
+            scope.launch {
+                try { settings.setResumeLastLive(!resumeLive); error = false }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = true }
+            }
+        }, checked = resumeLive)
         SettingRow(stringResource(R.string.decoder_fallback), { change { it.copy(decoderFallback = !it.decoderFallback) } },
             checked = p.decoderFallback)
         SettingRow(stringResource(R.string.auto_frame_rate), { change { it.copy(autoFrameRate = !it.autoFrameRate) } },

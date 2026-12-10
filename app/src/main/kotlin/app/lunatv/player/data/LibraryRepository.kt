@@ -20,6 +20,8 @@ class LibraryRow(val sourceId: String, val kind: String, val mediaKey: String,
 interface LibraryDao {
     @Query("SELECT * FROM library_entries ORDER BY watchedAt DESC, favoriteAt DESC, sourceId, mediaKey")
     fun observe(): kotlinx.coroutines.flow.Flow<List<LibraryRow>>
+    @Query("SELECT * FROM library_entries WHERE kind = 'LIVE' AND watchedAt IS NOT NULL ORDER BY watchedAt DESC, rowid DESC LIMIT 1")
+    suspend fun lastLive(): LibraryRow?
     @Query("SELECT * FROM library_entries WHERE sourceId = :source AND kind = :kind AND mediaKey = :key")
     suspend fun get(source: String, kind: String, key: String): LibraryRow?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -73,6 +75,7 @@ internal class LibraryRepository(private val db: LunaDatabase,
             rows.filter { it.kind == archiveKind && it.watchedAt != null }.mapNotNull(::decodeArchive))
     }.flowOn(Dispatchers.IO)
     val entries = snapshots.map { it.entries }
+    suspend fun lastLive(): LibraryKey? = withContext(Dispatchers.IO) { dao.lastLive()?.let(::decode)?.item?.key }
 
     suspend fun recordArchive(item: ArchiveHistoryItem, progress: WatchProgress, at: Long = now()) =
         withContext(Dispatchers.IO) {

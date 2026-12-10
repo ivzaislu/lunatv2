@@ -75,6 +75,15 @@ internal class CatalogBrowser(
             refresh()
         }
     }
+    /** Seed the source and focus even before Room emits its first source list. */
+    fun restore(sourceId: String, stableId: String) {
+        val old = mutable.value
+        if (old.sourcesLoaded && old.sources.none { it.sourceId == sourceId }) return
+        allSelected = false
+        mutable.value = old.copy(sourceId = sourceId, groupId = null, query = CatalogQuery(),
+            page = 0, focusedId = stableId)
+        refresh()
+    }
     fun source(id: String?) {
         if (id == null && allSelected || id != null && id == mutable.value.sourceId) return
         if (id != null && mutable.value.sources.none { it.sourceId == id }) return

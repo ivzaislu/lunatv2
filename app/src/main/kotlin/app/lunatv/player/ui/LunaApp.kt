@@ -28,6 +28,9 @@ import app.lunatv.player.playback.PlaybackOwner
 import app.lunatv.player.playback.PlaybackMode
 import app.lunatv.player.playback.PlaybackSession
 import app.lunatv.player.playback.Media3Engine
+import app.lunatv.player.playback.prepareStartupLive
+import app.lunatv.core.PlaylistRef
+import kotlinx.coroutines.withTimeoutOrNull
 import app.lunatv.player.LunaApplication
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -157,6 +160,24 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         }
     } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Once per activity creation, not every return from fullscreen or foreground resume.
+    var startupPending by rememberSaveable { mutableStateOf(true) }
+    var startupRef by remember { mutableStateOf<PlaylistRef?>(null) }
+    LaunchedEffect(owner, lifecycle, startupPending) {
+        if (!startupPending) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (!startupPending) return@repeatOnLifecycle
+            try {
+                if (nav.section == Section.TV && !settingsOpen && owner.launch == null) {
+                    val launch = withTimeoutOrNull(4_000L) { graph.prepareStartupLive { startupRef = it } }
+                    if (startupPending && launch != null && owner.launch == null)
+                        owner.open(launch, PlaybackMode.FULLSCREEN)
+                }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { /* Missing/obsolete local channel: open ordinary TV browser. */ }
+            finally { startupPending = false }
+        }
+    }
     LaunchedEffect(graph, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { graph.epg.refreshWhileStarted() }
     }
@@ -205,22 +226,24 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     }
     // Section-specific BackHandlers are composed below and take precedence.
     // At the browse root Back is a menu fallback for remotes without MENU.
-    BackHandler(enabled = !menuOpen && !settingsOpen && !fullscreen && !busy) {
+    BackHandler(enabled = !startupPending && !menuOpen && !settingsOpen && !fullscreen && !busy) {
         if (nav.choosingSource) vm.back() else drawer.main()
     }
+
+    BackHandler(enabled = startupPending) { startupPending = false }
 
     val content = remember { FocusRequester() }
     val shell = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var shellHasFocus by remember { mutableStateOf(false) }
     var shellIsFocused by remember { mutableStateOf(false) }
-    val openMenu: (() -> Unit)? = if (busy || settingsOpen || fullscreen) null else ({ drawer.main() })
+    val openMenu: (() -> Unit)? = if (startupPending || busy || settingsOpen || fullscreen) null else ({ drawer.main() })
     val window = LocalWindowInfo.current
     val modalOpen = menuOpen || settingsOpen
     // Keep an invisible focus target only as a fallback for loading/empty
     // content. The actual guide, poster grid and library own normal focus.
-    LaunchedEffect(nav.section, fullscreen, modalOpen, busy, shellHasFocus) {
-        if (fullscreen || modalOpen || busy || shellHasFocus) return@LaunchedEffect
+    LaunchedEffect(nav.section, fullscreen, modalOpen, busy, shellHasFocus, startupPending) {
+        if (startupPending || fullscreen || modalOpen || busy || shellHasFocus) return@LaunchedEffect
         snapshotFlow { window.isWindowFocused }.first { it }
         repeat(2) { withFrameNanos { } }
         if (!shellHasFocus) runCatching {
@@ -238,14 +261,18 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             runCatching { target.requestFocus() }
         }
     }
-    val remote = browseRemote(prefs, !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
-    if (fullscreen && currentPlayback != null) {
+    val remote = browseRemote(prefs, !startupPending && !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
+    if (startupPending) {
+        Box(Modifier.fillMaxSize().background(C.Background), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 16.sp)
+        }
+    } else if (fullscreen && currentPlayback != null) {
         FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onNavigate = { section ->
             if (section == Section.SETTINGS) openSettings()
             else { owner.stop(); vm.select(section) }
         }, onExit = {
             // Only a live player opened from the TV catalog can return to its preview.
-            if (nav.section != Section.TV || appearance?.previewEnabled != true || !owner.returnToPreview())
+            if (startupRef != null || nav.section != Section.TV || appearance?.previewEnabled != true || !owner.returnToPreview())
                 owner.stop()
         })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
@@ -268,7 +295,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
                         onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
-                        onManage = { openSettings(SettingsPage.PLAYLISTS) })
+                        onManage = { openSettings(SettingsPage.PLAYLISTS) },
+                        initialLive = startupRef, onInitialLiveConsumed = { startupRef = null })
                     nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
                         favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     else -> savedSections.SaveableStateProvider(nav.section.name) {
@@ -280,7 +308,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             }
         }
     }
-    if (menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
+    if (!startupPending && menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
         label = { stringResource(it.label()) },
         onSelect = { section ->
             drawer.close()
@@ -292,7 +320,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 vm.select(section)
             }
         })
-    if (settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
+    if (!startupPending && settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {

@@ -15,6 +15,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class LibraryRepositoryTest {
+    @Test fun startupUsesMostRecentWatchedLiveChannelNotFavoritesOrVod() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("source", "Source", SourceKind.XTREAM)
+            db.sources().insert(SourceRow.from(source))
+            val repository = LibraryRepository(db)
+            val a = LibraryItem(LibraryKey(source.id, MediaKind.LIVE, "a"), "A")
+            val b = LibraryItem(LibraryKey(source.id, MediaKind.LIVE, "b"), "B")
+            repository.toggle(LibraryItem(LibraryKey(source.id, MediaKind.LIVE, "favorite"), "Favorite"))
+            assertNull(repository.lastLive())
+            repository.record(a, WatchProgress(), 100L)
+            repository.record(b, WatchProgress(), 200L)
+            repository.record(LibraryItem(LibraryKey(source.id, MediaKind.MOVIE, "film"), "Film"), WatchProgress(), 300L)
+            assertEquals(b.key, repository.lastLive())
+            repository.clearHistory()
+            assertNull(repository.lastLive())
+        } finally { db.close() }
+    }
+
     @Test fun archiveHistoryIsSeparateRetainsVerifiedProgressAndClearsWithHistory() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
