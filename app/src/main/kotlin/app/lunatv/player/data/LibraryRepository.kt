@@ -51,7 +51,9 @@ internal data class LibraryEntry(val item: LibraryItem, val favoriteAt: Long?, v
     override fun toString() = "LibraryEntry(redacted)"
 }
 internal data class ArchiveHistoryEntry(val item: ArchiveHistoryItem, val watchedAt: Long, val progress: WatchProgress)
-internal data class LibrarySnapshot(val entries: List<LibraryEntry>, val archives: List<ArchiveHistoryEntry>)
+internal data class ArchiveFavoriteEntry(val item: ArchiveHistoryItem, val favoriteAt: Long, val progress: WatchProgress)
+internal data class LibrarySnapshot(val entries: List<LibraryEntry>, val archives: List<ArchiveHistoryEntry>,
+                                    val archiveFavorites: List<ArchiveFavoriteEntry> = emptyList())
 
 internal class LibraryRepository(private val db: LunaDatabase,
     private val now: () -> Long = System::currentTimeMillis) {
@@ -70,17 +72,29 @@ internal class LibraryRepository(private val db: LunaDatabase,
             progress.completed, favoriteAt, watchedAt)
     }
     private val archiveKind = "ARCHIVE"
-    private fun decodeArchive(row: LibraryRow): ArchiveHistoryEntry? = runCatching {
+    private fun decodeArchiveItem(row: LibraryRow): ArchiveHistoryItem? = runCatching {
         val data = JSONObject(row.mediaId)
         val key = ArchiveHistoryKey(GuideChannelKey(row.sourceId, data.getString("channel")),
             data.getString("programme"), data.getLong("start"), data.getLong("end"))
-        require(key.digest == row.mediaKey && row.favoriteAt == null)
-        ArchiveHistoryEntry(ArchiveHistoryItem(key, row.title, data.getString("channelTitle")),
-            requireNotNull(row.watchedAt), WatchProgress(row.positionMs, row.durationMs, row.completed))
+        require(key.digest == row.mediaKey)
+        ArchiveHistoryItem(key, row.title, data.getString("channelTitle"))
     }.getOrNull()
+    private fun archiveProgress(row: LibraryRow) = if (row.watchedAt == null) WatchProgress()
+        else WatchProgress(row.positionMs, row.durationMs, row.completed)
+    private fun decodeArchive(row: LibraryRow): ArchiveHistoryEntry? {
+        val watched = row.watchedAt ?: return null
+        val item = decodeArchiveItem(row) ?: return null
+        return runCatching { ArchiveHistoryEntry(item, watched, archiveProgress(row)) }.getOrNull()
+    }
+    private fun decodeArchiveFavorite(row: LibraryRow): ArchiveFavoriteEntry? {
+        val favorite = row.favoriteAt ?: return null
+        val item = decodeArchiveItem(row) ?: return null
+        return runCatching { ArchiveFavoriteEntry(item, favorite, archiveProgress(row)) }.getOrNull()
+    }
     val snapshots = dao.observe().map { rows ->
+        val archives = rows.filter { it.kind == archiveKind }
         LibrarySnapshot(rows.filter { it.kind != archiveKind }.map(::decode),
-            rows.filter { it.kind == archiveKind && it.watchedAt != null }.mapNotNull(::decodeArchive))
+            archives.mapNotNull(::decodeArchive), archives.mapNotNull(::decodeArchiveFavorite))
     }.flowOn(Dispatchers.IO)
     val entries = snapshots.map { it.entries }
     // TV consumers do not need titles, playback progress or archive JSON.
@@ -118,14 +132,35 @@ internal class LibraryRepository(private val db: LunaDatabase,
                     .put("channelTitle", item.channelTitle.take(512).filterNot { it.isISOControl() })
                 dao.put(LibraryRow(key.channel.sourceId, archiveKind, key.digest, metadata.toString(),
                     item.title.take(512).filterNot { it.isISOControl() }, safe.positionMs, safe.durationMs,
-                    safe.completed, null, at))
+                    safe.completed, old?.favoriteAt, at))
                 dao.trimHistory(); dao.pruneEmpty()
             }
         }
 
-    suspend fun removeArchive(key: ArchiveHistoryKey) = withContext(Dispatchers.IO) {
+    /** Save an existing archive history identity, not a resolved stream URL.
+     * History and favorite timestamps are independent, as with ordinary VOD. */
+    suspend fun toggleArchiveFavorite(key: ArchiveHistoryKey) = withContext(Dispatchers.IO) {
         db.withTransaction {
-            dao.removeHistory(key.channel.sourceId, archiveKind, key.digest)
+            val row = dao.get(key.channel.sourceId, archiveKind, key.digest)
+                ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+            require(decodeArchiveItem(row)?.key == key)
+            if (row.favoriteAt != null) dao.removeFavorite(key.channel.sourceId, archiveKind, key.digest)
+            else {
+                val source = db.sources().get(key.channel.sourceId)
+                if (source == null || !source.enabled || !source.loadLive)
+                    throw ProviderException(ProviderFailure.UNSUPPORTED)
+                dao.put(LibraryRow(row.sourceId, row.kind, row.mediaKey, row.mediaId, row.title,
+                    row.positionMs, row.durationMs, row.completed, now(), row.watchedAt))
+                dao.trimFavorites()
+            }
+            dao.pruneEmpty()
+        }
+    }
+
+    suspend fun removeArchive(key: ArchiveHistoryKey, favorite: Boolean = false) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            if (favorite) dao.removeFavorite(key.channel.sourceId, archiveKind, key.digest)
+            else dao.removeHistory(key.channel.sourceId, archiveKind, key.digest)
             dao.pruneEmpty()
         }
     }

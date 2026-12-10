@@ -37,8 +37,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             archives = snapshot.archives.filter {
                 val channel = it.item.key.channel
                 policies[channel.sourceId]?.channelVisible(channel.mediaId) != false
+            }, archiveFavorites = snapshot.archiveFavorites.filter {
+                val channel = it.item.key.channel
+                policies[channel.sourceId]?.channelVisible(channel.mediaId) != false
             })
     }
+    val sourceKinds = graph.sources.sources.map { sources -> sources.associate { it.id to it.kind } }.distinctUntilChanged()
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
     private val mutableSeries = MutableStateFlow<LibrarySeriesRoute?>(null)
@@ -108,7 +112,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun toggle(item: LibraryItem) = mutate { library.toggle(item) }
     fun remove(key: LibraryKey, favorite: Boolean) = mutate { library.remove(key, favorite) }
     fun clearHistory() = mutate { library.clearHistory() }
-    fun removeArchive(key: ArchiveHistoryKey) = mutate { library.removeArchive(key) }
+    fun removeArchive(key: ArchiveHistoryKey, favorite: Boolean = false) = mutate { library.removeArchive(key, favorite) }
+    fun toggleArchiveFavorite(key: ArchiveHistoryKey) = mutate { library.toggleArchiveFavorite(key) }
     fun dismissError() { mutableError.value = false }
     private fun mutate(action: suspend () -> Unit) {
         if (mutation?.isActive == true) return
@@ -120,11 +125,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
     fun cancelLaunch() { playJob?.cancel() }
 
-    fun playArchive(entry: ArchiveHistoryEntry, launch: (PlaybackLaunch) -> Unit) {
+    fun playArchive(item: ArchiveHistoryItem, progress: WatchProgress, launch: (PlaybackLaunch) -> Unit) {
         playJob?.cancel()
         playJob = viewModelScope.launch {
             try {
-                val key = entry.item.key
+                val key = item.key
                 val source = reader.sources.first().firstOrNull { it.sourceId == key.channel.sourceId }
                     ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val visibility = LiveQueueVisibility(listOf(source), emptyMap(), useGroups = false)
@@ -138,7 +143,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 // Do not store provider recording IDs (which may be signed URLs) in history.
                 // Re-read the exact original programme from the current published EPG.
-                val original = entry.item.programme()
+                val original = item.programme()
                 val programme = graph.guideRepository(listOf(rows[position]))
                     .cachedSchedules(listOf(key.channel), GuideWindow(key.startMs, key.startMs + 1L))
                     ?.firstOrNull()?.programmes?.firstOrNull {
@@ -149,7 +154,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index, visibility = visibility)
                 val next = queue.archiveLaunch(position, programme, preferences,
                     segmentResolver = { ref, item, offset -> reader.resolveArchiveSegment(ref, item, offset) },
-                    resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek, serverSeekStepMs = capability.serverSeekStepMs) { ref, item ->
+                    resumeMs = progress.resumeMs, serverResume = capability.serverSeek, serverSeekStepMs = capability.serverSeekStepMs) { ref, item ->
                     reader.resolveArchive(ref, item)
                 } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 launch(next)

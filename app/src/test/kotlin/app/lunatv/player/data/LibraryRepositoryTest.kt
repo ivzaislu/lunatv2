@@ -126,6 +126,37 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun archiveFavoritesSurviveHistoryClearAndPreserveProgressOnReplay() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.M3U)))
+            val repository = LibraryRepository(db) { 1234L }
+            val item = ArchiveHistoryItem.from(
+                GuideProgramme(GuideChannelKey("source", "channel"), "past", 1_000L, 301_000L, "Past"), "Channel")
+            repository.recordArchive(item, WatchProgress(120_000L, 300_000L), 100L)
+            repository.toggleArchiveFavorite(item.key)
+            assertEquals(1234L, repository.snapshots.first().archiveFavorites.single().favoriteAt)
+            repository.recordArchive(item, WatchProgress(150_000L, 300_000L), 200L)
+            assertEquals(150_000L, repository.snapshots.first().archiveFavorites.single().progress.resumeMs)
+            repository.clearHistory()
+            val cleared = repository.snapshots.first()
+            assertTrue(cleared.archives.isEmpty())
+            assertEquals(item, cleared.archiveFavorites.single().item)
+            assertEquals(0L, cleared.archiveFavorites.single().progress.resumeMs)
+            repository.recordArchive(item, WatchProgress(60_000L, 300_000L), 300L)
+            repository.removeArchive(item.key, favorite = true)
+            val removed = repository.snapshots.first()
+            assertTrue(removed.archiveFavorites.isEmpty())
+            assertEquals(60_000L, removed.archives.single().progress.resumeMs)
+            repository.toggleArchiveFavorite(item.key)
+            repository.removeArchive(item.key)
+            assertTrue(repository.snapshots.first().archives.isEmpty())
+            assertEquals(item, repository.snapshots.first().archiveFavorites.single().item)
+            db.sources().delete("source")
+            assertTrue(repository.snapshots.first().archiveFavorites.isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun directProgressReadsOnlyWatchedIdentityAndRespectsHistoryClear() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
