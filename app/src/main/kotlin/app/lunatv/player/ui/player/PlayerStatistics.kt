@@ -14,12 +14,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.player.R
-import app.lunatv.player.playback.PlaybackState
+import app.lunatv.player.playback.PlaybackSession
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.ui.theme.LunaColors as C
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun PlayerStatistics(state: PlaybackState, attempt: Int, afr: Boolean, modifier: Modifier) {
+internal fun PlayerStatistics(session: PlaybackSession, afr: Boolean, modifier: Modifier) {
+    val snapshot by session.state.collectAsStateWithLifecycle()
+    val state = snapshot.playback
+    val attempt = snapshot.attempt
     val activity = LocalContext.current as? Activity
     val hz by produceState<Float?>(null, activity) {
         while (true) {

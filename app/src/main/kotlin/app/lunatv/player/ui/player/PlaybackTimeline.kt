@@ -22,14 +22,24 @@ import java.util.Date
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
-import app.lunatv.player.playback.PlaybackState
+import app.lunatv.player.playback.PlaybackSession
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lunatv.player.ui.theme.lunaFrame
 import app.lunatv.player.ui.theme.LunaColors as C
 
 @Composable
-internal fun PlaybackTimeline(state: PlaybackState, target: Long?, interactive: Boolean,
+internal fun PlaybackTimeline(session: PlaybackSession, target: Long?, interactive: Boolean,
                               focus: FocusRequester, programme: GuideProgramme? = null,
-                              archiveOffsetMs: Long = 0L, serverSeek: Boolean = false, serverSeekStepMs: Long = 1000L, onFocused: (Boolean) -> Unit) {
+                              onFocused: (Boolean) -> Unit) {
+    val flow = remember(session) { session.state.map { it.osdTimelineState() }.distinctUntilChanged() }
+    val state by flow.collectAsStateWithLifecycle(initialValue = session.state.value.osdTimelineState())
+    // Offset, position and buffer are from the same session snapshot, including
+    // server-side archive seeks. No fast counters read by the OSD parent.
+    val archiveOffsetMs = state.archiveOffsetMs
+    val serverSeek = programme != null && state.archiveServerSeek
+    val serverSeekStepMs = state.archiveServerSeekStepMs
     val mediaDuration = state.durationMs?.takeIf { it > 0 }
     val duration = programme?.let(ArchiveSeekPolicy::duration) ?: mediaDuration ?: return
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }

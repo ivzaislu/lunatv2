@@ -56,12 +56,13 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
     var stats by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf(false) }
     var guide by remember { mutableStateOf(false) }
-    val motionVisible = !channels && !guide && (stats || overlay != Overlay.NONE)
-    val uiFlow = remember(session, motionVisible) {
-        session.state.map { if (motionVisible) it else it.withoutMotion() }.distinctUntilChanged()
+    // Keep fast-moving position and diagnostics out of the parent composition,
+    // including while OSD is visible. Only visible timeline/statistics children collect them.
+    val uiFlow = remember(session) {
+        session.state.map { it.osdControlsState() }.distinctUntilChanged()
     }
     val sessionState by uiFlow.collectAsStateWithLifecycle(
-        initialValue = session.state.value.let { if (motionVisible) it else it.withoutMotion() })
+        initialValue = session.state.value.osdControlsState())
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val ended = sessionState.stage == ConnectionStage.FINISHED && state.phase == PlayPhase.ENDED
@@ -91,7 +92,7 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
         if (serverSeek) maxOf(ArchiveSeekPolicy.serverLimit(archive, serverStep), nativeEnd ?: 0L) else nativeEnd
     } else state.durationMs?.takeIf { finite && state.seekable && it > 0 }
     // Read the real session position at the moment of a remote action.
-    // The hidden-OSD projection intentionally omits fast-moving counters.
+    // The parent OSD projection intentionally omits fast-moving counters.
     fun currentSeekPosition(): Long {
         val actual = session.state.value
         val playback = actual.playback
@@ -289,11 +290,10 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
         if (!waiting && !terminal && overlay != Overlay.NONE) {
             val largeLiveInfo = overlay == Overlay.INFO && state.kind == PlaybackKind.LIVE && liveTarget != null
             OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite, raisedInfo = largeLiveInfo) {
-                OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref,
+                OsdInfo(state.osdInfoState(), info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref,
                     largeLiveInfo = largeLiveInfo)
                 if (canSeek || archive != null) {
-                    PlaybackTimeline(state, pendingSeek, canSeek && options && picker == null, timeline, programme = archive,
-                        archiveOffsetMs = archiveOffset, serverSeek = serverSeek, serverSeekStepMs = serverStep) { focused ->
+                    PlaybackTimeline(session, pendingSeek, canSeek && options && picker == null, timeline, programme = archive) { focused ->
                         val wasFocused = timelineFocused
                         timelineFocused = focused
                         if (wasFocused && !focused) { pendingSeek = null; focusTimeline = false }
@@ -373,7 +373,7 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
             }
         }
         if (stats && !guide && !channels && !waiting && !terminal) {
-            PlayerStatistics(state, sessionState.attempt, prefs.autoFrameRate,
+            PlayerStatistics(session, prefs.autoFrameRate,
                 Modifier.align(Alignment.TopStart).padding(16.dp))
         }
 

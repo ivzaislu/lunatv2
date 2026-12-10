@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -48,11 +49,7 @@ internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INF
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
-internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences(), liveRef: PlaylistRef? = null, largeLiveInfo: Boolean = false) {
-    val context = LocalContext.current
-    val clock by produceState(initialValue = System.currentTimeMillis(), key1 = appearance.showOsdClock) {
-        if (appearance.showOsdClock) while (true) { value = System.currentTimeMillis(); delay(1000) }
-    }
+internal fun OsdInfo(state: OsdInfoState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences(), liveRef: PlaylistRef? = null, largeLiveInfo: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         val logoModifier = Modifier.size(if (compact) 44.dp else 58.dp)
         if (liveRef != null && appearance.showChannelLogos) {
@@ -63,7 +60,8 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(info?.sourceName?.takeIf { it.isNotBlank() }?.take(120) ?: stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The enlarged live INFO overlay needs no playlist-name row.
+            if (!largeLiveInfo) Text(info?.sourceName?.takeIf { it.isNotBlank() }?.take(120) ?: stringResource(if (state.kind == PlaybackKind.LIVE) R.string.nav_tv else R.string.nav_movies), color = C.Secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(listOfNotNull(info?.number?.takeIf { appearance.showChannelNumbers && it.isNotBlank() }?.take(12),
                     info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(
@@ -71,20 +69,42 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (state.kind == PlaybackKind.ARCHIVE) C.Accent else C.Text, fontSize = if (liveRef != null) (if (largeLiveInfo) 28.sp else 24.sp) else if (compact) 20.sp else 23.sp,
                     fontWeight = if (liveRef != null) FontWeight.Bold else FontWeight.SemiBold)
-                val badges = listOfNotNull(
-                    state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
-                    state.frameRate?.let { "%.2f fps".format(it).replace(Regex("([.,])00 fps$"), " fps") },
-                    state.audioCodec?.substringAfter('/')
-                )
-                if (appearance.showOsdTechnical) badges.forEach { badge ->
-                    Text(badge, modifier = Modifier.background(C.Raised, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
+                if (appearance.showOsdTechnical) {
+                    val configuration = LocalConfiguration.current
+                    val badges = remember(state.height, state.frameRate, state.audioCodec, configuration) {
+                        listOfNotNull(
+                            state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
+                            state.frameRate?.let { "%.2f fps".format(it).replace(Regex("([.,])00 fps$"), " fps") },
+                            state.audioCodec?.substringAfter('/')
+                        )
+                    }
+                    badges.forEach { badge ->
+                        Text(badge, modifier = Modifier.background(C.Raised, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
+                    }
                 }
             }
             if (liveRef != null && state.kind == PlaybackKind.LIVE) GuideNowNextBlock(liveRef, compact = true, largeText = largeLiveInfo)
         }
-        if (appearance.showOsdClock) Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        if (appearance.showOsdClock) OsdClock()
     }
+}
+
+/** Local, minute-aligned clock; no clock ticks in the OSD header or button tree. */
+@Composable
+private fun OsdClock() {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val clock by produceState(
+        initialValue = android.text.format.DateFormat.getTimeFormat(context).format(Date()),
+        context, configuration) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            value = android.text.format.DateFormat.getTimeFormat(context).format(Date(now))
+            delay(60_000L - Math.floorMod(now, 60_000L))
+        }
+    }
+    Text(clock, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -107,10 +127,17 @@ internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
-        val scaled = Density((widthPx / 960f).coerceAtLeast(0.5f), density.fontScale)
+        val scaled = remember(widthPx, density.fontScale) {
+            Density((widthPx / 960f).coerceAtLeast(0.5f), density.fontScale)
+        }
+        val backdrop = remember(opacity, vod) {
+            val color = Color.Black.copy(alpha = opacity / 100f)
+            if (vod) Modifier.background(color) else Modifier.background(
+                Brush.verticalGradient(0f to Color.Transparent, 1f to color))
+        }
         CompositionLocalProvider(LocalDensity provides scaled) {
             Column(Modifier.fillMaxWidth()
-                .then(if (vod) Modifier.background(Color.Black.copy(alpha = opacity / 100f)) else Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f))))
+                .then(backdrop)
                 .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 40.dp, bottom = if (raisedInfo) 32.dp else 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
