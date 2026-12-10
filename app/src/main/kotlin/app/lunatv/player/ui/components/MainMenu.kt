@@ -24,6 +24,7 @@ import androidx.tv.material3.Text
 import androidx.tv.material3.LocalContentColor
 import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
+import app.lunatv.player.navigation.menuSections
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.theme.LunaDimensions as D
@@ -79,6 +80,7 @@ internal fun Modifier.openMenuOnLeft(open: (() -> Unit)?): Modifier = if (open =
 /** A single modal panel; changing level replaces its contents, not its window. */
 @Composable
 internal fun MainMenu(drawer: LeftDrawerState, section: Section,
+                      hasVPortal: Boolean = false,
                       label: @Composable (Section) -> String, onSelect: (Section) -> Unit) {
     val model = drawer.provider?.invoke()
     val main = drawer.level == LeftLevel.MAIN || model == null
@@ -115,7 +117,8 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
             // Only the active level exists in the focus tree.
             if (main) {
                 val focus = remember { FocusRequester() }
-                val entries = remember { Section.entries.filterNot { it == Section.SETTINGS } }
+                val entries = remember(hasVPortal) { menuSections(hasVPortal).filterNot { it == Section.SETTINGS } }
+                val focusSection = if (section in entries || section == Section.SETTINGS) section else Section.TV
                 val list = rememberLazyListState()
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                     Text(stringResource(R.string.brand), color = C.Accent, style = T.Brand)
@@ -130,7 +133,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                             verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                             items(entries, key = { it.name }) { item ->
                                 MainMenuRow(item, label(item), item == section, { dismiss(item) },
-                                    Modifier.then(if (item == section) Modifier.focusRequester(focus) else Modifier))
+                                    Modifier.then(if (item == focusSection) Modifier.focusRequester(focus) else Modifier))
                             }
                         }
                     }
@@ -138,8 +141,8 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                         { dismiss(Section.SETTINGS) }, Modifier.then(if (section == Section.SETTINGS)
                             Modifier.focusRequester(focus) else Modifier))
                 }
-                LaunchedEffect(section) {
-                    val index = entries.indexOf(section)
+                LaunchedEffect(focusSection, entries) {
+                    val index = entries.indexOf(focusSection)
                     repeat(10) { attempt ->
                         withFrameNanos {}
                         if (attempt == 0 && index >= 0 &&

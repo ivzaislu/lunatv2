@@ -16,6 +16,12 @@ class NavigationTest {
         assertEquals(Navigation(), Navigation(Section.SERIES).back())
         assertNull(Navigation().back())
     }
+    @Test fun vportalMenuEntryIsConditionalAndOtherSectionsKeepTheirOrder() {
+        val standard = listOf(Section.TV, Section.MOVIES, Section.SERIES,
+            Section.FAVORITES, Section.HISTORY, Section.SETTINGS)
+        assertEquals(standard, menuSections(false))
+        assertEquals(standard.take(3) + Section.VPORTAL + standard.drop(3), menuSections(true))
+    }
     @Test fun changingSectionClearsSourcePicker() {
         val changed = Navigation().addSource().choose(SourceKind.STALKER).select(Section.SETTINGS)
         assertEquals(Navigation(Section.SETTINGS), changed)

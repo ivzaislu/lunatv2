@@ -189,7 +189,7 @@ class LibraryRepositoryTest {
             assertTrue(repository.entries.first().isEmpty())
         } finally { db.close() }
     }
-    @Test fun vodSourcesRespectIndependentMovieAndSeriesFlags() = runBlocking {
+    @Test fun vodSourcesRespectIndependentStandardFlagsAndUnifiedPortalFlags() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
             val dao = db.sources()
@@ -211,13 +211,23 @@ class LibraryRepositoryTest {
             assertEquals(SourceKind.VPORTAL.name, dao.movieSource("v")?.kind)
             assertEquals(SourceKind.VPORTAL.name, dao.seriesSource("v")?.kind)
             val portal = candidates.single { it.id == "v" }
+            assertEquals(listOf("v"), dao.vportalSources().first().map { it.id })
             dao.update(SourceRow.from(portal.copy(loadMovies = false)))
-            assertNull(dao.movieSource("v"))
+            assertNotNull(dao.movieSource("v"))
             assertNotNull(dao.seriesSource("v"))
+            assertEquals(listOf("v"), dao.vportalSources().first().map { it.id })
             dao.update(SourceRow.from(portal.copy(loadSeries = false)))
             assertNotNull(dao.movieSource("v"))
+            assertNotNull(dao.seriesSource("v"))
+            assertEquals(listOf("v"), dao.vportalSources().first().map { it.id })
+            dao.update(SourceRow.from(portal.copy(loadMovies = false, loadSeries = false)))
+            assertTrue(dao.vportalSources().first().isEmpty())
+            assertNull(dao.movieSource("v"))
             assertNull(dao.seriesSource("v"))
+            dao.update(SourceRow.from(portal))
+            assertEquals(listOf("v"), dao.vportalSources().first().map { it.id })
             dao.setEnabled("v", false)
+            assertTrue(dao.vportalSources().first().isEmpty())
             assertNull(dao.movieSource("v"))
             assertNull(dao.seriesSource("v"))
             assertEquals(SourceKind.STALKER.name, dao.seriesSource("s")?.kind)

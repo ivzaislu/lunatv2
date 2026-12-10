@@ -106,7 +106,7 @@ private fun Section.label() = when (this) {
     Section.TV -> R.string.nav_tv
     Section.MOVIES -> R.string.nav_movies
     Section.SERIES -> R.string.nav_series
-    Section.VPORTAL -> R.string.nav_vportal_catalog
+    Section.VPORTAL -> R.string.source_vportal
     Section.FAVORITES -> R.string.nav_favorites
     Section.HISTORY -> R.string.nav_history
     Section.SETTINGS -> R.string.nav_settings
@@ -138,6 +138,8 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     var sourceEditSection by remember { mutableStateOf(SourceEditSection.ALL) }
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
+    val portalSources by graph.sources.vportalSources.collectAsStateWithLifecycle(initialValue = null)
+    val hasVPortal = portalSources?.isNotEmpty() == true
     val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context)),
         recordArchive = { item, progress ->
             val at = System.currentTimeMillis()
@@ -272,6 +274,12 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             runCatching { target.requestFocus() }
         }
     }
+    // A confirmed empty source list may remove the current section. Do not
+    // interrupt a running fullscreen playback when a source is disabled.
+    LaunchedEffect(portalSources, nav.section, fullscreen) {
+        if (portalSources?.isEmpty() == true && nav.section == Section.VPORTAL && !fullscreen)
+            vm.select(Section.TV)
+    }
     val remote = browseRemote(prefs, !startupPending && !busy && !settingsOpen && !menuOpen && !fullscreen, { openMenu?.invoke() }, { openSettings() })
     if (startupPending) {
         Box(Modifier.fillMaxSize().background(C.Background), contentAlignment = Alignment.Center) {
@@ -280,7 +288,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     } else if (fullscreen && currentPlayback != null) {
         FullscreenPlayer(currentPlayback, owner, onOpenSettings = { openSettings() }, onNavigate = { section ->
             if (section == Section.SETTINGS) openSettings()
-            else { owner.stop(); vm.select(section) }
+            else if (section != Section.VPORTAL || hasVPortal) { owner.stop(); vm.select(section) }
         }, onExit = {
             // Only a live player opened from the TV catalog can return to its preview.
             if (startupRef != null || nav.section != Section.TV || appearance?.previewEnabled != true || !owner.returnToPreview())
@@ -320,11 +328,12 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         }
     }
     if (!startupPending && menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
+        hasVPortal = hasVPortal,
         label = { stringResource(it.label()) },
         onSelect = { section ->
             drawer.close()
             if (section == Section.SETTINGS) openSettings()
-            else if (section != nav.section) {
+            else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
                 owner.closePreview()
                 settingsPage = SettingsPage.ROOT
                 sourceVm.clear()

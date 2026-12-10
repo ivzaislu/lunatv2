@@ -37,6 +37,7 @@ import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.R
 import app.lunatv.player.navigation.Section
+import app.lunatv.player.navigation.menuSections
 import app.lunatv.player.playback.LiveTarget
 import app.lunatv.player.playback.LiveZap
 import app.lunatv.player.ui.components.LiveLogo
@@ -108,6 +109,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                               onNavigate: ((Section) -> Unit)?, onClosed: () -> Unit, showNumbers: Boolean = true, showLogos: Boolean = true,
                               onArchive: ((LiveZap, Int, GuideProgramme) -> Unit)? = null, archiveProgramme: GuideProgramme? = null) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val portals by graph.sources.vportalSources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val mainSections = remember(portals.isNotEmpty()) { menuSections(portals.isNotEmpty()) }
     var level by remember { mutableStateOf(LiveLevel.CHANNELS) }
     var selectedQueue by remember(target.queue) { mutableStateOf(target.queue) }
     val rows = selectedQueue.rows
@@ -287,12 +290,12 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                             if (i + 1 == active) Modifier.focusRequester(menuFocus) else Modifier, selected = group == g.id, categoryTitle = true)
                                     }
                                 }
-                                LiveLevel.MAIN -> itemsIndexed(Section.entries.toList(), key = { _, section -> section.name }) { i, section ->
+                                LiveLevel.MAIN -> itemsIndexed(mainSections, key = { _, section -> section.name }) { i, section ->
                                     LiveOverlayRow(stringResource(when (section) {
                                         Section.TV -> R.string.nav_tv
                                         Section.MOVIES -> R.string.nav_movies
                                         Section.SERIES -> R.string.nav_series
-                                        Section.VPORTAL -> R.string.nav_vportal_catalog
+                                        Section.VPORTAL -> R.string.source_vportal
                                         Section.FAVORITES -> R.string.nav_favorites
                                         Section.HISTORY -> R.string.nav_history
                                         Section.SETTINGS -> R.string.nav_settings

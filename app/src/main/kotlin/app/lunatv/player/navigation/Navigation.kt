@@ -1,6 +1,10 @@
 package app.lunatv.player.navigation
 
 enum class Section { TV, MOVIES, SERIES, VPORTAL, FAVORITES, HISTORY, SETTINGS }
+
+/** Provider-specific navigation is visible only while its catalogue is available. */
+internal fun menuSections(hasVPortal: Boolean): List<Section> =
+    Section.entries.filter { it != Section.VPORTAL || hasVPortal }
 typealias SourceKind = app.lunatv.core.SourceKind
 
 data class Navigation(
