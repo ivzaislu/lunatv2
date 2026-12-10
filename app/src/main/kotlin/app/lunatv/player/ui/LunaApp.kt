@@ -120,13 +120,7 @@ internal fun SourceKind.label() = when (this) {
 @Composable
 fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
-    val sources by sourceVm.sources.collectAsStateWithLifecycle()
-    val catalogs by sourceVm.catalogSummaries.collectAsStateWithLifecycle()
-    val importProgress by sourceVm.importProgress.collectAsStateWithLifecycle()
-    val checkStates by sourceVm.checkStates.collectAsStateWithLifecycle()
-    val editing by sourceVm.editing.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
-    val error by sourceVm.error.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
     val drawer = remember { LeftDrawerState() }
     val vodMemory = remember { VodBrowseMemory() }
@@ -140,7 +134,6 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     var selectedPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistChild by remember { mutableStateOf<PlaylistSettingsChild?>(null) }
     var sourceEditSection by remember { mutableStateOf(SourceEditSection.ALL) }
-    val updatingAll by sourceVm.updatingAll.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
     val owner = remember(context) { PlaybackOwner(PlaybackSession(Media3Engine(context)),
@@ -227,7 +220,7 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         val picker = sourcePicker
         if (picker != null) {
             sourceVm.clear()
-            sourcePicker = if (editing != null || picker.source == null) null else picker.copy(source = null)
+            sourcePicker = if (sourceVm.editing.value != null || picker.source == null) null else picker.copy(source = null)
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else closeSettings()
     }
@@ -330,6 +323,13 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
     if (!startupPending && settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->
+        val sources by sourceVm.sources.collectAsStateWithLifecycle()
+        val catalogs by sourceVm.catalogSummaries.collectAsStateWithLifecycle()
+        val importProgress by sourceVm.importProgress.collectAsStateWithLifecycle()
+        val checkStates by sourceVm.checkStates.collectAsStateWithLifecycle()
+        val editing by sourceVm.editing.collectAsStateWithLifecycle()
+        val error by sourceVm.error.collectAsStateWithLifecycle()
+        val updatingAll by sourceVm.updatingAll.collectAsStateWithLifecycle()
         CompositionLocalProvider(LocalSettingsBack provides innerSettingsBack) {
         SettingsPageHost(settingsPages) {
         Column(Modifier.fillMaxSize().testTag("settings_drawer"), verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
