@@ -223,6 +223,58 @@ class ArtworkLoaderTest {
         }
     }
 
+    @Test fun queuedBackgroundVodLeavesOneSlotForVisiblePosterAndOneForLive() = runBlocking {
+        MockWebServer().use { server ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    if (request.path?.startsWith("/background") == true)
+                        release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = "vod:source"
+            fun stripe(url: String) = (app.lunatv.core.ArtworkPolicy.cacheKey(scope, url, 128).hashCode() and Int.MAX_VALUE) % 64
+            val background = (0..100).map { server.url("/background-$it").toString() }
+                .distinctBy(::stripe).take(2)
+            val visible = (0..100).map { server.url("/visible-$it").toString() }
+                .first { url -> background.none { stripe(it) == stripe(url) } }
+            val loader = ArtworkLoader()
+            val jobs = background.map { url -> async { loader.load(scope, listOf(url), 128, backgroundVod = true) } }
+            try {
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (server.requestCount < 1) kotlinx.coroutines.delay(10)
+                }
+                kotlinx.coroutines.withTimeout(2_000) {
+                    assertNull(loader.load(scope, listOf(visible), 128))
+                    assertNull(loader.load("epg-live", listOf(server.url("/live.png").toString()), 128, channelLogo = true))
+                }
+                assertEquals(3, server.requestCount)
+            } finally { release.countDown(); jobs.awaitAll() }
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun speculativeVodNeverEvictsExistingBitmapOrPoisonsMissCache() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png")
+                .setBody(okio.Buffer().write(png()))) }
+            val scope = "vod:source"
+            val first = server.url("/visible.png").toString()
+            val next = server.url("/next.png").toString()
+            val bytes = png()
+            val weight = requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)).allocationByteCount
+            val loader = ArtworkLoader(ramBytes = weight * 2)
+            val bitmap = requireNotNull(loader.load(scope, listOf(first), 128))
+            assertNull(loader.load(scope, listOf(next), 128, backgroundVod = true, prefetch = true))
+            assertSame(bitmap, loader.cachedCandidate(scope, listOf(first), 128))
+            assertFalse(loader.knownUnavailable(scope, next, 128))
+            assertEquals(1, server.requestCount)
+            assertNotNull(loader.load(scope, listOf(next), 128))
+            assertEquals(2, server.requestCount)
+        }
+    }
+
     @Test fun concurrentMissingLogosShareOneRequestAndRetryAfterExpiry() = runBlocking {
         MockWebServer().use { server ->
             repeat(8) { server.enqueue(MockResponse().setResponseCode(404)) }

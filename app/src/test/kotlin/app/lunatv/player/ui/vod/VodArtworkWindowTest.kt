@@ -19,6 +19,17 @@ class VodArtworkWindowTest {
 
     private val rows = List(100) { i -> VodItem(VodKey("source", MediaKind.MOVIE, i.toString()), "Film $i") }
 
+    @Test fun visibleMissingPostersHavePriorityOverOptionalMetadataAndAdjacentRows() {
+        val order = vodMetadataOrder(100, 10) { it == 8 || it == 12 || it == 17 }
+        assertEquals(setOf(8, 12), order.take(2).toSet())
+        assertEquals((7..13).toSet(), order.take(7).toSet())
+        assertEquals((0..20).toSet(), order.toSet())
+        assertEquals(listOf(17, 3), vodAdjacentPosterIndices(100, 10))
+        assertEquals(listOf(7), vodAdjacentPosterIndices(100, 0))
+        assertEquals(listOf(15, 6), vodAdjacentPosterIndices(16, 13))
+        assertTrue(vodAdjacentPosterIndices(0, 0).isEmpty())
+    }
+
     @Test fun preparationStartsWithFocusAndNeighborsAndStaysWithinThreeRows() {
         val indices = vodPreparationIndices(100, 10)
         assertEquals(listOf(10, 11, 9, 17, 3), indices.take(5))

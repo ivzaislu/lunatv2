@@ -151,8 +151,22 @@ internal fun vodPreparationIndices(count: Int, focused: Int): List<Int> {
     }.distinct().take(VOD_POSTER_COLUMNS * 3)
 }
 
-/** Fixed first-row gate: the loader may fail or time out, but no provider-to-TMDB
- * replacement is needed for a successfully prepared card. */
+/** Current-row items without a usable poster decision come before optional
+ * metadata for cards that already have a provider image. Adjacent rows last. */
+internal fun vodMetadataOrder(count: Int, focused: Int, needsPoster: (Int) -> Boolean): List<Int> {
+    val window = vodPreparationIndices(count, focused)
+    val visible = vodInitialRowIndices(count, focused).toSet()
+    val (current, adjacent) = window.partition { it in visible }
+    val (missing, ready) = current.partition(needsPoster)
+    return missing + ready + adjacent
+}
+
+/** At most the same-column item in each neighboring already loaded row. */
+internal fun vodAdjacentPosterIndices(count: Int, focused: Int): List<Int> =
+    if (focused !in 0 until count) emptyList() else listOfNotNull(
+        vodVerticalTarget(focused, count, true, false), vodVerticalTarget(focused, count, false, false))
+
+/** The current focusable row, independent of lazy-grid composition. */
 internal fun vodInitialRowIndices(count: Int, focused: Int): List<Int> {
     if (focused !in 0 until count) return emptyList()
     val start = vodRowStart(focused)

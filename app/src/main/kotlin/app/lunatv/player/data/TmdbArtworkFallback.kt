@@ -9,13 +9,14 @@ internal const val VOD_ROOT_POSTER_SIDE = 384
 
 /** Only a completed failed load is temporarily missing. No provider metadata mutation. */
 internal suspend fun ArtworkLoader.failedProviderArtwork(item: VodItem, policy: TmdbEnrichmentPolicy,
-    probePoster: Boolean = true, probeBackdrop: Boolean = true): Set<TmdbField> {
+    probePoster: Boolean = true, probeBackdrop: Boolean = true,
+    backgroundVod: Boolean = false): Set<TmdbField> {
     val scope = "vod:${item.key.sourceId}"
     val p = item.providerMetadata
     suspend fun failed(urls: List<String?>, side: Int, probe: Boolean): Boolean {
         val valid = urls.mapNotNull(ArtworkPolicy::url).distinct()
         if (valid.isEmpty()) return false
-        if (probe) withTimeoutOrNull(1200L) { load(scope, valid, side) }
+        if (probe) withTimeoutOrNull(1200L) { load(scope, valid, side, backgroundVod = backgroundVod) }
         return valid.all { knownUnavailable(scope, it, side) }
     }
     val result = mutableSetOf<TmdbField>()
