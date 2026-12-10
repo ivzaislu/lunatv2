@@ -268,6 +268,7 @@ class ArtworkLoaderTest {
             val bitmap = requireNotNull(loader.load(scope, listOf(first), 128))
             assertNull(loader.load(scope, listOf(next), 128, backgroundVod = true, prefetch = true))
             assertSame(bitmap, loader.cachedCandidate(scope, listOf(first), 128))
+            assertNull(loader.load(scope, listOf(next, first), 128, backgroundVod = true, prefetch = true))
             assertFalse(loader.knownUnavailable(scope, next, 128))
             assertEquals(1, server.requestCount)
             assertNotNull(loader.load(scope, listOf(next), 128))

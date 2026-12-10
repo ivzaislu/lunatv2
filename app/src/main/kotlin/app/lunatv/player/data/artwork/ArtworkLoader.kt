@@ -199,6 +199,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             if (cacheOnly) continue
             // Speculation may use spare RAM only; never evict a visible bitmap.
             fun roomFor(bytes: Int) = cache.maxSize() - cache.size() >= bytes
+            var capacityRefused = false
             suspend fun networkImage(): Bitmap? = networkStripes[stripe].withLock {
                 cached(cache, key, ttlMs)?.let {
                     diagnostics.event(origin, LogoEvent.CACHE_HIT)
@@ -208,7 +209,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                     diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
                     return@withLock null
                 }
-                if (prefetch && !roomFor(maxSide * maxSide * 4)) return@withLock null
+                if (prefetch && !roomFor(maxSide * maxSide * 4)) {
+                    capacityRefused = true
+                    return@withLock null
+                }
                 val network: suspend () -> Bitmap? = {
                     networkPermits.withPermit {
                     // Only an already admitted live request may finish after a row
@@ -232,7 +236,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                                     true
                                 }
                             }
-                            if (!admitted) return@fetch null
+                            if (!admitted) {
+                                capacityRefused = true
+                                return@fetch null
+                            }
                             if (channelLogo && fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
                                 fetched.bytes?.let { bytes ->
                                     // Cache the actual small picon rather than a multi-
@@ -271,6 +278,9 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             val bitmap = if (backgroundVod && !channelLogo) vodBackgroundPermits.withPermit { networkImage() }
                 else networkImage()
             if (bitmap != null) return bitmap
+            // A skipped preferred URL is not a failed image: don't select a
+            // lower-priority provider fallback just because speculative RAM is full.
+            if (capacityRefused) return null
         }
         return null
     }
