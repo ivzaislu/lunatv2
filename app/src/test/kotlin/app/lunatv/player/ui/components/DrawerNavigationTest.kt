@@ -5,6 +5,7 @@ import org.junit.Test
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import app.lunatv.player.ui.theme.LunaColors
+import app.lunatv.player.navigation.Section
 
 class DrawerNavigationTest {
     private fun model(source: String?) = DrawerCategories("Groups",
@@ -90,6 +91,16 @@ class DrawerNavigationTest {
         assertEquals(main.total - compact.rail, drawerContentShift(main, compact.rail))
         assertTrue(main.total > groups.total)
         assertEquals(DrawerBackAction.OPEN_MAIN, drawerBackAction(null, false))
+    }
+
+    @Test fun compactRailNeverShowsSectionSelection() {
+        for (current in Section.entries) {
+            for (item in Section.entries) {
+                assertFalse(railSectionSelected(null, current, item))
+                assertFalse(railSectionSelected(LeftLevel.GROUPS, current, item))
+                assertEquals(current == item, railSectionSelected(LeftLevel.MAIN, current, item))
+            }
+        }
     }
 
     @Test fun railIsLighterWithoutChangingPlaylistOrContentPalette() {

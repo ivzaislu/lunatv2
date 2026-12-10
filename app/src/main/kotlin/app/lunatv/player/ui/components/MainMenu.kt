@@ -42,6 +42,11 @@ internal val LocalOpenMainMenu = staticCompositionLocalOf<(() -> Unit)?> { null 
 internal val LocalLeftDrawer = staticCompositionLocalOf<LeftDrawerState?> { null }
 internal enum class LeftLevel { GROUPS, MAIN }
 
+/** The compact rail is a passive navigation hint, never a selected section.
+ * Section selection is visible only in the fully opened main menu. */
+internal fun railSectionSelected(level: LeftLevel?, current: Section, item: Section): Boolean =
+    level == LeftLevel.MAIN && current == item
+
 /** Left and Back share the inward navigation progression. Only Back
  * from the final MAIN level is an application exit. */
 internal enum class DrawerBackAction { OPEN_GROUPS, OPEN_MAIN, EXIT_APPLICATION }
@@ -256,7 +261,8 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
                             contentPadding = PaddingValues(top = offset),
                             verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                             items(entries, key = { it.name }) { item ->
-                                MainMenuRow(item, label(item), item == section, showLabels, expanded && enabled, enabled, {
+                                MainMenuRow(item, label(item), railSectionSelected(level.takeIf { enabled }, section, item),
+                                    showLabels, expanded && enabled, enabled, {
                                     if (!expanded) {
                                         if (opened) drawer.main() else drawer.groups()
                                     } else if (item == section && tree.isNotEmpty()) drawer.groups()
@@ -265,7 +271,8 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerM
                             }
                         }
                     }
-                    MainMenuRow(Section.SETTINGS, label(Section.SETTINGS), section == Section.SETTINGS,
+                    MainMenuRow(Section.SETTINGS, label(Section.SETTINGS),
+                        railSectionSelected(level.takeIf { enabled }, section, Section.SETTINGS),
                         showLabels, expanded && enabled, enabled, {
                             if (!expanded) {
                                 if (opened) drawer.main() else drawer.groups()
