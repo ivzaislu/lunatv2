@@ -168,6 +168,13 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
         Metric(R.string.diag_artwork_disk, bytesLabel(info.artwork.diskBytes) + " / " + bytesLabel(info.artwork.diskMaxBytes))
         Metric(R.string.diag_artwork_disk_hits, info.artwork.diskHits.toString())
         Metric(R.string.diag_artwork_network, info.artwork.networkRequests.toString())
+        for ((title, work) in listOf(R.string.nav_tv to info.artwork.live, R.string.nav_movies to info.artwork.vod)) {
+            SettingsHeading(stringResource(if (title == R.string.nav_tv) R.string.diag_artwork_live else R.string.diag_artwork_vod))
+            Metric(R.string.diag_artwork_ram_returns, work.ramReturns.toString())
+            Metric(R.string.diag_artwork_network, work.httpStarts.toString())
+            Metric(R.string.diag_artwork_decodes, "${work.decodeSuccesses} / ${work.decodeAttempts}")
+            Metric(R.string.diag_artwork_decode_ms, work.decodeMs.toString())
+        }
         Metric(R.string.diag_index_ram_hits, info.index.ramHits.toString())
         Metric(R.string.diag_index_disk_hits, info.index.diskHits.toString())
         Metric(R.string.diag_index_builds, info.index.builds.toString())

@@ -649,5 +649,10 @@
     <string name="diag_epg_window_ram">EPG window · estimated RAM</string>
     <string name="diag_artwork_disk">Artwork · disk cache</string>
     <string name="diag_artwork_disk_hits">Artwork · disk hits</string>
+    <string name="diag_artwork_live">Live channel logos</string>
+    <string name="diag_artwork_vod">VOD artwork</string>
+    <string name="diag_artwork_ram_returns">Successful RAM returns</string>
+    <string name="diag_artwork_decodes">Successful / completed decode attempts</string>
+    <string name="diag_artwork_decode_ms">Total decode time (ms)</string>
     <string name="diag_artwork_network">Artwork · network requests</string>
 </resources>

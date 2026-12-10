@@ -648,5 +648,10 @@
     <string name="diag_epg_window_ram">EPG-Fenster · geschätzter RAM</string>
     <string name="diag_artwork_disk">Bilder · Datenträgercache</string>
     <string name="diag_artwork_disk_hits">Bilder · Datenträger-Treffer</string>
+    <string name="diag_artwork_live">Senderlogos</string>
+    <string name="diag_artwork_vod">VOD-Bilder</string>
+    <string name="diag_artwork_ram_returns">Erfolgreiche RAM-Zugriffe</string>
+    <string name="diag_artwork_decodes">Erfolgreiche / abgeschlossene Dekodiervorgänge</string>
+    <string name="diag_artwork_decode_ms">Gesamte Dekodierzeit (ms)</string>
     <string name="diag_artwork_network">Bilder · Netzwerkanfragen</string>
 </resources>

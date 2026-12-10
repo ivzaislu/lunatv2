@@ -61,7 +61,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             routes.remove(request)
             return null
         }
-        return cached(liveCache, route.imageKey, Long.MAX_VALUE)
+        return cached(liveCache, route.imageKey, Long.MAX_VALUE)?.also { work.add(true, ArtworkWork.RAM_RETURN) }
     }
 
     /** Same path for visible rows and local lookahead. A cache-only fallback
@@ -94,12 +94,13 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         return null
     }
     val diagnostics = ArtworkDiagnostics()
+    private val work = ArtworkWorkCounters()
     private val diskHits = java.util.concurrent.atomic.AtomicLong()
     private val networkRequests = java.util.concurrent.atomic.AtomicLong()
     fun cacheUsage(): ArtworkCacheUsage {
         val usage = disk?.usage()
         return ArtworkCacheUsage(liveCache.size() + vodCache.size(), liveCache.maxSize() + vodCache.maxSize(), usage?.bytes ?: 0L,
-            usage?.maxBytes ?: 0L, diskHits.get(), networkRequests.get())
+            usage?.maxBytes ?: 0L, diskHits.get(), networkRequests.get(), work.snapshot(true), work.snapshot(false))
     }
     fun trimMemory() { routes.evictAll(); liveCache.evictAll(); vodCache.evictAll(); misses.evictAll() }
     private val networkPermits = Semaphore(3)
@@ -153,7 +154,10 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         // URL is still unknown. Otherwise it flashes before a successful upgrade.
         for (url in candidates.mapNotNull(ArtworkPolicy::url).distinct()) {
             val key = ArtworkPolicy.cacheKey(imageScope(scope), url, maxSide)
-            cached(ram(scope), key, ArtworkPolicy.cacheTtlMs(url))?.let { return it }
+            cached(ram(scope), key, ArtworkPolicy.cacheTtlMs(url))?.let {
+                work.add(isLive(scope), ArtworkWork.RAM_RETURN)
+                return it
+            }
             if (!recentMiss(key)) return null
         }
         return null
@@ -174,6 +178,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         require(maxSide in 32..1024)
         require(!prefetch || (backgroundVod && !channelLogo && !isLive(scope)))
         val cache = ram(scope)
+        val live = isLive(scope)
         val origin = if (!channelLogo) null else if (scope == "epg-live") LogoSource.EPG else LogoSource.PLAYLIST
         val urls = candidates.mapNotNull(ArtworkPolicy::url).distinct()
         if (urls.isEmpty()) diagnostics.event(origin, LogoEvent.NO_URL)
@@ -183,11 +188,16 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             // Live reimports change the catalog generation but not necessarily the icon.
             // Disk reuse stays source-scoped and requires the exact same normalized URL.
             val diskKey = key
-            cached(cache, key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
+            cached(cache, key, ttlMs)?.let {
+                work.add(live, ArtworkWork.RAM_RETURN)
+                diagnostics.event(origin, LogoEvent.CACHE_HIT)
+                return it
+            }
             if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
             val stripe = (key.hashCode() and Int.MAX_VALUE) % 64 + if (isLive(scope)) 0 else 64
             val local = if (channelLogo) localStripes[stripe].withLock {
                 cached(cache, key, ttlMs)?.let {
+                    work.add(live, ArtworkWork.RAM_RETURN)
                     diagnostics.event(origin, LogoEvent.CACHE_HIT)
                     return@withLock it
                 }
@@ -195,7 +205,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                 localPermits.withPermit {
                     val saved = withContext(Dispatchers.IO) { disk?.read(diskKey, channelLogo) }
                         ?: return@withPermit null
-                    val decoded = withContext(Dispatchers.IO) { decode(saved.bytes, maxSide) }
+                    val decoded = withContext(Dispatchers.IO) { measuredDecode(saved.bytes, maxSide, live) }
                     currentCoroutineContext().ensureActive()
                     if (decoded != null) {
                         misses.remove(key)
@@ -213,6 +223,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             var capacityRefused = false
             suspend fun networkImage(): Bitmap? = networkStripes[stripe].withLock {
                 cached(cache, key, ttlMs)?.let {
+                    work.add(live, ArtworkWork.RAM_RETURN)
                     diagnostics.event(origin, LogoEvent.CACHE_HIT)
                     return@withLock it
                 }
@@ -231,8 +242,9 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                     // transport bounds the entire request to 12 seconds.
                     val fetch: suspend () -> Bitmap? = fetch@{
                     networkRequests.incrementAndGet()
+                    work.add(live, ArtworkWork.HTTP_START)
                     val fetched = http.fetchResult(url, channelLogo)
-                    val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
+                    val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { measuredDecode(it, maxSide, live) } }
                     currentCoroutineContext().ensureActive()
                     if (decoded != null) {
                         // Serialize publication with local reads, but never hold
@@ -294,6 +306,15 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             if (capacityRefused) return null
         }
         return null
+    }
+
+    private fun measuredDecode(bytes: ByteArray, maxSide: Int, live: Boolean): Bitmap? {
+        val started = SystemClock.elapsedRealtime()
+        val decoded = decode(bytes, maxSide)
+        work.add(live, ArtworkWork.DECODE_ATTEMPT)
+        if (decoded != null) work.add(live, ArtworkWork.DECODE_SUCCESS)
+        work.add(live, ArtworkWork.DECODE_MS, (SystemClock.elapsedRealtime() - started).coerceAtLeast(0))
+        return decoded
     }
 
     private fun decode(bytes: ByteArray, maxSide: Int): Bitmap? = try {

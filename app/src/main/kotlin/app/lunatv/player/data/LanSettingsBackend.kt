@@ -698,6 +698,13 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             metric(label(R.string.diag_artwork_disk), "${cache.diskBytes / 1048576} / ${cache.diskMaxBytes / 1048576} MiB")
                             metric(label(R.string.diag_artwork_disk_hits), cache.diskHits.toString())
                             metric(label(R.string.diag_artwork_network), cache.networkRequests.toString())
+                            for ((title, work) in listOf(R.string.diag_artwork_live to cache.live, R.string.diag_artwork_vod to cache.vod)) {
+                                group(label(title))
+                                metric(label(R.string.diag_artwork_ram_returns), work.ramReturns.toString())
+                                metric(label(R.string.diag_artwork_network), work.httpStarts.toString())
+                                metric(label(R.string.diag_artwork_decodes), "${work.decodeSuccesses} / ${work.decodeAttempts}")
+                                metric(label(R.string.diag_artwork_decode_ms), work.decodeMs.toString())
+                            }
                             val index = graph.catalogReader.indexStats()
                             val guide = graph.epgCache.windowStats()
                             metric(label(R.string.diag_index_ram_hits), index.ramHits.toString())

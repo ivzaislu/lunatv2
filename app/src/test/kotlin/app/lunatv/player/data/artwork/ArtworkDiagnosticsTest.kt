@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArtworkDiagnosticsTest {
+    @Test fun artworkWorkCountersSeparateLiveAndVod() {
+        val work = ArtworkWorkCounters()
+        work.add(true, ArtworkWork.RAM_RETURN, 3)
+        work.add(false, ArtworkWork.HTTP_START)
+        work.add(false, ArtworkWork.DECODE_ATTEMPT, 2)
+        work.add(false, ArtworkWork.DECODE_SUCCESS)
+        work.add(false, ArtworkWork.DECODE_MS, 17)
+        assertEquals(ArtworkWorkSnapshot(ramReturns = 3), work.snapshot(true))
+        assertEquals(ArtworkWorkSnapshot(httpStarts = 1, decodeAttempts = 2,
+            decodeSuccesses = 1, decodeMs = 17), work.snapshot(false))
+    }
+
     @Test fun eventsAreSeparatedByOriginAndResetTogether() {
         val diagnostics = ArtworkDiagnostics()
         diagnostics.event(null, LogoEvent.LOADED)

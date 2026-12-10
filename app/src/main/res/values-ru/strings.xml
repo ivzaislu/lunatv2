@@ -650,5 +650,10 @@
     <string name="diag_epg_window_ram">Окно EPG · оценка RAM</string>
     <string name="diag_artwork_disk">Изображения · дисковый кеш</string>
     <string name="diag_artwork_disk_hits">Изображения · попадания на диске</string>
+    <string name="diag_artwork_live">Пиконы телеканалов</string>
+    <string name="diag_artwork_vod">Изображения VOD</string>
+    <string name="diag_artwork_ram_returns">Успешные чтения из RAM</string>
+    <string name="diag_artwork_decodes">Успешные / завершённые декодирования</string>
+    <string name="diag_artwork_decode_ms">Суммарное время декодирования (мс)</string>
     <string name="diag_artwork_network">Изображения · сетевые запросы</string>
 </resources>
