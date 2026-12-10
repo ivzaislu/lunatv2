@@ -462,6 +462,36 @@ class CatalogStoreTest {
         assertEquals("One", db.catalog().publishedPage(stalker.id, 0, 1).single().title)
     }
 
+    @Test fun disablingStalkerLiveContentHidesExistingCatalogAndEpgWithoutDeletingIt() = runBlocking {
+        val sources = SourceRepository(db, ConnectionCipher())
+        val stalker = sources.add("Stalker", SourceKind.STALKER,
+            Connection("https://portal.test/c/", mac = "00:1A:79:11:22:33"))
+        val ticket = store.begin(stalker.id, SourceKind.STALKER)
+        store.append(ticket, listOf(CatalogPayload.stalkerLive(ticket, 0,
+            StalkerApi.LiveChannel("1", "One", null, null, null, null, "cmd"), null)))
+        store.publish(ticket, 1, 0, 0)
+        val reader = CatalogReader(db)
+        val epgDb = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java).build()
+        try {
+            val epg = EpgService(reader, EpgCacheStore(epgDb))
+            val before = reader.sources.first().single { it.sourceId == stalker.id }
+            val ref = reader.index(before).page(null, 0).single().ref
+            val revision = db.sources().connection(stalker.id)?.revision
+            sources.setContentEnabled(stalker.id, MediaKind.LIVE, false)
+            assertFalse(requireNotNull(db.sources().get(stalker.id)).loadLive)
+            assertTrue(reader.sources.first().none { it.sourceId == stalker.id })
+            assertTrue(epg.sources.first().none { it.sourceId == stalker.id })
+            assertTrue(sources.movieSources.first().any { it.id == stalker.id })
+            assertTrue(sources.seriesSources.first().any { it.id == stalker.id })
+            assertEquals(ticket.generation, db.catalog().publishedPage(stalker.id, 0, 1).single().generation)
+            assertEquals(revision, db.sources().connection(stalker.id)?.revision)
+            try { reader.index(before); fail("Disabled catalogue must not load") } catch (_: CatalogChanged) {}
+            sources.setContentEnabled(stalker.id, MediaKind.LIVE, true)
+            assertEquals(before, reader.sources.first().single { it.sourceId == stalker.id })
+            assertEquals(ref.stableId, reader.index(before).page(null, 0).single().ref.stableId)
+        } finally { epgDb.close() }
+    }
+
     @Test fun changingGuideOrNameRetainsLiveCatalogueButChangingAccountInvalidatesIt() = runBlocking {
         val sources = SourceRepository(db, ConnectionCipher(
             encryptPayload = { _, data -> EncryptedPayload(byteArrayOf(1), data.copyOf()) },

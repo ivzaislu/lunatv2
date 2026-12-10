@@ -199,6 +199,29 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                 }
             }
         }
+    /** A content switch is a source policy change, not a connection edit.
+     * Keep the published catalogue for re-enable; all live readers filter loadLive.
+     * Read current flags under the mutation lock to avoid reverting another switch. */
+    internal suspend fun setContentEnabled(id: String, kind: MediaKind, enabled: Boolean) =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                db.withTransaction {
+                    val current = checkNotNull(dao.get(id)).model()
+                    require(current.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER))
+                    val next = SourceInput.selection(current,
+                        if (kind == MediaKind.LIVE) enabled else current.loadLive,
+                        if (kind == MediaKind.MOVIE) enabled else current.loadMovies,
+                        if (kind == MediaKind.SERIES) enabled else current.loadSeries)
+                    if (next != current) {
+                        check(dao.update(SourceRow.from(next)) == 1)
+                        stalkerSessions.remove(id)?.close()
+                        xtreamSessions.remove(id)
+                        xtreamVodSnapshots.invalidate(id)
+                    }
+                }
+            }
+        }
+
     suspend fun setEnabled(id: String, enabled: Boolean) {
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()

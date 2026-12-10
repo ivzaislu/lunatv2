@@ -66,6 +66,24 @@ private fun ErrorLine(error: SourceError?) {
 internal enum class SourceEditSection { ALL, NAME, CONNECTION, GUIDE, AGENT, CONTENT, AUTH, FORMAT }
 internal enum class PlaylistSettingsChild { GROUPS, TMDB, ADVANCED, GUIDE }
 
+/** Existing source policy is saved immediately, unlike the new-source draft. */
+@Composable
+internal fun SourceContentSettings(source: Source, busy: Boolean, error: SourceError?,
+                                   first: FocusRequester,
+                                   onChange: (app.lunatv.core.MediaKind, Boolean) -> Unit) {
+    val count = listOf(source.loadLive, source.loadMovies, source.loadSeries).count { it }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+        SettingRow(stringResource(R.string.nav_tv), { onChange(app.lunatv.core.MediaKind.LIVE, !source.loadLive) },
+            Modifier.focusRequester(first), checked = source.loadLive,
+            enabled = !busy && (!source.loadLive || count > 1))
+        SettingRow(stringResource(R.string.nav_movies), { onChange(app.lunatv.core.MediaKind.MOVIE, !source.loadMovies) },
+            checked = source.loadMovies, enabled = !busy && (!source.loadMovies || count > 1))
+        SettingRow(stringResource(R.string.nav_series), { onChange(app.lunatv.core.MediaKind.SERIES, !source.loadSeries) },
+            checked = source.loadSeries, enabled = !busy && (!source.loadSeries || count > 1))
+        ErrorLine(error)
+    }
+}
+
 @Composable
 internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError?,
                         selected: String?, onSelect: (String?) -> Unit,

@@ -370,7 +370,15 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 when {
                     picker != null && kind != null -> {
                         LaunchedEffect(kind) { withFrameNanos {}; runCatching { content.requestFocus() } }
-                        SourceForm(kind, editing, busy, error, content,
+                        val contentSource = editing?.source?.let { stored ->
+                            sources.firstOrNull { it.id == stored.id }
+                        }
+                        if (sourceEditSection == SourceEditSection.CONTENT && editing != null) {
+                            if (contentSource != null)
+                                SourceContentSettings(contentSource, busy, error, content) { media, enabled ->
+                                    sourceVm.setContentEnabled(contentSource.id, media, enabled)
+                                }
+                        } else SourceForm(kind, editing, busy, error, content,
                             onSave = { name, connection, live, movies, series ->
                                 if (editing != null && sourceEditSection == SourceEditSection.NAME)
                                     sourceVm.rename(editing!!.source.id, name) { sourcePicker = null }

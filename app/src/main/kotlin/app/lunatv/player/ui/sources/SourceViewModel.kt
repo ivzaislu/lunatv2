@@ -82,6 +82,12 @@ class SourceViewModel(application: Application) : AndroidViewModel(application) 
         added
     }
 
+    internal fun setContentEnabled(id: String, kind: app.lunatv.core.MediaKind, enabled: Boolean) = perform {
+        repo.setContentEnabled(id, kind, enabled)
+        operations.invalidate(id)
+        null
+    }
+
     fun toggle(source: Source) = perform { repo.setEnabled(source.id, !source.enabled); operations.invalidate(source.id); null }
     fun delete(source: Source, onDeleted: () -> Unit) = perform { repo.delete(source.id); operations.invalidate(source.id); onDeleted(); null }
 }
