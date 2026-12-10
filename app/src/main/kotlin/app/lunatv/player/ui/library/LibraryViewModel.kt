@@ -168,7 +168,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val available = if (episodes) graph.sources.seriesSources else graph.sources.movieSources
                     val source = available.first().firstOrNull { it.id == key.sourceId }
                         ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
-                    val savedParent = if (episodes && source.kind == SourceKind.VPORTAL) {
+                    val savedParent = if (episodes && source.kind == SourceKind.VPORTAL.name) {
                         val parent = key.mediaId.substringBefore(':')
                         val hint = entry.item.lookupTitle
                         if (!parent.matches(Regex("[0-9a-f]{64}")) || hint == null)

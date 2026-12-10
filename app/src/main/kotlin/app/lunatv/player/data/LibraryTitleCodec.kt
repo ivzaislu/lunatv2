@@ -19,7 +19,7 @@ private fun hint(value: String?) = value?.takeIf {
 }
 private fun group(value: String?) = value?.takeIf(HASH::matches)
 internal fun LibraryItem.withLookupFrom(old: LibraryItem?): LibraryItem =
-    if (old?.key != key || !supported(key)) this else copy(
+    if (old == null || old.key != key || !supported(key)) this else copy(
         lookupTitle = hint(lookupTitle) ?: hint(old.lookupTitle),
         lookupCategoryId = group(lookupCategoryId) ?: group(old.lookupCategoryId))
 
