@@ -14,6 +14,8 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
     override val sourceIds = parts.mapTo(linkedSetOf()) { it.sourceId }
     val restrictedGroups = parts.any { it is VisibleVodRepository && it.restricted }
     override val supportsSearch = parts.all { it.supportsSearch }
+    override val mixedCatalog = parts.all { it.mixedCatalog }
+    override suspend fun openCatalogItem(item: VodItem) = part(item.key).openCatalogItem(item)
     override val searchRequiresAll = parts.any { it.searchRequiresAll }
     override val allowDuplicateCatalogPages = parts.any { it.allowDuplicateCatalogPages }
     override val deferSeasonDiscovery = parts.any { it.deferSeasonDiscovery }
@@ -99,7 +101,7 @@ class CombinedVodRepository(private val parts: List<PlayableVodRepository>,
         while (index < segments.size) {
             val segment = segments[index]
             val page = VodPagePolicy.catalog(segment.repository.sourceId, kind,
-                segment.repository.queryPage(kind, segment.category, query, inner))
+                segment.repository.queryPage(kind, segment.category, query, inner), segment.repository.mixedCatalog)
             require(page.next?.opaque != "" && (page.next == null || page.next.opaque != inner?.opaque))
             val nextIndex = if (page.next != null) index else index + 1
             val next = if (nextIndex < segments.size)

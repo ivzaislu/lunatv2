@@ -63,7 +63,7 @@ class VisibleVodRepository(private val delegate: PlayableVodRepository, private 
         while (index < snapshot.rows.size) {
             currentCoroutineContext().ensureActive()
             val result = VodPagePolicy.catalog(sourceId, kind,
-                delegate.queryPage(kind, snapshot.rows[index].id, query, inner))
+                delegate.queryPage(kind, snapshot.rows[index].id, query, inner), delegate.mixedCatalog)
             require(result.next == null || result.next.opaque.isNotBlank() && result.next.opaque != inner?.opaque)
             val nextIndex = if (result.next != null) index else index + 1
             val next = if (nextIndex < snapshot.rows.size)

@@ -17,8 +17,10 @@ class VPortalMovieRepository(
     private val validate: suspend () -> Unit = {},
     private val titleHint: String? = null,
     private val catalogKind: MediaKind = MediaKind.MOVIE,
-    private val categoryHint: String? = null
+    private val categoryHint: String? = null,
+    private val mixed: Boolean = false
 ) : PlayableVodRepository {
+    override val mixedCatalog get() = mixed
     override val supportsSearch = true
     override val searchRequiresAll = true
     private val rootLock = Mutex()
@@ -68,11 +70,11 @@ class VPortalMovieRepository(
         movie(kind)
         return request { api ->
             val summary = api.categorySummaries() ?: incomplete()
-            if (catalogKind == MediaKind.SERIES) summary.series else summary.movies
+            if (mixed) summary.combined else if (catalogKind == MediaKind.SERIES) summary.series else summary.movies
         }
     }
 
-    private fun eligible(role: VPortalCategoryRole) = when (role) {
+    private fun eligible(role: VPortalCategoryRole) = mixed || when (role) {
         VPortalCategoryRole.MOVIES -> catalogKind == MediaKind.MOVIE
         VPortalCategoryRole.SERIES -> catalogKind == MediaKind.SERIES
         else -> true
@@ -181,8 +183,12 @@ class VPortalMovieRepository(
                 val items = ArrayList<VodItem>()
                 for (row in content) {
                     if (row.text("type") == "category") continue
-                    var classified = VPortalKinds.kind(row, role)
-                    if (exactLookup && classified == null) {
+                    var classified = VPortalKinds.kind(row, if (mixed) VPortalCategoryRole.UNKNOWN else role)
+                    val unresolved = mixed && classified == null
+                    if (unresolved) {
+                        // Retain ambiguous containers without a detail request.
+                        classified = MediaKind.MOVIE
+                    } else if (exactLookup && classified == null) {
                         // Only accept an exact saved hash; no title-only recovery.
                         classified = catalogKind
                     } else if (classified == null && search.isNotEmpty()) {
@@ -195,8 +201,9 @@ class VPortalMovieRepository(
                         // Unknown unnumbered flick container: do not assert series.
                         classified = MediaKind.MOVIE
                     }
-                    if (classified != catalogKind) continue
-                    val entry = item(api, row, page, route, task.category, lookupKey)
+                    if (classified == null || !mixed && classified != catalogKind) continue
+                    val entry = item(api, row, page, route, task.category, lookupKey, classified)
+                        .copy(needsKindResolution = unresolved)
                     if (lookupKey == null || entry.key == lookupKey) items.add(entry)
                 }
                 val unique = items.distinctBy { it.key }
@@ -206,7 +213,7 @@ class VPortalMovieRepository(
                 val remaining = pending.isNotEmpty() || index < start.size
                 if (unique.isNotEmpty() || !remaining)
                     return@request VodPagePolicy.catalog(sourceId, kind, VodPage(unique,
-                        if (remaining) encode(scope, Position(index, pending.toList(), steps)) else null))
+                        if (remaining) encode(scope, Position(index, pending.toList(), steps)) else null), mixed)
             }
             incomplete()
         }
@@ -233,15 +240,15 @@ class VPortalMovieRepository(
     }
 
     private fun item(api: VPortalApi, row: JsonObject, page: JsonObject, route: JsonObject, category: String?,
-                     lookupKey: VodKey? = null): VodItem {
+                     lookupKey: VodKey? = null, itemKind: MediaKind = catalogKind): VodItem {
         val title = row.text("title")?.takeIf { it.length <= 512 } ?: invalid()
         val explicit = row.text("id") ?: row.text("fid")
         val itemRequest = row.obj("request")
         // Exact playback routes distinguish variants. Direct rows with IDs
         // use ID+title, without one remain scoped to their original category.
-        val legacySeriesId = if (catalogKind == MediaKind.SERIES)
+        val legacySeriesId = if (itemKind == MediaKind.SERIES)
             PlaylistIdentity.digest("vportal.series.request.v1", api.canonicalRoute(itemRequest ?: invalid())) else null
-        val numbered = if (catalogKind == MediaKind.SERIES && lookupKey?.mediaId != legacySeriesId)
+        val numbered = if (itemKind == MediaKind.SERIES && lookupKey?.mediaId != legacySeriesId)
             VPortalKinds.numbered(row) else null
         val id = when {
             numbered != null -> VPortalKinds.groupId(numbered.base)
@@ -250,11 +257,11 @@ class VPortalMovieRepository(
             explicit != null -> PlaylistIdentity.digest("vportal.movie.direct.v1", explicit, title)
             else -> PlaylistIdentity.digest("vportal.movie.scoped.v1", category.orEmpty(), title, api.canonicalRoute(route))
         }
-        val locator = if (catalogKind == MediaKind.SERIES) api.canonicalRoute(itemRequest ?: invalid())
+        val locator = if (itemKind == MediaKind.SERIES) api.canonicalRoute(itemRequest ?: invalid())
             else api.movieLocator(row, route, category.orEmpty()).opaque
         if (locator.length > 16_384) incomplete()
-        val metadata = vportalMetadata(api, row, page, catalogKind)
-        return VodItem(VodKey(sourceId, catalogKind, id), numbered?.base ?: title,
+        val metadata = vportalMetadata(api, row, page, itemKind)
+        return VodItem(VodKey(sourceId, itemKind, id), numbered?.base ?: title,
             if (numbered != null && numbered.number != 1) metadata.copy(year = null) else metadata,
             categoryId = category, providerRoute = locator, season = numbered?.number)
     }

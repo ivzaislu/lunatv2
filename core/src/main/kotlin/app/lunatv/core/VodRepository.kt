@@ -28,6 +28,9 @@ interface VodCatalogRepository {
     fun supportsTmdb(key: VodKey): Boolean = key.sourceId in sourceIds && supportsTmdb
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
+    /** One provider catalogue may contain both playable movies and series. */
+    val mixedCatalog: Boolean get() = false
+    suspend fun openCatalogItem(item: VodItem): VodItem = item
     val searchRequiresAll: Boolean get() = false
     /** Some providers expose several source rows for one logical catalogue card. */
     val allowDuplicateCatalogPages: Boolean get() = false
@@ -61,12 +64,13 @@ interface PlayableVodRepository : VodCatalogRepository {
  * An adapter must give multiple playable variants distinct stable keys when they are separate items.
  */
 object VodPagePolicy {
-    fun catalog(sourceId: String, kind: MediaKind, page: VodPage): VodPage =
-        catalog(setOf(sourceId), kind, page)
+    fun catalog(sourceId: String, kind: MediaKind, page: VodPage, mixed: Boolean = false): VodPage =
+        catalog(setOf(sourceId), kind, page, mixed)
 
-    fun catalog(sourceIds: Set<String>, kind: MediaKind, page: VodPage): VodPage {
+    fun catalog(sourceIds: Set<String>, kind: MediaKind, page: VodPage, mixed: Boolean = false): VodPage {
         require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
-        require(page.items.all { it.key.sourceId in sourceIds && it.key.kind == kind })
+        val allowed = if (mixed) setOf(MediaKind.MOVIE, MediaKind.SERIES) else setOf(kind)
+        require(page.items.all { it.key.sourceId in sourceIds && it.key.kind in allowed })
         require(page.items.map { it.key }.distinct().size == page.items.size)
         return page
     }

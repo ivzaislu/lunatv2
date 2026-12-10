@@ -44,8 +44,9 @@ object SourceInput {
     }
     fun selection(source: Source, live: Boolean, movies: Boolean, series: Boolean): Source {
         val actualLive = live && source.kind != SourceKind.VPORTAL
-        val actualMovies = movies && source.kind != SourceKind.M3U
-        val actualSeries = series && source.kind != SourceKind.M3U
+        val portal = source.kind == SourceKind.VPORTAL
+        val actualMovies = (movies || portal && series) && source.kind != SourceKind.M3U
+        val actualSeries = (series || portal && movies) && source.kind != SourceKind.M3U
         require(actualLive || actualMovies || actualSeries) { "Select content" }
         return source.copy(loadLive = actualLive, loadMovies = actualMovies, loadSeries = actualSeries)
     }

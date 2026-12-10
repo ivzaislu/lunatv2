@@ -72,7 +72,7 @@ class LanSourceInputTest {
         assertEquals("replacement", next.portalKey)
         val selection = LanSourceInput.selection(Source.create("Portal", SourceKind.VPORTAL), mapOf("series" to "1"))
         assertFalse(selection.loadLive)
-        assertFalse(selection.loadMovies)
+        assertTrue(selection.loadMovies)
         assertTrue(selection.loadSeries)
     }
 

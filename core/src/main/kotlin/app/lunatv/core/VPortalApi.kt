@@ -22,11 +22,12 @@ import java.io.StringReader
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: VodCategorySummary)
+data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: VodCategorySummary,
+                                    val combined: VodCategorySummary = movies)
 
 /** Internal cache payload version; not a provider content count. */
 const val VPORTAL_CATEGORY_CLASSIFICATION_KEY = "vportal_classification"
-const val VPORTAL_CATEGORY_CLASSIFICATION_VERSION = 3L
+const val VPORTAL_CATEGORY_CLASSIFICATION_VERSION = 4L
 
 /** Adaptation of the owner's VPortal protocol for LunaTV Kotlin.
  * Uses the existing validated, decrypted connection once; no catalogue cache,
@@ -60,6 +61,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             throw ProviderException(ProviderFailure.INCOMPLETE)
         val movies = ArrayList<VodCategory>()
         val series = ArrayList<VodCategory>()
+        val allCategories = ArrayList<VodCategory>()
         val ids = HashSet<String>()
         val counts = ArrayList<Long?>()
         for (row in categories) {
@@ -78,6 +80,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
                 else reported ?: advertised
             counts.add(count)
             val category = VodCategory(id, title, reportedCount = count)
+            allCategories.add(category)
             val role = VPortalKinds.role(title, route)
             val classified = content.map { VPortalKinds.kind(it, role) }
             val hasMovies = MediaKind.MOVIE in classified
@@ -93,7 +96,9 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             VodCategorySummary(movies, mapOf("vod" to explicitKindCount(root, listOf("movies_count", "movie_count", "film_count", "total_movies")),
                 "vportal_memberships" to membership, VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)),
             VodCategorySummary(series, mapOf("series" to explicitKindCount(root, listOf("series_count", "total_series")),
-                "vportal_memberships" to membership, VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)))
+                "vportal_memberships" to membership, VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)),
+            VodCategorySummary(allCategories, mapOf("vportal_memberships" to membership,
+                VPORTAL_CATEGORY_CLASSIFICATION_KEY to VPORTAL_CATEGORY_CLASSIFICATION_VERSION)))
     }
 
     private fun more(data: JsonObject) = listOf("has_more", "hasMore").any { data.text(it) in setOf("true", "1") }

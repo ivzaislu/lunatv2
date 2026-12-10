@@ -48,6 +48,8 @@ data class VodItem(
     val parentSeriesTitle: String? = null,
     /** Session-only numbered alternative in a selected provider season; exact key still identifies playback. */
     val episodeVariant: Int? = null,
+    /** Session-only placeholder for an unopened ambiguous VPortal container. */
+    val needsKindResolution: Boolean = false,
 ) {
     val title get() = enrichment?.title?.takeIf(String::isNotBlank)
         ?: providerMetadata.title?.takeIf(String::isNotBlank) ?: providerTitle
