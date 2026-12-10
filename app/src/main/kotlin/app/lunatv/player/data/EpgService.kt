@@ -113,9 +113,17 @@ internal class EpgService(
         if (source !in sources.first()) throw CatalogChanged()
         val index = reader.index(source)
         val pageSize = 25
-        val rows = index.page(null, startPage, pageSize)
         val needle = query.trim().take(120)
-        val candidates = if (needle.isEmpty()) rows else rows.filter { it.title.contains(needle, ignoreCase = true) }
+        // Search the existing immutable title index, not just the current page.
+        // Retain at most one page plus a lookahead row; no catalogue-wide copy.
+        val context = currentCoroutineContext()
+        val window = if (needle.isEmpty()) index.page(null, startPage, pageSize)
+            else index.snapshotRows().asSequence().filterIndexed { i, row ->
+                if (i % 128 == 0) context.ensureActive()
+                row.title.contains(needle, ignoreCase = true)
+            }.drop((startPage.toLong() * pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                .take(pageSize + 1).toList()
+        val candidates = window.take(pageSize)
         val found = ArrayList<EpgBindingIssue>(candidates.size)
         val now = System.currentTimeMillis()
         // Release the database between small groups, even on a cold binding cache.
@@ -132,8 +140,11 @@ internal class EpgService(
         if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
             reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
             mappings.first() != overrides) throw CatalogChanged()
-        val next = (startPage + 1).takeIf { rows.size == pageSize && index.page(null, it, pageSize).isNotEmpty() }
-        EpgIssuePage(found, next, rows.size)
+        val next = (startPage + 1).takeIf {
+            if (needle.isEmpty()) candidates.size == pageSize && index.page(null, it, pageSize).isNotEmpty()
+            else window.size > pageSize
+        }
+        EpgIssuePage(found, next, candidates.size)
     }
 
     /** Metadata-only lookup of a current, shared-guide channel. */
