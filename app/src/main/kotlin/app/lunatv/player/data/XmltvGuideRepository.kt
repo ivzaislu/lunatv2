@@ -62,14 +62,22 @@ internal class XmltvGuideRepository(
     suspend fun cachedSchedules(channels: List<GuideChannelKey>, window: GuideWindow): List<GuideSchedule>? =
         withContext(Dispatchers.IO) {
             require(channels.size <= 50 && channels.distinct().size == channels.size)
-            if (channels.isEmpty()) return@withContext emptyList()
-            val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+            cachedSchedulesForRefs(channels.map { refs[it] ?: throw CatalogChanged() }, window)
+        }
+
+    /** The guide screen already owns the published refs for its visible rows.
+     * Avoid building a catalogue-wide lookup solely to turn those rows back into refs. */
+    suspend fun cachedSchedulesForRefs(requested: List<PlaylistRef>, window: GuideWindow): List<GuideSchedule>? =
+        withContext(Dispatchers.IO) {
+            require(requested.size <= 50)
+            val channels = requested.map { GuideChannelKey(it.sourceId, it.stableId) }
+            require(channels.distinct().size == channels.size)
+            if (requested.isEmpty()) return@withContext emptyList()
             val partitions = requested.groupBy { it.sourceId to it.generation }
             if (partitions.size > 1) {
                 val result = ArrayList<GuideSchedule>()
                 for (part in partitions.values) {
-                    val keys = part.map { GuideChannelKey(it.sourceId, it.stableId) }
-                    result.addAll(cachedSchedules(keys, window) ?: return@withContext null)
+                    result.addAll(cachedSchedulesForRefs(part, window) ?: return@withContext null)
                 }
                 val byKey = result.associateBy { it.channel }
                 return@withContext GuidePolicy.validate(channels, channels.map { byKey.getValue(it) })
@@ -145,8 +153,13 @@ internal class XmltvGuideRepository(
 
     /** Native rows are fetched only when visible; XMLTV refresh stays
      * source-wide and independent of the visible row/window. */
-    suspend fun refreshXmltv(channels: List<GuideChannelKey>, window: GuideWindow) {
-        val requested = channels.map { refs[it] ?: throw CatalogChanged() }
+    suspend fun refreshXmltv(channels: List<GuideChannelKey>, window: GuideWindow) = withContext(Dispatchers.IO) {
+        require(channels.size <= 50 && channels.distinct().size == channels.size)
+        refreshXmltvForRefs(channels.map { refs[it] ?: throw CatalogChanged() }, window)
+    }
+
+    suspend fun refreshXmltvForRefs(requested: List<PlaylistRef>, window: GuideWindow): Unit = withContext(Dispatchers.IO) {
+        require(requested.size <= 50)
         val force = refresh.getAndSet(false)
         var hasXmltv = false
         val refreshed = HashSet<String>()
@@ -170,16 +183,21 @@ internal class XmltvGuideRepository(
             else GuideCacheStatus.NO_SOURCE
     }
 
-    suspend fun nativeCached(channel: GuideChannelKey, window: GuideWindow): GuideSchedule? {
-        val ref = refs[channel] ?: throw CatalogChanged()
+    suspend fun nativeCached(channel: GuideChannelKey, window: GuideWindow): GuideSchedule? =
+        withContext(Dispatchers.IO) { nativeCached(refs[channel] ?: throw CatalogChanged(), window) }
+
+    suspend fun nativeCached(ref: PlaylistRef, window: GuideWindow): GuideSchedule? {
         if (!reader.mayHaveNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
         return reader.nativeCached(ref, window)
     }
 
     /** Null denotes a row governed by XMLTV or a source with no native guide. */
     suspend fun nativeOnDemand(channel: GuideChannelKey, window: GuideWindow,
+                               force: Boolean = false): GuideSchedule? =
+        withContext(Dispatchers.IO) { nativeOnDemand(refs[channel] ?: throw CatalogChanged(), window, force) }
+
+    suspend fun nativeOnDemand(ref: PlaylistRef, window: GuideWindow,
                                force: Boolean = false): GuideSchedule? {
-        val ref = refs[channel] ?: throw CatalogChanged()
         if (!reader.mayHaveNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
         return reader.nativeSchedule(ref, window, force)
     }

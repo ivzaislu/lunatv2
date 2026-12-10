@@ -66,7 +66,7 @@ private fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
     set(Calendar.MILLISECOND, 0)
 }.timeInMillis
 
-private data class GuideCursor(val rowId: String, val anchorMs: Long)
+private data class GuideCursor(val rowId: String, val rowIndex: Int, val anchorMs: Long)
 private data class GuideRowRead(val window: GuideWindow, val schedule: GuideSchedule?, val complete: Boolean)
 private data class GuideHeader(val rowId: String, val read: GuideRowRead)
 
@@ -85,7 +85,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
-    val startIndex = remember(channels, initialId) { channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0) }
+    val startIndex = remember(channels, initialId) {
+        if (initialId == null) 0 else channels.indexOfFirst { it.ref.stableId == initialId }.coerceAtLeast(0)
+    }
     val startRow = channels[startIndex].ref.stableId
     val opening = remember(repository, startRow, initialArchiveMs, embedded) {
         val original = GuideTimeline(halfHourStart(now))
@@ -101,20 +103,20 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         if (embedded) timeline.liveWindow(rowId, liveStart) else timeline.window(rowId)
     fun visibleWindow(window: GuideWindow): GuideWindow =
         if (embedded) timeline.visibleWindow(window, now) else window
-    val positions = remember(channels) { channels.mapIndexed { i, row -> row.ref.stableId to i }.toMap() }
-    val initial = remember(startRow, opening) { GuideCursor(startRow, opening.second) }
+    // The cursor carries its actual position in this filtered/ordered list, not the provider ordinal.
+    val initial = remember(startRow, startIndex, opening) { GuideCursor(startRow, startIndex, opening.second) }
     var cursor by remember(repository, initial) { mutableStateOf(initial) }
     var pending by remember(repository, initial) { mutableStateOf<GuideCursor?>(initial) }
     var archiveNotice by remember(repository, cursor) { mutableStateOf(false) }
     var header by remember(repository) { mutableStateOf<GuideHeader?>(null) }
     val selectedWindow = windowFor(cursor.rowId)
     val selectedVisibleWindow = visibleWindow(selectedWindow)
-    val selectedRow = positions[cursor.rowId]?.let(channels::get)
+    val selectedRow = channels.getOrNull(cursor.rowIndex)?.takeIf { it.ref.stableId == cursor.rowId }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
     val batchStart by remember(list) { derivedStateOf { (list.firstVisibleItemIndex / 25) * 25 } }
-    val keys = remember(channels, batchStart) {
+    val windowRefs = remember(channels, batchStart) {
         val from = batchStart.coerceIn(0, channels.size)
-        channels.subList(from, minOf(channels.size, from + 50)).map(GuideChannelKey::live)
+        channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
     }
     // Only the next few rows, and only from RAM/disk. Visible rows retain priority
     // and a scroll or screen change cancels the local warm-up.
@@ -140,7 +142,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     val cacheRevision by repository.cacheRevision.collectAsStateWithLifecycle()
     val cacheStatus by repository.status.collectAsStateWithLifecycle()
     var cached by remember(repository, baseWindow, feeds, mappings) { mutableStateOf<List<GuideSchedule>?>(null) }
-    var cacheReadComplete by remember(repository, keys, baseWindow, feeds, mappings, cacheRevision) { mutableStateOf(false) }
+    var cacheReadComplete by remember(repository, windowRefs, baseWindow, feeds, mappings, cacheRevision) { mutableStateOf(false) }
     var loadFailed by remember(repository, feeds, refreshRequest) { mutableStateOf(false) }
     var loading by remember(repository, feeds, refreshRequest) { mutableStateOf(true) }
     var handledRefresh by remember(repository) { mutableIntStateOf(refreshRequest) }
@@ -148,22 +150,22 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     // The automatic screen refresh may start only after the initial local read attempt.
     val firstLocalRead = remember(repository, feeds) { CompletableDeferred<Unit>() }
 
-    LaunchedEffect(repository, keys, baseWindow, feeds, mappings, cacheRevision) {
+    LaunchedEffect(repository, windowRefs, baseWindow, feeds, mappings, cacheRevision) {
         try {
             // Publish a small first batch before reading the rest of the 50-row window.
             // This also avoids waiting for off-screen rows on slower TV storage.
-            if (keys.size > 12) {
-                val first = (list.firstVisibleItemIndex - batchStart).coerceIn(0, keys.lastIndex)
-                val visible = keys.subList(first, minOf(keys.size, first + 12))
-                val quick = repository.cachedSchedules(visible, baseWindow)
+            if (windowRefs.size > 12) {
+                val first = (list.firstVisibleItemIndex - batchStart).coerceIn(0, windowRefs.lastIndex)
+                val visible = windowRefs.subList(first, minOf(windowRefs.size, first + 12))
+                val quick = repository.cachedSchedulesForRefs(visible, baseWindow)
                 if (quick != null) {
                     cached = quick
                     firstLocalRead.complete(Unit)
-                    val remaining = keys.filterNot { it in visible }
-                    val rest = repository.cachedSchedules(remaining, baseWindow)
+                    val remaining = windowRefs.filterNot { it in visible }
+                    val rest = repository.cachedSchedulesForRefs(remaining, baseWindow)
                     if (rest != null && repository.cacheRevision.value == cacheRevision) cached = quick + rest
-                } else cached = repository.cachedSchedules(keys, baseWindow)
-            } else cached = repository.cachedSchedules(keys, baseWindow)
+                } else cached = repository.cachedSchedulesForRefs(windowRefs, baseWindow)
+            } else cached = repository.cachedSchedulesForRefs(windowRefs, baseWindow)
         }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { cached = null }
@@ -179,7 +181,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 handledRefresh = refreshRequest
                 repository.requestRefresh()
             }
-            repository.refreshXmltv(keys, baseWindow)
+            repository.refreshXmltvForRefs(windowRefs, baseWindow)
             loadFailed = false
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadFailed = true }
@@ -189,17 +191,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     LaunchedEffect(cached, embedded) {
         if (embedded) graph.startup.epg(cached.orEmpty().count { it.programmes.isNotEmpty() })
     }
-    val archiveRefs = remember(channels, batchStart) {
-        val from = batchStart.coerceIn(0, channels.size)
-        channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
-    }
     val archiveIds = if (!embedded && cacheReadComplete)
-        rememberArchiveIndicators(graph.catalogReader, archiveRefs, cached.orEmpty(), now, cacheRevision)
+        rememberArchiveIndicators(graph.catalogReader, windowRefs, cached.orEmpty(), now, cacheRevision)
         else emptyMap()
 
-    fun target(rowId: String, anchorMs: Long) {
+    fun target(rowIndex: Int, anchorMs: Long) {
+        val rowId = channels.getOrNull(rowIndex)?.ref?.stableId ?: return
         val w = visibleWindow(windowFor(rowId))
-        val next = GuideCursor(rowId, anchorMs.coerceIn(w.startMs, w.endMs - 1))
+        val next = GuideCursor(rowId, rowIndex, anchorMs.coerceIn(w.startMs, w.endMs - 1))
         cursor = next
         pending = next
     }
@@ -207,11 +206,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         if (handledReset != returnToNow) {
             handledReset = returnToNow
             timeline = timeline.at(cursor.rowId, halfHourStart(now))
-            target(cursor.rowId, now)
+            target(cursor.rowIndex, now)
         }
     }
-    LaunchedEffect(pending?.rowId) {
-        val index = positions[pending?.rowId] ?: return@LaunchedEffect
+    LaunchedEffect(pending?.rowId, pending?.rowIndex) {
+        val index = pending?.rowIndex ?: return@LaunchedEffect
         if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
     }
     BackHandler(enabled = !embedded) { onClose() }
@@ -227,7 +226,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     // scroll the amount needed to reveal it, never on a description change.
     LaunchedEffect(inlineDetails, cursor.rowId, expandedHeightPx, list) {
         if (inlineDetails) {
-            val rowIndex = positions[cursor.rowId] ?: return@LaunchedEffect
+            val rowIndex = cursor.rowIndex
             val delta = snapshotFlow {
                 val info = list.layoutInfo
                 val item = info.visibleItemsInfo.firstOrNull { it.index == rowIndex && it.size >= expandedHeightPx - 2 }
@@ -363,7 +362,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     mutableStateOf(GuideRowRead(rowWindow, null, false))
                 }
                 if (shifted) LaunchedEffect(repository, rowId, rowWindow, feeds, manual, cacheRevision) {
-                    shiftedRead = try { GuideRowRead(rowWindow, repository.cachedSchedules(listOf(channel), rowWindow)?.singleOrNull(), true) }
+                    shiftedRead = try { GuideRowRead(rowWindow, repository.cachedSchedulesForRefs(listOf(row.ref), rowWindow)?.singleOrNull(), true) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { GuideRowRead(rowWindow, null, true) }
                 }
@@ -374,11 +373,11 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest, cacheRevision) {
                     // Publish local native EPG first, then refresh visible rows only.
                     try {
-                        repository.nativeCached(channel, rowWindow)?.let { nativeRead = GuideRowRead(rowWindow, it, true) }
+                        repository.nativeCached(row.ref, rowWindow)?.let { nativeRead = GuideRowRead(rowWindow, it, true) }
                         delay(200)
                         val force = nativeRefresh != refreshRequest
                         nativeRefresh = refreshRequest
-                        repository.nativeOnDemand(channel, rowWindow, force)?.let {
+                        repository.nativeOnDemand(row.ref, rowWindow, force)?.let {
                             nativeRead = GuideRowRead(rowWindow, it, true)
                         }
                     } catch (e: CancellationException) { throw e }
@@ -463,7 +462,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                 val anchor = if (awaiting?.rowId == rowId) awaiting.anchorMs
                                     else if (cursor.rowId == rowId && cursor.anchorMs in cell.startMs until cell.endMs) cursor.anchorMs
                                     else if (live) now else cell.startMs + cell.durationMs / 2
-                                cursor = GuideCursor(rowId, anchor)
+                                cursor = GuideCursor(rowId, rowIndex, anchor)
                                 if (awaiting != null && awaiting.rowId != rowId) pending = null
                                 onChannelFocus(row)
                             }
@@ -511,13 +510,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                                                     if (next != timeline) {
                                                         timeline = next
                                                         val w = visibleWindow(windowFor(rowId))
-                                                        target(rowId, if (direction > 0) w.startMs else w.endMs - 1)
+                                                        target(rowIndex, if (direction > 0) w.startMs else w.endMs - 1)
                                                     }
                                                 }
                                             } else if (nextRow != null) {
                                                 val nextWindow = visibleWindow(windowFor(nextRow.ref.stableId))
                                                 val offset = (cursor.anchorMs - shownWindow.startMs).coerceIn(0, shownWindow.durationMs - 1)
-                                                target(nextRow.ref.stableId, nextWindow.startMs + offset)
+                                                target(rowIndex + vertical, nextWindow.startMs + offset)
                                             }
                                         }
                                         true

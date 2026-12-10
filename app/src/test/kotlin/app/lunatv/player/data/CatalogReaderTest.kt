@@ -555,6 +555,40 @@ class CatalogReaderTest {
             assertEquals(1, server.requestCount)
         }
     }
+    @Test fun directGuideRefsReadInVisibleOrderWithoutCatalogueLookup() = runBlocking {
+        val from = XmltvTime.parse("20261206120000")!!
+        val url = "https://example.test/guide.xml"
+        val reader = CatalogReader(db) { listOf(url) }
+        val ticket = publish(listOf(entry(0), entry(1), entry(2)))
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 3)).page(null, 0)
+        val cache = EpgCacheStore(epgDb)
+        // The direct path does not need the legacy key-to-ref catalogue map.
+        val guide = XmltvGuideRepository(reader, emptyList(), cache) { from }
+        val requested = listOf(rows[2].ref, rows[0].ref)
+        val window = GuideWindow(from, from + 3600000L)
+        val fingerprint = reader.globalGuideInput()!!.fingerprint(null)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val generation = cache.begin(GLOBAL_EPG_SCOPE)
+            cache.append(listOf(
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-0", from, "a", from + 3600000L, "Zero", null),
+                EpgProgrammeRow(GLOBAL_EPG_SCOPE, generation, "id-2", from, "b", from + 3600000L, "Two", null)))
+            cache.publish(EpgSnapshot(GLOBAL_EPG_SCOPE, fingerprint, generation, from, from + 3600000L, from)) {}
+        }
+        val saved = guide.cachedSchedulesForRefs(requested, window)!!
+        assertEquals(requested.map { it.stableId }, saved.map { it.channel.mediaId })
+        assertEquals(listOf("Two", "Zero"), saved.map { it.programmes.single().title })
+        assertNull(guide.nativeCached(requested.first(), window))
+        try {
+            guide.cachedSchedulesForRefs(listOf(requested.first(), requested.first()), window)
+            fail("Duplicate requested channels")
+        } catch (_: IllegalArgumentException) {}
+        publish(listOf(entry(3)))
+        try {
+            guide.cachedSchedulesForRefs(requested, window)
+            fail("Old generation must not read the new catalogue")
+        } catch (_: CatalogChanged) {}
+    }
+
     @Test fun cachedGuideReadsPublishedGenerationEvenWhileImportMutexIsHeld() = runBlocking {
         val from = XmltvTime.parse("20261206120000")!!
         val url = "https://example.test/guide.xml"

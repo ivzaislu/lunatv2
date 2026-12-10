@@ -228,7 +228,8 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 val repository = remember(state.allRows, graph) { graph.guideRepository(state.allRows) }
                 val initial = remember(state.sourceId, state.revision, state.groupId, state.query) {
                     val playing = owner.launch?.liveTarget?.ref?.takeIf { owner.mode == PlaybackMode.PREVIEW }
-                    state.allRows.firstOrNull { it.ref.sameChannel(playing) }?.ref?.stableId ?: state.focusedId
+                    playing?.let { ref -> state.allRows.firstOrNull { it.ref.sameChannel(ref) }?.ref?.stableId }
+                        ?: state.focusedId
                 }
                 key(state.sourceId, state.revision, state.groupId, state.query) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
