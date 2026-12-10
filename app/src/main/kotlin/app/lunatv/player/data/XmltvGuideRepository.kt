@@ -172,7 +172,7 @@ internal class XmltvGuideRepository(
 
     suspend fun nativeCached(channel: GuideChannelKey, window: GuideWindow): GuideSchedule? {
         val ref = refs[channel] ?: throw CatalogChanged()
-        if (!reader.hasNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
+        if (!reader.mayHaveNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
         return reader.nativeCached(ref, window)
     }
 
@@ -180,7 +180,7 @@ internal class XmltvGuideRepository(
     suspend fun nativeOnDemand(channel: GuideChannelKey, window: GuideWindow,
                                force: Boolean = false): GuideSchedule? {
         val ref = refs[channel] ?: throw CatalogChanged()
-        if (!reader.hasNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
+        if (!reader.mayHaveNativeGuide(ref) || reader.guideInput(listOf(ref)) != null) return null
         return reader.nativeSchedule(ref, window, force)
     }
 

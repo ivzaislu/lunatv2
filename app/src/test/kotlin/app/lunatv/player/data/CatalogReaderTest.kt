@@ -207,6 +207,19 @@ class CatalogReaderTest {
         assertEquals("Entry UA", second.headers["User-Agent"])
     }
 
+    @Test fun nonStalkerRowsDoNotUseNativeGuide() = runBlocking {
+        val ticket = publish(listOf(entry(0), entry(1)))
+        val reader = reader()
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 2)).page(null, 0)
+        val repository = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb))
+        val window = GuideWindow(1_800_000_000_000L, 1_800_003_600_000L)
+        for (row in rows) {
+            assertFalse(reader.mayHaveNativeGuide(row.ref))
+            assertNull(repository.nativeCached(GuideChannelKey.live(row), window))
+            assertNull(repository.nativeOnDemand(GuideChannelKey.live(row), window, force = true))
+        }
+    }
+
     @Test fun logoIsReadOnDemandAndOldGenerationCannotResolveIt() = runBlocking {
         val ticket = publish(listOf(entry(0, logo = "https://img.test/logo.png?token=private")))
         val reader = reader()

@@ -29,6 +29,18 @@ internal class CatalogReader(
     private val dao = db.catalog()
     private val archiveMarks = ArchiveMarkCache()
     private val stalkerGuide = StalkerGuideCache(disk = nativeDisk)
+    private val nativeSources = NativeGuideSourceCache { id, generation ->
+        withContext(Dispatchers.IO) {
+            transaction {
+                validate(id, generation)
+                dao.source(id)?.kind == "STALKER"
+            }
+        }
+    }
+
+    /** Source kind cannot change in-place; the cache is keyed by published generation.
+     * This is only a capability hint. Native reads still validate the current catalog. */
+    suspend fun mayHaveNativeGuide(ref: PlaylistRef): Boolean = nativeSources.get(ref.sourceId, ref.generation)
 
     private class NativeGuide(val channel: String, val shift: Int)
 
@@ -73,7 +85,8 @@ internal class CatalogReader(
             result
         }
 
-    suspend fun hasNativeGuide(ref: PlaylistRef): Boolean = withContext(Dispatchers.IO) { nativeGuide(ref) != null }
+    suspend fun hasNativeGuide(ref: PlaylistRef): Boolean =
+        mayHaveNativeGuide(ref) && withContext(Dispatchers.IO) { nativeGuide(ref) != null }
     fun clearNativeGuide(source: String?) = stalkerGuide.clear(source)
 
     private fun archiveWindow(programme: GuideProgramme): GuideWindow =
@@ -321,7 +334,7 @@ internal class CatalogReader(
             val row = transaction {
                 val run = validate(ref.sourceId, ref.generation)
                 if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
-                dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+                dao.logoEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
             }
             currentCoroutineContext().ensureActive()
             val logo = ArtworkPolicy.url(row.logo)

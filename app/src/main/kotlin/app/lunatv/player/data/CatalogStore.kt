@@ -38,6 +38,7 @@ class CatalogEntryRow(
 }
 
 class CatalogGuideRow(val ordinal: Int, val title: String, val tvgId: String?, val tvgName: String?)
+class CatalogLogoRow(val ordinal: Int, val logo: String?)
 
 class CatalogArchiveRow(val ordinal: Int, val url: String, val catchupType: String?,
     val catchupSource: String?, val catchupDays: Int?, val catchupCorrection: String?) {
@@ -65,6 +66,8 @@ interface CatalogDao {
         AND r.publishedGeneration = e.generation
         WHERE e.sourceId = :id AND e.generation = :generation AND e.ordinal = :ordinal""")
     fun publishedEntry(id: String, generation: String, ordinal: Int): CatalogEntryRow?
+    @Query("SELECT ordinal, logo FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal = :ordinal")
+    fun logoEntry(id: String, generation: String, ordinal: Int): CatalogLogoRow?
     @Query("SELECT ordinal,title,tvgId,tvgName FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
     fun guideEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogGuideRow>
     @Query("SELECT ordinal,url,catchupType,catchupSource,catchupDays,catchupCorrection FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
