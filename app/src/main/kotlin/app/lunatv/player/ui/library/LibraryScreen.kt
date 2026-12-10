@@ -125,7 +125,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         TvButton(stringResource(R.string.ui_clear_history), { confirm = true })
                     }
                 }
-                LaunchedEffect(favorite) {
+                LaunchedEffect(favorite, drawer?.level != null) {
+                    if (drawer?.level != null) return@LaunchedEffect
                     repeat(10) { withFrameNanos {}; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect }
                 }
                 if (confirm) {
