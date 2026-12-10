@@ -47,6 +47,7 @@ import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.RemoteArtwork
 import app.lunatv.player.ui.components.InlineVodSearch
 import app.lunatv.player.ui.components.LocalLeftDrawer
+import app.lunatv.player.ui.components.HideCompactNavigation
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
 import app.lunatv.player.ui.components.RegisterDrawerCategories
@@ -432,15 +433,12 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         if (episodesOpen || actionsKey != null) { viewport.closeActions() }
         else if (selected != null) { restore = selected; selected = null }
         else if (yearPicker) yearPicker = false
-        else if (query != VodQuery() || searchDraft.isNotBlank()) { searchDraft = ""; query = VodQuery(); restore = null }
-        else if (category != null) {
-            if (preferInitialCategory) openCategories()
-            else { category = null; restore = null }
-        }
+        else if (searchFocused && searchDraft != query.text) { searchDraft = query.text; searchFocused = false }
         else onExit()
     }
     BackHandler { back() }
     val key = selected
+    HideCompactNavigation(key != null || yearPicker || actionsKey != null || episodesOpen || contextTarget != null)
     val categoryRows = when (categoryLoad) {
         is VodLoad.Ready -> categoryLoad.data.distinctBy { it.id }
         else -> emptyList()
@@ -490,7 +488,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.weight(1f)) {
                     TvButton(playlistLabel.ifBlank { stringResource(R.string.ui_categories) },
-                        { openCategories() }, Modifier.openMenuOnLeft { openCategories() }.testTag("vod_playlist_name"))
+                        { openCategories() }, Modifier.openMenuOnLeft { drawer?.main() }.testTag("vod_playlist_name"))
                 }
                 if (repository.supportsSearch) InlineVodSearch(searchDraft, { searchDraft = it },
                     onSubmit = { applySearch() }, onFocus = { searchFocused = it },
@@ -526,7 +524,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
                         if (key.kind == MediaKind.SERIES) episodesOpen = true
                         else play(key)
                     } }, onEpisodePlay = playAction,
-                    onCategories = { openCategories() }, onContext = { contextTarget = it },
+                    onCategories = { drawer?.main() }, onContext = { contextTarget = it },
                     allowTmdbArtwork = repository.supportsTmdb && !categoriesOpen && contextTarget == null,
                     restoreFocusAllowed = !categoriesOpen && contextTarget == null,
                     searchFocused = searchFocused)
