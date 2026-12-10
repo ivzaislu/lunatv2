@@ -26,7 +26,7 @@ data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: 
 
 /** Internal cache payload version; not a provider content count. */
 const val VPORTAL_CATEGORY_CLASSIFICATION_KEY = "vportal_classification"
-const val VPORTAL_CATEGORY_CLASSIFICATION_VERSION = 2L
+const val VPORTAL_CATEGORY_CLASSIFICATION_VERSION = 3L
 
 /** Adaptation of the owner's VPortal protocol for LunaTV Kotlin.
  * Uses the existing validated, decrypted connection once; no catalogue cache,
@@ -78,15 +78,15 @@ class VPortalApi(connection: Connection) : AutoCloseable {
                 else reported ?: advertised
             counts.add(count)
             val category = VodCategory(id, title, reportedCount = count)
-            val hasMovies = content.any { it.text("type") == "stream" }
-            val hasSeries = content.any { it.text("type") == "multistream" }
-            val hasNested = content.any { it.text("type") == "category" }
-            val unknown = hasNested || (!hasMovies && !hasSeries && count != 0L)
-            // A homogeneous sample is useful evidence of category type even
-            // when the category has more pages. It is not proof of exclusivity.
-            // Keep mixed and unresolved nested categories in both sections.
-            if (hasMovies || unknown) movies.add(category)
-            if (hasSeries || unknown) series.add(category)
+            val role = VPortalKinds.role(title, route)
+            val classified = content.map { VPortalKinds.kind(it, role) }
+            val hasMovies = MediaKind.MOVIE in classified
+            val hasSeries = MediaKind.SERIES in classified
+            val unknown = classified.any { it == null } || (content.isEmpty() && count != 0L)
+            // Keep known dedicated sections separate, and genuinely mixed
+            // sections in both when their sample contains both kinds.
+            if (role != VPortalCategoryRole.SERIES && (hasMovies || unknown)) movies.add(category)
+            if (role != VPortalCategoryRole.MOVIES && (hasSeries || unknown)) series.add(category)
         }
         val membership = if (counts.all { it != null }) counts.sumOf { it!! } else null
         return VPortalCategorySummaries(
@@ -108,6 +108,8 @@ class VPortalApi(connection: Connection) : AutoCloseable {
      * Higher-level catalogue adapter will own cursor scope and category summaries. */
     internal suspend fun catalogue(route: JsonObject, root: Boolean = false): JsonObject =
         catalogueResponse(read(route), root)
+
+    internal suspend fun inspectContainer(route: JsonObject): JsonObject = read(route, retryTransport = false)
 
     internal suspend fun search(query: String): JsonObject {
         val q = query.trim()
@@ -145,7 +147,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
      * No key or transport header is passed to the returned stream host. */
     internal suspend fun resolve(locator: PlaybackLocator): PlayableStream {
         val ref = parse(locator.opaque, 65_536)
-        val row = if (ref.has("request")) read(ref.obj("request") ?: invalid(), retryTransport = false) else {
+        var row = if (ref.has("request")) read(ref.obj("request") ?: invalid(), retryTransport = false) else {
             val page = catalogueResponse(read(ref.obj("container") ?: invalid(), retryTransport = false), root = false)
             val items = page.array("items") ?: invalid()
             val id = ref.text("identity") ?: invalid()
@@ -153,6 +155,16 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             items.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
                 .filter { it.text("type") == "stream" && identity(it, category) == id }
                 .singleOrNull() ?: invalid()
+        }
+        if (row.text("type") == "multistream" && ref.has("movieTitle")) {
+            val title = ref.text("movieTitle") ?: invalid()
+            if (VPortalKinds.detailKind(row, title) != MediaKind.MOVIE)
+                throw ProviderException(ProviderFailure.UNSUPPORTED)
+            // The live portal returns a single same-title child with its fresh
+            // URL. Do not select the first episode of a multi-item container.
+            row = row.array("items")?.singleOrNull()?.asJsonObject ?: invalid()
+            if (safeUrl(row.text("url")) == null && row.obj("variants") == null)
+                row = read(row.obj("request") ?: invalid(), retryTransport = false)
         }
         val url = safeUrl(row.text("url")) ?: row.obj("variants")?.entrySet()
             ?.mapNotNull { (name, value) ->
@@ -173,7 +185,10 @@ class VPortalApi(connection: Connection) : AutoCloseable {
 
     internal fun movieLocator(row: JsonObject, container: JsonObject, category: String): PlaybackLocator {
         val request = row.obj("request")
-        val ref = if (request != null) JsonObject().apply { add("request", checkedRoute(request)) }
+        val ref = if (request != null) JsonObject().apply {
+            add("request", checkedRoute(request))
+            if (row.text("type") == "multistream") addProperty("movieTitle", row.text("title") ?: invalid())
+        }
         else {
             if (safeUrl(row.text("url")) == null && row.obj("variants") == null) invalid()
             JsonObject().apply {

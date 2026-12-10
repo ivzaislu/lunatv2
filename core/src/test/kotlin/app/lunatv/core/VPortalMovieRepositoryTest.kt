@@ -82,6 +82,33 @@ class VPortalMovieRepositoryTest {
         }
     }
 
+    @Test fun movieContainerIsListedAndResolvedWithoutLoadingOtherCards() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"фильмы","request":{"cmd":"flicks","fid":1}}]}""")
+            server.reply("""{"type":"category","count":2,"items":[{"type":"multistream","title":"Короткий фильм","request":{"cmd":"flick","fid":10}},{"type":"stream","title":"Другой фильм","request":{"cmd":"flick","fid":11}}]}""")
+            val items = repo.page(MediaKind.MOVIE, null, null).items
+            assertEquals(2, items.size)
+            assertEquals(2, server.requestCount)
+            server.reply("""{"type":"multistream","title":"Короткий фильм","items":[{"type":"stream","title":"Короткий фильм","url":"https://stream.test/fresh","request":{"cmd":"flick","fid":12}}]}""")
+            assertEquals("https://stream.test/fresh", repo.resolve(items.first()).url)
+            assertEquals(3, server.requestCount)
+            server.reply("""{"type":"multistream","title":"Короткий фильм","items":[{"type":"stream","title":"Серия 1","url":"https://stream.test/wrong"}]}""")
+            try { repo.resolve(items.first()); fail("Must not play an arbitrary episode") }
+            catch (e: ProviderException) { assertEquals(ProviderFailure.UNSUPPORTED, e.reason) }
+        }
+    }
+
+    @Test fun explicitSearchChecksAmbiguousFlickContainer() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","count":1,"items":[{"type":"multistream","title":"Короткий фильм","request":{"cmd":"flick","fid":10}}]}""")
+            server.reply("""{"type":"multistream","items":[{"type":"stream","title":"Короткий фильм","url":"https://stream.test/fresh"}]}""")
+            assertEquals("Короткий фильм", repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Короткий фильм"), null).items.single().title)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
     @Test fun continuationCannotChangeSearchOrCrossRevision() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)

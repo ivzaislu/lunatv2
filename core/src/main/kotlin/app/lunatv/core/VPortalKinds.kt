@@ -1,0 +1,72 @@
+package app.lunatv.core
+
+import com.google.gson.JsonObject
+import java.util.Locale
+
+/** Observed flicks/flick protocol, not a generic assertion about all multistreams. */
+internal enum class VPortalCategoryRole { MOVIES, SERIES, MIXED, UNKNOWN }
+internal object VPortalKinds {
+    private val suffix = Regex("""(?i)^(.+?)\.\s*сезон\s+(\d{1,5})\.?\s*$""")
+    private val episode = Regex("""(?i)^(?:серия|эпизод|episode|folge|часть)\s*\d+\b.*$""")
+    data class SeasonTitle(val base: String, val number: Int)
+    fun text(row: JsonObject, key: String): String? =
+        row.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
+    fun route(row: JsonObject) = row.get("request")?.takeIf { it.isJsonObject }?.asJsonObject
+    fun normalized(title: String) = title.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
+    fun season(title: String): SeasonTitle? {
+        val match = suffix.matchEntire(title.trim()) ?: return null
+        val base = match.groupValues[1].trim().takeIf { it.length in 1..256 } ?: return null
+        val n = match.groupValues[2].toIntOrNull()?.takeIf { it in 1..99999 } ?: return null
+        return SeasonTitle(base, n)
+    }
+    fun numbered(row: JsonObject): SeasonTitle? =
+        if (text(row, "type") == "multistream" && route(row)?.let { text(it, "cmd") } == "flick")
+            text(row, "title")?.let(::season) else null
+    fun groupId(base: String) = PlaylistIdentity.digest("vportal.series.seasons.v1", normalized(base))
+    fun role(title: String, route: JsonObject): VPortalCategoryRole {
+        if (text(route, "cmd") != "flicks") return VPortalCategoryRole.UNKNOWN
+        return when (normalized(title)) {
+            "фильмы", "3d" -> VPortalCategoryRole.MOVIES
+            "сериалы", "сериалы турции", "мультсериалы" -> VPortalCategoryRole.SERIES
+            "мультфильмы", "телепередачи", "аниме", "спорт", "с наступающим!" -> VPortalCategoryRole.MIXED
+            else -> VPortalCategoryRole.UNKNOWN
+        }
+    }
+    fun compatible(role: VPortalCategoryRole, kind: MediaKind) =
+        role != VPortalCategoryRole.MOVIES || kind == MediaKind.MOVIE
+    // A dedicated series category is evidence for an unnumbered series.
+    // In a mixed category an unnumbered flick container is provisional movie,
+    // never a confident series solely because it is multistream.
+    fun kind(row: JsonObject, role: VPortalCategoryRole): MediaKind? {
+        return when (text(row, "type")) {
+            "stream" -> MediaKind.MOVIE
+            "multistream" -> when {
+                numbered(row) != null -> MediaKind.SERIES
+                route(row)?.let { text(it, "cmd") } != "flick" -> MediaKind.SERIES // other supported protocol fixtures
+                role == VPortalCategoryRole.SERIES -> MediaKind.SERIES
+                role == VPortalCategoryRole.MOVIES || role == VPortalCategoryRole.MIXED -> MediaKind.MOVIE
+                else -> null
+            }
+            else -> null
+        }
+    }
+    /** The actual child structure, when requested for an ambiguous search result. */
+    fun detailKind(data: JsonObject, title: String): MediaKind? {
+        if (text(data, "type") == "stream") return MediaKind.MOVIE
+        if (text(data, "type") != "multistream") return null
+        val items = data.get("items")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        val rows = items.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
+        if (rows.size != items.size() || rows.any { text(it, "type") == "next" } ||
+            listOf("has_more", "hasMore", "truncated").any { text(data, it) in setOf("true", "1") }) return null
+        val streams = rows.filter { text(it, "type") == "stream" }
+        if (streams.size == 1 && rows.size == 1 &&
+            text(streams.single(), "title")?.let(::normalized) == normalized(title)) return MediaKind.MOVIE
+        if (streams.any { text(it, "title")?.let(episode::matches) == true } ||
+            rows.any { text(it, "type") in setOf("category", "multistream") &&
+                text(it, "title")?.contains(Regex("""(?i)\b(?:сезон|season)\s+\d+""")) == true }) return MediaKind.SERIES
+        return null
+    }
+}
+
+internal fun isGroupedVPortalSeries(item: VodItem): Boolean =
+    item.key.kind == MediaKind.SERIES && item.key.mediaId == VPortalKinds.groupId(item.providerTitle)

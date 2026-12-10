@@ -33,6 +33,28 @@ class VPortalSeriesRepository(
                                 val at: Long = System.nanoTime())
     private val lock = Mutex()
     private var active: Snapshot? = null
+    private data class Group(val series: VodItem, val routes: List<VPortalMovieRepository.SeasonRoute>,
+                             val at: Long = System.nanoTime())
+    private var activeGroup: Group? = null
+
+    /** Only selected series' season headers; no episode fetch during focus. */
+    private suspend fun group(series: VodKey, listed: VodItem? = null): Group? = lock.withLock {
+        key(series); validate()
+        val existing = activeGroup?.takeIf { it.series.key == series }
+        val candidate = listed ?: existing?.series ?: savedSeries?.takeIf { it.key == series }
+        if (candidate == null || !isGroupedVPortalSeries(candidate)) {
+            if (activeGroup?.series?.key != series) activeGroup = null
+            return@withLock null
+        }
+        if (existing != null && System.nanoTime() - existing.at in 0L..600_000_000_000L &&
+            (candidate.providerRoute == null || existing.routes.any { it.route == candidate.providerRoute }))
+            return@withLock existing
+        active = null
+        activeGroup = null
+        val routes = withTimeoutOrNull(20_000L) { browse.discoverSeasonRoutes(candidate) } ?: incomplete()
+        validate()
+        Group(candidate, routes).also { activeGroup = it }
+    }
     private fun incomplete(): Nothing = throw ProviderException(ProviderFailure.INCOMPLETE)
     private fun unsupported(): Nothing = throw ProviderException(ProviderFailure.UNSUPPORTED)
     private fun JsonObject.text(name: String): String? =
@@ -48,24 +70,31 @@ class VPortalSeriesRepository(
         .filter(page::has).map { page.text(it)?.toLongOrNull()?.takeIf { n -> n in 0..1_000_000_000L } }.distinct().singleOrNull()
 
     private fun key(series: VodKey) { require(series.sourceId == sourceId && series.kind == MediaKind.SERIES) }
-    private suspend fun snapshot(series: VodKey, listed: VodItem? = null): Snapshot = lock.withLock {
+    private suspend fun snapshot(series: VodKey, listed: VodItem? = null, season: Int? = null): Snapshot {
+        val grouped = group(series, listed)
+        return lock.withLock {
         key(series); validate()
+        val chosen = grouped?.routes?.singleOrNull { it.number == season } 
+        if (grouped != null && chosen == null) unsupported()
         active?.takeIf { it.series.key == series && System.nanoTime() - it.at in 0L..600_000_000_000L &&
-            (listed?.providerRoute == null || listed.providerRoute == it.series.providerRoute) }?.let { return@withLock it }
+            (chosen?.route ?: listed?.providerRoute)?.let { route -> route == it.series.providerRoute } != false }?.let { return@withLock it }
         // Do not retain two large selected series while loading the next one.
         val known = listed ?: active?.series?.takeIf { it.key == series }
         active = null
-        val root = if (known?.providerRoute != null) browse.details(known) else browse.details(series)
+        val root = if (grouped != null && chosen != null)
+            grouped.series.copy(providerRoute = chosen.route, season = chosen.number)
+            else if (known?.providerRoute != null) browse.details(known) else browse.details(series)
         val api = session()
         val value = withTimeoutOrNull(30_000L) { collect(api, root) } ?: incomplete()
         currentCoroutineContext().ensureActive(); validate()
         active = value
         value
+        }
     }
 
     private suspend fun collect(api: VPortalApi, series: VodItem): Snapshot {
         val route = api.parseRoute(series.providerRoute ?: unsupported())
-        val initialSeason = number(route, series.providerTitle, true)
+        val initialSeason = series.season ?: number(route, series.providerTitle, true)
         route.addProperty("limit", 50)
         val pending = ArrayDeque<Task>()
         pending.add(Task(route, initialSeason, 0))
@@ -140,10 +169,15 @@ class VPortalSeriesRepository(
             episodes.values.toList())
     }
 
-    override suspend fun seasons(series: VodKey): List<VodSeason> = snapshot(series).seasons
-    override suspend fun seasons(series: VodItem): List<VodSeason> = snapshot(series.key, series).seasons
+    override suspend fun seasons(series: VodKey): List<VodSeason> {
+        val known = lock.withLock { activeGroup?.series?.takeIf { it.key == series } ?: active?.series?.takeIf { it.key == series } }
+            ?: savedSeries?.takeIf { it.key == series } ?: browse.details(series)
+        return seasons(known)
+    }
+    override suspend fun seasons(series: VodItem): List<VodSeason> =
+        group(series.key, series)?.routes?.map { VodSeason(it.number) } ?: snapshot(series.key, series).seasons
     override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage {
-        val rows = snapshot(series).episodes.filter { it.season == season }
+        val rows = snapshot(series, season = season).episodes.filter { it.season == season }
         val scope = PlaylistIdentity.digest("vportal.series.episodes.v1", sourceId, revision,
             series.mediaId, season.toString(), *rows.map { it.key.mediaId }.toTypedArray())
         val offset = if (cursor == null) 0 else {
@@ -163,13 +197,18 @@ class VPortalSeriesRepository(
     override suspend fun details(key: VodKey): VodItem {
         require(key.sourceId == sourceId)
         if (key.kind == MediaKind.SERIES) {
-            lock.withLock { validate(); active?.series?.takeIf { it.key == key }?.let { return it } }
+            lock.withLock {
+                validate()
+                activeGroup?.series?.takeIf { it.key == key }?.let { return it }
+                active?.series?.takeIf { it.key == key }?.let { return it }
+            }
             return browse.details(key)
         }
         require(key.kind == MediaKind.EPISODE)
         val parent = key.mediaId.substringBefore(':')
         if (!parent.matches(Regex("[0-9a-f]{64}"))) unsupported()
-        return snapshot(VodKey(sourceId, MediaKind.SERIES, parent)).episodes.singleOrNull { it.key == key } ?: unsupported()
+        val season = key.mediaId.split(':').getOrNull(1)?.toIntOrNull() ?: unsupported()
+        return snapshot(VodKey(sourceId, MediaKind.SERIES, parent), season = season).episodes.singleOrNull { it.key == key } ?: unsupported()
     }
     override suspend fun resolve(key: VodKey): PlayableStream = resolve(details(key))
     override suspend fun resolve(item: VodItem): PlayableStream {

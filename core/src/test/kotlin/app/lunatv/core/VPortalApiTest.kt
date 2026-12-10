@@ -125,6 +125,22 @@ class VPortalApiTest {
         }
     }
 
+    @Test fun observedRussianCategoriesDistinguishFilmContainersAndNumberedSeasons() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"type":"videoportal","items":[
+                {"type":"category","title":"фильмы","request":{"cmd":"flicks","fid":1}},
+                {"type":"category","title":"сериалы","request":{"cmd":"flicks","fid":2}},
+                {"type":"category","title":"мультфильмы","request":{"cmd":"flicks","fid":3}}]}"""))
+            server.enqueue(response("""{"type":"category","count":100,"items":[{"type":"multistream","title":"Короткий фильм","request":{"cmd":"flick","fid":10}},{"type":"next","request":{"offset":1}}]}"""))
+            server.enqueue(response("""{"type":"category","count":200,"items":[{"type":"multistream","title":"Зависть","request":{"cmd":"flick","fid":20}},{"type":"next","request":{"offset":1}}]}"""))
+            server.enqueue(response("""{"type":"category","count":300,"items":[{"type":"multistream","title":"Мультфильм","request":{"cmd":"flick","fid":30}},{"type":"multistream","title":"Шоу. Сезон 2.","request":{"cmd":"flick","fid":31}},{"type":"next","request":{"offset":2}}]}"""))
+            val result = requireNotNull(api(server).categorySummaries())
+            assertEquals(listOf("фильмы","мультфильмы"), result.movies.categories.map { it.title })
+            assertEquals(listOf("сериалы","мультфильмы"), result.series.categories.map { it.title })
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun mixedAndNestedCategoriesRemainInBothAndKnownEmptyIsExcluded() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(response("""{"type":"videoportal","items":[

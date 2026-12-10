@@ -22,7 +22,7 @@ class VPortalMovieRepository(
     override val supportsSearch = true
     override val searchRequiresAll = true
     private val rootLock = Mutex()
-    private data class Route(val id: String, val title: String, val json: String)
+    private data class Route(val id: String, val title: String, val json: String, val role: VPortalCategoryRole)
     private var roots: List<Route>? = null
 
     private fun invalid(): Nothing = throw ProviderException(ProviderFailure.INVALID_RESPONSE)
@@ -52,7 +52,8 @@ class VPortalMovieRepository(
         if (more(root) || categories.size > 100 || categories.any { it.text("type") != "category" }) incomplete()
         val result = categories.map { row ->
             Route(api.identity(row, ""), row.text("title") ?: invalid(),
-                api.checkedRoute(row.obj("request") ?: invalid()).apply { addProperty("limit", 50) }.toString())
+                api.checkedRoute(row.obj("request") ?: invalid()).apply { addProperty("limit", 50) }.toString(),
+                VPortalKinds.role(row.text("title") ?: invalid(), row.obj("request") ?: invalid()))
         }
         if (result.map { it.id }.distinct().size != result.size || result.sumOf { it.json.length + it.title.length } > 128_000) incomplete()
         currentCoroutineContext().ensureActive()
@@ -61,7 +62,7 @@ class VPortalMovieRepository(
 
     override suspend fun categories(kind: MediaKind): List<VodCategory> {
         movie(kind)
-        return request { api -> roots(api).map { VodCategory(it.id, it.title) } }
+        return request { api -> roots(api).filter { eligible(it.role) }.map { VodCategory(it.id, it.title) } }
     }
     override suspend fun categorySummary(kind: MediaKind): VodCategorySummary {
         movie(kind)
@@ -71,6 +72,11 @@ class VPortalMovieRepository(
         }
     }
 
+    private fun eligible(role: VPortalCategoryRole) = when (role) {
+        VPortalCategoryRole.MOVIES -> catalogKind == MediaKind.MOVIE
+        VPortalCategoryRole.SERIES -> catalogKind == MediaKind.SERIES
+        else -> true
+    }
     private data class Task(val route: String, val category: String?, val depth: Int, val consumed: Long = 0)
     private data class Position(val index: Int, val pending: List<Task>, val steps: Int)
     private fun encode(scope: String, p: Position): PageCursor {
@@ -106,18 +112,21 @@ class VPortalMovieRepository(
         queryPage(kind, categoryId, VodQuery(), cursor)
 
     override suspend fun queryPage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?): VodPage =
-        browsePage(kind, categoryId, query, cursor, false)
+        browsePage(kind, categoryId, query, cursor, null)
 
     private suspend fun browsePage(kind: MediaKind, categoryId: String?, query: VodQuery, cursor: PageCursor?,
-                                   exactLookup: Boolean): VodPage {
+                                   lookupKey: VodKey?): VodPage {
+        val exactLookup = lookupKey != null
         movie(kind)
         if (query.year != null || query.order != VodOrder.SOURCE || (query.text.isNotBlank() && categoryId != null))
             throw ProviderException(ProviderFailure.UNSUPPORTED)
         val search = query.text.trim()
         require(search.length <= 256 && search.none(Char::isISOControl))
-        val scope = PlaylistIdentity.digest("vportal.movie.page.v1", sourceId, revision, catalogKind.name, categoryId.orEmpty(), search)
+        val scope = PlaylistIdentity.digest("vportal.movie.page.v2", sourceId, revision, catalogKind.name, categoryId.orEmpty(), search)
         return request { api ->
-            val start = if (search.isNotEmpty()) emptyList() else roots(api).filter { categoryId == null || it.id == categoryId }
+            val start = if (search.isNotEmpty()) emptyList() else roots(api).filter {
+                (categoryId == null || it.id == categoryId) && (exactLookup || eligible(it.role))
+            }
             if (search.isEmpty() && categoryId != null && start.isEmpty()) incomplete()
             val initial = cursor?.let { decode(scope, it) } ?: Position(0,
                 if (search.isNotEmpty()) listOf(Task(JsonObject().apply {
@@ -127,6 +136,7 @@ class VPortalMovieRepository(
             var steps = initial.steps
             val pending = ArrayDeque(initial.pending)
             val seen = HashSet<String>()
+            var inspections = 0
             repeat(12) {
                 currentCoroutineContext().ensureActive()
                 if (pending.isEmpty()) {
@@ -164,14 +174,35 @@ class VPortalMovieRepository(
                 }
                 if (pending.size > 32) incomplete()
                 if (content.any { it.text("type") !in setOf("category", "stream", "multistream") }) invalid()
-                val wantedType = if (catalogKind == MediaKind.SERIES) "multistream" else "stream"
-                val items = content.filter { it.text("type") == wantedType }.map { row ->
-                    item(api, row, page, route, task.category)
+                val role = start.firstOrNull { it.id == task.category }?.role ?: VPortalCategoryRole.UNKNOWN
+                val items = ArrayList<VodItem>()
+                for (row in content) {
+                    if (row.text("type") == "category") continue
+                    var classified = VPortalKinds.kind(row, role)
+                    if (exactLookup && classified == null) {
+                        // Only accept an exact saved hash; no title-only recovery.
+                        classified = catalogKind
+                    } else if (classified == null && search.isNotEmpty()) {
+                        // Explicit search only, not the poster grid. Bound
+                        // ambiguous detail requests; broad queries must narrow.
+                        if (++inspections > 8) incomplete()
+                        val detail = api.inspectContainer(row.obj("request") ?: invalid())
+                        classified = VPortalKinds.detailKind(detail, row.text("title") ?: invalid())
+                    } else if (classified == null) {
+                        // Unknown unnumbered flick container: do not assert series.
+                        classified = MediaKind.MOVIE
+                    }
+                    if (classified != catalogKind) continue
+                    val entry = item(api, row, page, route, task.category, lookupKey)
+                    if (lookupKey == null || entry.key == lookupKey) items.add(entry)
                 }
-                if (items.map { it.key }.distinct().size != items.size) incomplete()
+                val unique = items.distinctBy { it.key }
+                if (items.size != unique.size && items.groupBy { it.key }.values.any { group ->
+                        group.size > 1 && group.any { it.providerRoute == null || !isGroupedVPortalSeries(it) }
+                    }) incomplete()
                 val remaining = pending.isNotEmpty() || index < start.size
-                if (items.isNotEmpty() || !remaining)
-                    return@request VodPagePolicy.catalog(sourceId, kind, VodPage(items,
+                if (unique.isNotEmpty() || !remaining)
+                    return@request VodPagePolicy.catalog(sourceId, kind, VodPage(unique,
                         if (remaining) encode(scope, Position(index, pending.toList(), steps)) else null))
             }
             incomplete()
@@ -198,14 +229,20 @@ class VPortalMovieRepository(
         return out
     }
 
-    private fun item(api: VPortalApi, row: JsonObject, page: JsonObject, route: JsonObject, category: String?): VodItem {
+    private fun item(api: VPortalApi, row: JsonObject, page: JsonObject, route: JsonObject, category: String?,
+                     lookupKey: VodKey? = null): VodItem {
         val title = row.text("title")?.takeIf { it.length <= 512 } ?: invalid()
         val explicit = row.text("id") ?: row.text("fid")
         val itemRequest = row.obj("request")
         // Exact playback routes distinguish variants. Direct rows with IDs
         // use ID+title, without one remain scoped to their original category.
+        val legacySeriesId = if (catalogKind == MediaKind.SERIES)
+            PlaylistIdentity.digest("vportal.series.request.v1", api.canonicalRoute(itemRequest ?: invalid())) else null
+        val numbered = if (catalogKind == MediaKind.SERIES && lookupKey?.mediaId != legacySeriesId)
+            VPortalKinds.numbered(row) else null
         val id = when {
-            catalogKind == MediaKind.SERIES -> PlaylistIdentity.digest("vportal.series.request.v1", api.canonicalRoute(itemRequest ?: invalid()))
+            numbered != null -> VPortalKinds.groupId(numbered.base)
+            legacySeriesId != null -> legacySeriesId
             itemRequest != null -> PlaylistIdentity.digest("vportal.movie.request.v1", api.canonicalRoute(itemRequest))
             explicit != null -> PlaylistIdentity.digest("vportal.movie.direct.v1", explicit, title)
             else -> PlaylistIdentity.digest("vportal.movie.scoped.v1", category.orEmpty(), title, api.canonicalRoute(route))
@@ -214,7 +251,9 @@ class VPortalMovieRepository(
             else api.movieLocator(row, route, category.orEmpty()).opaque
         if (locator.length > 16_384) incomplete()
         val metadata = vportalMetadata(api, row, page, catalogKind)
-        return VodItem(VodKey(sourceId, catalogKind, id), title, metadata, categoryId = category, providerRoute = locator)
+        return VodItem(VodKey(sourceId, catalogKind, id), numbered?.base ?: title,
+            if (numbered != null && numbered.number != 1) metadata.copy(year = null) else metadata,
+            categoryId = category, providerRoute = locator, season = numbered?.number)
     }
 
     /** The provider has not exposed a separate verified descriptive endpoint.
@@ -235,7 +274,7 @@ class VPortalMovieRepository(
         suspend fun lookup(group: String?, query: VodQuery): VodItem? {
             var cursor: PageCursor? = null
             repeat(8) {
-                val page = browsePage(catalogKind, group, query, cursor, true)
+                val page = browsePage(catalogKind, group, query, cursor, key)
                 page.items.singleOrNull { it.key == key }?.let { return it }
                 cursor = page.next
                 if (cursor == null) return null
@@ -251,6 +290,51 @@ class VPortalMovieRepository(
         if (category != null) lookup(category, VodQuery())?.let { return it }
         throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
+    internal data class SeasonRoute(val number: Int, val route: String, val title: String)
+    /** Search only the selected numbered series. Exact base match, reject
+     * competing routes for the same season, never fetch episode pages here. */
+    internal suspend fun discoverSeasonRoutes(series: VodItem): List<SeasonRoute> = request { api ->
+        if (!isGroupedVPortalSeries(series)) incomplete()
+        val base = series.providerTitle
+        var route = JsonObject().apply {
+            addProperty("cmd", "search"); addProperty("query", base); addProperty("limit", 100)
+        }
+        val found = sortedMapOf<Int, SeasonRoute>()
+        val visited = HashSet<String>()
+        var consumed = 0L
+        repeat(8) {
+            if (!visited.add(api.canonicalRoute(route))) incomplete()
+            val page = api.catalogue(route)
+            val rows = rows(page)
+            val content = rows.filterNot { it.text("type") in setOf("next", "search", "filter") }
+            if (content.size > 1000) incomplete()
+            consumed += content.size
+            for (row in content) {
+                val numbered = VPortalKinds.numbered(row) ?: continue
+                if (VPortalKinds.normalized(numbered.base) != VPortalKinds.normalized(base)) continue
+                val candidate = SeasonRoute(numbered.number, api.canonicalRoute(row.obj("request") ?: invalid()),
+                    row.text("title") ?: invalid())
+                val previous = found.putIfAbsent(numbered.number, candidate)
+                if (previous != null && previous.route != candidate.route) incomplete()
+                if (found.size > 100 || found.values.sumOf { it.route.length + it.title.length } > 128_000) incomplete()
+            }
+            val next = rows.filter { it.text("type") == "next" }
+            if (next.size > 1) incomplete()
+            if (next.isEmpty()) {
+                if (more(page) || count(page)?.let { it > consumed } == true ||
+                    count(page) == null && content.size >= 100 &&
+                    listOf("has_more", "hasMore").none { page.text(it) in setOf("false", "0") }) incomplete()
+                val anchor = series.providerRoute
+                if (anchor != null && found.values.none { it.route == anchor }) incomplete()
+                if (found.isEmpty()) incomplete()
+                return@request found.values.toList()
+            }
+            if (content.isEmpty()) incomplete()
+            route = continuation(api, route, next.single().obj("request") ?: invalid(), content.size)
+        }
+        incomplete()
+    }
+
     override suspend fun resolve(key: VodKey): PlayableStream = resolve(details(key))
     override suspend fun resolve(item: VodItem): PlayableStream {
         key(item.key)

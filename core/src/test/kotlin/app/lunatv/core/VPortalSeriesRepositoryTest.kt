@@ -60,6 +60,33 @@ class VPortalSeriesRepositoryTest {
         }
     }
 
+    @Test fun numberedFlickSeasonsShareCardAndFetchOnlyChosenSeason() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"videoportal","items":[{"type":"category","title":"фильмы","request":{"cmd":"flicks","fid":1}},{"type":"category","title":"сериалы","request":{"cmd":"flicks","fid":2}}]}""")
+            val matches = """{"type":"category","count":3,"items":[
+                {"type":"multistream","title":"Шоу. Сезон 10.","year":2025,"request":{"cmd":"flick","fid":10}},
+                {"type":"multistream","title":"Шоу. Сезон 2.","request":{"cmd":"flick","fid":2}},
+                {"type":"multistream","title":"Другое шоу. Сезон 1.","request":{"cmd":"flick","fid":1}}]}"""
+            server.reply(matches)
+            val series = repo.page(MediaKind.SERIES, null, null).items.first()
+            assertEquals("Шоу", series.title)
+            assertEquals(2, server.requestCount)
+            server.reply(matches)
+            assertEquals(listOf(2,10), repo.seasons(series).map { it.number })
+            assertEquals(3, server.requestCount)
+            server.reply("""{"type":"multistream","title":"Шоу. Сезон 10.","items":[{"type":"stream","title":"Серия 1","request":{"cmd":"flick","fid":100}}]}""")
+            val episode = repo.episodes(series.key, 10, null).items.single()
+            assertEquals(10, episode.season)
+            assertEquals(series.key.mediaId, episode.parentSeriesId)
+            assertEquals("Шоу", episode.parentSeriesTitle)
+            assertEquals(4, server.requestCount)
+            server.reply("""{"type":"multistream","title":"Шоу. Сезон 2.","items":[{"type":"stream","title":"Серия 1","request":{"cmd":"flick","fid":200}}]}""")
+            assertEquals(2, repo.episodes(series.key, 2, null).items.single().season)
+            assertEquals(5, server.requestCount)
+        }
+    }
+
     @Test fun nestedSeasonsAndEpisodeContinuationPreserveScope() = runBlocking {
         MockWebServer().use { server ->
             val repo = repository(server)
