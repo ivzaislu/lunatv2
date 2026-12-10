@@ -5,7 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Own VPortal series routes, shared root browsing, one selected series snapshot.
  * Traversal occurs only on opening a series; no catalogue-wide episodes or disk
@@ -57,7 +57,7 @@ class VPortalSeriesRepository(
         active = null
         val root = if (known?.providerRoute != null) browse.details(known) else browse.details(series)
         val api = session()
-        val value = withTimeout(30_000L) { collect(api, root) }
+        val value = withTimeoutOrNull(30_000L) { collect(api, root) } ?: incomplete()
         currentCoroutineContext().ensureActive(); validate()
         active = value
         value

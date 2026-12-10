@@ -163,7 +163,7 @@ class LibraryRepositoryTest {
             assertTrue(repository.entries.first().isEmpty())
         } finally { db.close() }
     }
-    @Test fun stalkerMovieAndSeriesSourcesRespectIndependentFlags() = runBlocking {
+    @Test fun vodSourcesRespectIndependentMovieAndSeriesFlags() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
             val dao = db.sources()
@@ -179,9 +179,21 @@ class LibraryRepositoryTest {
                 dao.insert(SourceRow.from(source))
                 dao.insertConnection(ConnectionRow(source.id, "https://example.test/"))
             }
-            assertEquals(listOf("t", "s", "x"), dao.movieSources().first().map { it.id })
+            assertEquals(listOf("t", "s", "v", "x"), dao.movieSources().first().map { it.id })
             assertEquals(SourceKind.STALKER.name, dao.movieSource("s")?.kind)
-            assertEquals(listOf("n", "s", "x"), dao.seriesSources().first().map { it.id })
+            assertEquals(listOf("n", "s", "v", "x"), dao.seriesSources().first().map { it.id })
+            assertEquals(SourceKind.VPORTAL.name, dao.movieSource("v")?.kind)
+            assertEquals(SourceKind.VPORTAL.name, dao.seriesSource("v")?.kind)
+            val portal = candidates.single { it.id == "v" }
+            dao.update(SourceRow.from(portal.copy(loadMovies = false)))
+            assertNull(dao.movieSource("v"))
+            assertNotNull(dao.seriesSource("v"))
+            dao.update(SourceRow.from(portal.copy(loadSeries = false)))
+            assertNotNull(dao.movieSource("v"))
+            assertNull(dao.seriesSource("v"))
+            dao.setEnabled("v", false)
+            assertNull(dao.movieSource("v"))
+            assertNull(dao.seriesSource("v"))
             assertEquals(SourceKind.STALKER.name, dao.seriesSource("s")?.kind)
             assertNull(dao.seriesSource("t"))
             assertNull(dao.seriesSource("d"))
