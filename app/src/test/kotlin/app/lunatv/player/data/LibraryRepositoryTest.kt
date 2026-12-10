@@ -68,6 +68,25 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun directProgressReadsOnlyWatchedIdentityAndRespectsHistoryClear() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            val source = Source("source", "Source", SourceKind.XTREAM)
+            db.sources().insert(SourceRow.from(source))
+            val repository = LibraryRepository(db)
+            val item = LibraryItem(LibraryKey(source.id, MediaKind.MOVIE, "film"), "Film")
+            repository.toggle(item)
+            assertNull(repository.progress(item.key))
+            val expected = WatchProgress(45000L, 120000L)
+            repository.record(item, expected)
+            assertEquals(expected, repository.progress(item.key))
+            assertNull(repository.progress(item.key.copy(kind = MediaKind.EPISODE)))
+            repository.clearHistory()
+            assertNull(repository.progress(item.key))
+            assertNotNull(repository.entries.first().single().favoriteAt)
+        } finally { db.close() }
+    }
+
     @Test fun unknownVodProgressPreservesVerifiedPositionAcrossSessions() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {

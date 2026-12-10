@@ -15,7 +15,23 @@ internal class XtreamSeriesRepository(
     override val supportsSearch = true
     override val supportsYearFilter = true
     private val detailMutex = Mutex()
-    private data class CachedInfo(val id: String, val info: XtreamApi.SeriesInfo, val at: Long)
+    private class CachedInfo(val id: String, val info: XtreamApi.SeriesInfo, val at: Long) {
+        val seasons by lazy { info.episodes.map { it.season }.distinct().sorted().map { VodSeason(it) } }
+        data class SeasonPage(val season: Int, val rows: List<VodItem>, val scope: String)
+        private var page: SeasonPage? = null
+        @Synchronized fun seasonPage(source: MovieSource, season: Int): SeasonPage {
+            page?.takeIf { it.season == season }?.let { return it }
+            val rows = info.episodes.asSequence().filter { it.season == season }.map { it.item(source.id) }.toList()
+            val scope = PlaylistIdentity.digestParts(
+                sequenceOf("xc.episodes.page.v1", source.id, source.revision, id, season.toString()) +
+                    rows.asSequence().map { it.key.mediaId })
+            return SeasonPage(season, rows, scope).also {
+                // A very large season can still be browsed but is not retained
+                // as a second large projection of the provider's raw episode list.
+                page = it.takeIf { rows.size <= 1200 && rows.sumOf(VodMemoryWeight::item) <= 1_000_000L }
+            }
+        }
+    }
     private var currentInfo: CachedInfo? = null
 
     private suspend fun <T> request(block: suspend (XtreamApi) -> T): T {
@@ -46,8 +62,8 @@ internal class XtreamSeriesRepository(
     private suspend fun info(id: String) = detailMutex.withLock {
         sources.checkSeriesSource(source)
         val now = System.nanoTime()
-        currentInfo?.takeIf { it.id == id && now - it.at in 0L until 600_000_000_000L }?.info
-            ?: request { it.seriesInfo(id) }.also { currentInfo = CachedInfo(id, it, System.nanoTime()) }
+        currentInfo?.takeIf { it.id == id && now - it.at in 0L until 600_000_000_000L }
+            ?: CachedInfo(id, request { it.seriesInfo(id) }, System.nanoTime()).also { currentInfo = it }
     }
 
     private suspend fun pageOf(rows: List<VodItem>, scope: String, cursor: PageCursor?): VodPage {
@@ -76,26 +92,24 @@ internal class XtreamSeriesRepository(
     override suspend fun details(key: VodKey): VodItem {
         if (key.kind == MediaKind.SERIES) {
             requireSeries(key)
-            val detail = info(key.mediaId).series.item(sourceId)
+            val detail = info(key.mediaId).info.series.item(sourceId)
             val listed = sources.xtreamVodSnapshots.listed(key, source.revision)
             return detail.withCatalogIds(listed)
         }
         val (seriesId, episodeId) = episodeIds(key)
-        return info(seriesId).episodes.firstOrNull { it.id == episodeId }?.item(sourceId)
+        return info(seriesId).info.episodes.firstOrNull { it.id == episodeId }?.item(sourceId)
             ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
     override suspend fun seasons(series: VodKey): List<VodSeason> {
         requireSeries(series)
-        return info(series.mediaId).episodes.map { it.season }.distinct().sorted().map { VodSeason(it) }
+        return info(series.mediaId).seasons
     }
 
     override suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage {
         requireSeries(series)
-        val rows = info(series.mediaId).episodes.filter { it.season == season }.map { it.item(sourceId) }
-        val scope = PlaylistIdentity.digest("xc.episodes.page.v1", sourceId, source.revision,
-            series.mediaId, season.toString(), *rows.map { it.key.mediaId }.toTypedArray())
-        return pageOf(rows, scope, cursor)
+        val page = info(series.mediaId).seasonPage(source, season)
+        return pageOf(page.rows, page.scope, cursor)
     }
 
     override suspend fun resolve(key: VodKey): PlayableStream {

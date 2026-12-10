@@ -25,6 +25,18 @@ class CatalogQueryTest {
         assertEquals(listOf(0), CatalogQueryPolicy.channels(rows, CatalogQuery("100", CatalogOrder.TITLE_ASC)).map { it.ref.ordinal })
     }
 
+    @Test fun vodDefaultQueryReusesRowsAndTitleSortPreservesTieOrder() {
+        val rows = listOf(
+            VodItem(VodKey("a", MediaKind.MOVIE, "1"), "Zebra"),
+            VodItem(VodKey("a", MediaKind.MOVIE, "2"), " alpha "),
+            VodItem(VodKey("a", MediaKind.MOVIE, "3"), "ALPHA",
+                VodMetadata(year = 2020, originalTitle = "Original")))
+        assertSame(rows, CatalogQueryPolicy.vod(rows, VodQuery("  ")))
+        assertEquals(listOf("2", "3", "1"), CatalogQueryPolicy.vod(rows, VodQuery(order = VodOrder.TITLE_ASC)).map { it.key.mediaId })
+        assertEquals(listOf("1", "2", "3"), CatalogQueryPolicy.vod(rows, VodQuery(order = VodOrder.TITLE_DESC)).map { it.key.mediaId })
+        assertEquals(listOf("3"), CatalogQueryPolicy.vod(rows, VodQuery("original", VodOrder.TITLE_ASC, 2020)).map { it.key.mediaId })
+    }
+
     @Test fun vodSearchMatchesOriginalTitleAndYearBeforePagination() {
         val rows = listOf(
             VodItem(VodKey("a", MediaKind.MOVIE, "1"), "Z", VodMetadata(year = 2020, originalTitle = "Original")),

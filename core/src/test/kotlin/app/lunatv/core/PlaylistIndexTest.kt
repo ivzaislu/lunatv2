@@ -9,6 +9,14 @@ class PlaylistIndexTest {
                      tvg: String? = null, url: String = "https://stream.test/$i") =
         PlaylistSeed(i, title, group, null, tvg, PlaylistIdentity.streamKey(url, emptyMap()))
 
+    @Test fun streamedDigestPreservesIdentityAndNestedDigestIsIndependent() {
+        val parts = listOf("version", "", "кино", "123", "🧪")
+        assertEquals(PlaylistIdentity.digest(*parts.toTypedArray()), PlaylistIdentity.digestParts(parts.asSequence()))
+        val inner = PlaylistIdentity.digest("inner")
+        assertEquals(PlaylistIdentity.digest("outer", inner),
+            PlaylistIdentity.digestParts(sequence { yield("outer"); yield(PlaylistIdentity.digest("inner")) }))
+    }
+
     @Test fun groupsAndPageBoundariesKeepPlaylistOrder() {
         val index = PlaylistIndex.build("source", "generation",
             (0..100).map { seed(it, group = if (it % 2 == 0) "Even" else null) })

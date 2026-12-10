@@ -36,7 +36,8 @@ class AppGraph(app: Application) {
     internal val startup = StartupTrace(android.os.SystemClock::elapsedRealtime) { android.util.Log.i("LunaStartup", it) }
     private val database by lazy { Room.databaseBuilder(app, LunaDatabase::class.java, "luna.db").addMigrations(CredentialsMigration.fromV4()).fallbackToDestructiveMigrationFrom(1, 2, 3).build() }
     private val cipher by lazy { ConnectionCipher() }
-    val sources by lazy { SourceRepository(database, cipher) }
+    private val sourcesDelegate = lazy { SourceRepository(database, cipher) }
+    val sources by sourcesDelegate
     internal val catalog by lazy {
         M3uCatalogImporter(CatalogStore(database), cipher, historyScope, stalkerSession = sources::stalkerSession)
     }
@@ -109,6 +110,7 @@ class AppGraph(app: Application) {
         historyScope.launch {
             try {
                 if (artworkDelegate.isInitialized()) artwork.trimMemory()
+                if (sourcesDelegate.isInitialized()) sources.xtreamVodSnapshots.trimInactiveMemory()
                 if (catalogReaderDelegate.isInitialized()) {
                     try { catalogReader.trimMemory() }
                     catch (e: CancellationException) { throw e }

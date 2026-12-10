@@ -9,7 +9,8 @@ object VodMemoryWeight {
         chars(value.title) + chars(value.originalTitle) + chars(value.overview) +
         chars(value.poster) + chars(value.backdrop) + chars(value.trailerYoutubeId) +
         chars(value.externalIds?.imdbId) +
-        (value.genres + value.cast + value.directors).sumOf { 16L + it.length }
+        value.genres.sumOf { 16L + it.length } + value.cast.sumOf { 16L + it.length } +
+        value.directors.sumOf { 16L + it.length }
     fun item(value: VodItem): Long = 128L + chars(value.key.sourceId) + chars(value.key.mediaId) +
         chars(value.providerTitle) + chars(value.categoryId) + chars(value.parentSeriesId) +
         metadata(value.providerMetadata) + (value.enrichment?.let(::metadata) ?: 0L)

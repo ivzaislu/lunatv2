@@ -33,6 +33,55 @@ class XtreamVodSnapshotCacheTest {
         assertEquals(2, requests)
     }
 
+    @Test fun smallRecentCategoriesReuseRowsAndOrderedCursorUntilExpiryOrTrim() = runBlocking {
+        var time = 0L
+        val cache = XtreamVodSnapshotCache(now = { time })
+        val a = XtreamVodSnapshotCache.Key("a", "rev", MediaKind.MOVIE, "7")
+        val b = a.copy(category = "8")
+        var requests = 0
+        suspend fun page(key: XtreamVodSnapshotCache.Key, query: VodQuery = VodQuery(), cursor: PageCursor? = null) =
+            cache.page(key, query, cursor, {}) { requests++; rows("a", requireNotNull(key.category), 101) }
+        val first = page(a)
+        val sorted = page(a, VodQuery(order = VodOrder.TITLE_DESC))
+        assertEquals(1, requests)
+        page(b)
+        val restored = page(a)
+        assertSame(first.items.first(), restored.items.first())
+        assertEquals(first.next, restored.next)
+        assertEquals("51", page(a, cursor = first.next).items.first().key.mediaId)
+        assertEquals(sorted.next, page(a, VodQuery(order = VodOrder.TITLE_DESC)).next)
+        assertEquals(2, requests)
+        cache.trimInactiveMemory()
+        page(b)
+        assertEquals(3, requests)
+        time += 600_000_000_000L
+        page(a)
+        assertEquals(4, requests)
+        cache.invalidate("a")
+        page(a)
+        assertEquals(5, requests)
+    }
+
+    @Test fun inactiveBudgetDoesNotKeepLargeResponsesAndDoesNotCrossSourceRevision() = runBlocking {
+        val cache = XtreamVodSnapshotCache(inactiveRows = 10, inactiveWeight = 100_000)
+        val a = XtreamVodSnapshotCache.Key("a", "rev", MediaKind.MOVIE, "7")
+        val b = a.copy(category = "8")
+        var requests = 0
+        suspend fun page(key: XtreamVodSnapshotCache.Key, count: Int) =
+            cache.page(key, VodQuery(), null, {}) { requests++; rows(key.sourceId, requireNotNull(key.category), count) }
+        val large = page(a, 11)
+        page(b, 5)
+        assertNull(cache.listed(large.items.first().key.copy(mediaId = "11"), "rev"))
+        page(a, 11)
+        assertEquals(3, requests)
+        page(b, 5)
+        assertEquals(3, requests)
+        page(a.copy(revision = "next"), 5)
+        assertNull(cache.listed(large.items.first().key, "rev"))
+        page(b, 5)
+        assertEquals(5, requests)
+    }
+
     @Test fun exactScopeAndInvalidationRejectWrongCategory() = runBlocking {
         val cache = XtreamVodSnapshotCache()
         val key = XtreamVodSnapshotCache.Key("a", "rev", MediaKind.MOVIE, "7")

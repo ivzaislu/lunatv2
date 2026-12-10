@@ -45,16 +45,33 @@ object CatalogQueryPolicy {
     }
 
     fun vod(rows: List<VodItem>, query: VodQuery): List<VodItem> {
-        val filtered = rows.filter {
-            matches(query.text, it.title, it.providerTitle, it.enrichment?.originalTitle, it.providerMetadata.originalTitle) &&
-                (query.year == null || it.year == query.year)
+        val text = normalize(query.text)
+        if (text.isEmpty() && query.year == null && query.order == VodOrder.SOURCE) return rows
+        fun matchesRow(item: VodItem, title: String): Boolean =
+            text.isEmpty() || title.contains(text) ||
+                normalize(item.providerTitle).contains(text) ||
+                item.enrichment?.originalTitle?.let { normalize(it).contains(text) } == true ||
+                item.providerMetadata.originalTitle?.let { normalize(it).contains(text) } == true
+        fun yearMatches(item: VodItem) = query.year == null || item.year == query.year
+        if (query.order == VodOrder.TITLE_ASC || query.order == VodOrder.TITLE_DESC) {
+            val keyed = rows.mapNotNull { item ->
+                if (!yearMatches(item)) null else {
+                    val title = normalize(item.title)
+                    if (matchesRow(item, title)) item to title else null
+                }
+            }
+            val sorted = if (query.order == VodOrder.TITLE_ASC) keyed.sortedBy { it.second }
+                else keyed.sortedByDescending { it.second }
+            return sorted.map { it.first }
+        }
+        val filtered = if (text.isEmpty() && query.year == null) rows else rows.filter {
+            yearMatches(it) && (text.isEmpty() || matchesRow(it, normalize(it.title)))
         }
         return when (query.order) {
             VodOrder.SOURCE -> filtered
-            VodOrder.TITLE_ASC -> filtered.sortedBy { normalize(it.title) }
-            VodOrder.TITLE_DESC -> filtered.sortedByDescending { normalize(it.title) }
             VodOrder.YEAR_DESC -> filtered.sortedByDescending { it.year ?: Int.MIN_VALUE }
             VodOrder.RATING_DESC -> filtered.sortedByDescending { it.rating?.takeIf { r -> r.isFinite() && r in 0.0..10.0 } ?: -1.0 }
+            else -> error("Title ordering handled above")
         }
     }
 }

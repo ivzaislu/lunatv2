@@ -77,6 +77,12 @@ internal class LibraryRepository(private val db: LunaDatabase,
     val entries = snapshots.map { it.entries }
     suspend fun lastLive(): LibraryKey? = withContext(Dispatchers.IO) { dao.lastLive()?.let(::decode)?.item?.key }
 
+    /** One indexed row for playback resume, rather than decoding all history and favorites. */
+    suspend fun progress(key: LibraryKey): WatchProgress? = withContext(Dispatchers.IO) {
+        dao.get(key.sourceId, key.kind.name, key.digest)?.takeIf { it.watchedAt != null }
+            ?.let(::decode)?.takeIf { it.item.key == key }?.progress
+    }
+
     suspend fun recordArchive(item: ArchiveHistoryItem, progress: WatchProgress, at: Long = now()) =
         withContext(Dispatchers.IO) {
             db.withTransaction {

@@ -176,12 +176,12 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
                             playbackJob = scope.launch {
                                 try {
                                     val item = VodPagePolicy.details(key, repository.details(key))
-                                    val history = graph.library.entries.first().firstOrNull { it.item.key == LibraryKey.vod(key) }
+                                    val progress = graph.library.progress(LibraryKey.vod(key))
                                     val prefs = graph.settings.playback.first()
                                     if (kind == MediaKind.SERIES) graph.sources.checkSeriesSource(source)
                                     else graph.sources.checkMovieSource(source)
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                    val resume = history?.progress?.resumeMs ?: 0L
+                                    val resume = progress?.resumeMs ?: 0L
                                     val launch = if (key.kind == MediaKind.EPISODE) {
                                         SeriesPlaybackQueue(repository, source.name) { episode ->
                                             val parent = episode.parentSeriesId

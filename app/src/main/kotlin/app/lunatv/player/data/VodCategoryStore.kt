@@ -67,12 +67,11 @@ internal class VodCategoryStore(context: Context, name: String? = "luna-vod-summ
      * An obsolete/inactive row is not recreated by background work. */
     fun write(source: MovieSource, kind: MediaKind, summary: VodCategorySummary, now: Long): Boolean {
         val db = writableDatabase
-        val payload = encode(summary)
         db.beginTransaction()
         try {
             val existing = read(db, source, kind) ?: return false
             val count = db.update("summaries", ContentValues().apply {
-                if (existing.summary != summary) put("payload", payload)
+                if (existing.summary != summary) put("payload", encode(summary))
                 put("updated_at", now)
             }, EXACT, args(source, kind))
             db.setTransactionSuccessful()

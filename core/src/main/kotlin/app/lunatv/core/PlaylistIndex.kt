@@ -25,10 +25,17 @@ object PlaylistIdentity {
         val prefix = ByteArray(4)
         val output = ByteArray(32)
         val hex = CharArray(64)
+        var busy = false
     }
     private val digestByThread = ThreadLocal<DigestScratch>()
-    fun digest(vararg parts: String): String {
-        val scratch = digestByThread.get() ?: DigestScratch().also { digestByThread.set(it) }
+    fun digest(vararg parts: String): String = digestParts(parts.asSequence())
+    /** Same length-prefixed identity, without allocating a full array of IDs.
+     * Each call owns its scratch if a lazy input invokes digest recursively. */
+    fun digestParts(parts: Sequence<String>): String {
+        val shared = digestByThread.get() ?: DigestScratch().also { digestByThread.set(it) }
+        val scratch = if (shared.busy) DigestScratch() else shared
+        scratch.busy = true
+        try {
         val hash = scratch.hash
         hash.reset()
         parts.forEach { part ->
@@ -51,6 +58,7 @@ object PlaylistIdentity {
                 chars[i * 2 + 1] = alphabet[value and 15]
             }
         }.concatToString()
+        } finally { scratch.busy = false }
     }
     fun streamKey(url: String, headers: Map<String, String>): String {
         val canonical = headers.entries.map { it.key.lowercase(Locale.ROOT) to it.value }.sortedBy { it.first }
