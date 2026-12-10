@@ -19,6 +19,38 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun unusedGlobalCleanupDoesNotInvalidateLocalWindows() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin("source")
+                cache.append(listOf(row("source", generation, "Local")))
+                cache.publish(EpgSnapshot("source", "key", generation, 0, 1000, 0)) {}
+                cache.readPublished("source", "key", "channel", 100, 200)
+                val hits = cache.windowStats().hits
+                val revision = cache.revision.value
+                cache.clearUnusedGlobal()
+                assertEquals(revision, cache.revision.value)
+                assertEquals(listOf("Local"), cache.readPublished("source", "key", "channel", 100, 200).map { it.title })
+                assertEquals(hits + 1, cache.windowStats().hits)
+
+                val scope = epgFeedScope("https://example.test/guide")
+                val feedGeneration = cache.begin(scope)
+                cache.append(listOf(row(scope, feedGeneration, "Global")))
+                val feed = EpgSnapshot(scope, scope, feedGeneration, 0, 1000, 0)
+                cache.publish(feed, notify = false) {}
+                cache.publishManifest("global", listOf(0 to feed)) {}
+                val publishedRevision = cache.revision.value
+                cache.clearUnusedGlobal()
+                assertEquals(publishedRevision + 1, cache.revision.value)
+                assertNull(db.epg().snapshot(GLOBAL_EPG_SCOPE))
+                assertNull(db.epg().snapshot(scope))
+                assertEquals(generation, db.epg().snapshot("source")?.generation)
+                cache.clearUnusedGlobal()
+                assertEquals(publishedRevision + 1, cache.revision.value)
+            }
+    }
+
     @Test fun batchGridAndSingleChannelReadsReuseOverlappingWindows() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->
