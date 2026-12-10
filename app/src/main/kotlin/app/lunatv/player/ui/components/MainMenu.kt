@@ -30,6 +30,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.tv.material3.Text
 import androidx.tv.material3.LocalContentColor
 import app.lunatv.player.R
@@ -44,11 +45,38 @@ internal val LocalOpenMainMenu = staticCompositionLocalOf<(() -> Unit)?> { null 
 internal val LocalLeftDrawer = staticCompositionLocalOf<LeftDrawerState?> { null }
 internal enum class LeftLevel { GROUPS, MAIN }
 
-/** Root Back opens full navigation, Back from the playlist tree expands
- * the same panel, and only Back from full navigation exits. */
-internal enum class DrawerBackAction { OPEN_MAIN, EXIT_APPLICATION }
-internal fun drawerBackAction(level: LeftLevel?): DrawerBackAction =
-    if (level == LeftLevel.MAIN) DrawerBackAction.EXIT_APPLICATION else DrawerBackAction.OPEN_MAIN
+/** Left and Back share the inward navigation progression. Only Back
+ * from the final MAIN level is an application exit. */
+internal enum class DrawerBackAction { OPEN_GROUPS, OPEN_MAIN, EXIT_APPLICATION }
+internal fun drawerBackAction(level: LeftLevel?, hasTree: Boolean): DrawerBackAction = when (level) {
+    null -> if (hasTree) DrawerBackAction.OPEN_GROUPS else DrawerBackAction.OPEN_MAIN
+    LeftLevel.GROUPS -> DrawerBackAction.OPEN_MAIN
+    LeftLevel.MAIN -> DrawerBackAction.EXIT_APPLICATION
+}
+internal data class DrawerWidths(val rail: Dp, val tree: Dp) {
+    val total: Dp get() = rail + tree
+}
+internal fun drawerWidths(level: LeftLevel?, hasTree: Boolean, available: Dp): DrawerWidths {
+    val rail = (if (level == LeftLevel.MAIN) D.NavigationPanelWidth else D.CompactNavigationWidth)
+        .coerceAtMost(available)
+    val tree = if (level != null && hasTree)
+        D.PlaylistTreeWidth.coerceAtMost((available * .65f - rail).coerceAtLeast(0.dp)) else 0.dp
+    return DrawerWidths(rail, tree)
+}
+internal fun drawerContentShift(widths: DrawerWidths, reserved: Dp): Dp =
+    (widths.total - reserved).coerceAtLeast(0.dp)
+
+internal class DrawerMotion(val rail: State<Dp>, val tree: State<Dp>,
+                            val targets: DrawerWidths, val available: Dp) {
+    val widths: DrawerWidths get() = DrawerWidths(rail.value, tree.value)
+}
+@Composable
+internal fun rememberDrawerMotion(level: LeftLevel?, hasTree: Boolean, available: Dp): DrawerMotion {
+    val targets = drawerWidths(level, hasTree, available)
+    val rail = animateDpAsState(targets.rail, tween(160), label = "navigation rail")
+    val tree = animateDpAsState(targets.tree, tween(160), label = "playlist tree")
+    return remember(rail, tree, targets, available) { DrawerMotion(rail, tree, targets, available) }
+}
 internal data class DrawerCategory(val id: String?, val title: String)
 internal data class DrawerCategories(val title: String, val rows: List<DrawerCategory>,
     val selected: String?, val onSelect: (String?) -> Unit,
@@ -65,6 +93,13 @@ internal class LeftDrawerState {
     val compactVisible: Boolean get() = compactBlocker == null
     fun hideCompact(owner: Any) { compactBlocker = owner }
     fun restoreCompact(owner: Any) { if (compactBlocker === owner) compactBlocker = null }
+    fun back(onExit: () -> Unit) {
+        when (drawerBackAction(level, provider?.invoke() != null)) {
+            DrawerBackAction.OPEN_GROUPS -> groups()
+            DrawerBackAction.OPEN_MAIN -> main()
+            DrawerBackAction.EXIT_APPLICATION -> onExit()
+        }
+    }
     fun main() { level = LeftLevel.MAIN }
     fun groups() { level = if (provider?.invoke() != null) LeftLevel.GROUPS else LeftLevel.MAIN }
     fun close() { level = null }
@@ -116,12 +151,12 @@ internal data class DrawerTreeRow(val item: DrawerCategory, val source: Boolean)
 
 /** Only the selected source's existing category projection is expanded.
  * Merely drawing/focusing a source never switches the repository. */
-internal fun drawerTreeRows(model: DrawerCategories): List<DrawerTreeRow> = buildList {
+internal fun drawerTreeRows(model: DrawerCategories, expanded: Boolean = true): List<DrawerTreeRow> = buildList {
     if (model.sources.isEmpty()) {
         model.rows.forEach { add(DrawerTreeRow(it, false)) }
     } else for (source in model.sources) {
         add(DrawerTreeRow(source, true))
-        if (source.id == model.selectedSource)
+        if (source.id == model.selectedSource && expanded)
             model.rows.forEach { add(DrawerTreeRow(it, false)) }
     }
 }
@@ -136,26 +171,29 @@ private fun Section.iconResource(): Int = when (this) {
     Section.SETTINGS -> R.drawable.nav_settings
 }
 
-/** Single inline surface anchored at the compact rail. The browse content
- * keeps its bounds; the extra menu width covers it rather than relaying out
- * its poster grid, guide, or preview. */
+/** Single inline surface anchored at the compact rail. Shared motion
+ * translates the browse content by the extra width without resizing it. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun MainMenu(drawer: LeftDrawerState, section: Section,
+internal fun MainMenu(drawer: LeftDrawerState, section: Section, motion: DrawerMotion,
                       hasVPortal: Boolean = false, enabled: Boolean = true,
                       label: @Composable (Section) -> String, onSelect: (Section) -> Unit,
                       onExitApplication: () -> Unit = {}) {
     val level = drawer.level
     val opened = level != null && enabled
     val expanded = opened && level == LeftLevel.MAIN
-    val model = if (opened) drawer.provider?.invoke() else null
+    val model = drawer.provider?.invoke()
+    // Expansion is UI state, not source selection. A repeated OK on the
+    // selected source toggles only its children, without provider requests.
+    var sourceExpanded by remember(section, model?.selectedSource) { mutableStateOf(true) }
     val mainFocus = remember { FocusRequester() }
     val treeFocus = remember { FocusRequester() }
     val entries = remember(hasVPortal) { menuSections(hasVPortal).filterNot { it == Section.SETTINGS } }
     val focusSection = if (section in entries || section == Section.SETTINGS) section else Section.TV
     val sectionList = rememberLazyListState()
     val treeList = rememberLazyListState()
-    val tree = model?.let(::drawerTreeRows).orEmpty()
+    val tree = if (opened || motion.tree.value > 0.dp)
+        model?.let { drawerTreeRows(it, sourceExpanded) }.orEmpty() else emptyList()
     val target = tree.indexOfFirst { row ->
         if (model?.sources?.isNotEmpty() == true) row.source && row.item.id == model.selectedSource
         else !row.source && row.item.id == model?.selected
@@ -169,18 +207,17 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
     }
     // Composed after the catalogue's BackHandler in the same Activity.
     BackHandler(enabled = opened) {
-        when (drawerBackAction(level)) {
-            DrawerBackAction.OPEN_MAIN -> drawer.main()
-            DrawerBackAction.EXIT_APPLICATION -> onExitApplication()
-        }
+        drawer.back(onExitApplication)
     }
 
-    BoxWithConstraints(Modifier.fillMaxHeight()) {
-        val railTarget = if (expanded) D.NavigationPanelWidth.coerceAtMost(maxWidth) else D.CompactNavigationWidth
-        val treeTarget = if (model != null) D.PlaylistTreeWidth.coerceAtMost(
-            (maxWidth * .65f - railTarget).coerceAtLeast(0.dp)) else 0.dp
-        val railWidth by animateDpAsState(railTarget, tween(160), label = "navigation rail")
-        val treeWidth by animateDpAsState(treeTarget, tween(160), label = "playlist tree")
+    Box(Modifier.fillMaxHeight()) {
+        val railWidth = motion.rail.value
+        val treeWidth = motion.tree.value
+        val showLabels = expanded || railWidth > D.CompactNavigationWidth
+        val railTarget = if (showLabels) D.NavigationPanelWidth.coerceAtMost(motion.available)
+            else motion.targets.rail
+        val treeTarget = if (motion.targets.tree > 0.dp) motion.targets.tree
+            else drawerWidths(LeftLevel.GROUPS, model != null, motion.available).tree
         Row(Modifier.width(railWidth + treeWidth).fillMaxHeight()
             .clip(RoundedCornerShape(8.dp)).background(C.Navigation)
             .testTag("main_drawer")
@@ -213,7 +250,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                     .width(railTarget).fillMaxHeight().padding(4.dp),
                     verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
                     Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.CenterStart) {
-                        if (expanded) Text(stringResource(R.string.brand), color = C.Accent,
+                        if (showLabels) Text(stringResource(R.string.brand), color = C.Accent,
                             style = T.Brand, modifier = Modifier.padding(start = 8.dp))
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -224,7 +261,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                             contentPadding = PaddingValues(top = offset),
                             verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                             items(entries, key = { it.name }) { item ->
-                                MainMenuRow(item, label(item), item == section, expanded, enabled, {
+                                MainMenuRow(item, label(item), item == section, showLabels, expanded && enabled, enabled, {
                                     if (!expanded) {
                                         if (opened) drawer.main() else drawer.groups()
                                     } else if (item == section && tree.isNotEmpty()) drawer.groups()
@@ -234,7 +271,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                         }
                     }
                     MainMenuRow(Section.SETTINGS, label(Section.SETTINGS), section == Section.SETTINGS,
-                        expanded, enabled, {
+                        showLabels, expanded && enabled, enabled, {
                             if (!expanded) {
                                 if (opened) drawer.main() else drawer.groups()
                             } else dismiss(Section.SETTINGS)
@@ -242,7 +279,7 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                             Modifier.focusRequester(mainFocus) else Modifier))
                 }
             }
-            if (model != null && treeTarget > 0.dp) {
+            if (model != null && treeTarget > 0.dp && (opened || treeWidth > 0.dp)) {
                 Box(Modifier.width(treeWidth).fillMaxHeight().clipToBounds()) {
                     Column(Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
                         .width(treeTarget).fillMaxHeight().padding(D.DrawerPadding),
@@ -253,10 +290,14 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                             verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
                             items(tree, key = { it.key }) { row ->
                                 val chosen = if (row.source) row.item.id == model.selectedSource else row.item.id == model.selected
-                                TvButton(if (row.source) row.item.title.take(100) + if (chosen) "  ⌄" else "  ›"
+                                TvButton(if (row.source) row.item.title.take(100) + if (chosen && sourceExpanded) "  ⌄" else "  ›"
                                     else row.item.title.take(100), {
                                     if (row.source) {
-                                        if (!chosen) model.onSourceSelect?.invoke(row.item.id)
+                                        if (chosen) sourceExpanded = !sourceExpanded
+                                        else {
+                                            sourceExpanded = true
+                                            model.onSourceSelect?.invoke(row.item.id)
+                                        }
                                         drawer.groups()
                                     } else {
                                         model.onSelect(row.item.id)
@@ -298,11 +339,11 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
 
 @Composable
 private fun MainMenuRow(section: Section, title: String, selected: Boolean,
-                        expanded: Boolean, enabled: Boolean,
+                        expanded: Boolean, focusEnabled: Boolean, enabled: Boolean,
                         onClick: () -> Unit, modifier: Modifier = Modifier) {
     TvActionSurface(onClick = onClick, selected = selected, enabled = enabled,
         modifier = modifier.fillMaxWidth().testTag("nav_" + section.name.lowercase())
-            .focusProperties { canFocus = expanded && enabled },
+            .focusProperties { canFocus = focusEnabled },
         contentPadding = PaddingValues(horizontal = if (expanded) 8.dp else 4.dp,
             vertical = D.ListRowVerticalPadding)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

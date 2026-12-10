@@ -157,7 +157,7 @@ internal fun VodScreen(section: Section, onManage: () -> Unit, onPlayback: (Play
             if (failed) Text(stringResource(R.string.ui_load_failed), color = C.Secondary, fontSize = 13.sp)
             if (opening) Text(stringResource(R.string.ui_loading), color = C.Secondary, fontSize = 13.sp)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                VodCatalog(repository, kind, onExit = { drawer?.main() },
+                VodCatalog(repository, kind, onExit = { drawer?.groups() },
                     browseRevision = browseRevision,
                     preferInitialCategory = if (selectedSource != null)
                         selectedSource.kind == SourceKind.XTREAM.name
