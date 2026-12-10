@@ -26,6 +26,7 @@ import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.DrawerCategories
 import app.lunatv.player.ui.components.DrawerCategory
 import app.lunatv.player.ui.components.RegisterDrawerCategories
+import app.lunatv.player.ui.components.HideCompactNavigation
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.core.CatalogOrder
@@ -77,7 +78,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         onDispose { owner.closePreview(); vm.deactivate() }
     }
     var searching by remember(state.sourceId) { mutableStateOf(false) }
-    var sourceMenuFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
     var returnToNow by remember { mutableIntStateOf(0) }
     var refreshRequest by remember { mutableIntStateOf(0) }
     var guideTarget by remember(state.sourceId, state.revision, state.groupId, state.query) { mutableStateOf<ContextTarget<PlaylistListing>?>(null) }
@@ -130,9 +130,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val autoRow = focusedChannel
     LaunchedEffect(autoRow?.ref, appearance.previewMode, appearance.previewDelayMs, windowFocused,
-        searching, drawer?.level, contextTarget != null, sourceMenuFocus != null, mappingRow != null, guideTarget != null, suppressAuto, state.loading, state.filtering) {
+        searching, drawer?.level, contextTarget != null, mappingRow != null, guideTarget != null, suppressAuto, state.loading, state.filtering) {
         if (appearance.previewMode != PreviewMode.AUTOMATIC || !windowFocused || searching ||
-            drawer?.level != null || contextTarget != null || sourceMenuFocus != null || mappingRow != null || guideTarget != null || state.loading || state.filtering ||
+            drawer?.level != null || contextTarget != null || mappingRow != null || guideTarget != null || state.loading || state.filtering ||
             autoRow == null || suppressAuto == autoRow.ref.stableId) return@LaunchedEffect
         if (owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref.sameChannel(autoRow.ref)) return@LaunchedEffect
         delay(appearance.previewDelayMs.toLong())
@@ -186,14 +186,10 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         loading = state.loading, failed = state.failed, retry = vm::refresh,
         sources = listOf(DrawerCategory(null, stringResource(R.string.catalog_all_playlists))) + state.sources.map { DrawerCategory(it.sourceId, it.name) },
         selectedSource = state.sourceId, onSourceSelect = vm::source) else null)
-    BackHandler(enabled = preview || searching || state.query.text.isNotEmpty() || state.groupId != null) {
-        when {
-            preview -> stopPreview()
-            searching -> searching = false
-            state.query.text.isNotEmpty() -> vm.query(state.query.copy(text = ""))
-            else -> vm.group(null)
-        }
-    }
+    HideCompactNavigation(searching || contextTarget != null || mappingRow != null || guideTarget != null)
+    // An ordinary filtered/preview catalogue is still the root: Back opens
+    // main navigation without clearing its category or stopping the preview.
+    BackHandler(enabled = searching) { searching = false }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.sourcesLoaded) {
             Text(stringResource(R.string.catalog_loading), color = C.Secondary)
@@ -237,7 +233,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 key(state.sourceId, state.revision, state.groupId, state.query) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         GuideScreen(state.allRows, initial, onClose = {}, embedded = true,
-                            onWatch = ::confirmLive, repository = repository, onGroups = ::openGroups,
+                            onWatch = ::confirmLive, repository = repository, onGroups = { drawer?.main() },
                             showNumbers = appearance.showChannelNumbers, showLogos = appearance.showChannelLogos,
                             isFavorite = { LibraryKey.live(it) in favorites },
                             onChannelFocus = { row ->
@@ -283,7 +279,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             add(ContextAction(stringResource(R.string.guide_mapping_title), { mappingFocus = target?.focus; mappingRow = row }, false))
             add(ContextAction(stringResource(R.string.guide_now), { returnToNow++ }, false))
             add(ContextAction(stringResource(R.string.ui_groups), ::openGroups))
-            add(ContextAction(stringResource(R.string.guide_select_source), { sourceMenuFocus = target?.focus }, false))
             add(ContextAction(stringResource(R.string.ui_search), { searching = true }, false))
             if (state.query.text.isNotEmpty()) add(ContextAction(stringResource(R.string.ui_clear), { vm.query(state.query.copy(text = "")) }, false))
             val orderLabel = stringResource(when (state.query.order) {
@@ -296,18 +291,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
             }, false))
             add(ContextAction(stringResource(R.string.guide_refresh), { refreshRequest++ }))
         }, onClosed = { contextTarget = null })
-    val sourceFocus = sourceMenuFocus
-    ItemContextPanel(if (sourceFocus != null) stringResource(R.string.guide_select_source) else null,
-        sourceFocus, if (sourceFocus == null) emptyList() else buildList {
-            add(ContextAction(stringResource(R.string.catalog_all_playlists),
-                { vm.source(null) }, state.sourceId == null, selected = state.sourceId == null))
-            state.sources.forEach { source ->
-                add(ContextAction(source.name,
-                    { vm.source(source.sourceId) }, source.sourceId == state.sourceId,
-                    selected = source.sourceId == state.sourceId))
-            }
-            add(ContextAction(stringResource(R.string.playlists), onManage))
-        }, onClosed = { sourceMenuFocus = null })
     mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
     guideTarget?.let { target ->
         val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph

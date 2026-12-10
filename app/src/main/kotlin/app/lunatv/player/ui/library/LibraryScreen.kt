@@ -76,6 +76,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val position by vm.position.collectAsStateWithLifecycle()
     val availableSeries by vm.seriesSources.collectAsStateWithLifecycle(initialValue = null)
     val route = series.takeIf { favorite }
+    val drawer = LocalLeftDrawer.current
+    HideCompactNavigation(route != null || confirm || context != null)
     if (route != null) {
         LaunchedEffect(route, availableSeries) {
             if (availableSeries?.contains(route.source) == false) vm.closeSeries()
@@ -115,7 +117,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                     items(LibraryFilter.entries.filter { !favorite || it != LibraryFilter.ARCHIVE }, key = { it.name }) { type ->
                         val count = all.count { type.includes(it.item.key.kind) } + if (type.includesArchive()) archives.size else 0
                         TvButton(stringResource(type.label) + " · " + count, { filter = type },
-                            Modifier.then(if (type == filter) Modifier.focusRequester(first) else Modifier),
+                            Modifier.then(if (type == filter) Modifier.focusRequester(first) else Modifier)
+                                .openMenuOnLeft(if (type == LibraryFilter.ALL) ({ drawer?.main() }) else null),
                             selected = type == filter)
                     }
                     if (!favorite && (all.isNotEmpty() || archives.isNotEmpty())) item {
@@ -151,7 +154,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingRow(entry.item.title.ifBlank { stringResource(R.string.ui_unknown_title) },
-                                    { vm.playArchive(entry, onPlayback) }, Modifier.weight(1f).focusRequester(node).returnFocus(),
+                                    { vm.playArchive(entry, onPlayback) }, Modifier.weight(1f).focusRequester(node).returnFocus()
+                                        .openMenuOnLeft { drawer?.main() },
                                     value = metadata, symbol = "▶")
                                 CompactAction("×", stringResource(R.string.ui_remove), { vm.removeArchive(entry.item.key) })
                             }
@@ -184,6 +188,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingRow(title, ::open, Modifier.weight(1f).focusRequester(node).returnFocus()
+                                .openMenuOnLeft { drawer?.main() }
                                 .contextPress(::open) { context = ContextTarget(entry, node) },
                                 value = metadata, symbol = if (canPlay) "▶" else "›", channelTitle = canPlay)
                             CompactAction("×", stringResource(R.string.ui_remove), { vm.remove(entry.item.key, favorite) })
