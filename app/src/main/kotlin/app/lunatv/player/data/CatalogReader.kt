@@ -24,6 +24,7 @@ internal class CatalogReader(
     private val playlistGuide: suspend (String) -> Set<String>? = { null },
     private val indexCache: CatalogIndexCache = CatalogIndexCache(null),
     private val nativeDisk: NativeGuideDisk? = null,
+    private val feedConfiguration: (suspend () -> GuideFeedConfiguration)? = null,
     private val globalFeeds: suspend () -> List<String> = { emptyList() }
 ) {
     private val dao = db.catalog()
@@ -218,19 +219,33 @@ internal class CatalogReader(
         }.orEmpty()
 
     /** Global sources are independent of any playlist or catalog generation. */
+    suspend fun globalFeedConfiguration(): GuideFeedConfiguration =
+        feedConfiguration?.invoke() ?: GuideFeedConfiguration(GuideFeeds.validate(globalFeeds()))
+
     suspend fun globalGuideInput(): GuideInput? =
-        GuideFeeds.validate(globalFeeds()).takeIf { it.isNotEmpty() }?.let {
+        globalFeedConfiguration().active.takeIf { it.isNotEmpty() }?.let {
             GuideInput(it, 0, emptyMap(), shared = true)
         }
 
-    private data class GuideSelection(val selected: Set<String>?, val global: GuideInput?)
+    private data class GuideSelection(val selected: Set<String>?, val global: GuideInput?, val sharedConfigured: Boolean)
     private suspend fun guideSelection(sourceId: String): GuideSelection {
         val selected = playlistGuide(sourceId)
-        return GuideSelection(selected, if (selected?.isEmpty() == true) null else globalGuideInput())
+        if (selected?.isEmpty() == true) return GuideSelection(selected, null, false)
+        val config = globalFeedConfiguration()
+        val global = config.active.takeIf { it.isNotEmpty() }?.let { GuideInput(it, 0, emptyMap(), shared = true) }
+        return GuideSelection(selected, global, config.saved.isNotEmpty())
+    }
+
+    /** Do not implicitly switch to provider-native EPG when saved shared feeds
+     * were deliberately disabled or an explicit selection has no active member. */
+    suspend fun allowsNativeGuideFallback(ref: PlaylistRef): Boolean {
+        val selection = guideSelection(ref.sourceId)
+        return !selection.sharedConfigured && selection.selected.isNullOrEmpty()
     }
     private fun guideConfiguration(ref: PlaylistRef, selection: GuideSelection,
                                    row: CatalogGuideSourceRow): GuideInput? {
         val global = selection.global
+        if (selection.sharedConfigured && global == null) return null
         val selected = selection.selected?.takeIf { it.isNotEmpty() }?.let { scopes ->
             global?.urls.orEmpty().map(::epgFeedScope).filter { it in scopes }.toSet()
         }

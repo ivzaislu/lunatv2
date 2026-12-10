@@ -172,15 +172,49 @@ internal class EpgService(
             .refreshSource(source, force = true)
 
     suspend fun feedUpdates(): Map<String, Long> = withContext(Dispatchers.IO) {
-        reader.globalGuideInput()?.urls.orEmpty().mapNotNull { url ->
+        reader.globalFeedConfiguration().saved.mapNotNull { url ->
             val scope = epgFeedScope(url)
             cache.snapshot(scope)?.takeIf { it.fingerprint == scope }?.let { url to it.loadedMs }
         }.toMap()
     }
 
-    suspend fun refreshFeed(url: String): GuideCacheStatus =
-        XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
+    suspend fun refreshFeed(url: String): GuideCacheStatus {
+        if (url !in reader.globalFeedConfiguration().active) return GuideCacheStatus.NO_SOURCE
+        return XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
             .refreshGlobal(force = true, onlyUrl = url)
+    }
+
+    /** Publish only active members using existing snapshots; never download here.
+     * Disabled snapshots remain reusable and count against the existing budget. */
+    suspend fun reconcileSavedFeeds() = withContext(Dispatchers.IO) {
+        cache.mutex.withLock {
+            val config = reader.globalFeedConfiguration()
+            if (config.saved.isEmpty()) {
+                cache.clearUnusedGlobal()
+                return@withLock
+            }
+            val keep = config.saved.map(::epgFeedScope).toSet()
+            cache.pruneFeeds(keep)
+            if (config.active.isEmpty()) {
+                cache.clearGlobalManifest()
+                return@withLock
+            }
+            val input = GuideInput(config.active, 0, emptyMap(), shared = true)
+            val fingerprint = input.fingerprint(null)
+            if (cache.snapshot(GLOBAL_EPG_SCOPE)?.fingerprint == fingerprint) return@withLock
+            val now = GuideTimeline.halfHourStart(System.currentTimeMillis()).coerceAtLeast(0)
+            val ready = config.active.mapIndexedNotNull { index, url ->
+                val scope = epgFeedScope(url)
+                cache.snapshot(scope)?.takeIf { it.covers(scope, now, now + GuideTimeline.WINDOW_MS) }?.let { index to it }
+            }
+            if (reader.globalFeedConfiguration() != config) return@withLock
+            if (ready.isEmpty()) cache.clearGlobalManifest()
+            else {
+                val context = currentCoroutineContext()
+                cache.publishManifest(fingerprint, ready) { context.ensureActive() }
+            }
+        }
+    }
 
     suspend fun refreshSavedFeeds(): GuideCacheStatus =
         XmltvGuideRepository(reader, emptyList(), cache, preferences = { preferences.first() })
@@ -241,6 +275,7 @@ internal class EpgService(
             val input = try { reader.guideInput(listOf(ref)) }
             catch (_: CatalogChanged) { return@withContext null }
             if (input == null) {
+                if (!reader.allowsNativeGuideFallback(ref)) return@withContext null
                 val schedule = try { reader.nativeNowNext(ref, GuideWindow(now, now + 2 * 3600000L), warmNative) }
                     catch (_: CatalogChanged) { null } ?: return@withContext null
                 val current = GuidePolicy.current(schedule, now)

@@ -25,7 +25,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun GuideMatchingScreen(first: FocusRequester, detailed: Boolean) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val overrides by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = null)
     val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = null)

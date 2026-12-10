@@ -1125,6 +1125,15 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     /** Automatic maintenance for an empty configured global feed list.
      * Unlike explicit Clear, a no-op must not invalidate visible schedules. Caller holds mutex. */
+    /** Drop only the shared manifest; keep per-feed snapshots for re-enable. */
+    fun clearGlobalManifest() {
+        val removed = transaction {
+            if (dao.snapshot(GLOBAL_EPG_SCOPE) == null) false
+            else { retirePublished(GLOBAL_EPG_SCOPE); true }
+        }
+        if (removed) { changed(); requestCleanup() }
+    }
+
     fun clearUnusedGlobal() {
         val removed = transaction {
             failures.keys.removeAll { it == GLOBAL_EPG_SCOPE || it.startsWith(EPG_FEED_SCOPE_PREFIX) }

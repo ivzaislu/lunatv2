@@ -34,6 +34,11 @@ internal data class LiveLogoSettings(
     override fun toString() = "LiveLogoSettings(redacted)"
 }
 
+internal data class GuideFeedConfiguration(val saved: List<String>, val disabledScopes: Set<String> = emptySet()) {
+    val active: List<String> = saved.filterNot { epgFeedScope(it) in disabledScopes }
+    override fun toString() = "GuideFeedConfiguration(redacted)"
+}
+
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.lunaSettings
     /** Local change signal only; never export the preferences themselves to LAN. */
@@ -200,6 +205,20 @@ class SettingsRepository(context: Context) {
     }
     private val feedsProjection = PreferenceProjection(::decodeFeeds)
     internal val guideFeeds = store.data.map(feedsProjection::read).distinctUntilChanged()
+    private val disabledGuideFeedsKey = stringSetPreferencesKey("guide_disabled_feeds_v1")
+    private val guideFeedConfigurationProjection = PreferenceProjection { p ->
+        GuideFeedConfiguration(feedsProjection.read(p), p[disabledGuideFeedsKey].orEmpty())
+    }
+    internal val guideFeedConfiguration = store.data.map(guideFeedConfigurationProjection::read).distinctUntilChanged()
+    internal val activeGuideFeeds = guideFeedConfiguration.map { it.active }.distinctUntilChanged()
+    internal suspend fun setGuideFeedEnabled(url: String, enabled: Boolean) {
+        store.edit { p ->
+            require(url in decodeFeeds(p))
+            val scope = epgFeedScope(url)
+            val disabled = p[disabledGuideFeedsKey].orEmpty()
+            p[disabledGuideFeedsKey] = if (enabled) disabled - scope else disabled + scope
+        }
+    }
     // Optional display names are independent of URLs, so renaming never changes
     // the cache fingerprint or triggers a download. Existing URLs need no migration.
     private val guideFeedNamesKey = stringPreferencesKey("guide_feed_names_v1")
@@ -230,6 +249,9 @@ class SettingsRepository(context: Context) {
             }
         }
         writeFeedNames(p, decodeFeedNames(p).filterKeys { it in scopes })
+        p[disabledGuideFeedsKey] = p[disabledGuideFeedsKey].orEmpty().map { scope ->
+            if (replacement != null && scope == replacement.first) replacement.second else scope
+        }.filter { it in scopes }.toSet()
     }
 
     internal suspend fun setGuideFeeds(urls: List<String>) {
@@ -348,7 +370,7 @@ class SettingsRepository(context: Context) {
     private val appearanceProjection = PreferenceProjection(::decodeAppearance)
     val appearance = store.data.map(appearanceProjection::read)
     internal val liveLogoSettings: Flow<LiveLogoSettings> = store.data.map { p ->
-        LiveLogoSettings(appearanceProjection.read(p), logoProjection.read(p), feedsProjection.read(p),
+        LiveLogoSettings(appearanceProjection.read(p), logoProjection.read(p), guideFeedConfigurationProjection.read(p).active,
             mappingProjection.read(p), selectionProjection.read(p))
     }.distinctUntilChanged()
     val vodColumns = appearance.map { it.posterColumns }

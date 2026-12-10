@@ -98,7 +98,7 @@ internal class XmltvGuideRepository(
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
-                if (reader.mayHaveNativeGuide(first)) {
+                if (reader.allowsNativeGuideFallback(first) && reader.mayHaveNativeGuide(first)) {
                     // A missing native row must not hide cached rows in this
                     // source, or any XMLTV rows in a combined catalogue.
                     val native = requested.mapNotNull { reader.nativeCached(it, window) }
@@ -160,7 +160,7 @@ internal class XmltvGuideRepository(
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
-                if (reader.hasNativeGuide(first)) {
+                if (reader.allowsNativeGuideFallback(first) && reader.hasNativeGuide(first)) {
                     val force = refresh.getAndSet(false)
                     mutableStatus.value = GuideCacheStatus.UPDATING
                     try {
@@ -217,7 +217,8 @@ internal class XmltvGuideRepository(
         withContext(Dispatchers.IO) { nativeCached(refs[channel] ?: throw CatalogChanged(), window) }
 
     suspend fun nativeCached(ref: PlaylistRef, window: GuideWindow): GuideSchedule? {
-        if (!reader.mayHaveNativeGuide(ref) || reader.guideConfiguration(ref) != null) return null
+        if (!reader.mayHaveNativeGuide(ref) || !reader.allowsNativeGuideFallback(ref) ||
+            reader.guideConfiguration(ref) != null) return null
         return reader.nativeCached(ref, window)
     }
 
@@ -228,7 +229,8 @@ internal class XmltvGuideRepository(
 
     suspend fun nativeOnDemand(ref: PlaylistRef, window: GuideWindow,
                                force: Boolean = false): GuideSchedule? {
-        if (!reader.mayHaveNativeGuide(ref) || reader.guideConfiguration(ref) != null) return null
+        if (!reader.mayHaveNativeGuide(ref) || !reader.allowsNativeGuideFallback(ref) ||
+            reader.guideConfiguration(ref) != null) return null
         return reader.nativeSchedule(ref, window, force)
     }
 
@@ -318,7 +320,7 @@ internal class XmltvGuideRepository(
             if (reader.globalGuideInput()?.fingerprint(null) != fingerprint) throw CatalogChanged()
             val result = cache.publishManifest(fingerprint, initial) { context.ensureActive() }
             mutableStatus.value = GuideCacheStatus.READY
-            cache.pruneFeeds(input.urls.map(::epgFeedScope).toSet())
+            cache.pruneFeeds(reader.globalFeedConfiguration().saved.map(::epgFeedScope).toSet())
             return result
         }
         val operation = operations.incrementAndGet()
@@ -363,7 +365,8 @@ internal class XmltvGuideRepository(
                     continue
                 }
                 try {
-                    val used = input.urls.asSequence().filter { it != url }.map(::epgFeedScope).mapNotNull(cache::snapshot)
+                    val used = reader.globalFeedConfiguration().saved.asSequence().filter { it != url }
+                        .map(::epgFeedScope).mapNotNull(cache::snapshot)
                         .sumOf { it.storedEntries ?: cache.storedStats(it.sourceId, it.generation).entries }
                     val budget = (2_000_000L - used).coerceIn(0L, 2_000_000L).toInt()
                     if (budget == 0) throw IllegalStateException("EPG aggregate limit")
@@ -384,7 +387,7 @@ internal class XmltvGuideRepository(
                 // Keep the compatible legacy snapshot until conversion is complete.
                 mutableStatus.value = GuideCacheStatus.STALE
             } else {
-                cache.pruneFeeds(input.urls.map(::epgFeedScope).toSet())
+                cache.pruneFeeds(reader.globalFeedConfiguration().saved.map(::epgFeedScope).toSet())
                 mutableStatus.value = if (failures > 0 || ready().size != input.urls.size ||
                     ready().any { cache.backoff(it.second.sourceId, it.second.fingerprint) })
                     GuideCacheStatus.STALE else GuideCacheStatus.READY

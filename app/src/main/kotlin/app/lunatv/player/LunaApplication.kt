@@ -65,7 +65,8 @@ class AppGraph(app: Application) {
             playlistGuide = { id -> settings.playlistGuideSelections.first()[id] },
             indexCache = CatalogIndexCache(java.io.File(app.cacheDir, "channel-index"),
                 if ((app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) 4L * 1024 * 1024 else 12L * 1024 * 1024),
-            nativeDisk = NativeGuideDisk(java.io.File(app.cacheDir, "native-epg"))) { settings.guideFeeds.first() }
+            nativeDisk = NativeGuideDisk(java.io.File(app.cacheDir, "native-epg")),
+            feedConfiguration = { settings.guideFeedConfiguration.first() })
     }
     internal val catalogReader by catalogReaderDelegate
     private val epgDatabase by lazy {
@@ -75,7 +76,7 @@ class AppGraph(app: Application) {
     private val epgImportScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val epgCacheDelegate = lazy { EpgCacheStore(epgDatabase, java.io.File(app.cacheDir, "epg-download"), epgImportScope) }
     internal val epgCache by epgCacheDelegate
-    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.guideFeeds, settings.guideMappings) }
+    internal val epg by lazy { EpgService(catalogReader, epgCache, settings.guide, settings.activeGuideFeeds, settings.guideMappings) }
     internal fun guideRepository(rows: List<PlaylistListing>) =
         XmltvGuideRepository(catalogReader, rows, epgCache, preferences = { settings.guide.first() }, mappings = { settings.guideMappings.first() })
     private val artworkDelegate = lazy {
@@ -192,11 +193,8 @@ class AppGraph(app: Application) {
         }
         historyScope.launch {
             delay(3_000)
-            settings.guideFeeds.map { it.isEmpty() }.distinctUntilChanged().collect { empty ->
-                if (empty) maintainEpg {
-                    // A new feed may have been configured while waiting for an import.
-                    if (settings.guideFeeds.first().isEmpty()) epgCache.clearUnusedGlobal()
-                }
+            settings.guideFeedConfiguration.collect {
+                maintenanceAttempt { epg.reconcileSavedFeeds() }
             }
         }
         historyScope.launch {

@@ -135,7 +135,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
     }
     LiveLogoLookahead(channels, list, showLogos)
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val cacheRevision by repository.cacheRevision.collectAsStateWithLifecycle()
     val cacheStatus by repository.status.collectAsStateWithLifecycle()

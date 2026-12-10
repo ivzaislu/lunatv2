@@ -444,7 +444,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
         EpgIssueFilter.MANUAL -> R.string.epg_binding_manual
     })
     private suspend fun bindingSources(): List<CatalogSource> {
-        if (settings.guideFeeds.first().isEmpty()) return emptyList()
+        if (settings.activeGuideFeeds.first().isEmpty()) return emptyList()
         val selections = settings.playlistGuideSelections.first()
         return graph.epg.sources.first().filter { selections[it.sourceId]?.isEmpty() != true }
     }
@@ -610,7 +610,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                     }
                     "guide/feeds" -> {
                         heading(label(R.string.guide_manage_sources))
-                        val feeds = settings.guideFeeds.first()
+                        val configuration = settings.guideFeedConfiguration.first()
+                        val feeds = configuration.saved
                         val names = settings.guideFeedNames.first()
                         val updated = graph.epg.feedUpdates()
                         if (feeds.isEmpty()) info(label(R.string.guide_feed_auto))
@@ -618,9 +619,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             val name = guideFeedDisplayName(url, names)
                             link("feed/${lanGuideFeedId(url)}",
                                 context.getString(R.string.guide_feed_item, index + 1, name),
-                                "${guideFeedHost(url)} · ${feedUpdateLabel(updated[url])}")
+                                "${label(if (url in configuration.active) R.string.source_enabled else R.string.source_disabled)} · ${guideFeedHost(url)} · ${feedUpdateLabel(updated[url])}")
                         }
-                        if (feeds.isNotEmpty() && !guideBusy())
+                        if (configuration.active.isNotEmpty() && !guideBusy())
                             action(label(R.string.guide_refresh_saved), "refreshSaved")
                         progress()
                         if (!guideBusy() && feeds.size < GuideFeeds.MAX_URLS) {
@@ -862,7 +863,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 connectionForm(s.kind, s, previous)
                             }
                             "feed" -> {
-                                val feeds = settings.guideFeeds.first()
+                                val configuration = settings.guideFeedConfiguration.first()
+                                val feeds = configuration.saved
                                 val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
                                 val names = settings.guideFeedNames.first()
                                 val name = names[epgFeedScope(url)].orEmpty()
@@ -872,7 +874,9 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 metric(label(R.string.guide_feed_order), "${feeds.indexOf(url) + 1} / ${feeds.size}")
                                 progress()
                                 if (!guideBusy()) {
-                                    action(label(R.string.guide_feed_refresh), "refresh")
+                                    val active = url in configuration.active
+                                    flag(label(R.string.source_enabled), "enabled", active)
+                                    if (active) action(label(R.string.guide_feed_refresh), "refresh")
                                     info(label(R.string.lan_web_keep_values))
                                     beginForm()
                                     input(label(R.string.source_name), "name", name, max = 120)
@@ -1115,7 +1119,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
             "refreshHours" -> settings.updateGuide { it.copy(refreshHours = number(value, GuidePreferences.HOURS)) }
                     "refresh" -> { require(section == "guide" && value in setOf("no", "confirm")); if (value == "confirm") refreshGuide() }
                     "refreshSaved" -> {
-                        require(section == "guide/feeds" && value == "confirm" && settings.guideFeeds.first().isNotEmpty())
+                        require(section == "guide/feeds" && value == "confirm" && settings.activeGuideFeeds.first().isNotEmpty())
                         refreshGuide(section)
                     }
                     "clear" -> { require(value == "confirm" && guideJob?.isActive != true); graph.epg.clearCache(); guideStatus = label(R.string.guide_cache_cleared) }
@@ -1151,7 +1155,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                         val url = lanGuideFeedUrl(feeds, parts[1]) ?: errorValue()
                         require(!guideBusy())
                         when(field) {
-                            "refresh" -> { require(value == "confirm"); refreshGuide(section, url) }
+                            "enabled" -> settings.setGuideFeedEnabled(url, boolean(value))
+                            "refresh" -> { require(value == "confirm" && url in settings.activeGuideFeeds.first()); refreshGuide(section, url) }
                             "position" -> settings.moveGuideFeed(url, number(value, feeds.indices.toList()))
                             "remove" -> { require(value in setOf("no", "confirm")); if (value == "confirm") settings.removeGuideFeed(url) }
                             else -> errorValue()

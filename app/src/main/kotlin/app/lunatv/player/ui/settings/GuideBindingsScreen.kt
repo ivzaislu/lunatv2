@@ -49,7 +49,7 @@ private fun EpgBindingIssue.label() = when (match.kind) {
 internal fun GuideBindingsScreen(first: FocusRequester) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     // Manual XMLTV binding is only supported for playlists using shared feeds.
     // Provider-only playlists must not report a misleading missing global cache.

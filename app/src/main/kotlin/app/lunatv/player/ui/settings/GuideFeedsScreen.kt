@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun GuideFeedsScreen(first: FocusRequester) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
-    val saved by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = null)
+    val configuration by graph.settings.guideFeedConfiguration.collectAsStateWithLifecycle(initialValue = null)
+    val saved = configuration?.saved
     val names by graph.settings.guideFeedNames.collectAsStateWithLifecycle(initialValue = null)
     val publication by graph.epg.revision.collectAsStateWithLifecycle()
     val visible = LocalSettingsPageVisible.current
@@ -45,7 +46,7 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
     }
     val urls = saved
     val titles = names
-    if (urls == null || titles == null) {
+    if (urls == null || titles == null || configuration == null) {
         Text(stringResource(R.string.settings_loading), color = C.Secondary, style = T.MenuValue)
         return
     }
@@ -79,7 +80,8 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
                         Modifier.focusRequester(restoreFocus) else Modifier)
                 SettingsPageLink(stringResource(R.string.guide_feed_item, index + 1, title), modifier,
                     value = url,
-                    hint = updated[url]?.let { stringResource(R.string.guide_last_update, guideDate(it)) },
+                    hint = listOfNotNull(stringResource(if (url in configuration!!.active) R.string.source_enabled else R.string.source_disabled),
+                        updated[url]?.let { stringResource(R.string.guide_last_update, guideDate(it)) }).joinToString(" · "),
                     enabled = !busy) { input ->
                     GuideFeedDetailsScreen(url, titles[epgFeedScope(url)].orEmpty(), input) { target ->
                         restoreTarget = target.orEmpty()
@@ -95,7 +97,7 @@ internal fun GuideFeedsScreen(first: FocusRequester) {
                 graph.settings.saveGuideFeed(null, url, name)
             }
         }
-        if (urls.isNotEmpty()) {
+        if (configuration!!.active.isNotEmpty()) {
             SettingRow(stringResource(R.string.guide_refresh_saved), {
                 if (!busy) {
                     busy = true
@@ -165,7 +167,9 @@ private fun GuideFeedDetailsScreen(original: String, originalName: String, first
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val navigator = LocalSettingsPages.current
     val page = remember { navigator.stack.last() }
-    val urls by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val configuration by graph.settings.guideFeedConfiguration.collectAsStateWithLifecycle(initialValue = null)
+    val urls = configuration?.saved.orEmpty()
+    val active = original in configuration?.active.orEmpty()
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(originalName) }
     var url by remember { mutableStateOf(original) }
@@ -196,6 +200,9 @@ private fun GuideFeedDetailsScreen(original: String, originalName: String, first
             }
         }, enabled = !busy && url.isNotBlank())
         val index = urls.indexOf(original)
+        SettingRow(stringResource(R.string.source_enabled), {
+            runAction { graph.settings.setGuideFeedEnabled(original, !active); null }
+        }, checked = active, enabled = !dirty && !busy && index >= 0)
         if (!dirty && urls.size > 1 && index >= 0) {
             SettingChoice(stringResource(R.string.guide_feed_order), urls.indices.toList(), index,
                 { (it + 1).toString() }) { target ->
@@ -204,7 +211,7 @@ private fun GuideFeedDetailsScreen(original: String, originalName: String, first
         }
         SettingRow(stringResource(R.string.guide_feed_refresh), {
             runAction { graph.epg.refreshFeed(original).messageRes() }
-        }, enabled = !dirty && !busy)
+        }, enabled = !dirty && !busy && active)
         SettingsConfirmLink(stringResource(R.string.guide_feed_remove), stringResource(R.string.guide_feed_remove),
             { runAction {
                 val neighbour = urls.getOrNull(index + 1) ?: urls.getOrNull(index - 1)

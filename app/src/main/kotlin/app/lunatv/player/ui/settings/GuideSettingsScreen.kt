@@ -65,7 +65,7 @@ internal fun GuideImportStatus(detailed: Boolean = false) {
 internal fun GuideSettingsScreen() {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = null)
-    val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
+    val feeds by graph.settings.activeGuideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val catalogs by graph.epg.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
     val publication by graph.epg.revision.collectAsStateWithLifecycle()

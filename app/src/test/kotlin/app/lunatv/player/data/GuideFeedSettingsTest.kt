@@ -13,6 +13,39 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class GuideFeedSettingsTest {
+    @Test fun disabledFeedRetainsNameOrderAssignmentsAndSurvivesAddressEdit() = runBlocking {
+        val settings = SettingsRepository(RuntimeEnvironment.getApplication())
+        val a = "https://epg.example.org/a.xml"
+        val b = "https://epg.example.net/b.xml"
+        val c = "https://epg.example.org/new.xml"
+        val id = "epg-toggle-test"
+        try {
+            settings.setGuideFeeds(listOf(a, b))
+            settings.setPlaylistGuide(id, setOf(epgFeedScope(a)))
+            settings.saveGuideFeed(a, a, "Germany")
+            assertEquals(listOf(a, b), settings.activeGuideFeeds.first())
+            settings.setGuideFeedEnabled(a, false)
+            assertEquals(listOf(a, b), settings.guideFeeds.first())
+            assertEquals(listOf(b), settings.activeGuideFeeds.first())
+            assertEquals(setOf(epgFeedScope(a)), settings.playlistGuideSelections.first()[id])
+            assertEquals("Germany", settings.guideFeedNames.first()[epgFeedScope(a)])
+            settings.setGuideFeedEnabled(b, false)
+            assertTrue(settings.activeGuideFeeds.first().isEmpty())
+            settings.saveGuideFeed(a, c, "Germany")
+            assertTrue(settings.activeGuideFeeds.first().isEmpty())
+            assertEquals(setOf(epgFeedScope(c)), settings.playlistGuideSelections.first()[id])
+            settings.moveGuideFeed(c, 1)
+            settings.setGuideFeedEnabled(c, true)
+            assertEquals(listOf(c), settings.activeGuideFeeds.first())
+            settings.removeGuideFeed(b)
+            settings.addGuideFeed(b)
+            assertEquals(listOf(c, b), settings.activeGuideFeeds.first())
+        } finally {
+            settings.setPlaylistGuide(id, null)
+            settings.setGuideFeeds(emptyList())
+        }
+    }
+
     @Test fun labelEditsKeepUrlAndAssignmentsAndAddressEditsRemapAssignments() = runBlocking {
         val settings = SettingsRepository(RuntimeEnvironment.getApplication())
         val a = "https://epg.example.org/a.xml?token=private"
