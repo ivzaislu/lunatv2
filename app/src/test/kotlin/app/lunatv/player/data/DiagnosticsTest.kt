@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiagnosticsTest {
+    @Test fun epgTraceLogsBeforeWorkAndThrottlesEachPhaseIndependently() {
+        var now = 0L
+        val messages = mutableListOf<String>()
+        val logger = DiagnosticLogger { messages.add(it) }.apply { enabled = true }
+        val trace = EpgWorkTrace(EpgWorkKind.WARM, 25, logger) { now }
+        trace.step(EpgWorkPhase.WAIT_MUTEX, 0)
+        trace.step(EpgWorkPhase.SQL, 0)
+        trace.step(EpgWorkPhase.SQL, 5)
+        now = 999_000_000L
+        trace.step(EpgWorkPhase.SQL, 10)
+        now = 1_000_000_000L
+        trace.step(EpgWorkPhase.SQL, 15)
+        trace.finish(EpgWorkOutcome.BUDGET, 20)
+        assertEquals(5, messages.size)
+        assertTrue(messages[0].startsWith("EPG_WARM_START OPERATION="))
+        assertTrue(messages[1].contains("PHASE=2 SCANNED=0"))
+        assertTrue(messages[2].contains("PHASE=3 SCANNED=0"))
+        assertTrue(messages[3].contains("PHASE=3 SCANNED=15"))
+        assertTrue(messages[4].contains("OUTCOME=2 SCANNED=20 CHANNELS=25 ELAPSED_MS=1000"))
+        assertEquals(1, messages.map { it.substringAfter("OPERATION=").substringBefore(' ') }.distinct().size)
+    }
+
     @Test fun startupMilestonesArePositiveAndReportedOnlyOnce() {
         var now = 100L
         val messages = mutableListOf<String>()

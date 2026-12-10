@@ -105,46 +105,64 @@ internal class EpgService(
     suspend fun bindingIssues(source: CatalogSource, filter: EpgIssueFilter, query: String,
                               startPage: Int = 0): EpgIssuePage? = withContext(Dispatchers.IO) {
         require(startPage >= 0)
-        val global = reader.globalGuideInput() ?: return@withContext null
-        val fingerprint = global.fingerprint(null)
-        val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
-            ?: return@withContext null
-        val overrides = mappings.first()
-        if (source !in sources.first()) throw CatalogChanged()
-        val index = reader.index(source)
-        val pageSize = 25
-        val needle = query.trim().take(120)
-        // Search the existing immutable title index, not just the current page.
-        // Retain at most one page plus a lookahead row; no catalogue-wide copy.
-        val context = currentCoroutineContext()
-        val window = if (needle.isEmpty()) index.page(null, startPage, pageSize)
-            else index.snapshotRows().asSequence().filterIndexed { i, row ->
-                if (i % 128 == 0) context.ensureActive()
-                row.title.contains(needle, ignoreCase = true)
-            }.drop((startPage.toLong() * pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                .take(pageSize + 1).toList()
-        val candidates = window.take(pageSize)
-        val found = ArrayList<EpgBindingIssue>(candidates.size)
-        val now = System.currentTimeMillis()
-        // Release the database between small groups, even on a cold binding cache.
-        for (batch in candidates.chunked(5)) {
-            currentCoroutineContext().ensureActive()
-            val input = reader.guideInput(batch.map { it.ref }) ?: return@withContext null
-            if (!input.shared) return@withContext null
-            if (input.fingerprint(null) != fingerprint) throw CatalogChanged()
-            cache.matchingStats(snapshot, batch.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
-                if (filter.accepts(match, available)) found.add(EpgBindingIssue(batch[i], match, available))
+        val trace = EpgWorkTrace(EpgWorkKind.BINDINGS, 25)
+        var processed = 0L
+        var outcome = EpgWorkOutcome.SKIPPED
+        try {
+            trace.step(EpgWorkPhase.PREPARE, processed)
+            val global = reader.globalGuideInput() ?: return@withContext null
+            val fingerprint = global.fingerprint(null)
+            val snapshot = cache.snapshot(GLOBAL_EPG_SCOPE)?.takeIf { it.fingerprint == fingerprint }
+                ?: return@withContext null
+            val overrides = mappings.first()
+            if (source !in sources.first()) throw CatalogChanged()
+            val index = reader.index(source)
+            val pageSize = 25
+            val needle = query.trim().take(120)
+            // Search the existing immutable title index, not just the current page.
+            // Retain at most one page plus a lookahead row; no catalogue-wide copy.
+            val context = currentCoroutineContext()
+            val window = if (needle.isEmpty()) index.page(null, startPage, pageSize)
+                else index.snapshotRows().asSequence().filterIndexed { i, row ->
+                    if (i % 128 == 0) context.ensureActive()
+                    row.title.contains(needle, ignoreCase = true)
+                }.drop((startPage.toLong() * pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    .take(pageSize + 1).toList()
+            val candidates = window.take(pageSize)
+            val found = ArrayList<EpgBindingIssue>(candidates.size)
+            val now = System.currentTimeMillis()
+            // Release the database between small groups, even on a cold binding cache.
+            for (batch in candidates.chunked(5)) {
+                currentCoroutineContext().ensureActive()
+                val input = reader.guideInput(batch.map { it.ref }) ?: return@withContext null
+                if (!input.shared) return@withContext null
+                if (input.fingerprint(null) != fingerprint) throw CatalogChanged()
+                trace.step(EpgWorkPhase.SQL, processed)
+                cache.matchingStats(snapshot, batch.map(GuideChannelKey::live), input, overrides, now) { i, match, available ->
+                    if (filter.accepts(match, available)) found.add(EpgBindingIssue(batch[i], match, available))
+                }
+                processed += batch.size
+                kotlinx.coroutines.yield()
             }
-            kotlinx.coroutines.yield()
-        }
-        if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
-            reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
-            mappings.first() != overrides) throw CatalogChanged()
-        val next = (startPage + 1).takeIf {
-            if (needle.isEmpty()) candidates.size == pageSize && index.page(null, it, pageSize).isNotEmpty()
-            else window.size > pageSize
-        }
-        EpgIssuePage(found, next, candidates.size)
+            if (cache.snapshot(GLOBAL_EPG_SCOPE)?.generation != snapshot.generation ||
+                reader.globalGuideInput()?.fingerprint(null) != fingerprint || source !in sources.first() ||
+                mappings.first() != overrides) throw CatalogChanged()
+            val next = (startPage + 1).takeIf {
+                if (needle.isEmpty()) candidates.size == pageSize && index.page(null, it, pageSize).isNotEmpty()
+                else window.size > pageSize
+            }
+            outcome = EpgWorkOutcome.COMPLETE
+            EpgIssuePage(found, next, candidates.size)
+        } catch (e: CancellationException) {
+            outcome = EpgWorkOutcome.CANCELED
+            throw e
+        } catch (e: CatalogChanged) {
+            outcome = EpgWorkOutcome.CHANGED
+            throw e
+        } catch (e: Exception) {
+            outcome = EpgWorkOutcome.FAILED
+            throw e
+        } finally { trace.finish(outcome, processed) }
     }
 
     /** Metadata-only lookup of a current, shared-guide channel. */
@@ -195,33 +213,48 @@ internal class EpgService(
     /** Publish only active members using existing snapshots; never download here.
      * Disabled snapshots remain reusable and count against the existing budget. */
     suspend fun reconcileSavedFeeds() = withContext(Dispatchers.IO) {
-        cache.mutex.withLock {
-            val config = reader.globalFeedConfiguration()
-            if (config.saved.isEmpty()) {
-                cache.clearUnusedGlobal()
-                return@withLock
+        val trace = EpgWorkTrace(EpgWorkKind.RECONCILE)
+        var outcome = EpgWorkOutcome.COMPLETE
+        try {
+            trace.step(EpgWorkPhase.WAIT_MUTEX, 0)
+            cache.mutex.withLock {
+                trace.step(EpgWorkPhase.SQL, 0)
+                val config = reader.globalFeedConfiguration()
+                if (config.saved.isEmpty()) {
+                    cache.clearUnusedGlobal()
+                    return@withLock
+                }
+                val keep = config.saved.map(::epgFeedScope).toSet()
+                cache.pruneFeeds(keep)
+                if (config.active.isEmpty()) {
+                    cache.clearGlobalManifest()
+                    return@withLock
+                }
+                val input = GuideInput(config.active, 0, emptyMap(), shared = true)
+                val fingerprint = input.fingerprint(null)
+                if (cache.snapshot(GLOBAL_EPG_SCOPE)?.fingerprint == fingerprint) return@withLock
+                val now = GuideTimeline.halfHourStart(System.currentTimeMillis()).coerceAtLeast(0)
+                val ready = config.active.mapIndexedNotNull { index, url ->
+                    val scope = epgFeedScope(url)
+                    cache.snapshot(scope)?.takeIf { it.covers(scope, now, now + GuideTimeline.WINDOW_MS) }?.let { index to it }
+                }
+                if (reader.globalFeedConfiguration() != config) {
+                    outcome = EpgWorkOutcome.CHANGED
+                    return@withLock
+                }
+                if (ready.isEmpty()) cache.clearGlobalManifest()
+                else {
+                    val context = currentCoroutineContext()
+                    cache.publishManifest(fingerprint, ready) { context.ensureActive() }
+                }
             }
-            val keep = config.saved.map(::epgFeedScope).toSet()
-            cache.pruneFeeds(keep)
-            if (config.active.isEmpty()) {
-                cache.clearGlobalManifest()
-                return@withLock
-            }
-            val input = GuideInput(config.active, 0, emptyMap(), shared = true)
-            val fingerprint = input.fingerprint(null)
-            if (cache.snapshot(GLOBAL_EPG_SCOPE)?.fingerprint == fingerprint) return@withLock
-            val now = GuideTimeline.halfHourStart(System.currentTimeMillis()).coerceAtLeast(0)
-            val ready = config.active.mapIndexedNotNull { index, url ->
-                val scope = epgFeedScope(url)
-                cache.snapshot(scope)?.takeIf { it.covers(scope, now, now + GuideTimeline.WINDOW_MS) }?.let { index to it }
-            }
-            if (reader.globalFeedConfiguration() != config) return@withLock
-            if (ready.isEmpty()) cache.clearGlobalManifest()
-            else {
-                val context = currentCoroutineContext()
-                cache.publishManifest(fingerprint, ready) { context.ensureActive() }
-            }
-        }
+        } catch (e: CancellationException) {
+            outcome = EpgWorkOutcome.CANCELED
+            throw e
+        } catch (e: Exception) {
+            outcome = EpgWorkOutcome.FAILED
+            throw e
+        } finally { trace.finish(outcome, 0) }
     }
 
     suspend fun refreshSavedFeeds(): GuideCacheStatus =
@@ -344,46 +377,74 @@ internal class EpgService(
         // Automatic matches are keyed by actual ID/names, not these ordinal keys.
         // Manual overrides use a separate exact input key on their normal read path.
         fun ref(ordinal: Int) = PlaylistRef(source.sourceId, source.generation, ordinal, "epg-warm-$ordinal")
-        val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
-        val fingerprint = probe.fingerprint(null)
-        val scopes = probe.selectedScopes
-        val version = cache.mutex.withLock {
-            if (System.nanoTime() >= deadline || !cache.allowsBackgroundBindingPass(source, fingerprint))
-                null else cache.pendingBindingPass(source, fingerprint, scopes)
-        } ?: return
-        val identity = Triple(source.sourceId, source.generation, version)
-        if (!attempted.add(identity)) return
-        if (attempted.size > 256) attempted.remove(attempted.first())
-        val started = System.nanoTime()
+        val trace = EpgWorkTrace(EpgWorkKind.WARM, source.entries.toLong())
+        var outcome = EpgWorkOutcome.SKIPPED
         var offset = 0
-        while (offset < source.entries) {
-            currentCoroutineContext().ensureActive()
-            if (System.nanoTime() >= deadline) {
+        try {
+            trace.step(EpgWorkPhase.PREPARE, 0)
+            val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
+            val fingerprint = probe.fingerprint(null)
+            val scopes = probe.selectedScopes
+            trace.step(EpgWorkPhase.WAIT_MUTEX, 0)
+            val version = cache.mutex.withLock {
+                trace.step(EpgWorkPhase.SQL, 0)
+                if (System.nanoTime() >= deadline || !cache.allowsBackgroundBindingPass(source, fingerprint))
+                    null else cache.pendingBindingPass(source, fingerprint, scopes)
+            } ?: return
+            val identity = Triple(source.sourceId, source.generation, version)
+            if (!attempted.add(identity)) return
+            if (attempted.size > 256) attempted.remove(attempted.first())
+            val started = System.nanoTime()
+            while (offset < source.entries) {
+                currentCoroutineContext().ensureActive()
+                if (System.nanoTime() >= deadline) {
+                    outcome = EpgWorkOutcome.BUDGET
+                    EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
+                        DiagnosticField.SKIPPED to 1L, DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+                    return
+                }
+                val batch = (offset until minOf(offset + 5, source.entries)).map(::ref)
+                // Wait cancellably for an active import; hold the gate only for
+                // this bounded local batch, never for the whole warm pass or its yield.
+                trace.step(EpgWorkPhase.WAIT_MUTEX, offset.toLong())
+                val done = cache.mutex.withLock {
+                    if (System.nanoTime() >= deadline) {
+                        outcome = EpgWorkOutcome.BUDGET
+                        return@withLock false
+                    }
+                    trace.step(EpgWorkPhase.SQL, offset.toLong())
+                    val input = reader.guideInput(batch)?.takeIf {
+                        it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
+                    } ?: return@withLock false
+                    val keys = batch.map { GuideChannelKey(it.sourceId, it.stableId) }
+                    cache.warmBindingBatch(version, fingerprint, input, keys)
+                }
+                if (!done) {
+                    if (outcome != EpgWorkOutcome.BUDGET) outcome = EpgWorkOutcome.CHANGED
+                    return
+                }
+                offset += batch.size
+                // Yield between small database transactions, not while holding one.
+                delay(50)
+            }
+            val fresh = reader.guideConfiguration(ref(0)) ?: return
+            if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
+            trace.step(EpgWorkPhase.WAIT_MUTEX, offset.toLong())
+            if (cache.mutex.withLock {
+                    trace.step(EpgWorkPhase.SQL, offset.toLong())
+                    cache.completeBindingPass(source, version, fingerprint, scopes)
+                }) {
+                outcome = EpgWorkOutcome.COMPLETE
                 EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
-                    DiagnosticField.SKIPPED to 1L, DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
-                return
-            }
-            val batch = (offset until minOf(offset + 5, source.entries)).map(::ref)
-            // Wait cancellably for an active import; hold the gate only for
-            // this bounded local batch, never for the whole warm pass or its yield.
-            val done = cache.mutex.withLock {
-                if (System.nanoTime() >= deadline) return@withLock false
-                val input = reader.guideInput(batch)?.takeIf {
-                    it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
-                } ?: return@withLock false
-                val keys = batch.map { GuideChannelKey(it.sourceId, it.stableId) }
-                cache.warmBindingBatch(version, fingerprint, input, keys)
-            }
-            if (!done) return
-            offset += batch.size
-            // Yield between small database transactions, not while holding one.
-            delay(50)
-        }
-        val fresh = reader.guideConfiguration(ref(0)) ?: return
-        if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
-        if (cache.mutex.withLock { cache.completeBindingPass(source, version, fingerprint, scopes) })
-            EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
-                DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+                    DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
+            } else outcome = EpgWorkOutcome.CHANGED
+        } catch (e: CancellationException) {
+            outcome = EpgWorkOutcome.CANCELED
+            throw e
+        } catch (e: Exception) {
+            outcome = EpgWorkOutcome.FAILED
+            throw e
+        } finally { trace.finish(outcome, offset.toLong()) }
     }
 
     suspend fun refreshWhileStarted() = withContext(Dispatchers.IO) {

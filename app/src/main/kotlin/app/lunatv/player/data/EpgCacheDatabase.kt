@@ -378,20 +378,31 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             delay(3_000)
             requestCleanup() // resume work after a previous process was killed
             for (signal in cleanupSignal) {
+                val trace = EpgWorkTrace(EpgWorkKind.CLEANUP)
+                var removed = 0L
+                var outcome = EpgWorkOutcome.COMPLETE
                 try {
-                    var removed = 0L
                     val started = System.nanoTime()
                     while (true) {
-                        val batch = mutex.withLock { cleanupRetiredBatch() } ?: break
+                        trace.step(EpgWorkPhase.WAIT_MUTEX, removed)
+                        val batch = mutex.withLock {
+                            trace.step(EpgWorkPhase.SQL, removed)
+                            cleanupRetiredBatch()
+                        } ?: break
                         removed += batch
                         delay(25) // release the writer and give readers/imports a turn
                     }
                     if (removed > 0) EpgDiagnostics.event(DiagnosticEvent.EPG_CLEANUP_DONE,
                         DiagnosticField.ENTRIES to removed,
                         DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) {
+                } catch (e: CancellationException) {
+                    outcome = EpgWorkOutcome.CANCELED
+                    throw e
+                } catch (_: Exception) {
+                    outcome = EpgWorkOutcome.FAILED
                     EpgDiagnostics.event(DiagnosticEvent.EPG_CLEANUP_FAILED)
+                } finally { trace.finish(outcome, removed) }
+                if (outcome == EpgWorkOutcome.FAILED) {
                     delay(30_000)
                     requestCleanup()
                 }
@@ -822,6 +833,20 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private val bindings = EpgBindingCache()
 
     private var bindingWrites = 0
+    private var lastSlowMatchNs: Long? = null
+    private fun timedMatch(compute: () -> EpgMatch): EpgMatch {
+        val started = System.nanoTime()
+        try { return compute() }
+        finally {
+            val now = System.nanoTime()
+            val elapsed = now - started
+            val previous = lastSlowMatchNs
+            if (elapsed >= 250_000_000L && (previous == null || now - previous >= 1_000_000_000L)) {
+                lastSlowMatchNs = now
+                EpgDiagnostics.event(DiagnosticEvent.EPG_MATCH_SLOW, DiagnosticField.ELAPSED_MS to elapsed / 1_000_000L)
+            }
+        }
+    }
     private fun rememberedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                                 scopes: Set<String>?, compute: () -> EpgMatch): EpgMatch {
         val identity = matchingIdentity(snapshot, scopes)
@@ -831,7 +856,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             // Hash inputs, preserving null/empty distinction and name order. No URL or
             // credentials in the persisted key. Negative results are equally reusable.
             val size = (exact?.length ?: 0).toLong() + (manual?.length ?: 0) + names.sumOf { it.length.toLong() }
-            if (names.size > 8 || size > 16_384L) return@resolve compute()
+            if (names.size > 8 || size > 16_384L) return@resolve timedMatch(compute)
             // Change only keys affected by the new suffix rule. Existing direct
             // and unrelated name bindings keep their persisted identity.
             val version = if (manual == null && names.isNotEmpty())
@@ -856,7 +881,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                     selectedLocation(snapshot, exact, scopes)?.let { dao.hasChannel(it.first, it.second, exact) } == true)
                     return@resolve EpgMatch(exact, EpgMatchKind.EXACT)
             }
-            val result = compute()
+            val result = timedMatch(compute)
             dao.putBinding(EpgStoredBinding(snapshot.sourceId, revision, key, result.id, result.kind.name))
             if (++bindingWrites % 256 == 1) dao.trimBindings()
             result
