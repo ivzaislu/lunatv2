@@ -22,6 +22,25 @@ class PlaylistIndexTest {
         assertEquals(1, index.pageOf(even, index.page(even, 1).single().ref.stableId))
     }
 
+    @Test fun ordinalLookupAndGroupSortingReuseExistingRows() {
+        val index = PlaylistIndex.build("source", "generation",
+            (0..100).map { seed(it, group = if (it % 2 == 0) "Z" else "A") })
+        val ref = index.snapshotRows()[100].ref
+        val group = index.groups.first().id
+        assertSame(index, index.withGroups(PlaylistGroupPolicy()))
+        val sorted = index.withGroups(PlaylistGroupPolicy(alphabetical = true))
+        assertSame(index.snapshotRows(), sorted.snapshotRows())
+        assertSame(index.filtered(group, CatalogQuery()), sorted.filtered(group, CatalogQuery()))
+        assertEquals(100, index.positionOf(ref))
+        assertEquals(50, index.positionOf(ref, group))
+        assertSame(ref, index.rowAt(50, group)?.ref)
+        assertEquals(-1, index.positionOf(ref, index.groups.last().id))
+        assertEquals(-1, index.positionOf(PlaylistRef("source", "old", 100, ref.stableId)))
+        assertEquals(-1, index.positionOf(PlaylistRef("source", "generation", 100, "wrong")))
+        val hidden = index.withGroups(PlaylistGroupPolicy(overrides = mapOf(group to false)))
+        assertEquals(-1, hidden.positionOf(ref))
+    }
+
     @Test fun combinedPlaylistsMergeEqualGroupNamesWithoutChangingRefs() {
         val one = PlaylistIndex.build("one", "g1", listOf(seed(0, group = "News", tvg = "same"),
             seed(1, group = "Sport")))

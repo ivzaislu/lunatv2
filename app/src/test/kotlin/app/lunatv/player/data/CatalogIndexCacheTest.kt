@@ -62,6 +62,29 @@ class CatalogIndexCacheTest {
         assertFalse(file.exists())
     }
 
+    @Test fun readyIndexDoesNotWaitBehindAnotherSourcesColdBuild() = runBlocking {
+        val cache = CatalogIndexCache(null)
+        val ready = CatalogSource("ready", "TV", "g", 8)
+        val cold = CatalogSource("cold", "TV", "g", 8)
+        val saved = cache.get(ready) { index(ready) }
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val pending = async {
+            cache.get(cold) {
+                started.complete(Unit)
+                release.await()
+                index(cold)
+            }
+        }
+        try {
+            started.await()
+            kotlinx.coroutines.withTimeout(1000L) {
+                assertSame(saved, cache.get(ready) { error("must use RAM") })
+            }
+        } finally { release.complete(Unit); pending.await() }
+        assertEquals(2L, cache.stats().builds)
+    }
+
     @Test fun concurrentRequestsShareOneBuildAndTrimDropsRamOnly() = runBlocking {
         val dir = folder.newFolder()
         val source = CatalogSource("source", "TV", "g1", 8)

@@ -111,7 +111,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
     val group = selectedQueue.groupId
     val activeIndex = remember(selectedQueue, target.ref) {
         if (selectedQueue === target.queue) target.index
-        else rows.indexOfFirst { it.ref.stableId == target.ref.stableId }
+        else selectedQueue.positionOf(target.ref)
     }
     var focusedIndex by remember(selectedQueue, target.ref) { mutableIntStateOf(activeIndex.coerceAtLeast(0)) }
     var epgFocused by remember(selectedQueue) { mutableStateOf(false) }
@@ -324,11 +324,11 @@ internal fun PlayerGuidePanel(target: LiveTarget, onSelect: (Int) -> Unit, onClo
     PlayerOverlayDialog({ close() }) {
         Box(Modifier.fillMaxSize().background(C.Background.copy(alpha = .70f)).padding(12.dp)) {
             GuideScreen(rows, target.ref.stableId, { close() }, onWatch = { row ->
-                val index = target.queue.rows.indexOfFirst { it.ref === row.ref }
+                val index = target.queue.positionOf(row.ref)
                 if (index >= 0) close { onSelect(index) }
             }, repository = repository, videoOverlay = true, showNumbers = showNumbers, showLogos = showLogos,
                 isFavorite = isFavorite, onArchive = onArchive?.let { watch -> { row, programme ->
-                    val index = rows.indexOfFirst { it.ref.stableId == row.ref.stableId }
+                    val index = target.queue.positionOf(row.ref)
                     if (index >= 0) close { watch(index, programme) }
                 } }, initialArchiveMs = archiveProgramme?.takeIf {
                     it.channel == GuideChannelKey(target.ref.sourceId, target.ref.stableId)

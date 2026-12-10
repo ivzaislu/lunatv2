@@ -26,14 +26,22 @@ object CatalogQueryPolicy {
         return query.isEmpty() || fields.any { field -> field != null && normalize(field).contains(query) }
     }
 
-    /** Operates on a complete local result, never on a single server page. */
+    /** Operates on a complete local result, never on a single server page.
+     * Normalize query once and sort each title by one computed key, not once per comparison. */
     fun channels(rows: List<PlaylistListing>, query: CatalogQuery): List<PlaylistListing> {
-        val filtered = if (query.text.isBlank()) rows else rows.filter { matches(query.text, it.title, it.number) }
-        return when (query.order) {
-            CatalogOrder.SOURCE -> filtered
-            CatalogOrder.TITLE_ASC -> filtered.sortedBy { normalize(it.title) }
-            CatalogOrder.TITLE_DESC -> filtered.sortedByDescending { normalize(it.title) }
+        val text = normalize(query.text)
+        if (query.order == CatalogOrder.SOURCE) {
+            if (text.isEmpty()) return rows
+            return rows.filter { normalize(it.title).contains(text) || it.number?.let { n -> normalize(n).contains(text) } == true }
         }
+        val decorated = rows.mapNotNull { row ->
+            val title = normalize(row.title)
+            if (text.isEmpty() || title.contains(text) || row.number?.let { normalize(it).contains(text) } == true)
+                row to title else null
+        }
+        val sorted = if (query.order == CatalogOrder.TITLE_ASC) decorated.sortedBy { it.second }
+            else decorated.sortedByDescending { it.second }
+        return sorted.map { it.first }
     }
 
     fun vod(rows: List<VodItem>, query: VodQuery): List<VodItem> {

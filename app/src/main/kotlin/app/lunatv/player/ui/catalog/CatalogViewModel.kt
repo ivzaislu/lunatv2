@@ -35,6 +35,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     })
     val state = browser.state
     private var launchJob: Job? = null
+    private var preparedQueue: LiveZap? = null
     init {
         viewModelScope.launch {
             combine(reader.sources, graph.settings.playlistSort, graph.settings.playlistGroups) { sources, sort, policies ->
@@ -51,6 +52,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
                 }
                 // Apply the source list and group policy in one transaction on the main owner.
                 // The first settings emission must not cancel an index load it just started.
+                if (changed || ordered != state.value.sources) preparedQueue = null
                 browser.sources(ordered, reloadPolicies = changed)
             }
         }
@@ -58,13 +60,14 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     fun restore(ref: PlaylistRef) = browser.restore(ref.sourceId, ref.stableId)
     fun activate() = browser.activate()
     fun cancelLaunch() { launchJob?.cancel() }
-    fun deactivate() { launchJob?.cancel(); browser.deactivate() }
-    fun source(id: String?) { launchJob?.cancel(); browser.source(id) }
-    fun group(id: String?) { launchJob?.cancel(); browser.group(id) }
-    fun query(value: app.lunatv.core.CatalogQuery) { launchJob?.cancel(); browser.query(value) }
+    fun deactivate() { launchJob?.cancel(); preparedQueue = null; browser.deactivate() }
+    fun source(id: String?) { launchJob?.cancel(); preparedQueue = null; browser.source(id) }
+    fun group(id: String?) { launchJob?.cancel(); preparedQueue = null; browser.group(id) }
+    fun query(value: app.lunatv.core.CatalogQuery) { launchJob?.cancel(); preparedQueue = null; browser.query(value) }
     fun page(page: Int) { launchJob?.cancel(); browser.page(page) }
-    fun refresh() { launchJob?.cancel(); browser.refresh() }
+    fun refresh() { launchJob?.cancel(); preparedQueue = null; browser.refresh() }
     fun focus(id: String) = browser.focus(id)
+    fun focus(ref: PlaylistRef) = browser.focus(ref)
     suspend fun logo(ref: PlaylistRef): android.graphics.Bitmap? {
         val url = reader.logo(ref) ?: return null
         return graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128, channelLogo = true)
@@ -74,16 +77,31 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
         val snapshot = state.value
         val source = snapshot.sources.firstOrNull { it.sourceId == row.ref.sourceId } ?: return null
         val rows = snapshot.allRows
-        val index = rows.indexOfFirst { it.ref === row.ref }
-        if (index < 0) return null
-        val all = browser.sourceRows(row.ref.sourceId, row.ref.generation) ?: return null
-        return LiveZap(rows, source.name, reader::resolve,
-            groups = snapshot.groups, sourceRows = all, groupId = snapshot.groupId,
-            sourceNames = snapshot.sources.associate { it.sourceId to it.name },
-            onRefSelected = { ref -> browser.playbackFocus(ref.sourceId, ref.generation, ref.stableId) }).launch(index, preferences)
+        val index = browser.positionOf(row.ref)
+        if (index < 0 || rows.getOrNull(index)?.ref !== row.ref) return null
+        val sourceIndex = browser.sourceIndex(row.ref.sourceId, row.ref.generation) ?: return null
+        val all = sourceIndex.snapshotRows()
+        val queue = preparedQueue?.takeIf { it.rows === rows && it.sourceRows === all &&
+            it.groups === snapshot.groups && it.groupId == snapshot.groupId } ?: run {
+            // Validate a new immutable navigation snapshot off the UI thread.
+            val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                LiveZap(rows, source.name, reader::resolve,
+                    groups = snapshot.groups, sourceRows = all, groupId = snapshot.groupId,
+                    sourceNames = snapshot.sources.associate { it.sourceId to it.name },
+                    onRefSelected = browser::playbackFocus, sourceIndex = sourceIndex)
+            }
+            val latest = state.value
+            if (latest.allRows !== rows || latest.groups !== snapshot.groups ||
+                latest.sources != snapshot.sources || latest.groupId != snapshot.groupId ||
+                browser.sourceIndex(row.ref.sourceId, row.ref.generation) !== sourceIndex) return null
+            preparedQueue = prepared
+            prepared
+        }
+        return queue.launch(index, preferences)
     }
     fun play(row: PlaylistListing, launch: (PlaybackLaunch) -> Unit) {
-        if (state.value.allRows.none { it.ref === row.ref }) return
+        val position = browser.positionOf(row.ref)
+        if (state.value.allRows.getOrNull(position)?.ref !== row.ref) return
         launchJob?.cancel()
         launchJob = viewModelScope.launch {
             try { prepare(row)?.let(launch) }

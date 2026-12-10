@@ -131,7 +131,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     } ?: original
                 val capability = reader.resolveArchiveSegment(rows[position].ref, programme, 0L)
                 val preferences = graph.settings.playback.first()
-                val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups)
+                val queue = LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index)
                 val next = queue.archiveLaunch(position, programme, preferences,
                     segmentResolver = { ref, item, offset -> reader.resolveArchiveSegment(ref, item, offset) },
                     resumeMs = entry.progress.resumeMs, serverResume = capability.serverSeek, serverSeekStepMs = capability.serverSeekStepMs) { ref, item ->
@@ -175,7 +175,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val position = rows.indexOfFirst { it.ref.stableId == key.mediaId }
                 if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val preferences = graph.settings.playback.first()
-                LiveZap(rows, source.name, reader::resolve, groups = index.groups).launch(position, preferences)?.let(launch)
+                LiveZap(rows, source.name, reader::resolve, groups = index.groups, sourceIndex = index).launch(position, preferences)?.let(launch)
                 mutableError.value = false
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { mutableError.value = true }

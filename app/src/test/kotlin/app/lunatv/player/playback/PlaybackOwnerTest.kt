@@ -89,6 +89,23 @@ class PlaybackOwnerTest {
         } finally { owner.release() }
     }
 
+    @Test fun indexedQueueReusesGroupRowsAndRejectsStaleReferences() {
+        val index = PlaylistIndex.build("source", "g", (0..5).map {
+            PlaylistSeed(it, "Channel $it", if (it % 2 == 0) "A" else "B", null, "id-$it", "key-$it")
+        })
+        val all = index.snapshotRows()
+        val queue = LiveZap(all, "Source", { error("No playback") }, groups = index.groups, sourceIndex = index)
+        val group = index.groups.first().id
+        val selected = requireNotNull(queue.forGroup(group))
+        assertSame(index.filtered(group, CatalogQuery()), selected.rows)
+        assertSame(all, selected.sourceRows)
+        assertSame(selected, selected.forGroup(group))
+        assertSame(all, selected.forGroup(null)?.rows)
+        assertEquals(2, selected.positionOf(all[4].ref))
+        assertEquals(-1, selected.positionOf(all[3].ref))
+        assertEquals(-1, selected.positionOf(PlaylistRef("source", "old", 4, all[4].ref.stableId)))
+    }
+
     @Test fun combinedQueueAllowsCrossPlaylistGroupSelectionButNotForeignQueue() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()

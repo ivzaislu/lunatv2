@@ -64,10 +64,26 @@ class PlaylistIndex private constructor(
 ) {
     val count get() = all.size
     /** Approximate retained weight, including row/ref and collection overhead. */
-    fun estimatedBytes(): Long = all.sumOf { 256L + 2L * (it.title.length + (it.number?.length ?: 0) + it.ref.stableId.length) } +
-        groups.sumOf { 256L + 2L * (it.name.length + it.id.length) }
+    private val weight by lazy {
+        all.sumOf { 256L + 2L * (it.title.length + (it.number?.length ?: 0) + it.ref.stableId.length) } +
+            groups.sumOf { 256L + 2L * (it.name.length + it.id.length) }
+    }
+    fun estimatedBytes(): Long = weight
     fun snapshotRows(): List<PlaylistListing> = all
     fun find(stableId: String): PlaylistListing? = all.firstOrNull { it.ref.stableId == stableId }
+    /** Source order retains increasing provider ordinals, also in filtered groups.
+     * No extra full-catalogue position map. Aggregate order is not ordinal order. */
+    fun positionOf(ref: PlaylistRef, groupId: String? = null): Int {
+        val rows = if (groupId == null) all else grouped[groupId].orEmpty()
+        if (sourceId.isEmpty()) return rows.indexOfFirst { it.ref === ref ||
+            (it.ref.sourceId == ref.sourceId && it.ref.generation == ref.generation &&
+                it.ref.ordinal == ref.ordinal && it.ref.stableId == ref.stableId) }
+        if (sourceId != ref.sourceId || generation != ref.generation) return -1
+        val position = rows.binarySearchBy(ref.ordinal) { it.ref.ordinal }
+        return position.takeIf { it >= 0 && rows[it].ref.stableId == ref.stableId } ?: -1
+    }
+    fun rowAt(position: Int, groupId: String? = null): PlaylistListing? =
+        (if (groupId == null) all else grouped[groupId].orEmpty()).getOrNull(position)
     fun filtered(groupId: String?, query: CatalogQuery): List<PlaylistListing> =
         CatalogQueryPolicy.channels(if (groupId == null) all else grouped[groupId].orEmpty(), query)
     fun count(groupId: String?) = if (groupId == null) all.size else grouped[groupId]?.size ?: 0
@@ -85,9 +101,12 @@ class PlaylistIndex private constructor(
     }
     /** Preserve original refs/ordinals; only navigation visibility/order changes. */
     fun withGroups(policy: PlaylistGroupPolicy): PlaylistIndex {
-        val visible = groups.filter { policy.visible(it.id, it.name) }
-            .let { if (policy.alphabetical) it.sortedBy { row -> row.name.lowercase(Locale.ROOT) } else it }
+        if (!policy.restrictsGroups && !policy.alphabetical) return this
+        val visible = (if (policy.restrictsGroups) groups.filter { policy.visible(it.id, it.name) } else groups)
+            .let { if (policy.alphabetical) it.map { row -> row to row.name.lowercase(Locale.ROOT) }
+                .sortedBy { it.second }.map { it.first } else it }
         if (visible == groups) return this
+        if (visible.size == groups.size) return PlaylistIndex(sourceId, generation, visible, all, grouped)
         val ids = visible.mapTo(HashSet()) { it.id }
         return PlaylistIndex(sourceId, generation, visible, all.filter { it.groupId in ids },
             grouped.filterKeys { it in ids })
@@ -153,11 +172,13 @@ class PlaylistIndex private constructor(
             val all = seeds.mapIndexed { i, seed ->
                 if (i % 128 == 0) checkCanceled()
                 val base = bases[i]
-                val key = if (frequencies[base] == 1) base else PlaylistIdentity.digest(
-                    "duplicate.v1", base, seed.streamKey, seed.title, seed.group?.trim().orEmpty(), seed.number.orEmpty())
-                val occurrence = occurrences.getOrDefault(key, 0)
-                occurrences[key] = occurrence + 1
-                val id = if (frequencies[base] == 1) base else PlaylistIdentity.digest(key, occurrence.toString())
+                val id = if (frequencies[base] == 1) base else {
+                    val key = PlaylistIdentity.digest("duplicate.v1", base, seed.streamKey, seed.title,
+                        seed.group?.trim().orEmpty(), seed.number.orEmpty())
+                    val occurrence = occurrences.getOrDefault(key, 0)
+                    occurrences[key] = occurrence + 1
+                    PlaylistIdentity.digest(key, occurrence.toString())
+                }
                 val name = seed.group?.trim().orEmpty()
                 val group = names.getOrPut(name) { PlaylistIdentity.digest("group.v1", sourceId, name) }
                 PlaylistListing(PlaylistRef(sourceId, generation, seed.ordinal, id), seed.title, seed.number, group)
@@ -231,7 +252,8 @@ data class PlaylistGroupPolicy(val alphabetical: Boolean = false, val showNew: B
                                val overrides: Map<String, Boolean> = emptyMap(),
                                val disabledPrefixes: Set<String> = emptySet()) {
     fun visible(id: String) = overrides[id] ?: showNew
-    fun visible(id: String, name: String) = visible(id) && (GroupPrefix.code(name)?.let { it !in disabledPrefixes } ?: true)
+    fun visible(id: String, name: String) = visible(id) &&
+        (disabledPrefixes.isEmpty() || GroupPrefix.code(name)?.let { it !in disabledPrefixes } != false)
     fun prefixEnabled(prefix: String) = prefix !in disabledPrefixes
     fun setPrefix(prefix: String, enabled: Boolean): PlaylistGroupPolicy {
         require(GroupPrefix.valid(prefix))

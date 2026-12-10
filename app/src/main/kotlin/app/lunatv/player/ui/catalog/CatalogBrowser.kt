@@ -183,20 +183,44 @@ internal class CatalogBrowser(
             }
         }
     }
-    fun sourceRows(sourceId: String, generation: String): List<PlaylistListing>? =
+    fun sourceIndex(sourceId: String, generation: String): PlaylistIndex? =
         index?.takeIf { selectedSources(mutable.value).any { source ->
             source.sourceId == sourceId && source.generation == generation
-        } }?.filtered(null, CatalogQuery())
+        } }
+    fun sourceRows(sourceId: String, generation: String): List<PlaylistListing>? =
+        sourceIndex(sourceId, generation)?.snapshotRows()
+
+    fun positionOf(ref: PlaylistRef): Int {
+        val current = index ?: return -1
+        val rows = filtered ?: return -1
+        val state = mutable.value
+        return if (state.query == CatalogQuery()) current.positionOf(ref, state.groupId)
+        else rows.indexOfFirst { it.ref === ref }
+    }
+
+    fun focus(ref: PlaylistRef) {
+        val position = positionOf(ref)
+        if (position < 0) return
+        val state = mutable.value
+        mutable.value = state.copy(focusedId = ref.stableId)
+        if (position / 50 != state.page) render(position / 50)
+    }
 
     /** Called by a fullscreen queue even when the catalog is not composed. */
     fun playbackFocus(sourceId: String, generation: String, id: String) {
-        val current = index ?: return
-        if (selectedSources(mutable.value).none { it.sourceId == sourceId && it.generation == generation }) return
-        val row = current.find(id)?.takeIf { it.ref.sourceId == sourceId && it.ref.generation == generation } ?: return
-        if (filtered?.any { it.ref.stableId == id } == true) { focus(id); return }
+        val row = sourceIndex(sourceId, generation)?.find(id)
+            ?.takeIf { it.ref.sourceId == sourceId && it.ref.generation == generation } ?: return
+        playbackFocus(row.ref)
+    }
+    fun playbackFocus(ref: PlaylistRef) {
+        val current = sourceIndex(ref.sourceId, ref.generation) ?: return
+        val position = current.positionOf(ref)
+        val row = current.rowAt(position) ?: return
+        if (positionOf(row.ref) >= 0) { focus(row.ref); return }
         mutable.value = mutable.value.copy(groupId = row.groupId.takeIf { group -> current.groups.any { it.id == group } },
-            query = CatalogQuery(), focusedId = id, page = 0)
-        rebuild(0, preserveFocus = true)
+            query = CatalogQuery(), focusedId = ref.stableId, page = 0)
+        rebuild(current.positionOf(row.ref, row.groupId).coerceAtLeast(0) / 50)
+        focus(row.ref)
     }
     fun failed() { mutable.value = mutable.value.copy(failed = true) }
 }

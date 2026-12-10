@@ -20,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 internal class CatalogIndexCache(private val directory: File?, private val ramLimit: Long = 12L * 1024 * 1024) {
     private data class Entry(val index: PlaylistIndex, val bytes: Long)
     private val lock = Mutex()
+    private val ramLock = Any()
     private val entries = LinkedHashMap<Pair<String, String>, Entry>(4, .75f, true)
     private var bytes = 0L
     private val hits = java.util.concurrent.atomic.AtomicLong()
@@ -29,15 +30,24 @@ internal class CatalogIndexCache(private val directory: File?, private val ramLi
     data class Stats(val ramHits: Long, val diskHits: Long, val builds: Long, val lastMs: Long)
     fun stats() = Stats(hits.get(), diskHits.get(), builds.get(), lastMs)
 
-    suspend fun get(source: CatalogSource, build: suspend () -> PlaylistIndex): PlaylistIndex = lock.withLock {
+    private fun cached(source: CatalogSource): PlaylistIndex? = synchronized(ramLock) {
+        entries[source.sourceId to source.generation]?.index?.takeIf { it.count == source.entries }
+    }
+
+    suspend fun get(source: CatalogSource, build: suspend () -> PlaylistIndex): PlaylistIndex {
         val started = System.nanoTime()
         val key = source.sourceId to source.generation
-        entries[key]?.takeIf { it.index.count == source.entries }?.let {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        fun hit(index: PlaylistIndex): PlaylistIndex {
             hits.incrementAndGet()
             lastMs = (System.nanoTime() - started) / 1_000_000L
-            return@withLock it.index
+            return index
         }
-        val context = currentCoroutineContext()
+        // A ready RAM index must not queue behind another source's disk restore/import.
+        cached(source)?.let { return hit(it) }
+        return lock.withLock {
+        cached(source)?.let { return@withLock hit(it) }
         val restored = read(source) { context.ensureActive() }
         val index = if (restored != null) {
             diskHits.incrementAndGet(); restored
@@ -48,21 +58,26 @@ internal class CatalogIndexCache(private val directory: File?, private val ramLi
         context.ensureActive()
         val weight = index.estimatedBytes()
         // Remove older generations of this source; retain only a bounded set.
-        entries.keys.filter { it.first == source.sourceId }.forEach { old -> bytes -= entries.remove(old)!!.bytes }
-        if (weight <= ramLimit) {
-            entries[key] = Entry(index, weight)
-            bytes += weight
-        }
-        while (bytes > ramLimit || entries.size > 3) {
-            val oldest = entries.keys.first()
-            bytes -= entries.remove(oldest)!!.bytes
+        synchronized(ramLock) {
+            entries.keys.filter { it.first == source.sourceId }.forEach { old -> bytes -= entries.remove(old)!!.bytes }
+            if (weight <= ramLimit) {
+                entries[key] = Entry(index, weight)
+                bytes += weight
+            }
+            while (bytes > ramLimit || entries.size > 3) {
+                val oldest = entries.keys.first()
+                bytes -= entries.remove(oldest)!!.bytes
+            }
         }
         lastMs = (System.nanoTime() - started) / 1_000_000L
         index
+        }
     }
 
     suspend fun trim(keep: Set<Pair<String, String>>? = null) = lock.withLock {
-        entries.keys.filter { keep == null || it !in keep }.forEach { bytes -= entries.remove(it)!!.bytes }
+        synchronized(ramLock) {
+            entries.keys.filter { keep == null || it !in keep }.forEach { bytes -= entries.remove(it)!!.bytes }
+        }
         if (keep != null) directory?.listFiles()?.filter { it.name.endsWith(".idx") }?.forEach { file ->
             if (keep.none { file.name == filename(it.first) }) AtomicFile(file).delete()
         }

@@ -14,6 +14,17 @@ class CatalogQueryTest {
         assertEquals(101, index.filtered(null, CatalogQuery()).size)
     }
 
+    @Test fun channelSortPreservesEqualTitleOrderAndNumberMatches() {
+        val rows = PlaylistIndex.build("s", "g", listOf(
+            PlaylistSeed(0, " Zebra ", "A", "100", "a", "1"),
+            PlaylistSeed(1, "alpha", "A", "20", "b", "2"),
+            PlaylistSeed(2, " ALPHA ", "A", "30", "c", "3"))).snapshotRows()
+        assertSame(rows, CatalogQueryPolicy.channels(rows, CatalogQuery("   ")))
+        assertEquals(listOf(1, 2, 0), CatalogQueryPolicy.channels(rows, CatalogQuery(order = CatalogOrder.TITLE_ASC)).map { it.ref.ordinal })
+        assertEquals(listOf(0, 1, 2), CatalogQueryPolicy.channels(rows, CatalogQuery(order = CatalogOrder.TITLE_DESC)).map { it.ref.ordinal })
+        assertEquals(listOf(0), CatalogQueryPolicy.channels(rows, CatalogQuery("100", CatalogOrder.TITLE_ASC)).map { it.ref.ordinal })
+    }
+
     @Test fun vodSearchMatchesOriginalTitleAndYearBeforePagination() {
         val rows = listOf(
             VodItem(VodKey("a", MediaKind.MOVIE, "1"), "Z", VodMetadata(year = 2020, originalTitle = "Original")),

@@ -166,7 +166,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         }
     }
     fun confirmLive(row: PlaylistListing) {
-        vm.focus(row.ref.stableId)
+        vm.focus(row.ref)
         val samePreview = owner.mode == PlaybackMode.PREVIEW && owner.launch?.liveTarget?.ref.sameChannel(row.ref)
         if (!appearance.previewEnabled || confirmedPreview.sameChannel(row.ref)) {
             confirmedPreview = null
@@ -249,7 +249,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                         vm.cancelLaunch()
                                     }
                                     if (focusedChannel?.ref !== row.ref && suppressAuto != row.ref.stableId) suppressAuto = null
-                                    vm.focus(row.ref.stableId)
+                                    vm.focus(row.ref)
                                 }
                                 focusedChannel = row
                             },
@@ -321,7 +321,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                     onWatch = { row ->
                         guideTarget = null
                         guideRestore = null
-                        vm.focus(row.ref.stableId)
+                        vm.focus(row.ref)
                         vm.play(row, onPlayback)
                     }, repository = repository, showNumbers = appearance.showChannelNumbers,
                     showLogos = appearance.showChannelLogos, isFavorite = { LibraryKey.live(it) in favorites },

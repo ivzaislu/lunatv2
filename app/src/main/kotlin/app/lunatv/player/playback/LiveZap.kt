@@ -3,19 +3,55 @@ package app.lunatv.player.playback
 import app.lunatv.core.*
 
 /** Transient snapshot of the active filtered catalog. Resolves the selected ref afresh for every attempt. */
-internal class LiveZap(val rows: List<PlaylistListing>, private val sourceName: String,
+internal class LiveZap private constructor(val rows: List<PlaylistListing>, private val sourceName: String,
     private val resolve: suspend (PlaylistRef) -> PlayableStream,
-    private val onSelected: (String) -> Unit = {}, val groups: List<PlaylistGroup> = emptyList(),
-    val sourceRows: List<PlaylistListing> = rows, val groupId: String? = null,
-    private val sourceNames: Map<String, String> = emptyMap(),
-    private val onRefSelected: (PlaylistRef) -> Unit = {}) {
-    init { require(rows.size in 1..100_000 && rows.map { it.ref.stableId }.distinct().size == rows.size &&
-        rows.groupBy { it.ref.sourceId }.values.all { group -> group.all { it.ref.generation == group.first().ref.generation } }) }
+    private val onSelected: (String) -> Unit, val groups: List<PlaylistGroup>,
+    val sourceRows: List<PlaylistListing>, val groupId: String?,
+    private val sourceNames: Map<String, String>,
+    private val onRefSelected: (PlaylistRef) -> Unit,
+    private val sourceIndex: PlaylistIndex?, private val indexedOrder: Boolean) {
+
+    constructor(rows: List<PlaylistListing>, sourceName: String, resolve: suspend (PlaylistRef) -> PlayableStream,
+                onSelected: (String) -> Unit = {}, groups: List<PlaylistGroup> = emptyList(),
+                sourceRows: List<PlaylistListing> = rows, groupId: String? = null,
+                sourceNames: Map<String, String> = emptyMap(), onRefSelected: (PlaylistRef) -> Unit = {},
+                sourceIndex: PlaylistIndex? = null) : this(rows, sourceName, resolve, onSelected, groups,
+        sourceRows, groupId, sourceNames, onRefSelected, sourceIndex,
+        sourceIndex != null && rows === sourceIndex.filtered(groupId, CatalogQuery())) {
+        validateRows(sourceRows)
+        if (rows !== sourceRows && !indexedOrder) validateRows(rows)
+        require(rows.isNotEmpty())
+        require(sourceIndex == null || sourceRows === sourceIndex.snapshotRows())
+    }
+
+    private companion object {
+        fun validateRows(rows: List<PlaylistListing>) {
+            require(rows.size in 1..100_000)
+            val ids = HashSet<String>()
+            val generations = HashMap<String, String>()
+            for (row in rows) {
+                val ref = row.ref
+                require(ids.add(ref.stableId))
+                require(generations.getOrPut(ref.sourceId) { ref.generation } == ref.generation)
+            }
+        }
+    }
+
+    fun positionOf(ref: PlaylistRef): Int =
+        if (indexedOrder) requireNotNull(sourceIndex).positionOf(ref, groupId)
+        else rows.indexOfFirst { it.ref === ref || (it.ref.sourceId == ref.sourceId &&
+            it.ref.generation == ref.generation && it.ref.ordinal == ref.ordinal && it.ref.stableId == ref.stableId) }
+
     fun forGroup(id: String?): LiveZap? {
         if (id != null && groups.none { it.id == id }) return null
-        val selected = if (id == null) sourceRows else sourceRows.filter { it.groupId == id }
+        val selected = sourceIndex?.filtered(id, CatalogQuery()) ?:
+            if (id == null) sourceRows else sourceRows.filter { it.groupId == id }
         if (selected.isEmpty()) return null
-        return LiveZap(selected, sourceName, resolve, onSelected, groups, sourceRows, id, sourceNames, onRefSelected)
+        if (selected === rows && id == groupId) return this
+        // A group is a subset of the already validated source rows. Do not
+        // allocate another uniqueness set or revalidate its generations.
+        return LiveZap(selected, sourceName, resolve, onSelected, groups, sourceRows, id, sourceNames,
+            onRefSelected, sourceIndex, sourceIndex != null)
     }
     fun nearby(index: Int): List<PlaylistListing> {
         val start = (index - 25).coerceIn(0, (rows.size - 50).coerceAtLeast(0))
