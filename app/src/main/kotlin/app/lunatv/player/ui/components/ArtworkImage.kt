@@ -77,6 +77,7 @@ internal fun RemoteArtwork(scope: String, candidates: List<String?>, maxSide: In
                            contentScale: ContentScale = ContentScale.Fit,
                            retainKey: Any? = null, retainOnFailure: Boolean = true, fadeMillis: Int = 0,
                            loadDelayMs: Long = 0L, backgroundVod: Boolean = false, prefetch: Boolean = false,
+                           observeVodCache: Boolean = false,
                            placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     ArtworkImage(Triple(scope, candidates, maxSide), modifier, contentScale,
@@ -84,6 +85,7 @@ internal fun RemoteArtwork(scope: String, candidates: List<String?>, maxSide: In
             graph.artwork.cachedCandidate(scope, candidates, maxSide) ?: run {
                 if (loadDelayMs > 0) delay(loadDelayMs)
                 graph.artwork.load(scope, candidates, maxSide, backgroundVod = backgroundVod, prefetch = prefetch)
+                    ?: if (observeVodCache) graph.artwork.awaitVodCandidate(scope, candidates, maxSide) else null
             }
         }, retainKey = retainKey,
         initial = { graph.artwork.cachedCandidate(scope, candidates, maxSide) },

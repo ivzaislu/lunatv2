@@ -276,6 +276,34 @@ class ArtworkLoaderTest {
         }
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun visiblePeekLoadsWithFullCacheAndObservesLaterRamPublication() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png")
+                .setBody(okio.Buffer().write(png()))) }
+            val scope = "vod:source"
+            val first = server.url("/visible.png").toString()
+            val next = server.url("/peek.png").toString()
+            val bytes = png()
+            val weight = requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)).allocationByteCount
+            val loader = ArtworkLoader(ramBytes = weight * 2)
+            assertNotNull(loader.load(scope, listOf(first), 128))
+            assertNull(loader.load(scope, listOf(next), 128, backgroundVod = true, prefetch = true))
+            val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                loader.awaitVodCandidate(scope, listOf(next), 128)
+            }
+            try {
+                assertFalse(observer.isCompleted)
+                assertEquals(1, server.requestCount)
+                val image = requireNotNull(loader.load(scope, listOf(next), 128, backgroundVod = true))
+                assertSame(image, kotlinx.coroutines.withTimeout(2_000) { observer.await() })
+                assertSame(image, loader.awaitVodCandidate(scope, listOf(next), 128))
+                assertNull(loader.awaitVodCandidate(scope, emptyList(), 128))
+                assertEquals(2, server.requestCount)
+            } finally { observer.cancel() }
+        }
+    }
+
     @Test fun concurrentMissingLogosShareOneRequestAndRetryAfterExpiry() = runBlocking {
         MockWebServer().use { server ->
             repeat(8) { server.enqueue(MockResponse().setResponseCode(404)) }

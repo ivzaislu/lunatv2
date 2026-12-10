@@ -879,7 +879,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                                         val ready = prepared[item.key]?.takeIf { it.matches(item) }
                                         if (ready != null || earlyPoster(item)) VodPoster(ready?.item ?: item.copy(enrichment = null),
                                             Modifier.fillMaxWidth().height((rowHeight - 34.dp).coerceAtLeast(0.dp)),
-                                            contentScale = ContentScale.Fit, artworkIdentity = artworkConfig, loadDelayMs = 400L, prefetch = true)
+                                            contentScale = ContentScale.Fit, artworkIdentity = artworkConfig, loadDelayMs = 400L, visiblePeek = true)
                                         else Box(Modifier.fillMaxWidth().height((rowHeight - 34.dp).coerceAtLeast(0.dp))
                                             .background(C.Raised, D.PosterShape))
                                     }
@@ -982,10 +982,12 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
 @Composable
 private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String? = null,
                       contentScale: ContentScale = ContentScale.Crop, artworkIdentity: Any? = null,
-                      loadDelayMs: Long = 0L, prefetch: Boolean = false) {
+                      loadDelayMs: Long = 0L, visiblePeek: Boolean = false) {
     RemoteArtwork("vod:${item.key.sourceId}", listOfNotNull(posterOverride, item.enrichment?.poster, item.providerMetadata.poster).distinct(),
         VOD_ROOT_POSTER_SIDE, modifier, contentScale, retainKey = artworkIdentity?.let { item.key to it },
-        loadDelayMs = loadDelayMs, backgroundVod = prefetch, prefetch = prefetch) {
+        // The clipped row is visible UI, not speculative lookahead. It may
+        // use the normal LRU even when the spare-capacity prefetch gate is closed.
+        loadDelayMs = loadDelayMs, backgroundVod = visiblePeek, observeVodCache = visiblePeek) {
         Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 12.sp)
     }
 }

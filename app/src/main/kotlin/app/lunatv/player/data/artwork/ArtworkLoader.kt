@@ -19,6 +19,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.first
 
 /** Identity of a visible channel and its current logo policy. Never contains a bitmap. */
 internal data class LiveLogoRequest(val sourceId: String, val generation: String, val ordinal: Int,
@@ -155,6 +157,15 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             if (!recentMiss(key)) return null
         }
         return null
+    }
+
+    /** A visible preview may have missed before another request published its
+     * bitmap. Observe existing cache publications only; never retry HTTP here.
+     * StateFlow's initial emission also closes the load/subscribe race. */
+    suspend fun awaitVodCandidate(scope: String, candidates: List<String?>, maxSide: Int): Bitmap? {
+        require(!isLive(scope))
+        if (candidates.none { ArtworkPolicy.url(it) != null }) return null
+        return vodRevision.mapNotNull { cachedCandidate(scope, candidates, maxSide) }.first()
     }
 
     suspend fun load(scope: String, candidates: List<String?>, maxSide: Int,
