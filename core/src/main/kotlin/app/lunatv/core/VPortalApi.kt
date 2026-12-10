@@ -27,7 +27,11 @@ data class VPortalCategorySummaries(val movies: VodCategorySummary, val series: 
 /** Adaptation of the owner's VPortal protocol for LunaTV Kotlin.
  * Uses the existing validated, decrypted connection once; no catalogue cache,
  * background worker, credentials in locators, or new runtime dependency. */
-class VPortalApi(connection: Connection) {
+class VPortalApi(connection: Connection) : AutoCloseable {
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<Call>()
+    override fun close() { if (closed.compareAndSet(false, true)) calls.forEach { it.cancel() } }
+    private fun checkOpen() { if (closed.get()) throw ProviderException(ProviderFailure.UNSUPPORTED) }
     private val saved = SourceInput.validate(SourceKind.VPORTAL, connection)
 
     /** One cheap root probe. Access verified does not mean catalogue imported. */
@@ -174,6 +178,11 @@ class VPortalApi(connection: Connection) {
         return PlaybackLocator(ref.toString())
     }
 
+    internal fun artworkUrl(value: String?): String? =
+        value?.takeIf { it.length <= 8192 }?.let { saved.endpoint.toHttpUrlOrNull()?.resolve(it)?.toString() }?.let(::safeUrl)
+    internal fun canonicalRoute(route: JsonObject): String = canonical(checkedRoute(route))
+    internal fun parseRoute(raw: String): JsonObject = checkedRoute(parse(raw, 32_768))
+
     private fun safeUrl(value: String?): String? = value?.toHttpUrlOrNull()?.takeIf {
         it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
     }?.toString()
@@ -192,7 +201,8 @@ class VPortalApi(connection: Connection) {
         val checked = checkedRoute(route)
         for (attempt in 0..2) {
             currentCoroutineContext().ensureActive()
-            try { return request(checked) }
+            checkOpen()
+            try { return request(checked).also { checkOpen() } }
             catch (e: CancellationException) { throw e }
             catch (e: Retry) {
                 if (attempt == 2 || e.afterMs > 60_000L) throw ProviderException(e.reason)
@@ -208,9 +218,12 @@ class VPortalApi(connection: Connection) {
             .header("User-Agent", "LunaTV").header("Accept", "application/json")
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         val call = HTTP.newCall(req)
-        continuation.invokeOnCancellation { call.cancel() }
+        calls.add(call)
+        continuation.invokeOnCancellation { call.cancel(); calls.remove(call) }
+        if (closed.get()) call.cancel()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                calls.remove(call)
                 if (continuation.isActive) continuation.resumeWith(Result.failure(Retry(ProviderFailure.NETWORK)))
             }
             override fun onResponse(call: Call, response: Response) {
@@ -246,6 +259,7 @@ class VPortalApi(connection: Connection) {
                   catch (e: Retry) { Result.failure(e) }
                   catch (_: IOException) { Result.failure(Retry(ProviderFailure.NETWORK)) }
                   catch (_: Exception) { Result.failure(ProviderException(ProviderFailure.INVALID_RESPONSE)) }
+                calls.remove(call)
                 if (continuation.isActive) continuation.resumeWith(result)
             }
         })

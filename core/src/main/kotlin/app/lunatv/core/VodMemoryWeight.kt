@@ -13,7 +13,7 @@ object VodMemoryWeight {
         value.directors.sumOf { 16L + it.length }
     fun item(value: VodItem): Long = 128L + chars(value.key.sourceId) + chars(value.key.mediaId) +
         chars(value.providerTitle) + chars(value.categoryId) + chars(value.parentSeriesId) +
-        metadata(value.providerMetadata) + (value.enrichment?.let(::metadata) ?: 0L)
+        chars(value.providerRoute) + metadata(value.providerMetadata) + (value.enrichment?.let(::metadata) ?: 0L)
 }
 
 /** Caller owns synchronization. Access-order TTL cache with a weight AND item limit.

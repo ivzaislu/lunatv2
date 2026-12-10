@@ -176,8 +176,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val playback = if (episodes) SeriesPlaybackQueue(repository, source.name)
                         .launch(item, prefs, entry.progress.resumeMs)
                     else PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, entry.progress.resumeMs) {
-                        repository.resolve(vod)
-                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(key, item.title))
+                        repository.resolve(item)
+                    }, prefs, PlaybackInfo(item.title, source.name), LibraryItem(key, if (item.providerRoute != null) item.providerTitle else item.title))
                     launch(playback)
                     mutableError.value = false
                     return@launch

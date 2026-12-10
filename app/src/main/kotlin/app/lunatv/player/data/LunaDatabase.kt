@@ -53,11 +53,11 @@ interface SourceDao {
         AND ((:movies = 1 AND s.loadMovies = 1) OR (:movies = 0 AND s.loadSeries = 1))""")
     suspend fun vportalSummarySource(id: String, movies: Boolean): MovieSource?
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER')
+        WHERE s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun movieSources(): Flow<List<MovieSource>>
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
-        WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER')""")
+        WHERE s.id = :id AND s.enabled = 1 AND s.loadMovies = 1 AND s.kind IN ('XTREAM', 'STALKER', 'VPORTAL')""")
     suspend fun movieSource(id: String): MovieSource?
     @Query("""SELECT s.id, s.name, c.revision, s.kind FROM sources s JOIN connections c ON c.sourceId = s.id
         WHERE s.enabled = 1 AND s.loadSeries = 1 AND s.kind IN ('XTREAM', 'STALKER')

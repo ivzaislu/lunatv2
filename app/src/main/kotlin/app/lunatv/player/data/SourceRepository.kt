@@ -17,6 +17,24 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
     private data class XtreamSession(val revision: String, val api: XtreamApi)
     private val xtreamSessions = LinkedHashMap<String, XtreamSession>(4, .75f, true)
     internal val xtreamVodSnapshots = XtreamVodSnapshotCache()
+    private data class VPortalSession(val revision: String, val api: VPortalApi)
+    private val vportalSessions = LinkedHashMap<String, VPortalSession>(4, .75f, true)
+
+    internal suspend fun vportalVodSession(expected: MovieSource, kind: MediaKind): VPortalApi =
+        withContext(Dispatchers.IO) {
+            stalkerLock.withLock {
+                require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES)
+                if (expected.kind != SourceKind.VPORTAL.name || dao.vportalSummarySource(expected.id, kind == MediaKind.MOVIE) != expected)
+                    throw ProviderException(ProviderFailure.UNSUPPORTED)
+                vportalSessions[expected.id]?.takeIf { it.revision == expected.revision }?.let { return@withLock it.api }
+                val row = dao.connection(expected.id) ?: throw ProviderException(ProviderFailure.STORAGE)
+                if (row.revision != expected.revision) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val api = VPortalApi(cipher.open(row))
+                vportalSessions.put(expected.id, VPortalSession(expected.revision, api))?.api?.close()
+                while (vportalSessions.size > 4) vportalSessions.remove(vportalSessions.keys.first())?.api?.close()
+                api
+            }
+        }
 
     /** Shared, revision-scoped client for movie/series browse, details and resolve.
      * Hold the mutation lock only during validation/acquisition, never during HTTP. */
@@ -198,6 +216,8 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                         updated.loadMovies != current.loadMovies || updated.loadSeries != current.loadSeries) {
                         stalkerSessions.remove(id)?.close()
                         xtreamSessions.remove(id)
+
+                        vportalSessions.remove(id)?.api?.close()
                         xtreamVodSnapshots.invalidate(id)
                     }
                     if (forceRevision || !sameConnection) {
@@ -225,6 +245,8 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
                         check(dao.update(SourceRow.from(next)) == 1)
                         stalkerSessions.remove(id)?.close()
                         xtreamSessions.remove(id)
+
+                        vportalSessions.remove(id)?.api?.close()
                         xtreamVodSnapshots.invalidate(id)
                     }
                 }
@@ -235,6 +257,8 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()
             xtreamSessions.remove(id)
+
+            vportalSessions.remove(id)?.api?.close()
             xtreamVodSnapshots.invalidate(id)
             dao.setEnabled(id, enabled)
         }
@@ -243,6 +267,8 @@ class SourceRepository internal constructor(private val db: LunaDatabase, privat
         stalkerLock.withLock {
             stalkerSessions.remove(id)?.close()
             xtreamSessions.remove(id)
+
+            vportalSessions.remove(id)?.api?.close()
             xtreamVodSnapshots.invalidate(id)
             dao.delete(id)
         }

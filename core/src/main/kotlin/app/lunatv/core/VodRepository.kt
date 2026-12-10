@@ -27,6 +27,7 @@ interface VodCatalogRepository {
     fun supportsTmdb(key: VodKey): Boolean = key.sourceId in sourceIds && supportsTmdb
     val supportedOrders: Set<VodOrder> get() = setOf(VodOrder.SOURCE)
     val supportsSearch: Boolean get() = false
+    val searchRequiresAll: Boolean get() = false
     val supportsYearFilter: Boolean get() = false
     suspend fun categories(kind: MediaKind): List<VodCategory>
     /** Default providers expose categories without a reliable cheap count. */
@@ -38,6 +39,7 @@ interface VodCatalogRepository {
         return page(kind, categoryId, cursor)
     }
     suspend fun details(key: VodKey): VodItem
+    suspend fun details(item: VodItem): VodItem = details(item.key)
     suspend fun seasons(series: VodKey): List<VodSeason>
     suspend fun episodes(series: VodKey, season: Int, cursor: PageCursor?): VodPage
 }
@@ -45,6 +47,7 @@ interface VodCatalogRepository {
 /** Common playback contract for all real VOD providers. */
 interface PlayableVodRepository : VodCatalogRepository {
     suspend fun resolve(key: VodKey): PlayableStream
+    suspend fun resolve(item: VodItem): PlayableStream = resolve(item.key)
 }
 
 /** Rendering boundary: reject wrong source/kind, duplicate keys and episodes from another series.

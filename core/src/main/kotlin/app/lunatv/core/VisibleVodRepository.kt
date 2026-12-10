@@ -21,6 +21,7 @@ class VisibleVodRepository(private val delegate: PlayableVodRepository, private 
                            private val policy: PlaylistGroupPolicy) : PlayableVodRepository by delegate {
     init { require(kind == MediaKind.MOVIE || kind == MediaKind.SERIES) }
     val restricted get() = policy.restrictsGroups
+    override val supportsSearch get() = delegate.supportsSearch && !(restricted && delegate.searchRequiresAll)
     private data class Groups(val rows: List<VodCategory>, val allowed: Set<String>, val fingerprint: String)
     @Volatile private var groups: Groups? = null
     private val revision = vodPolicyRevision(policy)

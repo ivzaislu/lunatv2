@@ -42,6 +42,8 @@ data class VodItem(
     val parentSeriesId: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
+    /** Session-only provider routing data; library persists only key/title. */
+    val providerRoute: String? = null,
 ) {
     val title get() = enrichment?.title?.takeIf(String::isNotBlank)
         ?: providerMetadata.title?.takeIf(String::isNotBlank) ?: providerTitle

@@ -10,6 +10,9 @@ internal fun movieRepository(source: MovieSource, sources: SourceRepository,
         SourceKind.STALKER.name -> StalkerMovieRepository(source.id, source.revision,
             session = { sources.stalkerMovieSession(source) },
             validate = { sources.checkMovieSource(source) }, titleHint = titleHint)
+        SourceKind.VPORTAL.name -> VPortalMovieRepository(source.id, source.revision,
+            session = { sources.vportalVodSession(source, MediaKind.MOVIE) },
+            validate = { sources.checkMovieSource(source) }, titleHint = titleHint)
         else -> throw ProviderException(ProviderFailure.UNSUPPORTED)
     }
 
