@@ -436,7 +436,7 @@ internal fun VodCatalog(repository: VodCatalogRepository, kind: MediaKind, onExi
         else if (searchFocused && searchDraft != query.text) { searchDraft = query.text; searchFocused = false }
         else onExit()
     }
-    BackHandler { back() }
+    BackHandler(enabled = drawer?.level == null) { back() }
     val key = selected
     HideCompactNavigation(key != null || yearPicker || actionsKey != null || episodesOpen || contextTarget != null)
     val categoryRows = when (categoryLoad) {
