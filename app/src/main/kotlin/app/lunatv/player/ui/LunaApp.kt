@@ -3,6 +3,9 @@ package app.lunatv.player.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -13,7 +16,6 @@ import androidx.compose.ui.input.key.*
 import android.view.KeyEvent as NativeKey
 import androidx.compose.ui.text.style.TextOverflow
 import app.lunatv.player.ui.components.MainMenu
-import app.lunatv.player.ui.components.CompactMainMenu
 import app.lunatv.player.ui.components.LeftDrawerState
 import app.lunatv.player.ui.components.LocalLeftDrawer
 import app.lunatv.player.ui.components.SidePanel
@@ -311,10 +313,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 }
                 true
             }.focusable()) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                if (drawer.compactVisible) CompactMainMenu(nav.section, hasVPortal,
-                    label = { stringResource(it.label()) }, onOpen = { if (openMenu != null) drawer.groups() })
-                Box(Modifier.weight(1f).fillMaxHeight().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
+            // Reserve only the compact rail. Expanded navigation overlays
+            // this same browse surface without changing its measured width.
+            Box(Modifier.fillMaxSize()
+                .padding(start = if (drawer.compactVisible) D.CompactNavigationWidth + D.PanelGap else 0.dp)
+                .background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
@@ -329,28 +332,32 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         }, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
                     }
                 }
-                }
+            }
+            // Transparent pointer shield only; no extra focusable element
+            // or window. A tap outside returns to the underlying catalogue.
+            if (menuOpen) Box(Modifier.matchParentSize().zIndex(1f)
+                .pointerInput(drawer) { detectTapGestures { drawer.close() } })
+            if (drawer.compactVisible || menuOpen) Box(Modifier.align(Alignment.CenterStart).zIndex(2f)) {
+                MainMenu(drawer, nav.section, hasVPortal = hasVPortal,
+                    enabled = !settingsOpen && !busy && !nav.choosingSource,
+                    label = { stringResource(it.label()) },
+                    onExitApplication = {
+                        drawer.close()
+                        owner.stop()
+                        onExitApplication()
+                    },
+                    onSelect = { section ->
+                        if (section == Section.SETTINGS) openSettings()
+                        else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
+                            owner.closePreview()
+                            settingsPage = SettingsPage.ROOT
+                            sourceVm.clear()
+                            vm.select(section)
+                        }
+                    })
             }
         }
     }
-    if (!startupPending && menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
-        hasVPortal = hasVPortal,
-        label = { stringResource(it.label()) },
-        onExitApplication = {
-            drawer.close()
-            owner.stop()
-            onExitApplication()
-        },
-        onSelect = { section ->
-            drawer.close()
-            if (section == Section.SETTINGS) openSettings()
-            else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
-                owner.closePreview()
-                settingsPage = SettingsPage.ROOT
-                sourceVm.clear()
-                vm.select(section)
-            }
-        })
     if (!startupPending && settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->

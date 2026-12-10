@@ -1,9 +1,17 @@
 package app.lunatv.player.ui.components
 
 import android.view.KeyEvent as NativeKey
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,9 +29,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.tv.material3.LocalContentColor
 import app.lunatv.player.R
@@ -130,46 +136,19 @@ private fun Section.iconResource(): Int = when (this) {
     Section.SETTINGS -> R.drawable.nav_settings
 }
 
-/** Passive rail: catalogue left-edge handlers enter the source tree first.
- * No extra focus stop during startup or restoration. Touch can expand it. */
-@Composable
-internal fun CompactMainMenu(section: Section, hasVPortal: Boolean,
-                             label: @Composable (Section) -> String, onOpen: () -> Unit) {
-    Column(Modifier.width(D.CompactNavigationWidth).fillMaxHeight()
-        .background(C.Navigation, RoundedCornerShape(8.dp)).padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-        Spacer(Modifier.weight(1f))
-        for (item in menuSections(hasVPortal).filterNot { it == Section.SETTINGS }) {
-            Box(Modifier.fillMaxWidth().height(D.ButtonHeight)
-                .background(if (item == section) C.Focus else C.Navigation, D.ButtonShape)
-                .focusProperties { canFocus = false }.clickable(onClick = onOpen),
-                contentAlignment = Alignment.Center) {
-                Image(painterResource(item.iconResource()), contentDescription = label(item),
-                    modifier = Modifier.size(22.dp),
-                    colorFilter = ColorFilter.tint(if (item == section) C.Accent else C.Secondary))
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Box(Modifier.fillMaxWidth().height(D.ButtonHeight)
-            .focusProperties { canFocus = false }.clickable(onClick = onOpen),
-            contentAlignment = Alignment.Center) {
-            Image(painterResource(Section.SETTINGS.iconResource()),
-                contentDescription = label(Section.SETTINGS), modifier = Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(C.Secondary))
-        }
-    }
-}
-
-/** One modal window: GROUPS shows a compact rail and active source tree;
- * MAIN expands the rail to labelled section rows in the same window. */
+/** Single inline surface anchored at the compact rail. The browse content
+ * keeps its bounds; the extra menu width covers it rather than relaying out
+ * its poster grid, guide, or preview. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun MainMenu(drawer: LeftDrawerState, section: Section,
-                      hasVPortal: Boolean = false,
+                      hasVPortal: Boolean = false, enabled: Boolean = true,
                       label: @Composable (Section) -> String, onSelect: (Section) -> Unit,
                       onExitApplication: () -> Unit = {}) {
-    val model = drawer.provider?.invoke()
-    val compact = drawer.level == LeftLevel.GROUPS && model != null
+    val level = drawer.level
+    val opened = level != null && enabled
+    val expanded = opened && level == LeftLevel.MAIN
+    val model = if (opened) drawer.provider?.invoke() else null
     val mainFocus = remember { FocusRequester() }
     val treeFocus = remember { FocusRequester() }
     val entries = remember(hasVPortal) { menuSections(hasVPortal).filterNot { it == Section.SETTINGS } }
@@ -181,88 +160,101 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
         if (model?.sources?.isNotEmpty() == true) row.source && row.item.id == model.selectedSource
         else !row.source && row.item.id == model?.selected
     }.coerceAtLeast(0)
-    var pending by remember { mutableStateOf<Section?>(null) }
-    var closing by remember { mutableStateOf(false) }
-    SidePanel(right = false, width = when {
-        compact -> D.PlaylistNavigationWidth
-        model == null -> D.NavigationPanelWidth
-        else -> D.ExpandedNavigationWidth
-    },
-        onClosed = {
-            val selection = pending
-            drawer.close()
-            if (selection != null) onSelect(selection)
-        }, onBack = {
-            if (!closing) {
-                when (drawerBackAction(drawer.level)) {
-                    DrawerBackAction.OPEN_MAIN -> drawer.main()
-                    DrawerBackAction.EXIT_APPLICATION -> {
-                        closing = true
-                        onExitApplication()
-                    }
-                }
-            }
-        }) { close ->
-        fun dismiss(selection: Section? = null) {
-            if (closing) return
-            pending = selection
-            closing = true
-            close()
+    val inTree = opened && level == LeftLevel.GROUPS && tree.isNotEmpty()
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var menuHasFocus by remember { mutableStateOf(false) }
+    fun dismiss(selection: Section? = null) {
+        drawer.close()
+        if (selection != null) onSelect(selection)
+    }
+    // Composed after the catalogue's BackHandler in the same Activity.
+    BackHandler(enabled = opened) {
+        when (drawerBackAction(level)) {
+            DrawerBackAction.OPEN_MAIN -> drawer.main()
+            DrawerBackAction.EXIT_APPLICATION -> onExitApplication()
         }
-        Row(Modifier.fillMaxSize().testTag("main_drawer").onPreviewKeyEvent { event ->
-            val left = event.key == Key.DirectionLeft
-            val right = event.key == Key.DirectionRight
-            val menu = event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_MENU
-            if (!left && !right && !menu) false
-            else {
-                if (!closing && event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                    when {
-                        menu -> dismiss()
-                        left && drawer.level == LeftLevel.GROUPS -> drawer.main()
-                        left -> dismiss()
-                        right && drawer.level == LeftLevel.MAIN && model != null && tree.isNotEmpty() -> drawer.groups()
-                        right -> dismiss()
-                    }
-                }
-                true
-            }
-        }, horizontalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-            if (compact) {
-                CompactMainMenu(section, hasVPortal, label, onOpen = drawer::main)
-            } else Column(Modifier.weight(if (model == null) 1f else .43f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                Text(stringResource(R.string.brand), color = C.Accent, style = T.Brand)
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val pitch = D.ButtonHeight + D.MenuRowGap
-                    val rowsHeight = D.ButtonHeight * entries.size + D.MenuRowGap * (entries.size - 1)
-                    val offset = (maxHeight - rowsHeight).coerceIn(0.dp, pitch * 2)
-                    LazyColumn(Modifier.fillMaxSize(), state = sectionList,
-                        contentPadding = PaddingValues(top = offset),
-                        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                        items(entries, key = { it.name }) { item ->
-                            MainMenuRow(item, label(item), item == section, {
-                                if (item == section && model != null && tree.isNotEmpty()) drawer.groups()
-                                else dismiss(item)
-                            }, Modifier.then(if (item == focusSection) Modifier.focusRequester(mainFocus) else Modifier))
+    }
+
+    BoxWithConstraints(Modifier.fillMaxHeight()) {
+        val railTarget = if (expanded) D.NavigationPanelWidth.coerceAtMost(maxWidth) else D.CompactNavigationWidth
+        val treeTarget = if (model != null) D.PlaylistTreeWidth.coerceAtMost(
+            (maxWidth * .65f - railTarget).coerceAtLeast(0.dp)) else 0.dp
+        val railWidth by animateDpAsState(railTarget, tween(160), label = "navigation rail")
+        val treeWidth by animateDpAsState(treeTarget, tween(160), label = "playlist tree")
+        Row(Modifier.width(railWidth + treeWidth).fillMaxHeight()
+            .clip(RoundedCornerShape(8.dp)).background(C.Navigation)
+            .testTag("main_drawer")
+            .onFocusChanged { menuHasFocus = it.hasFocus }
+            .focusProperties { exit = { if (opened) FocusRequester.Cancel else FocusRequester.Default } }
+            .onPreviewKeyEvent { event ->
+                if (!opened) return@onPreviewKeyEvent false
+                val left = event.key == Key.DirectionLeft
+                val right = event.key == Key.DirectionRight
+                val menu = event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_MENU
+                if (!left && !right && !menu) false
+                else {
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                        when {
+                            menu -> dismiss()
+                            left && level == LeftLevel.GROUPS -> drawer.main()
+                            left -> dismiss()
+                            right && level == LeftLevel.MAIN && tree.isNotEmpty() -> drawer.groups()
+                            right -> dismiss()
                         }
                     }
+                    true
                 }
-                MainMenuRow(Section.SETTINGS, label(Section.SETTINGS), section == Section.SETTINGS,
-                    { dismiss(Section.SETTINGS) }, Modifier.then(if (focusSection == Section.SETTINGS)
-                        Modifier.focusRequester(mainFocus) else Modifier))
-            }
-            if (model != null) {
-                Column(Modifier.weight(if (compact) 1f else .57f).fillMaxHeight(),
+            }.focusGroup()) {
+            // The very same rail and icon rows are present in all three states.
+            // Fixed child measurement plus clipping makes the labels slide out
+            // without compressing the icons during width animation.
+            Box(Modifier.width(railWidth).fillMaxHeight().clipToBounds()) {
+                Column(Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
+                    .width(railTarget).fillMaxHeight().padding(4.dp),
                     verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
-                    Text(model.title, color = C.Text, style = T.PanelTitle)
-                    model.summary?.let { Text(it, color = C.Secondary, style = T.MenuHint) }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = treeList,
-                        verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
-                        items(tree, key = { it.key }) { row ->
-                            val chosen = if (row.source) row.item.id == model.selectedSource else row.item.id == model.selected
-                            TvButton(if (row.source) row.item.title.take(100) + if (chosen) "  ⌄" else "  ›"
-                                else row.item.title.take(100), {
-                                if (!closing) {
+                    Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.CenterStart) {
+                        if (expanded) Text(stringResource(R.string.brand), color = C.Accent,
+                            style = T.Brand, modifier = Modifier.padding(start = 8.dp))
+                    }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val pitch = D.ButtonHeight + D.MenuRowGap
+                        val rowsHeight = D.ButtonHeight * entries.size + D.MenuRowGap * (entries.size - 1)
+                        val offset = (maxHeight - rowsHeight).coerceIn(0.dp, pitch * 2)
+                        LazyColumn(Modifier.fillMaxSize(), state = sectionList,
+                            contentPadding = PaddingValues(top = offset),
+                            verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                            items(entries, key = { it.name }) { item ->
+                                MainMenuRow(item, label(item), item == section, expanded, enabled, {
+                                    if (!expanded) {
+                                        if (opened) drawer.main() else drawer.groups()
+                                    } else if (item == section && tree.isNotEmpty()) drawer.groups()
+                                    else dismiss(item)
+                                }, Modifier.then(if (item == focusSection) Modifier.focusRequester(mainFocus) else Modifier))
+                            }
+                        }
+                    }
+                    MainMenuRow(Section.SETTINGS, label(Section.SETTINGS), section == Section.SETTINGS,
+                        expanded, enabled, {
+                            if (!expanded) {
+                                if (opened) drawer.main() else drawer.groups()
+                            } else dismiss(Section.SETTINGS)
+                        }, Modifier.then(if (focusSection == Section.SETTINGS)
+                            Modifier.focusRequester(mainFocus) else Modifier))
+                }
+            }
+            if (model != null && treeTarget > 0.dp) {
+                Box(Modifier.width(treeWidth).fillMaxHeight().clipToBounds()) {
+                    Column(Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
+                        .width(treeTarget).fillMaxHeight().padding(D.DrawerPadding),
+                        verticalArrangement = Arrangement.spacedBy(D.PanelGap)) {
+                        Text(model.title, color = C.Text, style = T.PanelTitle)
+                        model.summary?.let { Text(it, color = C.Secondary, style = T.MenuHint) }
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = treeList,
+                            verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+                            items(tree, key = { it.key }) { row ->
+                                val chosen = if (row.source) row.item.id == model.selectedSource else row.item.id == model.selected
+                                TvButton(if (row.source) row.item.title.take(100) + if (chosen) "  ⌄" else "  ›"
+                                    else row.item.title.take(100), {
                                     if (row.source) {
                                         if (!chosen) model.onSourceSelect?.invoke(row.item.id)
                                         drawer.groups()
@@ -270,20 +262,27 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
                                         model.onSelect(row.item.id)
                                         dismiss()
                                     }
-                                }
-                            }, Modifier.fillMaxWidth()
-                                .then(if (!row.source && model.sources.isNotEmpty()) Modifier.padding(start = 16.dp) else Modifier)
-                                .then(if (row.key == tree.getOrNull(target)?.key) Modifier.focusRequester(treeFocus) else Modifier),
-                                selected = chosen)
+                                }, Modifier.fillMaxWidth()
+                                    .focusProperties { canFocus = inTree }
+                                    .then(if (!row.source && model.sources.isNotEmpty()) Modifier.padding(start = 16.dp) else Modifier)
+                                    .then(if (row.key == tree.getOrNull(target)?.key) Modifier.focusRequester(treeFocus) else Modifier),
+                                    selected = chosen)
+                            }
+                            if (model.loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
+                            if (model.failed) item {
+                                TvButton(stringResource(R.string.catalog_reload), model.retry,
+                                    Modifier.focusProperties { canFocus = inTree })
+                            }
                         }
-                        if (model.loading) item { Text(stringResource(R.string.ui_loading), color = C.Secondary) }
-                        if (model.failed) item { TvButton(stringResource(R.string.catalog_reload), model.retry) }
                     }
                 }
             }
         }
-        LaunchedEffect(drawer.level, focusSection, entries, model?.selectedSource, tree.isNotEmpty()) {
-            val inTree = drawer.level == LeftLevel.GROUPS && tree.isNotEmpty()
+        // The inline panel has no Dialog focus boundary. Explicitly reclaim
+        // focus if an asynchronous catalogue update relocates it outside.
+        LaunchedEffect(opened, level, focusSection, entries, model?.selectedSource,
+            tree.isNotEmpty(), windowFocused, menuHasFocus) {
+            if (!opened || !windowFocused) return@LaunchedEffect
             val index = if (inTree) target else entries.indexOf(focusSection)
             val list = if (inTree) treeList else sectionList
             val requester = if (inTree) treeFocus else mainFocus
@@ -299,16 +298,19 @@ internal fun MainMenu(drawer: LeftDrawerState, section: Section,
 
 @Composable
 private fun MainMenuRow(section: Section, title: String, selected: Boolean,
+                        expanded: Boolean, enabled: Boolean,
                         onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val icon = section.iconResource()
-    TvActionSurface(onClick = onClick, selected = selected,
-        modifier = modifier.fillMaxWidth().testTag("nav_" + section.name.lowercase()).returnFocus()) {
+    TvActionSurface(onClick = onClick, selected = selected, enabled = enabled,
+        modifier = modifier.fillMaxWidth().testTag("nav_" + section.name.lowercase())
+            .focusProperties { canFocus = expanded && enabled },
+        contentPadding = PaddingValues(horizontal = if (expanded) 8.dp else 4.dp,
+            vertical = D.ListRowVerticalPadding)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(D.PanelPadding)) {
-            Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(LocalContentColor.current))
-            Text(title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = if (selected) T.MenuSelected else T.MenuLabel)
+            horizontalArrangement = if (expanded) Arrangement.spacedBy(D.PanelPadding) else Arrangement.Center) {
+            Image(painterResource(section.iconResource()), contentDescription = if (expanded) null else title,
+                modifier = Modifier.size(22.dp), colorFilter = ColorFilter.tint(LocalContentColor.current))
+            if (expanded) Text(title, modifier = Modifier.weight(1f), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = if (selected) T.MenuSelected else T.MenuLabel)
         }
     }
 }
