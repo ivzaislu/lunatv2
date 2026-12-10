@@ -81,4 +81,25 @@ class ArtworkHttpTest {
         }
     }
 
+
+    @Test fun diskTtlHonorsNoStoreNoCacheAndAge() = runBlocking {
+        MockWebServer().use { server ->
+            val loader = ArtworkHttp()
+            val url = server.url("/logo.png").toString()
+            for ((control, age, expected) in listOf(
+                Triple("no-store", "0", 0L),
+                Triple("no-cache", "0", 0L),
+                Triple("max-age=120", "20", 100_000L),
+                Triple("max-age=30", "60", 0L),
+                Triple("max-age=604800", "0", ArtworkDiskCache.MAX_TTL)
+            )) {
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/png")
+                    .setHeader("Cache-Control", control).setHeader("Age", age).setBody("sample"))
+                val response = loader.fetchResult(url, true)
+                assertNotNull(response.bytes)
+                assertEquals(expected, response.diskTtlMs)
+            }
+        }
+    }
+
 }

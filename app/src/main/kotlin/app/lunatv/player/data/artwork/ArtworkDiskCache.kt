@@ -42,8 +42,8 @@ internal class ArtworkDiskCache(private val directory: File,
             ?.sortedBy { it.lastModified() }?.forEach { file ->
                 val key = file.name.removeSuffix(".img")
                 val size = file.length()
-                if (size in HEADER_BYTES + 1..HEADER_BYTES + ArtworkPolicy.MAX_BYTES) {
-                    p.entries[key] = Entry(size, file.lastModified())
+                if (size in (HEADER_BYTES + 1)..(HEADER_BYTES + ArtworkPolicy.MAX_BYTES)) {
+                    p.entries.put(key, Entry(size, file.lastModified()))?.let { p.bytes -= it.length }
                     p.bytes += size
                 } else AtomicFile(file).delete()
             }
@@ -77,7 +77,7 @@ internal class ArtworkDiskCache(private val directory: File,
             }
             val hit = AtomicFile(file).openRead().use { raw ->
                 val size = raw.channel.size()
-                require(size in HEADER_BYTES + 1..HEADER_BYTES + ArtworkPolicy.MAX_BYTES)
+                require(size in (HEADER_BYTES + 1)..(HEADER_BYTES + ArtworkPolicy.MAX_BYTES))
                 DataInputStream(BufferedInputStream(raw)).use { input ->
                     require(input.readInt() == VERSION)
                     val created = input.readLong()

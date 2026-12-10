@@ -357,7 +357,7 @@ private fun LogoEvent.label(): Int = when (this) {
 @Composable
 private fun LogoEventsScreen(origin: LogoSource, first: FocusRequester) {
     val loader = (LocalContext.current.applicationContext as LunaApplication).graph.artwork
-    SnapshotPage(first, load = { loader.diagnostics.snapshot(origin) to loader.cacheUsage() }) { (events, cache) ->
+    SnapshotPage(first, load = { withContext(Dispatchers.IO) { loader.diagnostics.snapshot(origin) to loader.cacheUsage() } }) { (events, cache) ->
         listOf(LogoEvent.LOADED, LogoEvent.NO_URL, LogoEvent.HTTP, LogoEvent.NETWORK, LogoEvent.REJECTED,
             LogoEvent.DECODE, LogoEvent.CACHE_HIT, LogoEvent.DISK_HIT, LogoEvent.NEGATIVE_HIT).forEach {
             Metric(it.label(), (events[it] ?: 0L).toString())

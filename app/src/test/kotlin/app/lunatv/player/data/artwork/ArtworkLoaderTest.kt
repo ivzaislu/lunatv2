@@ -74,4 +74,22 @@ class ArtworkLoaderTest {
         }
     }
 
+
+    @Test fun cacheOnlyLookaheadDoesNotFetchOrPoisonNegativeCache() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            val loader = ArtworkLoader(nowMs = { 1000L })
+            val url = server.url("/logo.png").toString()
+            val scope = "live:source:generation"
+            assertNull(loader.load(scope, listOf(url), 128, channelLogo = true, cacheOnly = true))
+            assertEquals(0, server.requestCount)
+            assertFalse(loader.knownUnavailable(scope, url, 128))
+            assertEquals(0L, loader.cacheUsage().networkRequests)
+            assertNull(loader.load(scope, listOf(url), 128, channelLogo = true))
+            assertEquals(1, server.requestCount)
+            assertEquals(1L, loader.cacheUsage().networkRequests)
+            assertTrue(loader.knownUnavailable(scope, url, 128))
+        }
+    }
+
 }
