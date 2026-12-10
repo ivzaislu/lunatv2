@@ -315,15 +315,13 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), symbol = "›", enabled = !operationBusy)
                 if (source.kind != SourceKind.VPORTAL)
                     SettingRow(stringResource(R.string.advanced_options), { onChild(PlaylistSettingsChild.ADVANCED) }, focusFor("advanced"), symbol = "›")
-                if (source.kind != SourceKind.VPORTAL) {
-                    if (source.loadLive) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
-                        { if (importing) onCancelCheck() else onImport(source) },
-                        focusFor("import"), enabled = importing || (!operationBusy && source.enabled))
-                    if (!source.loadLive || checking)
-                        SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
-                            { if (checking) onCancelCheck() else onCheck(source) },
-                            focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
-                }
+                if (source.loadLive && source.kind != SourceKind.VPORTAL) SettingRow(stringResource(if (importing) R.string.cancel else R.string.playlist_update),
+                    { if (importing) onCancelCheck() else onImport(source) },
+                    focusFor("import"), enabled = importing || (!operationBusy && source.enabled))
+                if (!source.loadLive || source.kind == SourceKind.VPORTAL || checking)
+                    SettingRow(stringResource(if (checking) R.string.cancel else R.string.playlist_check),
+                        { if (checking) onCancelCheck() else onCheck(source) },
+                        focusFor("check"), enabled = checking || (!operationBusy && source.enabled))
                 if (active || check?.phase == CheckPhase.ERROR || saved?.partial == true)
                     Text(stringResource(status(source, saved)), color = C.Secondary, style = T.MenuValue)
                 progress?.takeIf { it.sourceId == source.id && check?.mode == CheckMode.IMPORT }?.let { p ->

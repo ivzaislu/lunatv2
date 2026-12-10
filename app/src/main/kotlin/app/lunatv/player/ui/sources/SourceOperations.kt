@@ -35,8 +35,8 @@ internal class SourceOperations(
     private var active: Job? = null
 
     private fun supported(source: Source, mode: CheckMode) =
-        source.enabled && source.kind in setOf(SourceKind.M3U, SourceKind.XTREAM, SourceKind.STALKER) &&
-            (mode != CheckMode.IMPORT || source.loadLive)
+        source.enabled && if (source.kind == SourceKind.VPORTAL) mode == CheckMode.CHECK
+        else mode != CheckMode.IMPORT || source.loadLive
 
     private fun begin(batch: Boolean, sourceId: String? = null, mode: CheckMode = CheckMode.IMPORT,
                       work: suspend () -> Unit): Boolean {

@@ -86,7 +86,8 @@ internal class SourceCheckController(
     private val check: suspend (Connection) -> PlaylistCounts,
     private val xtreamCheck: (suspend (Connection) -> Unit)? = null,
     private val stalkerCheck: (suspend (String) -> Unit)? = null,
-    private val stalkerImport: (suspend (String) -> PlaylistCounts)? = null
+    private val stalkerImport: (suspend (String) -> PlaylistCounts)? = null,
+    private val vportalCheck: (suspend (Connection) -> Unit)? = null
 ) {
     private val mutable = MutableStateFlow<Map<String, SourceCheck>>(emptyMap())
     val states = mutable.asStateFlow()
@@ -116,7 +117,8 @@ internal class SourceCheckController(
             !(source.kind == SourceKind.XTREAM && xtreamCheck != null && (mode == CheckMode.CHECK || source.loadLive)) &&
             !(source.kind == SourceKind.STALKER && source.enabled &&
                 (mode == CheckMode.CHECK && stalkerCheck != null ||
-                    mode == CheckMode.IMPORT && source.loadLive && stalkerImport != null))) return null
+                    mode == CheckMode.IMPORT && source.loadLive && stalkerImport != null)) &&
+            !(source.kind == SourceKind.VPORTAL && source.enabled && mode == CheckMode.CHECK && vportalCheck != null)) return null
         val token = generation
         activeId = source.id
         mutable.value = mutable.value + (source.id to SourceCheck(CheckPhase.CHECKING, mode = mode))
@@ -141,6 +143,9 @@ internal class SourceCheckController(
                     SourceCheck(CheckPhase.ERROR, failure = CheckFailure.STORAGE)
                 } else if (source.kind == SourceKind.XTREAM && mode == CheckMode.CHECK) {
                     checkNotNull(xtreamCheck).invoke(saved.second)
+                    SourceCheck(CheckPhase.VERIFIED)
+                } else if (source.kind == SourceKind.VPORTAL && mode == CheckMode.CHECK) {
+                    checkNotNull(vportalCheck).invoke(saved.second)
                     SourceCheck(CheckPhase.VERIFIED)
                 } else {
                     val counts = operation(saved.second)

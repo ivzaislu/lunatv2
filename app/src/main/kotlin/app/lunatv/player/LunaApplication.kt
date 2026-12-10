@@ -8,6 +8,7 @@ import app.lunatv.player.data.artwork.ArtworkDiskCache
 import app.lunatv.player.ui.sources.*
 import app.lunatv.core.SourceKind
 import app.lunatv.core.XtreamApi
+import app.lunatv.core.VPortalApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.catch
@@ -53,7 +54,8 @@ class AppGraph(app: Application) {
         val checks = SourceCheckController(scope, sources::open, checker::check,
             xtreamCheck = { connection -> XtreamApi(connection).validateAccess(); Unit },
             stalkerCheck = { id -> sources.stalkerSession(id).validateAccess(refresh = true) },
-            stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } })
+            stalkerImport = { id -> catalog.importStalker(id).let { PlaylistCounts(it.entries, it.skipped, it.unsupported, it.partial) } },
+            vportalCheck = { connection -> VPortalApi(connection).validateAccess() })
         SourceOperations(scope, checks, { sources.sources.first() }, { source, _ ->
             val result = if (source.kind == SourceKind.XTREAM) catalog.importXtream(source.id) else catalog.import(source.id)
             PlaylistCounts(result.entries, result.skipped, result.unsupported, result.partial)
