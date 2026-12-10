@@ -103,7 +103,9 @@ internal class ArtworkHttp {
                                         val control = r.cacheControl
                                         val ttl = if (control.noStore || control.noCache) 0L
                                             else if (control.maxAgeSeconds >= 0)
-                                                minOf(ArtworkDiskCache.MAX_TTL, control.maxAgeSeconds * 1000L)
+                                                minOf(ArtworkDiskCache.MAX_TTL, (control.maxAgeSeconds -
+                                                    (r.header("Age")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L))
+                                                    .coerceAtLeast(0L) * 1000L)
                                             else ArtworkDiskCache.MAX_TTL
                                         Reply.Image(output.toByteArray(), ttl)
                                     }

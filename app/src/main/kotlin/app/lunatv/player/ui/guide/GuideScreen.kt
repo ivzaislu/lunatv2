@@ -55,6 +55,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import app.lunatv.player.ui.components.loadLiveLogo
 
 private fun halfHourStart(now: Long): Long = Calendar.getInstance().apply {
     timeInMillis = now
@@ -113,6 +115,25 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         val from = batchStart.coerceIn(0, channels.size)
         channels.subList(from, minOf(channels.size, from + 50)).map(GuideChannelKey::live)
     }
+    // Only the next few rows, and only from RAM/disk. Visible rows retain priority
+    // and a scroll or screen change cancels the local warm-up.
+    LaunchedEffect(graph, list, channels, showLogos) {
+        if (!showLogos) return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collectLatest { last ->
+                if (last < 0) return@collectLatest
+                delay(400)
+                val appearance = graph.settings.appearance.first()
+                if (!appearance.showChannelLogos) return@collectLatest
+                val overrides = graph.settings.playlistLogos.first()
+                for (i in last + 1 until minOf(channels.size, last + 9)) {
+                    val ref = channels[i].ref
+                    try { loadLiveLogo(graph, ref, overrides[ref.sourceId] ?: appearance.channelLogoSource, cacheOnly = true) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* local warm-up is optional */ }
+                }
+            }
+    }
     val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
     val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val cacheRevision by repository.cacheRevision.collectAsStateWithLifecycle()
@@ -136,7 +157,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     cached = quick
                     val remaining = keys.filterNot { it in visible }
                     val rest = repository.cachedSchedules(remaining, baseWindow)
-                    if (rest != null) cached = quick + rest
+                    if (rest != null && repository.cacheRevision.value == cacheRevision) cached = quick + rest
                 } else cached = repository.cachedSchedules(keys, baseWindow)
             } else cached = repository.cachedSchedules(keys, baseWindow)
         }

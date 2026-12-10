@@ -75,7 +75,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
     }
 
     suspend fun load(scope: String, candidates: List<String?>, maxSide: Int,
-                     channelLogo: Boolean = false): Bitmap? {
+                     channelLogo: Boolean = false, cacheOnly: Boolean = false): Bitmap? {
         require(maxSide in 32..1024)
         val origin = if (!channelLogo) null else if (scope == "epg-live") LogoSource.EPG else LogoSource.PLAYLIST
         val urls = candidates.mapNotNull(ArtworkPolicy::url).distinct()
@@ -83,6 +83,11 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         for (url in urls) {
             val key = ArtworkPolicy.cacheKey(scope, url, maxSide)
             val ttlMs = ArtworkPolicy.cacheTtlMs(url)
+            // Live reimports change the catalog generation but not necessarily the icon.
+            // Disk reuse stays source-scoped and requires the exact same normalized URL.
+            val diskScope = if (channelLogo && scope.startsWith("live:") && scope.count { it == ':' } >= 2)
+                scope.substringBeforeLast(':') else scope
+            val diskKey = ArtworkPolicy.cacheKey(diskScope, url, maxSide)
             cached(key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
             if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
             val stripe = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
@@ -92,7 +97,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         diagnostics.event(origin, LogoEvent.NEGATIVE_HIT)
                         null
                     } else permits.withPermit {
-                    val saved = withContext(Dispatchers.IO) { disk?.read(key, channelLogo) }
+                    val saved = withContext(Dispatchers.IO) { disk?.read(diskKey, channelLogo) }
                     if (saved != null) {
                         val decoded = withContext(Dispatchers.IO) { decode(saved.bytes, maxSide) }
                         currentCoroutineContext().ensureActive()
@@ -103,8 +108,9 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                             diagnostics.event(origin, LogoEvent.DISK_HIT)
                             return@withPermit decoded
                         }
-                        withContext(Dispatchers.IO) { disk?.discard(key, channelLogo) }
+                        withContext(Dispatchers.IO) { disk?.discard(diskKey, channelLogo) }
                     }
+                    if (cacheOnly) return@withPermit null
                     networkRequests.incrementAndGet()
                     val fetched = http.fetchResult(url, channelLogo)
                     val decoded = fetched.bytes?.let { withContext(Dispatchers.IO) { decode(it, maxSide) } }
@@ -114,7 +120,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         cache.put(key, Cached(decoded, nowMs(), ttlMs))
                         // Persist only after the actual raster decoder has accepted it.
                         if (fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
-                            fetched.bytes?.let { disk?.write(key, channelLogo, it, fetched.diskTtlMs) }
+                            fetched.bytes?.let { disk?.write(diskKey, channelLogo, it, fetched.diskTtlMs) }
                         }
                         diagnostics.event(origin, LogoEvent.LOADED)
                     } else {

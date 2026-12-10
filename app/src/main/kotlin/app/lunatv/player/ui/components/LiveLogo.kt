@@ -14,6 +14,7 @@ import app.lunatv.core.PlaylistRef
 import app.lunatv.core.ChannelLogoSource
 import app.lunatv.core.LogoOrigin
 import app.lunatv.player.LunaApplication
+import app.lunatv.player.AppGraph
 
 /** All live channel surfaces share the configured logo source and existing bounded cache. */
 @Composable
@@ -41,17 +42,22 @@ internal fun LiveLogo(ref: PlaylistRef, modifier: Modifier, placeholder: @Compos
     val visualKey = listOf(ref.sourceId, ref.generation, ref.ordinal, ref.stableId, selected, feeds, mapping, selection)
     val key = visualKey + publication
     ArtworkImage(key, modifier, retainKey = visualKey, retainOnFailure = false, load = {
-        selected.firstAvailable { origin ->
-            when (origin) {
-                LogoOrigin.PLAYLIST -> graph.artwork.load("live:${ref.sourceId}:${ref.generation}",
-                    listOf(graph.catalogReader.logo(ref)), 128, channelLogo = true)
-                LogoOrigin.EPG -> {
-                    val icon = try { graph.epg.channelIcon(ref) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { null }
-                    graph.artwork.load("epg-live", listOf(icon), 128, channelLogo = true)
-                }
-            }
-        }
+        loadLiveLogo(graph, ref, selected)
     }, placeholder = placeholder)
 }
+
+/** Shared path for visible rows and bounded cache-only lookahead. */
+internal suspend fun loadLiveLogo(graph: AppGraph, ref: PlaylistRef, selected: ChannelLogoSource,
+                                 cacheOnly: Boolean = false): android.graphics.Bitmap? =
+    selected.firstAvailable { origin ->
+        when (origin) {
+            LogoOrigin.PLAYLIST -> graph.artwork.load("live:${ref.sourceId}:${ref.generation}",
+                listOf(graph.catalogReader.logo(ref)), 128, channelLogo = true, cacheOnly = cacheOnly)
+            LogoOrigin.EPG -> {
+                val icon = try { graph.epg.channelIcon(ref) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                graph.artwork.load("epg-live", listOf(icon), 128, channelLogo = true, cacheOnly = cacheOnly)
+            }
+        }
+    }

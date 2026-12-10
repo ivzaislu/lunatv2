@@ -65,7 +65,7 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
     fun focus(id: String) = browser.focus(id)
     suspend fun logo(ref: PlaylistRef): android.graphics.Bitmap? {
         val url = reader.logo(ref) ?: return null
-        return graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128)
+        return graph.artwork.load("live:${ref.sourceId}:${ref.generation}", listOf(url), 128, channelLogo = true)
     }
     suspend fun prepare(row: PlaylistListing): PlaybackLaunch? {
         val preferences = graph.settings.playback.first()

@@ -577,8 +577,6 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val latestIndex by rememberUpdatedState(targetIndex)
     val preparedAt = remember(grid, active, policyMap, locale) { mutableMapOf<VodKey, Long>() }
     val requestedRow = vodRowStart(targetIndex)
-    var initialReady by remember(grid, artworkConfig) { mutableStateOf(false) }
-    val startComplete by rememberUpdatedState(initialReady)
     LaunchedEffect(grid, rows, artworkConfig, configReady, restoreFocusAllowed, searchFocused, expanded, requestedRow) {
         if (!configReady || !restoreFocusAllowed || searchFocused) return@LaunchedEffect
         val now = android.os.SystemClock.elapsedRealtime()
@@ -596,10 +594,10 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             while (posterJobs.size >= 3) posterJobs.removeFirst().join()
             val current = latestIndex
             val lookahead = vodPreparationIndices(rows.size, current)
-            val order = if (expanded) listOf(current) else if (!startComplete) {
+            val order = if (expanded) listOf(current) else {
                 val firstRow = vodInitialRowIndices(rows.size, current).toSet()
                 lookahead.filter { it in firstRow } + lookahead.filterNot { it in firstRow }
-            } else lookahead
+            }
             val index = order.firstOrNull { i ->
                 val row = rows[i]
                 row.key !in completed && prepared[row.key]?.matches(row) != true
@@ -651,17 +649,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
     }
 
-    // The first row is prepared before it appears, with a bounded wait. Slow
-    // cards show a neutral placeholder rather than a provisional provider poster.
-    LaunchedEffect(grid, artworkConfig, configReady, restoreFocusAllowed, searchFocused) {
-        if (initialReady || !restoreFocusAllowed || searchFocused) return@LaunchedEffect
-        val initial = vodInitialRowIndices(rows.size, targetIndex).map { rows[it] }
-        withTimeoutOrNull(3500L) {
-            snapshotFlow { initial.all { prepared[it.key]?.matches(it) == true } }.first { it }
-        }
-        initialReady = true
-    }
-    val readyForGrid = initialReady || expanded
+    // Show navigable titles immediately; unprepared cards keep neutral artwork placeholders.
     val card = prepared[target]?.takeIf { it.matches(targetItem) }
     // A series prepared from a list row may still need the larger series-info
     // response. Fetch only after a stable focus, and keep the published poster
@@ -776,8 +764,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             listOf(selected.enrichment?.backdrop, selected.providerMetadata.backdrop).mapNotNull(ArtworkPolicy::url).distinct()
         }
     var backdropRequest by remember(grid, artworkConfig) { mutableStateOf<Pair<VodKey, List<String>>?>(null) }
-    LaunchedEffect(target, backdropUrls, card, readyForGrid, artworkConfig) {
-        if (!readyForGrid || card == null) return@LaunchedEffect
+    LaunchedEffect(target, backdropUrls, card, artworkConfig) {
+        if (card == null) return@LaunchedEffect
         // Prepared neighbors normally hit RAM; don't add a second debounce.
         backdropRequest = target to backdropUrls
     }
@@ -787,11 +775,6 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         val peek = vodNextRowPeekHeight(maxHeight.value, posterRowHeight.value, D.CardGap.value).dp
         val previewSpace = if (peek > 0.dp) D.CardGap + peek else 0.dp
         val infoHeight = maxHeight - posterRowHeight - previewSpace
-        if (!readyForGrid) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.ui_loading), color = C.Secondary)
-            }
-        } else {
         backdropRequest?.let { (key, urls) ->
             // The common backdrop slot deliberately retains the previous frame until the
             // next selected image decodes; a failed replacement clears it.
@@ -905,11 +888,9 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 }
             }
         }
-        }
     }
-    LaunchedEffect(grid, pendingIndex, rows.size, hasMore, expanded, restoreFocusAllowed, searchFocused, readyForGrid) {
+    LaunchedEffect(grid, pendingIndex, rows.size, hasMore, expanded, restoreFocusAllowed, searchFocused) {
         val index = pendingIndex ?: return@LaunchedEffect
-        if (!readyForGrid) return@LaunchedEffect
         if (expanded || !restoreFocusAllowed || searchFocused || (index >= rows.size && !hasMore)) {
             pendingIndex = null
             return@LaunchedEffect
@@ -922,8 +903,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         }
         pendingIndex = null
     }
-    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused, expanded, pendingIndex, readyForGrid) {
-        if (!readyForGrid || !restoreFocusAllowed || searchFocused || expanded || pendingIndex != null || focusedRow < 0) return@LaunchedEffect
+    LaunchedEffect(grid, focusedRow, restoreFocusAllowed, searchFocused, expanded, pendingIndex) {
+        if (!restoreFocusAllowed || searchFocused || expanded || pendingIndex != null || focusedRow < 0) return@LaunchedEffect
         // Observe late focus relocation too, not just the first idle frame.
         snapshotFlow { Triple(grid.isScrollInProgress, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
             .collect { (scrolling, index, offset) ->
@@ -941,8 +922,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                 return@LaunchedEffect
         }
     }
-    LaunchedEffect(grid, restoreFocusAllowed, expanded, showEpisodes, readyForGrid) {
-        if (!readyForGrid || !restoreFocusAllowed || editingSearch) return@LaunchedEffect
+    LaunchedEffect(grid, restoreFocusAllowed, expanded, showEpisodes) {
+        if (!restoreFocusAllowed || editingSearch) return@LaunchedEffect
         if (showEpisodes) return@LaunchedEffect
         if (expanded) {
             repeat(10) {

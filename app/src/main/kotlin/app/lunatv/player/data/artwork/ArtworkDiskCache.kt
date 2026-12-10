@@ -29,6 +29,10 @@ internal class ArtworkDiskCache(private val directory: File,
     private fun initialize(p: Partition) {
         if (p.initialized) return
         p.directory.mkdirs()
+        p.directory.listFiles()?.filter { it.name.endsWith(".img.new") }?.forEach { pending ->
+            val key = pending.name.removeSuffix(".img.new")
+            if (validKey(key)) pending.delete()
+        }
         p.directory.listFiles()?.filter { it.name.endsWith(".img.bak") }?.forEach { backup ->
             // Recover only known cache files; AtomicFile handles an interrupted replacement.
             val key = backup.name.removeSuffix(".img.bak")
@@ -55,15 +59,22 @@ internal class ArtworkDiskCache(private val directory: File,
         while (p.bytes > p.limit || p.entries.size > p.maxEntries) remove(p, p.entries.keys.first())
     }
 
-    @Synchronized fun usage(): Usage = Usage(logos.bytes + vod.bytes, logoLimit + vodLimit)
+    @Synchronized fun usage(): Usage {
+        // Explicit diagnostics snapshot only. Normal cold reads bypass directory scans.
+        try { initialize(logos); initialize(vod) } catch (_: Exception) { /* disposable cache */ }
+        return Usage(logos.bytes + vod.bytes, logoLimit + vodLimit)
+    }
 
     @Synchronized fun read(key: String, live: Boolean): Hit? {
         require(validKey(key))
         val p = part(live)
         return try {
-            initialize(p)
-            if (p.entries[key] == null) return null
+            // A cold hit needs only this file, not a scan of thousands of cached images.
             val file = path(p, key)
+            if (!file.exists() && !File(file.path + ".bak").exists()) {
+                p.entries.remove(key)?.let { p.bytes -= it.length }
+                return null
+            }
             val hit = AtomicFile(file).openRead().use { raw ->
                 val size = raw.channel.size()
                 require(size in HEADER_BYTES + 1..HEADER_BYTES + ArtworkPolicy.MAX_BYTES)
@@ -86,9 +97,9 @@ internal class ArtworkDiskCache(private val directory: File,
             // for every render. Creation time and expiration are immutable.
             val now = clock()
             val old = p.entries[key]
-            if (old != null && now - old.used >= 60_000L) {
+            if (now - (old?.used ?: file.lastModified()) >= 60_000L) {
                 file.setLastModified(now)
-                p.entries[key] = old.copy(used = now)
+                if (old != null) p.entries[key] = old.copy(used = now)
             }
             hit
         } catch (_: Exception) { remove(p, key); null }
