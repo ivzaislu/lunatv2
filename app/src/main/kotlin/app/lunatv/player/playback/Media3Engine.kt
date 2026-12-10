@@ -33,6 +33,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.lunatv.core.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +51,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var audioPreference = AudioLanguage.AUTO
     private var subtitlePreference = SubtitleLanguage.OFF
     private var failure: PlayError? = null
+    private var failureHttpStatus: Int? = null
+    private var serverDeferredRetry = false
     private var audioFailure = false
     private var configuredAudio: AtomicReference<ConfiguredAudioOutput?>? = null
     private var trackEpoch = 0L
@@ -86,6 +90,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         audioPreference = preferences.audioLanguage
         subtitlePreference = preferences.subtitleLanguage
         failure = null
+        failureHttpStatus = null
+        serverDeferredRetry = false
         audioFailure = false
         val uri = Uri.parse(stream.url)
         if (uri.scheme !in listOf("https", "http") || uri.host.isNullOrBlank()) {
@@ -130,9 +136,34 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             val output = AtomicReference<ConfiguredAudioOutput?>(null)
             configuredAudio = output
             val renderers = AudioRenderers(app, preferences) { output.set(it) }
+            val mediaSources = DefaultMediaSourceFactory(dataSource)
+            if (stream.refreshableLink) {
+                // Let the owning session re-resolve an expired URL instead of
+                // repeatedly loading the same refused URL. Other providers keep
+                // Media3's existing policy.
+                mediaSources.setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+                    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                        val response = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                        if (response != null && (response.responseCode in setOf(401, 403, 429) ||
+                                response.headerFields.keys.any { it.equals("Retry-After", ignoreCase = true) }))
+                            return C.TIME_UNSET
+                        return super.getRetryDelayMsFor(loadErrorInfo)
+                    }
+                    override fun getFallbackSelectionFor(fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
+                        loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): LoadErrorHandlingPolicy.FallbackSelection? {
+                        val response = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                        if (response != null && (response.responseCode in setOf(401, 403, 429) ||
+                                response.headerFields.keys.any { it.equals("Retry-After", ignoreCase = true) }))
+                            return null
+                        return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+                    }
+                })
+            }
             val p = ExoPlayer.Builder(app, renderers)
                 .setLoadControl(load)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+                .setMediaSourceFactory(mediaSources)
                 .build()
             player = p
             p.addAnalyticsListener(object : AnalyticsListener {
@@ -175,8 +206,12 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     if (this@Media3Engine.player !== p) return
-                    val httpStatus = generateSequence<Throwable>(error) { it.cause }
-                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                    val response = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                    val httpStatus = response?.responseCode
+                    failureHttpStatus = httpStatus
+                    serverDeferredRetry = stream.refreshableLink && (httpStatus == 429 ||
+                        response?.headerFields?.keys?.any { it.equals("Retry-After", ignoreCase = true) } == true)
                     val renderer = error as? ExoPlaybackException
                     audioFailure = error.errorCode in 5001..5004 ||
                         (renderer?.type == ExoPlaybackException.TYPE_RENDERER &&
@@ -370,6 +405,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             estimatedBandwidthBitsPerSecond = estimatedBandwidth,
             dynamicWindow = p.isCurrentMediaItemDynamic,
             audioFailure = audioFailure,
+            httpStatus = failureHttpStatus,
+            serverDeferredRetry = serverDeferredRetry,
             configuredPcmChannels = output?.pcmChannels,
             configuredEncodedAudio = output?.encoded == true,
             canSetSpeed = PlaybackSpeedPolicy.supported(kind, seekable,
@@ -392,6 +429,9 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         captionState.value = emptyList()
         p?.release()
     }
-    override fun stop() { main(); disposePlayer(); failure = null; mutable.value = PlaybackState() }
+    override fun stop() {
+        main(); disposePlayer(); failure = null; failureHttpStatus = null; serverDeferredRetry = false
+        mutable.value = PlaybackState()
+    }
     override fun release() { main(); if (!released) { stop(); surface = null; released = true } }
 }

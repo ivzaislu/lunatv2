@@ -70,6 +70,76 @@ class PlaybackSessionTest {
             PlayableStream("https://example.test/stream")
         }, PlaybackPreferences())
 
+    @Test fun refreshableStreamRefusalRefreshesOnceAndResumesPosition() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        var resolves = 0
+        try {
+            session.start(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD, 5_000L) {
+                resolves++
+                PlayableStream("https://example.test/stream?version=$resolves", refreshableLink = true)
+            }, PlaybackPreferences()))
+            runCurrent()
+            engine.state.value = engine.state.value.copy(positionMs = 25_000L)
+            advanceTimeBy(300); runCurrent()
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.AUTHENTICATION, httpStatus = 403)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.RETRY_WAIT, session.state.value.stage)
+            advanceTimeBy(1000); runCurrent()
+            assertEquals(listOf(5_000L, 25_000L), engine.starts)
+            assertEquals(2, resolves)
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.AUTHENTICATION, httpStatus = 401)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            advanceTimeBy(30_000); runCurrent()
+            assertEquals(2, resolves)
+        } finally { session.release() }
+    }
+
+    @Test fun providerRefusalAndDeferredRetryAreTerminalWithoutRefreshing() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        var calls = 0
+        try {
+            for (reason in listOf(ProviderFailure.AUTHENTICATION, ProviderFailure.RATE_LIMIT, ProviderFailure.NETWORK)) {
+                session.start(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD) {
+                    calls++
+                    throw ProviderException(reason, allowAutomaticRetry = false)
+                }, PlaybackPreferences()))
+                runCurrent()
+                assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+                advanceTimeBy(30_000); runCurrent()
+            }
+            assertEquals(3, calls)
+            assertTrue(engine.starts.isEmpty())
+        } finally { session.release() }
+    }
+
+    @Test fun streamRetryAfterOrNonRefreshableRefusalDoesNotReconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        var calls = 0
+        try {
+            session.start(PlaybackLaunch(PlaybackRequest(PlaybackKind.VOD) {
+                calls++; PlayableStream("https://example.test/stream", refreshableLink = true)
+            }, PlaybackPreferences()))
+            runCurrent()
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.NETWORK,
+                httpStatus = 429, serverDeferredRetry = true)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            session.start(launch { calls++ }); runCurrent()
+            engine.state.value = engine.state.value.copy(phase = PlayPhase.ERROR, error = PlayError.AUTHENTICATION, httpStatus = 403)
+            advanceTimeBy(300); runCurrent()
+            assertEquals(ConnectionStage.FINISHED, session.state.value.stage)
+            advanceTimeBy(30_000); runCurrent()
+            assertEquals(2, calls)
+        } finally { session.release() }
+    }
+
     @Test fun archiveRetryReopensSameSegmentAndRestoresOnlyAfterTimelineValidation() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()

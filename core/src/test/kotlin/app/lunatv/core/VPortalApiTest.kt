@@ -133,6 +133,31 @@ class VPortalApiTest {
         }
     }
 
+    @Test fun playbackResolutionLeavesRetryBudgetToSessionAndHonorsServerDeferral() = runBlocking {
+        MockWebServer().use { server ->
+            val portal = api(server)
+            val locator = portal.movieLocator(json("""{"type":"stream","request":{"cmd":"play","id":"42"}}"""), JsonObject(), "films")
+            server.enqueue(MockResponse().setResponseCode(503))
+            fails(ProviderFailure.NETWORK) { portal.resolve(locator) }
+            assertEquals(1, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(429))
+            try { portal.resolve(locator); fail("Expected rate limit") }
+            catch (e: ProviderException) {
+                assertEquals(ProviderFailure.RATE_LIMIT, e.reason)
+                assertFalse(e.allowAutomaticRetry)
+            }
+            server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "120"))
+            try { portal.resolve(locator); fail("Expected deferred retry") }
+            catch (e: ProviderException) {
+                assertEquals(ProviderFailure.NETWORK, e.reason)
+                assertFalse(e.allowAutomaticRetry)
+            }
+            server.enqueue(response("""{"type":"stream","url":"https://stream.test/fresh"}"""))
+            assertTrue(portal.resolve(locator).refreshableLink)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun cancellationInterruptsOutstandingHttpCall() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))

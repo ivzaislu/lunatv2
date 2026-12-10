@@ -1,7 +1,7 @@
 package app.lunatv.core
 
 enum class ProviderFailure { NETWORK, AUTHENTICATION, INVALID_RESPONSE, INCOMPLETE, UNSUPPORTED, RATE_LIMIT, STORAGE }
-class ProviderException(val reason: ProviderFailure) : Exception(reason.name)
+class ProviderException(val reason: ProviderFailure, val allowAutomaticRetry: Boolean = true) : Exception(reason.name)
 data class Capabilities(val live: Boolean, val movies: Boolean, val series: Boolean, val serverSearch: Boolean = false)
 data class Category(val id: String, val name: String, val parentId: String? = null)
 class Media(
@@ -27,7 +27,8 @@ class PageCursor(val opaque: String) {
     override fun toString() = "PageCursor(redacted)"
 }
 data class CatalogPage(val entries: List<CatalogEntry>, val next: PageCursor?, val total: Long? = null)
-class PlayableStream(val url: String, val headers: Map<String, String> = emptyMap(), val mimeType: String? = null) {
+class PlayableStream(val url: String, val headers: Map<String, String> = emptyMap(), val mimeType: String? = null,
+                     val refreshableLink: Boolean = false) {
     override fun toString() = "PlayableStream(redacted)"
 }
 

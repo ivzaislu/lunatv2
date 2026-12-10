@@ -138,8 +138,8 @@ class VPortalApi(connection: Connection) : AutoCloseable {
      * No key or transport header is passed to the returned stream host. */
     internal suspend fun resolve(locator: PlaybackLocator): PlayableStream {
         val ref = parse(locator.opaque, 65_536)
-        val row = if (ref.has("request")) read(ref.obj("request") ?: invalid()) else {
-            val page = catalogue(ref.obj("container") ?: invalid())
+        val row = if (ref.has("request")) read(ref.obj("request") ?: invalid(), retryTransport = false) else {
+            val page = catalogueResponse(read(ref.obj("container") ?: invalid(), retryTransport = false), root = false)
             val items = page.array("items") ?: invalid()
             val id = ref.text("identity") ?: invalid()
             val category = ref.text("category").orEmpty()
@@ -153,7 +153,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             }?.sortedWith(compareByDescending<Pair<String, String>> {
                 Regex("[0-9]+").find(it.first)?.value?.toIntOrNull() ?: 0
             }.thenBy { it.first })?.firstOrNull()?.second ?: invalid()
-        return PlayableStream(url)
+        return PlayableStream(url, refreshableLink = true)
     }
 
     internal fun identity(row: JsonObject, category: String): String {
@@ -197,7 +197,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
     }
 
     private class Retry(val reason: ProviderFailure, val afterMs: Long = 0L) : Exception()
-    private suspend fun read(route: JsonObject): JsonObject {
+    private suspend fun read(route: JsonObject, retryTransport: Boolean = true): JsonObject {
         val checked = checkedRoute(route)
         for (attempt in 0..2) {
             currentCoroutineContext().ensureActive()
@@ -205,7 +205,7 @@ class VPortalApi(connection: Connection) : AutoCloseable {
             try { return request(checked).also { checkOpen() } }
             catch (e: CancellationException) { throw e }
             catch (e: Retry) {
-                if (attempt == 2 || e.afterMs > 60_000L) throw ProviderException(e.reason)
+                if (!retryTransport || attempt == 2 || e.afterMs > 60_000L) throw ProviderException(e.reason)
                 delay(maxOf(if (attempt == 0) 500L else 1500L, e.afterMs))
             }
         }
@@ -234,9 +234,13 @@ class VPortalApi(connection: Connection) : AutoCloseable {
                             code == 401 || code == 403 -> throw ProviderException(ProviderFailure.AUTHENTICATION)
                             code == 429 -> {
                                 // Do not guess HTTP-date retry delays or repeatedly hit a rate limit.
-                                throw ProviderException(ProviderFailure.RATE_LIMIT)
+                                throw ProviderException(ProviderFailure.RATE_LIMIT, allowAutomaticRetry = false)
                             }
-                            code == 408 || code in 500..599 -> throw Retry(ProviderFailure.NETWORK)
+                            code == 408 || code in 500..599 -> {
+                                if (it.header("Retry-After") != null)
+                                    throw ProviderException(ProviderFailure.NETWORK, allowAutomaticRetry = false)
+                                throw Retry(ProviderFailure.NETWORK)
+                            }
                             code in 300..399 -> throw ProviderException(ProviderFailure.UNSUPPORTED)
                             !it.isSuccessful -> invalid()
                         }

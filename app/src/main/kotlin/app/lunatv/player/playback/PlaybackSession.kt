@@ -91,12 +91,18 @@ class PlaybackSession(
         mutable.value = snapshot(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind))
         job = scope.launch {
             var attempts = 0
+            // At most one access-refusal refresh per connection request, even
+            // if a refreshed link briefly works. Shares the ordinary retry budget.
+            var refreshedAccessFailure = false
             while (isActive && ticket == generation) {
                 mutable.value = snapshot(ConnectionStage.RESOLVING, PlaybackState(kind = request.kind), attempts)
+                var refreshableLink = false
+                var allowAutomaticRetry = true
                 val result = try {
                     val segmentResolver = launch.resolveArchiveSegment
                     val segment = if (segmentResolver != null) withContext(resolveDispatcher) { segmentResolver(offset) } else null
                     val stream = segment?.stream ?: withContext(resolveDispatcher) { request.resolve() }
+                    refreshableLink = stream.refreshableLink
                     ensureActive()
                     if (ticket != generation) return@launch
                     archiveServerSeek = segment?.serverSeek == true
@@ -170,6 +176,9 @@ class PlaybackSession(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ProviderException) {
+                    allowAutomaticRetry = e.allowAutomaticRetry
+                    // A resolver rejection is not a media-host refusal.
+                    refreshableLink = false
                     PlaybackState(PlayPhase.ERROR, request.kind, when (e.reason) {
                         ProviderFailure.NETWORK, ProviderFailure.RATE_LIMIT -> PlayError.NETWORK
                         ProviderFailure.AUTHENTICATION -> PlayError.AUTHENTICATION
@@ -194,7 +203,13 @@ class PlaybackSession(
                     }
                 }
                 val liveEnded = request.kind == PlaybackKind.LIVE && result.phase == PlayPhase.ENDED
-                val delayMs = SessionPolicy.retryDelay(attempts, result.error == PlayError.NETWORK, liveEnded)
+                val accessRefresh = refreshableLink && !refreshedAccessFailure &&
+                    result.phase == PlayPhase.ERROR && result.error == PlayError.AUTHENTICATION &&
+                    result.httpStatus in setOf(401, 403)
+                val temporary = allowAutomaticRetry && !result.serverDeferredRetry &&
+                    (result.error == PlayError.NETWORK || accessRefresh)
+                val delayMs = SessionPolicy.retryDelay(attempts, temporary, liveEnded)
+                if (delayMs != null && accessRefresh) refreshedAccessFailure = true
                 if (delayMs == null) {
                     engine.stop()
                     mutable.value = snapshot(ConnectionStage.FINISHED, if (liveEnded) result.copy(phase = PlayPhase.ERROR, error = PlayError.NETWORK) else result, attempts)

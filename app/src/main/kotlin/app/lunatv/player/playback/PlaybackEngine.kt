@@ -47,6 +47,9 @@ data class PlaybackState(
     val audioFailure: Boolean = false,
     val configuredPcmChannels: Int? = null,
     val configuredEncodedAudio: Boolean = false,
+    // Numeric transport classification only; no URLs, messages or header values.
+    val httpStatus: Int? = null,
+    val serverDeferredRetry: Boolean = false,
 )
 
 /** Presentation-only projection when no timeline or diagnostics are visible.
