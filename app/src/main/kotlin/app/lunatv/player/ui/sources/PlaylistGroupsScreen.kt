@@ -308,13 +308,15 @@ internal fun PlaylistChannelsScreen(sourceId: String, first: FocusRequester) {
     val base = index
     val selectedGroup = base?.groups?.firstOrNull { it.id == group }
     val groups = remember(base) { listOf<PlaylistGroup?>(null) + base?.groups.orEmpty() }
-    val result by produceState<Pair<List<PlaylistListing>, Boolean>?>(null, base, policy?.hiddenChannels, group, query, hiddenOnly, page) {
-        value = null
-        if (base != null && policy != null) value = withContext(Dispatchers.Default) {
+    // A normal toggle changes only the switch, not the page/focus identity.
+    val hiddenFilter = if (hiddenOnly) policy?.hiddenChannels else null
+    val result by produceState<Pair<List<PlaylistListing>, Boolean>?>(null, base, policy != null, hiddenFilter, group, query, hiddenOnly, page) {
+        if (base == null || policy == null) value = null
+        else value = withContext(Dispatchers.Default) {
             val needle = query.trim()
             val rows = base.snapshotRows().asSequence().filter {
                 (group == null || it.groupId == group) &&
-                    (!hiddenOnly || !policy.channelVisible(it.ref.stableId)) &&
+                    (!hiddenOnly || it.ref.stableId in hiddenFilter.orEmpty()) &&
                     (needle.isEmpty() || it.title.contains(needle, ignoreCase = true))
             }.drop(page * 50).take(51).toList()
             rows.take(50) to (rows.size > 50)

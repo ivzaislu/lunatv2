@@ -14,6 +14,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
 class GroupSettingsTest {
+    @Test fun hiddenChannelsPersistAndAreIndependentOfGroupsAndOtherSources() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = SettingsRepository(context)
+        val id = "channel-visibility-test"
+        val other = "channel-visibility-other"
+        val channel = PlaylistIdentity.digest("channel", id)
+        val group = PlaylistIdentity.digest("group", id)
+        try {
+            settings.removePlaylistGroups(id)
+            settings.removePlaylistGroups(other)
+            settings.updatePlaylistGroups(id) { it.setChannelVisible(channel, false).setVisible(group, false) }
+            val reopened = SettingsRepository(context)
+            assertFalse(reopened.playlistGroups.first().getValue(id).channelVisible(channel))
+            assertTrue((reopened.playlistGroups.first()[other] ?: PlaylistGroupPolicy()).channelVisible(channel))
+            reopened.updatePlaylistGroups(id) { it.setAll(listOf(group), true) }
+            val policy = reopened.playlistGroups.first().getValue(id)
+            assertTrue(policy.visible(group))
+            assertFalse(policy.channelVisible(channel))
+            reopened.updatePlaylistGroups(id) { it.setChannelVisible(channel, true) }
+            assertTrue(settings.playlistGroups.first().getValue(id).channelVisible(channel))
+        } finally {
+            settings.removePlaylistGroups(id)
+            settings.removePlaylistGroups(other)
+        }
+    }
+
     @Test fun prefixTogglesPersistIndependentlyAndRetainChildChoices() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val settings = SettingsRepository(context)
