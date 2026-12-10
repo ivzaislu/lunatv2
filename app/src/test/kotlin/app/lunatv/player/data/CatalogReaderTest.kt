@@ -589,6 +589,28 @@ class CatalogReaderTest {
         } catch (_: CatalogChanged) {}
     }
 
+    @Test fun openingXmltvGuideDoesNotFetchUntilExplicitRefresh() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val from = XmltvTime.parse("20261206120000")!!
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(
+                """<tv><channel id="id-0"><display-name>Channel 0</display-name></channel><programme channel="id-0" start="20261206120000 +0000" stop="20261206130000 +0000"><title>Show</title></programme></tv>"""))
+            val reader = CatalogReader(db) { listOf(server.url("/guide.xml").toString()) }
+            val ticket = publish(listOf(entry(0)))
+            val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1)).page(null, 0)
+            val guide = XmltvGuideRepository(reader, rows, EpgCacheStore(epgDb)) { from }
+            val refs = rows.map { it.ref }
+            val window = GuideWindow(from, from + 3600000L)
+            assertNull(guide.cachedSchedulesForRefs(refs, window))
+            guide.refreshXmltvForRefs(refs, window)
+            assertEquals(0, server.requestCount)
+            guide.requestRefresh()
+            guide.refreshXmltvForRefs(refs, window)
+            assertEquals("Show", guide.cachedSchedulesForRefs(refs, window)!!.single().programmes.single().title)
+            guide.refreshXmltvForRefs(refs, window)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun cachedGuideReadsPublishedGenerationEvenWhileImportMutexIsHeld() = runBlocking {
         val from = XmltvTime.parse("20261206120000")!!
         val url = "https://example.test/guide.xml"

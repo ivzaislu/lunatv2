@@ -160,7 +160,9 @@ internal class XmltvGuideRepository(
 
     suspend fun refreshXmltvForRefs(requested: List<PlaylistRef>, window: GuideWindow): Unit = withContext(Dispatchers.IO) {
         require(requested.size <= 50)
-        val force = refresh.getAndSet(false)
+        // UI callers must explicitly request a refresh. Automatic checks belong
+        // to EpgService, never to a visible guide window.
+        if (!refresh.getAndSet(false)) return@withContext
         var hasXmltv = false
         val refreshed = HashSet<String>()
         for (part in requested.groupBy { it.sourceId to it.generation }.values) {
@@ -169,15 +171,8 @@ internal class XmltvGuideRepository(
             val first = part.first()
             val raw = input.rawWindow(window)
             val fingerprint = input.fingerprint(first)
-            val scope = input.scope(first)
-            val old = cache.snapshot(scope)
-            val convert = input.selectedScopes != null && old?.let { !cache.isManifest(it) } == true
-            // A compatible snapshot is displayed by cachedSchedules. No duplicate
-            // programme read and no wait for the import mutex on the normal fast path.
-            if (!force && !convert && old?.covers(fingerprint, raw.startMs, raw.endMs) == true &&
-                old.fresh(clock(), preferences().normalized().refreshMs)) continue
             if (refreshed.add(fingerprint + ":" + raw.startMs + ":" + raw.endMs))
-                obtainSnapshot(first, part, input, raw, force || convert)
+                obtainSnapshot(first, part, input, raw, true)
         }
         if (!hasXmltv) mutableStatus.value = if (requested.any { reader.hasNativeGuide(it) }) GuideCacheStatus.READY
             else GuideCacheStatus.NO_SOURCE
@@ -645,7 +640,8 @@ internal class XmltvGuideRepository(
             val countMs = (System.nanoTime() - countStarted) / 1_000_000L
             context.ensureActive()
             val snapshot = EpgSnapshot(scope, snapshotFingerprint, generation, start, end, clock(),
-                published.entries, published.channels, published.firstMs, published.lastMs)
+                published.entries, published.channels, published.firstMs, published.lastMs,
+                if (input.shared) cache.bindingRevision(scope, generation) { context.ensureActive() } else null)
             val publishStarted = System.nanoTime()
             cache.publish(snapshot, notify = singleFeed == null) { context.ensureActive() }
             val publishMs = (System.nanoTime() - publishStarted) / 1_000_000L

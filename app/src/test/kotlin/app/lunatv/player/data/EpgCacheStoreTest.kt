@@ -19,6 +19,122 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun savedBindingsSurviveProcessReopenAndScheduleOnlyRefresh() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "epg-binding-" + UUID.randomUUID() + ".db"
+        fun open() = Room.databaseBuilder(context, EpgCacheDatabase::class.java, name)
+            .allowMainThreadQueries().build()
+        val scope = epgFeedScope("https://example.test/guide")
+        fun publish(cache: EpgCacheStore, title: String, alias: String, at: Long): EpgSnapshot {
+            val generation = cache.begin(scope)
+            cache.append(listOf(row(scope, generation, title)))
+            cache.appendNames(listOf(
+                EpgChannelNameRow(scope, generation, "channel", "", "channel"),
+                EpgChannelNameRow(scope, generation, "channel", app.lunatv.core.GuideChannelNames.normalize(alias), alias)))
+            val feed = EpgSnapshot(scope, scope, generation, 0, 1000, at,
+                bindingRevision = cache.bindingRevision(scope, generation) {})
+            cache.publish(feed, notify = false) {}
+            return cache.publishManifest("global", listOf(0 to feed)) {}
+        }
+        try {
+            var revision: String? = null
+            open().closing { db ->
+                val cache = EpgCacheStore(db)
+                val first = publish(cache, "Old show", "Example Channel", 100)
+                revision = first.bindingRevision
+                assertEquals("channel", cache.resolveChannel(first, null, listOf("Example Channel"), null))
+                assertNull(cache.resolveChannel(first, null, listOf("Missing"), null))
+                assertTrue(cache.aliasIndexReady())
+                assertEquals(2, db.epg().bindingCount())
+            }
+            open().closing { db ->
+                val cache = EpgCacheStore(db)
+                val first = requireNotNull(cache.snapshot(GLOBAL_EPG_SCOPE))
+                assertEquals("channel", cache.resolveChannel(first, null, listOf("Example Channel"), null))
+                assertNull(cache.resolveChannel(first, null, listOf("Missing"), null))
+                assertFalse(cache.aliasIndexReady())
+                assertEquals(2, db.epg().bindingCount())
+                val next = publish(cache, "New show", "Example Channel", 200)
+                assertEquals(revision, next.bindingRevision)
+                assertNotEquals(first.generation, next.generation)
+                cache.trimMemory()
+                assertEquals("New show", cache.readResolved(GLOBAL_EPG_SCOPE, "global", null,
+                    listOf("Example Channel"), null, 100, 200).single().title)
+                assertNull(cache.resolveChannel(next, null, listOf("Missing"), null))
+                assertFalse(cache.aliasIndexReady())
+                assertEquals(2, db.epg().bindingCount())
+                val changed = publish(cache, "Third show", "Renamed Channel", 300)
+                assertNotEquals(revision, changed.bindingRevision)
+                assertEquals(0, db.epg().bindingCount())
+                assertNull(cache.resolveChannel(changed, null, listOf("Example Channel"), null))
+                assertEquals("channel", cache.resolveChannel(changed, null, listOf("Renamed Channel"), null))
+                cache.clear(GLOBAL_EPG_SCOPE)
+                assertEquals(0, db.epg().bindingCount())
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun selectedFeedAndManualOverrideAreIndependentSavedBindings() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                fun publish(scope: String, id: String, title: String): EpgSnapshot {
+                    val generation = cache.begin(scope)
+                    cache.append(listOf(EpgProgrammeRow(scope, generation, id, 100, title, 200, title, null)))
+                    cache.appendNames(listOf(EpgChannelNameRow(scope, generation, id, "", id),
+                        EpgChannelNameRow(scope, generation, id, "news", "News")))
+                    val snapshot = EpgSnapshot(scope, scope, generation, 0, 1000, 100,
+                        bindingRevision = cache.bindingRevision(scope, generation) {})
+                    cache.publish(snapshot, notify = false) {}
+                    return snapshot
+                }
+                val a = publish(epgFeedScope("https://example.test/a"), "a", "A")
+                val b = publish(epgFeedScope("https://example.test/b"), "b", "B")
+                cache.publishManifest("global", listOf(0 to a, 1 to b)) {}
+                fun read(scopes: Set<String>?, manual: String? = null) =
+                    cache.readResolved(GLOBAL_EPG_SCOPE, "global", null, listOf("News"), manual, 100, 200, scopes)
+                        .singleOrNull()?.title
+                assertEquals("A", read(setOf(a.sourceId)))
+                assertEquals("B", read(setOf(b.sourceId)))
+                assertNull(read(setOf(a.sourceId), "b"))
+                assertEquals("B", read(null, "b"))
+                val count = db.epg().bindingCount()
+                cache.trimMemory()
+                assertEquals("A", read(setOf(a.sourceId)))
+                assertEquals("B", read(setOf(b.sourceId)))
+                assertNull(read(setOf(a.sourceId), "b"))
+                assertEquals("B", read(null, "b"))
+                assertEquals(count, db.epg().bindingCount())
+                assertFalse(cache.aliasIndexReady())
+            }
+    }
+
+    @Test fun migrationAddsBindingTableWithoutDeletingSnapshot() {
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication())
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE epg_snapshots (sourceId TEXT NOT NULL PRIMARY KEY, generation TEXT NOT NULL)")
+                        db.execSQL("INSERT INTO epg_snapshots VALUES ('source','old')")
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                }).build())
+        try {
+            val database = helper.writableDatabase
+            EpgCacheDatabase.MIGRATION_7_8.migrate(database)
+            database.query("SELECT generation,bindingRevision FROM epg_snapshots").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("old", it.getString(0))
+                assertTrue(it.isNull(1))
+            }
+            database.execSQL("INSERT INTO epg_bindings VALUES ('source','revision','key',NULL,'MISSING')")
+            database.query("SELECT COUNT(*) FROM epg_bindings").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+            }
+        } finally { helper.close() }
+    }
+
     @Test fun exactAndManualMatchesDoNotBuildAliasIndexBeforeFirstGuideRead() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

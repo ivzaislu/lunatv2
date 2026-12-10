@@ -23,7 +23,8 @@ internal class EpgSnapshot(
     val fingerprint: String, val generation: String,
     val startMs: Long, val endMs: Long, val loadedMs: Long,
     val storedEntries: Long? = null, val storedChannels: Int? = null,
-    val firstProgrammeMs: Long? = null, val lastProgrammeMs: Long? = null
+    val firstProgrammeMs: Long? = null, val lastProgrammeMs: Long? = null,
+    val bindingRevision: String? = null
 ) {
     fun covers(key: String, from: Long, to: Long) =
         fingerprint == key && startMs <= from && endMs >= to
@@ -43,6 +44,11 @@ internal class EpgProgrammeRow(
     indices = [Index(value = ["sourceId", "generation", "normalized"])])
 internal class EpgChannelNameRow(val sourceId: String, val generation: String,
     val channelId: String, val normalized: String, val label: String, val iconUrl: String? = null, val feedPriority: Int? = null)
+
+/** Derived match, not a programme or a copy of the channel catalogue. */
+@Entity(tableName = "epg_bindings", primaryKeys = ["scope", "revision", "inputKey"])
+internal class EpgStoredBinding(val scope: String, val revision: String, val inputKey: String,
+                                val channelId: String?, val kind: String)
 
 internal class EpgChannelChoice(val channelId: String, val label: String) {
     override fun toString() = "EpgChannelChoice(redacted)"
@@ -65,6 +71,19 @@ internal data class EpgStoredStats(val entries: Long, val channels: Int, val fir
 
 @Dao
 internal interface EpgCacheDao {
+    @Query("SELECT * FROM epg_bindings WHERE scope=:scope AND revision=:revision AND inputKey=:key")
+    fun binding(scope: String, revision: String, key: String): EpgStoredBinding?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putBinding(row: EpgStoredBinding)
+    @Query("DELETE FROM epg_bindings WHERE scope=:scope AND revision!=:revision")
+    fun pruneBindings(scope: String, revision: String)
+    @Query("DELETE FROM epg_bindings WHERE scope=:scope")
+    fun deleteBindings(scope: String)
+    @Query("DELETE FROM epg_bindings WHERE rowid IN (SELECT rowid FROM epg_bindings ORDER BY rowid DESC LIMIT -1 OFFSET 100000)")
+    fun trimBindings()
+    @Query("SELECT COUNT(*) FROM epg_bindings")
+    fun bindingCount(): Int
+
     @Insert
     fun putMembers(rows: List<EpgMember>)
     @Query("SELECT * FROM epg_members WHERE manifest = :manifest ORDER BY priority")
@@ -179,10 +198,16 @@ internal interface EpgCacheDao {
 }
 
 /** Schema is deliberately not exported: this separate database is a reproducible cache. */
-@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class], version = 7, exportSchema = false)
+@Database(entities = [EpgSnapshot::class, EpgProgrammeRow::class, EpgChannelNameRow::class, EpgRetired::class, EpgMember::class, EpgStoredBinding::class], version = 8, exportSchema = false)
 internal abstract class EpgCacheDatabase : RoomDatabase() {
     abstract fun epg(): EpgCacheDao
     companion object {
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE epg_snapshots ADD COLUMN bindingRevision TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS epg_bindings (scope TEXT NOT NULL, revision TEXT NOT NULL, inputKey TEXT NOT NULL, channelId TEXT, kind TEXT NOT NULL, PRIMARY KEY(scope,revision,inputKey))")
+            }
+        }
         val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE epg_programmes ADD COLUMN catchupId TEXT")
@@ -371,6 +396,36 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
     }
     fun appendNames(rows: List<EpgChannelNameRow>) = dao.appendNames(rows)
+    /** Calculated once during a shared XMLTV import, from the stored channel rows
+     * (including the sentinel for each channel with programmes). Schedule dates,
+     * descriptions and icons cannot change the matching result. No full row list. */
+    fun bindingRevision(scope: String, generation: String, checkActive: () -> Unit): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun add(value: String?) {
+            if (value == null) { digest.update(0.toByte()); return }
+            digest.update(1.toByte())
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            val size = bytes.size
+            for (shift in listOf(24,16,8,0)) digest.update((size ushr shift).toByte())
+            digest.update(bytes)
+        }
+        add("epg.channel.metadata.v1")
+        db.query(androidx.sqlite.db.SimpleSQLiteQuery(
+            "SELECT channelId,normalized,label,feedPriority FROM epg_channel_names WHERE sourceId=? AND generation=? ORDER BY channelId,normalized",
+            arrayOf(scope, generation))).use { cursor ->
+            var count = 0
+            while (cursor.moveToNext()) {
+                if (count++ % 128 == 0) checkActive()
+                for (column in 0..3) add(if (cursor.isNull(column)) null else cursor.getString(column))
+            }
+        }
+        checkActive()
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    private fun matchingRevision(snapshot: EpgSnapshot): String =
+        app.lunatv.core.PlaylistIdentity.digest("epg.matching.v1", snapshot.fingerprint,
+            snapshot.bindingRevision ?: snapshot.generation)
+
     fun publish(snapshot: EpgSnapshot, notify: Boolean = true, checkActive: () -> Unit) {
         transaction {
             checkActive()
@@ -378,7 +433,11 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
             if (old != null && old.generation != snapshot.generation)
                 dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putSnapshot(snapshot)
-            if (snapshot.sourceId == GLOBAL_EPG_SCOPE) dao.deleteMembers()
+            if (snapshot.sourceId == GLOBAL_EPG_SCOPE) {
+                dao.deleteMembers()
+                if (old == null || matchingRevision(old) != matchingRevision(snapshot))
+                    dao.pruneBindings(snapshot.sourceId, matchingRevision(snapshot))
+            }
             dao.unretire(snapshot.sourceId, snapshot.generation)
             checkActive()
         }
@@ -433,10 +492,16 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 feeds.sumOf { it.second.storedEntries ?: dao.countProgrammes(it.second.sourceId, it.second.generation) },
                 feeds.sumOf { it.second.storedChannels ?: dao.countChannels(it.second.sourceId, it.second.generation) },
                 feeds.mapNotNull { it.second.firstProgrammeMs }.minOrNull(),
-                feeds.mapNotNull { it.second.lastProgrammeMs }.maxOrNull())
+                feeds.mapNotNull { it.second.lastProgrammeMs }.maxOrNull(),
+                app.lunatv.core.PlaylistIdentity.digest("epg.manifest.metadata.v1", *rows.sortedBy { it.priority }.flatMap { row ->
+                    val feed = requireNotNull(dao.snapshot(row.sourceId))
+                    listOf(row.priority.toString(), row.sourceId, feed.bindingRevision ?: row.generation)
+                }.toTypedArray()))
             if (old != null) dao.retire(EpgRetired(old.sourceId, old.generation))
             dao.putMembers(rows)
             dao.putSnapshot(next)
+            if (old == null || matchingRevision(old) != matchingRevision(next))
+                dao.pruneBindings(GLOBAL_EPG_SCOPE, matchingRevision(next))
             dao.deleteOtherMembers(generation)
             checkActive()
             updated = true
@@ -492,6 +557,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun selectedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
                               scopes: Set<String>?): EpgMatch {
         if (scopes == null) return matchChannel(snapshot, exact, names, manual)
+        return rememberedMatch(snapshot, exact, names, manual, scopes) {
+            computeSelectedMatch(snapshot, exact, names, manual, scopes)
+        }
+    }
+
+    private fun computeSelectedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
+                                     scopes: Set<String>): EpgMatch {
         val parts = selectedMembers(snapshot, scopes)
         fun exists(id: String) = selectedLocation(snapshot, id, scopes) != null
         if (manual != null) return if (exists(manual)) EpgMatch(manual, EpgMatchKind.MANUAL)
@@ -536,7 +608,10 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         }
 
     fun resolveChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): String? =
-        transaction { matchChannel(snapshot, exact, names, manual).id }
+        transaction {
+            verifySnapshot(snapshot)
+            matchChannel(requireNotNull(dao.snapshot(snapshot.sourceId)), exact, names, manual).id
+        }
 
     // Access only inside a database transaction; generation keys prevent stale mappings.
     private var aliasKey: Pair<String, String>? = null
@@ -571,10 +646,33 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
 
     private val bindings = EpgBindingCache()
 
-    private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch =
-        bindings.resolve(snapshot.sourceId, snapshot.generation, exact, names, manual) {
-            computeMatch(snapshot, exact, names, manual)
+    private var bindingWrites = 0
+    private fun rememberedMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?,
+                                scopes: Set<String>?, compute: () -> EpgMatch): EpgMatch {
+        val revision = matchingRevision(snapshot)
+        val selection = scopes?.let { app.lunatv.core.PlaylistIdentity.digest("epg.selection.v1", *it.sorted().toTypedArray()) }
+        return bindings.resolve(snapshot.sourceId, revision, exact, names, manual, selection) {
+            // Hash inputs, preserving null/empty distinction and name order. No URL or
+            // credentials in the persisted key. Negative results are equally reusable.
+            val size = (exact?.length ?: 0).toLong() + (manual?.length ?: 0) + names.sumOf { it.length.toLong() }
+            if (names.size > 8 || size > 16_384L) return@resolve compute()
+            val key = app.lunatv.core.PlaylistIdentity.digest("epg.binding.input.v1",
+                if (exact == null) "0" else "1", exact.orEmpty(),
+                if (manual == null) "0" else "1", manual.orEmpty(),
+                if (selection == null) "0" else "1", selection.orEmpty(), *names.toTypedArray())
+            dao.binding(snapshot.sourceId, revision, key)?.let { row ->
+                val kind = EpgMatchKind.entries.firstOrNull { it.name == row.kind }
+                if (kind != null) return@resolve EpgMatch(row.channelId, kind)
+            }
+            val result = compute()
+            dao.putBinding(EpgStoredBinding(snapshot.sourceId, revision, key, result.id, result.kind.name))
+            if (++bindingWrites % 256 == 1) dao.trimBindings()
+            result
         }
+    }
+
+    private fun matchChannel(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch =
+        rememberedMatch(snapshot, exact, names, manual, null) { computeMatch(snapshot, exact, names, manual) }
 
     private fun computeMatch(snapshot: EpgSnapshot, exact: String?, names: List<String>, manual: String?): EpgMatch {
         // A positive exact/manual match is authoritative. Avoid materializing all
@@ -757,6 +855,7 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         visibleWindows.clear()
         dao.snapshot(source)?.let { dao.retire(EpgRetired(source, it.generation)) }
         dao.deleteSnapshot(source)
+        dao.deleteBindings(source)
         if (source == GLOBAL_EPG_SCOPE) dao.deleteMembers()
     }
 

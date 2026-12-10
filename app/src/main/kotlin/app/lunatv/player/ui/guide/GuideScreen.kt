@@ -52,7 +52,6 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -144,11 +143,10 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var cached by remember(repository, baseWindow, feeds, mappings) { mutableStateOf<List<GuideSchedule>?>(null) }
     var cacheReadComplete by remember(repository, windowRefs, baseWindow, feeds, mappings, cacheRevision) { mutableStateOf(false) }
     var loadFailed by remember(repository, feeds, refreshRequest) { mutableStateOf(false) }
-    var loading by remember(repository, feeds, refreshRequest) { mutableStateOf(true) }
+    var refreshing by remember(repository) { mutableStateOf(false) }
+    val loading = !cacheReadComplete || refreshing
     var handledRefresh by remember(repository) { mutableIntStateOf(refreshRequest) }
     var handledReset by remember(repository) { mutableIntStateOf(returnToNow) }
-    // The automatic screen refresh may start only after the initial local read attempt.
-    val firstLocalRead = remember(repository, feeds) { CompletableDeferred<Unit>() }
 
     LaunchedEffect(repository, windowRefs, baseWindow, feeds, mappings, cacheRevision) {
         try {
@@ -160,7 +158,6 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val quick = repository.cachedSchedulesForRefs(visible, baseWindow)
                 if (quick != null) {
                     cached = quick
-                    firstLocalRead.complete(Unit)
                     val remaining = windowRefs.filterNot { it in visible }
                     val rest = repository.cachedSchedulesForRefs(remaining, baseWindow)
                     if (rest != null && repository.cacheRevision.value == cacheRevision) cached = quick + rest
@@ -168,24 +165,22 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             } else cached = repository.cachedSchedulesForRefs(windowRefs, baseWindow)
         }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { cached = null }
+        catch (_: Exception) { loadFailed = true }
         finally { cacheReadComplete = true }
-        firstLocalRead.complete(Unit)
     }
-    // XMLTV stays source-wide. Native Stalker rows are loaded on demand below,
-    // because they do not have a source-wide SQLite publication.
-    LaunchedEffect(repository, feeds, refreshRequest) {
+    // Opening the guide, scrolling, or a cache publication is not a request
+    // to download XMLTV. The application scheduler owns automatic refresh.
+    LaunchedEffect(repository, refreshRequest) {
+        if (handledRefresh == refreshRequest) return@LaunchedEffect
+        handledRefresh = refreshRequest
+        refreshing = true
         try {
-            firstLocalRead.await()
-            if (handledRefresh != refreshRequest) {
-                handledRefresh = refreshRequest
-                repository.requestRefresh()
-            }
+            repository.requestRefresh()
             repository.refreshXmltvForRefs(windowRefs, baseWindow)
             loadFailed = false
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadFailed = true }
-        finally { loading = false }
+        finally { refreshing = false }
     }
     val schedules = remember(cached) { cached.orEmpty().associateBy { it.channel } }
     LaunchedEffect(cached, embedded) {
@@ -373,10 +368,12 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest, cacheRevision) {
                     // Publish local native EPG first, then refresh visible rows only.
                     try {
-                        repository.nativeCached(row.ref, rowWindow)?.let { nativeRead = GuideRowRead(rowWindow, it, true) }
-                        delay(200)
+                        val local = repository.nativeCached(row.ref, rowWindow)
+                        if (local != null) nativeRead = GuideRowRead(rowWindow, local, true)
                         val force = nativeRefresh != refreshRequest
                         nativeRefresh = refreshRequest
+                        if (local != null && !force) return@LaunchedEffect
+                        delay(200)
                         repository.nativeOnDemand(row.ref, rowWindow, force)?.let {
                             nativeRead = GuideRowRead(rowWindow, it, true)
                         }
