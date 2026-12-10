@@ -709,8 +709,9 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         // Late text/backdrop enrichment must not replace the grid's published
         // poster choice. Selected repair may already have resolved a backdrop.
         val images = card?.item?.enrichment
-        detail.copy(enrichment = detail.enrichment?.copy(
-            poster = images?.poster, backdrop = images?.backdrop ?: detail.enrichment.backdrop)
+        val enriched = detail.enrichment
+        detail.copy(enrichment = enriched?.copy(
+            poster = images?.poster, backdrop = images?.backdrop ?: enriched.backdrop)
             ?: images)
     } ?: card?.item ?: targetItem.copy(enrichment = null)
     val listed = selected.copy(enrichment = null)
