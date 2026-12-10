@@ -292,6 +292,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                         Section.TV -> R.string.nav_tv
                                         Section.MOVIES -> R.string.nav_movies
                                         Section.SERIES -> R.string.nav_series
+                                        Section.VPORTAL -> R.string.nav_vportal_catalog
                                         Section.FAVORITES -> R.string.nav_favorites
                                         Section.HISTORY -> R.string.nav_history
                                         Section.SETTINGS -> R.string.nav_settings

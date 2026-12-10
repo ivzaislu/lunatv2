@@ -57,6 +57,7 @@ class VPortalCatalogRepository(
                 item.copy(key = VodKey(sourceId, MediaKind.SERIES,
                     PlaylistIdentity.digest("vportal.series.request.v1", canonical)),
                     providerRoute = canonical, needsKindResolution = false, enrichment = null,
+                    catalogAlias = item.key,
                     providerMetadata = item.providerMetadata.copy(externalIds = null))
             }
             else -> throw ProviderException(ProviderFailure.UNSUPPORTED)

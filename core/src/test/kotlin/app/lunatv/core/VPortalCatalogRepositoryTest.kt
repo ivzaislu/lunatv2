@@ -32,6 +32,9 @@ class VPortalCatalogRepositoryTest {
             val resolved = repo.openCatalogItem(container)
             assertEquals(MediaKind.SERIES, resolved.key.kind)
             assertFalse(resolved.needsKindResolution)
+            assertEquals(container.key, resolved.catalogAlias)
+            val feed = VodFeed(items = listOf(resolved), next = PageCursor("next"), started = true)
+            assertEquals(listOf(resolved), feed.append(PageCursor("next"), VodPage(listOf(container))).items)
             assertEquals(2, server.requestCount)
         }
     }

@@ -208,7 +208,8 @@ class VPortalMovieRepository(
                 }
                 val unique = items.distinctBy { it.key }
                 if (items.size != unique.size && items.groupBy { it.key }.values.any { group ->
-                        group.size > 1 && group.any { it.providerRoute == null || !isGroupedVPortalSeries(it) }
+                        group.size > 1 && group.any { it.providerRoute == null || !isGroupedVPortalSeries(it) } &&
+                            !(mixed && group.all { it == group.first() })
                     }) incomplete()
                 val remaining = pending.isNotEmpty() || index < start.size
                 if (unique.isNotEmpty() || !remaining)

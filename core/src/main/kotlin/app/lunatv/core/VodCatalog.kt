@@ -50,6 +50,8 @@ data class VodItem(
     val episodeVariant: Int? = null,
     /** Session-only placeholder for an unopened ambiguous VPortal container. */
     val needsKindResolution: Boolean = false,
+    /** Original placeholder key, retained in the viewport for duplicate suppression only. */
+    val catalogAlias: VodKey? = null,
 ) {
     val title get() = enrichment?.title?.takeIf(String::isNotBlank)
         ?: providerMetadata.title?.takeIf(String::isNotBlank) ?: providerTitle
