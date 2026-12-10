@@ -331,7 +331,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val shownWindow = visibleWindow(rowWindow)
                 val shifted = rowWindow != baseWindow
                 val manual = mappings[rowId]
-                var shiftedRead by remember(repository, rowId, rowWindow, feeds, manual) {
+                var shiftedRead by remember(repository, row.ref, rowWindow, feeds, manual, cacheRevision) {
                     mutableStateOf(GuideRowRead(rowWindow, null, false))
                 }
                 if (shifted) LaunchedEffect(repository, rowId, rowWindow, feeds, manual, cacheRevision) {
@@ -343,15 +343,25 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                     mutableStateOf<GuideRowRead?>(null)
                 }
                 var nativeRefresh by remember(repository, row.ref) { mutableIntStateOf(refreshRequest) }
-                LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest, cacheRevision) {
-                    // Publish local native EPG first, then refresh visible rows only.
+                val localReadComplete = if (shifted) shiftedRead.complete else cacheReadComplete
+                val localSchedule = if (shifted) shiftedRead.schedule else schedules[channel]
+                val inPage = shifted || rowIndex in batchStart until batchStart + windowRefs.size
+                LaunchedEffect(repository, row.ref, rowWindow, feeds, manual, refreshRequest, cacheRevision,
+                    localReadComplete, localSchedule, inPage) {
+                    // The common page/shifted read already includes local native
+                    // schedules. Never re-read the same row just because it is composed.
+                    if (inPage && !localReadComplete) return@LaunchedEffect
+                    val force = nativeRefresh != refreshRequest
+                    if (!force && (localSchedule != null || nativeRead != null)) return@LaunchedEffect
                     try {
-                        val local = repository.nativeCached(row.ref, rowWindow)
-                        if (local != null) nativeRead = GuideRowRead(rowWindow, local, true)
-                        val force = nativeRefresh != refreshRequest
-                        nativeRefresh = refreshRequest
-                        if (local != null && !force) return@LaunchedEffect
+                        if (!inPage && !force) {
+                            repository.nativeCached(row.ref, rowWindow)?.let {
+                                nativeRead = GuideRowRead(rowWindow, it, true)
+                                return@LaunchedEffect
+                            }
+                        }
                         delay(200)
+                        nativeRefresh = refreshRequest
                         repository.nativeOnDemand(row.ref, rowWindow, force)?.let {
                             nativeRead = GuideRowRead(rowWindow, it, true)
                         }

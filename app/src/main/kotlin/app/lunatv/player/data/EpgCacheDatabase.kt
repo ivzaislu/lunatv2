@@ -654,8 +654,13 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
     private fun windowRows(scope: String, generation: String, id: String, from: Long, to: Long): List<EpgProgrammeRow> {
         val key = EpgWindowCache.Key(scope, generation, id, from, to)
-        return visibleWindows.get(key) ?: dao.programmes(scope, generation, id, from, to)
-            .also { visibleWindows.put(key, it) }
+        val plan = visibleWindows.plan(key)
+        if (plan.missing.isEmpty()) return plan.rows
+        val parts = plan.missing.map { dao.programmes(scope, generation, id, it.from, it.to) }
+        val rows = if (plan.rows.isEmpty() && parts.size == 1) parts.single()
+            else visibleWindows.merge(key, listOf(plan.rows) + parts)
+        visibleWindows.put(key, rows)
+        return rows
     }
     private fun rowsFor(snapshot: EpgSnapshot, id: String, from: Long, to: Long): List<EpgProgrammeRow> =
         location(snapshot, id)?.let { (scope, generation) -> windowRows(scope, generation, id, from, to) }.orEmpty()
@@ -1038,23 +1043,36 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
         } else distinctIds.associateWith { id -> selectedLocation(snapshot, id, input.selectedScopes) }
         val loaded = HashMap<String, List<EpgProgrammeRow>>()
         locations.entries.filter { it.value != null }.groupBy { it.value!! }.forEach { (owner, channels) ->
-            // Preserve the original per-channel cap even for malformed/dense guide data.
-            val missing = channels.map { EpgWindowCache.Key(owner.first, owner.second, it.key, from, to) }
-                .filter { key ->
-                    val found = visibleWindows.get(key)
-                    if (found != null) loaded[key.channel] = found
-                    found == null
+            // One batch per missing interval, not a second read of programmes
+            // already covered by a neighbouring grid/OSD/day window.
+            val plans = channels.associate { channel ->
+                val key = EpgWindowCache.Key(owner.first, owner.second, channel.key, from, to)
+                key to visibleWindows.plan(key)
+            }
+            val missing = LinkedHashMap<EpgWindowCache.Range, MutableList<EpgWindowCache.Key>>()
+            val parts = HashMap<EpgWindowCache.Key, MutableList<List<EpgProgrammeRow>>>()
+            for ((key, plan) in plans) {
+                if (plan.missing.isEmpty()) loaded[key.channel] = plan.rows
+                else {
+                    parts[key] = arrayListOf(plan.rows)
+                    for (range in plan.missing) missing.getOrPut(range) { ArrayList() }.add(key)
                 }
-            missing.chunked(12).forEach { batch ->
+            }
+            for ((range, pending) in missing) pending.chunked(12).forEach { batch ->
                 val limit = batch.size * 512
-                val result = dao.programmeBatch(owner.first, owner.second, batch.map { it.channel }, from, to, limit + 1)
+                val result = dao.programmeBatch(owner.first, owner.second, batch.map { it.channel }, range.from, range.to, limit + 1)
                 val grouped = if (result.size <= limit) result.groupBy { it.channelId } else emptyMap()
                 batch.forEach { key ->
-                    val rows = if (result.size > limit) dao.programmes(owner.first, owner.second, key.channel, from, to)
+                    val rows = if (result.size > limit) dao.programmes(owner.first, owner.second, key.channel, range.from, range.to)
                         else grouped[key.channel].orEmpty().take(512)
-                    loaded[key.channel] = rows
-                    visibleWindows.put(key, rows)
+                    parts.getValue(key).add(rows)
                 }
+            }
+            for ((key, rows) in parts) {
+                val combined = if (rows.size == 2 && rows.first().isEmpty()) rows.last()
+                    else visibleWindows.merge(key, rows)
+                loaded[key.channel] = combined
+                visibleWindows.put(key, combined)
             }
         }
         val schedules = keys.map { key ->

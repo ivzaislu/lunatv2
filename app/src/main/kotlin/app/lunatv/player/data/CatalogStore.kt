@@ -88,6 +88,8 @@ interface CatalogDao {
     fun logoEntry(id: String, generation: String, ordinal: Int): CatalogLogoRow?
     @Query("SELECT ordinal,title,tvgId,tvgName FROM catalog_entries WHERE sourceId = :id AND generation = :generation AND ordinal IN (:ordinals)")
     fun guideEntries(id: String, generation: String, ordinals: List<Int>): List<CatalogGuideRow>
+    @Query("SELECT attributesJson FROM catalog_entries WHERE sourceId=:id AND generation=:generation AND ordinal=:ordinal")
+    fun nativeAttributes(id: String, generation: String, ordinal: Int): String?
     @Query("""SELECT s.kind,r.entries,c.revision,c.epgShiftMinutes,c.epgUrl,r.headerJson
         FROM sources s JOIN catalog_runs r ON r.sourceId=s.id JOIN connections c ON c.sourceId=s.id
         WHERE s.id=:id AND s.enabled=1 AND s.loadLive=1 AND s.kind IN ('M3U','XTREAM','STALKER')

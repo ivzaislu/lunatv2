@@ -19,6 +19,33 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun batchGridAndSingleChannelReadsReuseOverlappingWindows() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val generation = cache.begin("source")
+                fun programme(start: Long, end: Long, id: String) =
+                    EpgProgrammeRow("source", generation, "channel", start, id, end, id, null)
+                cache.append(listOf(programme(90, 150, "a"), programme(150, 280, "b"),
+                    programme(280, 350, "c"), programme(350, 450, "d")))
+                cache.publish(EpgSnapshot("source", "key", generation, 0, 1000, 0)) {}
+                val key = app.lunatv.core.GuideChannelKey("source", "stable")
+                val input = GuideInput(emptyList(), 0, mapOf(key to "channel"))
+                fun batch(from: Long, to: Long) =
+                    cache.readSchedules("source", "key", from, to, listOf(key), input, emptyMap())!!
+                        .second.single().programmes.map { it.title }
+                assertEquals(listOf("a", "b", "c"), batch(100, 300))
+                assertEquals(listOf("b", "c", "d"), batch(200, 400))
+                val hits = cache.windowStats().hits
+                assertEquals(listOf("a", "b", "c", "d"), cache.readPublished("source", "key", "channel", 100, 400).map { it.title })
+                assertEquals(hits + 1, cache.windowStats().hits)
+                assertEquals(listOf("b"), batch(200, 250))
+                assertEquals(hits + 2, cache.windowStats().hits)
+                cache.trimMemory()
+                assertEquals(listOf("a", "b", "c", "d"), batch(100, 400))
+            }
+    }
+
     @Test fun memberMetadataMigrationPreservesPublishedMember() {
         val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
             androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication())

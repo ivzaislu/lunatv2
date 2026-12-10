@@ -58,17 +58,28 @@ internal class CatalogReader(
      * This is only a capability hint. Native reads still validate the current catalog. */
     suspend fun mayHaveNativeGuide(ref: PlaylistRef): Boolean = nativeSources.get(ref.sourceId, ref.generation)
 
-    private class NativeGuide(val channel: String, val shift: Int)
+    private class NativeGuide(val channel: String, val shift: Int, val revision: String)
+    private data class NativeChannel(val id: String?)
+    private val nativeChannels = object : android.util.LruCache<MetadataKey, NativeChannel>(64 * 1024) {
+        override fun sizeOf(key: MetadataKey, value: NativeChannel): Int = 128 + 2 *
+            (key.sourceId.length + key.generation.length + (value.id?.length ?: 0))
+    }
 
     private fun nativeGuide(ref: PlaylistRef): NativeGuide? = transaction {
-        val run = validate(ref.sourceId, ref.generation)
-        if (dao.source(ref.sourceId)?.kind != "STALKER") return@transaction null
-        if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
-        val row = dao.publishedEntry(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
-        val channel = JSONObject(row.attributesJson).optString("stalker_channel_id")
-            .takeIf { it.isNotBlank() } ?: return@transaction null
-        val shift = dao.connection(ref.sourceId)?.epgShiftMinutes ?: throw CatalogUnreadable()
-        NativeGuide(channel, shift)
+        val source = guideSource(ref)
+        if (source.kind != "STALKER") return@transaction null
+        val key = metadataKey(ref)
+        val saved = nativeChannels.get(key) ?: run {
+            val attributes = dao.nativeAttributes(ref.sourceId, ref.generation, ref.ordinal) ?: throw CatalogChanged()
+            NativeChannel(JSONObject(attributes).optString("stalker_channel_id").takeIf { it.isNotBlank() })
+                .also { nativeChannels.put(key, it) }
+        }
+        val channel = saved.id ?: return@transaction null
+        NativeGuide(channel, source.epgShiftMinutes, source.revision)
+    }
+
+    private fun nativeStillCurrent(ref: PlaylistRef, native: NativeGuide) {
+        if (!dao.logoVersionValid(ref.sourceId, ref.generation, ref.ordinal, native.revision)) throw CatalogChanged()
     }
 
     suspend fun nativeCached(ref: PlaylistRef, window: GuideWindow): GuideSchedule? = withContext(Dispatchers.IO) {
@@ -79,25 +90,32 @@ internal class CatalogReader(
     suspend fun nativeSchedule(ref: PlaylistRef, window: GuideWindow, force: Boolean = false): GuideSchedule? =
         withContext(Dispatchers.IO) {
             val native = nativeGuide(ref) ?: return@withContext null
+            if (!force) stalkerGuide.cached(ref, native.channel, window, native.shift, allowDisk = false)?.let {
+                nativeStillCurrent(ref, native)
+                return@withContext it
+            }
             val api = stalkerSession?.invoke(ref.sourceId) ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
             val now = System.currentTimeMillis()
             val preferBulk = !force && window.startMs >= now - 30 * 60_000L &&
                 window.endMs <= now + 6 * 3600000L
             val result = stalkerGuide.load(ref, native.channel, window, native.shift, api, force, preferBulk)
             currentCoroutineContext().ensureActive()
-            transaction { validate(ref.sourceId, ref.generation) }
+            nativeStillCurrent(ref, native)
             result
         }
 
     suspend fun nativeNowNext(ref: PlaylistRef, window: GuideWindow, warm: Boolean = false): GuideSchedule? =
         withContext(Dispatchers.IO) {
             val native = nativeGuide(ref) ?: return@withContext null
-            val result = if (warm) {
+            val local = stalkerGuide.cachedNowNext(ref, native.channel, window, native.shift, allowDisk = !warm)
+            val complete = local?.programmes?.any { window.startMs in it.startMs until it.endMs } == true &&
+                GuidePolicy.next(local, window.startMs) != null
+            val result = if (warm && !complete) {
                 val api = stalkerSession?.invoke(ref.sourceId) ?: return@withContext null
                 stalkerGuide.warmNowNext(ref, native.channel, window, native.shift, api)
-            } else stalkerGuide.cachedNowNext(ref, native.channel, window, native.shift)
+            } else local
             currentCoroutineContext().ensureActive()
-            transaction { validate(ref.sourceId, ref.generation) }
+            nativeStillCurrent(ref, native)
             result
         }
 
@@ -141,6 +159,7 @@ internal class CatalogReader(
         archiveMarks.clear()
         guideMetadata.evictAll()
         logoMetadata.evictAll()
+        nativeChannels.evictAll()
         indexCache.trim()
     }
     suspend fun index(source: CatalogSource): PlaylistIndex = withContext(Dispatchers.IO) {

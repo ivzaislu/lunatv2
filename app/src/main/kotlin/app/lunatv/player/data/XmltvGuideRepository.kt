@@ -98,7 +98,7 @@ internal class XmltvGuideRepository(
             val first = requested.first()
             val input = reader.guideInput(requested)
             if (input == null) {
-                if (reader.hasNativeGuide(first)) {
+                if (reader.mayHaveNativeGuide(first)) {
                     // A missing native row must not hide cached rows in this
                     // source, or any XMLTV rows in a combined catalogue.
                     val native = requested.mapNotNull { reader.nativeCached(it, window) }

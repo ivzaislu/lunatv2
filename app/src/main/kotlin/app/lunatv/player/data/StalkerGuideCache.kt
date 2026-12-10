@@ -44,7 +44,7 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
     private fun covered(rows: List<StalkerApi.EpgEntry>, window: GuideWindow, shift: Int): Boolean {
         var cursor = window.startMs
         val offset = shift * 60_000L
-        for (row in rows.sortedBy { it.startMs }) {
+        for (row in rows) {
             if (row.endMs + offset <= cursor) continue
             if (row.startMs + offset > cursor) return false
             cursor = row.endMs + offset
@@ -64,7 +64,7 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
             return@withLock
         }
         val version = synchronized(lock) { epoch }
-        val value = try { Bulk(clock(), api.bulkEpg(), 600_000L) }
+        val value = try { Bulk(clock(), api.bulkEpg().mapValues { (_, rows) -> rows.sortedBy { it.startMs } }, 600_000L) }
         catch (e: CancellationException) { throw e }
         catch (e: ProviderException) {
             // Access refusal must not fan out into many per-channel requests.
@@ -94,12 +94,17 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
         if (known?.programmes?.any { window.startMs in it.startMs until it.endMs } == true &&
             GuidePolicy.next(known, window.startMs) != null) return known
         return fetchLock.withLock {
+            // A day/bulk request may have completed while this OSD request
+            // was waiting for the common portal gate.
+            val fresh = cachedNowNext(ref, channel, window, shift, allowDisk = false)
+            if (fresh?.programmes?.any { window.startMs in it.startMs until it.endMs } == true &&
+                GuidePolicy.next(fresh, window.startMs) != null) return@withLock fresh
             shortEntry(ref, channel)?.let {
                 it.failure?.let { reason -> throw ProviderException(reason) }
                 return@withLock if (it.rows.isEmpty()) known else combine(ref, it.rows, window, shift)
             }
             val version = synchronized(lock) { epoch }
-            val value = try { Short(clock(), api.shortEpg(channel), 120_000L) }
+            val value = try { Short(clock(), api.shortEpg(channel).sortedBy { it.startMs }, 120_000L) }
             catch (e: CancellationException) { throw e }
             catch (e: ProviderException) {
                 Short(clock(), emptyList(), 120_000L, e.reason.takeIf(::transient))
@@ -131,14 +136,15 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
                         shift: Int): GuideSchedule {
         val key = GuideChannelKey(ref.sourceId, ref.stableId)
         val offset = shift * 60_000L
-        val result = rows.distinctBy { Triple(it.id, it.startMs, it.endMs) }
-            .filter { it.startMs + offset >= 0L && it.startMs + offset < window.endMs &&
+        // Filter before allocating deduplication keys or hashing programme IDs.
+        val result = rows.asSequence().filter { it.startMs + offset >= 0L && it.startMs + offset < window.endMs &&
                 it.endMs + offset > window.startMs }
+            .distinctBy { Triple(it.id, it.startMs, it.endMs) }
             .sortedBy { it.startMs }.take(512).map {
                 GuideProgramme(key, PlaylistIdentity.digest("stalker.epg.v1", it.id, it.startMs.toString()),
                     it.startMs + offset, it.endMs + offset, it.title, it.description,
                     if (it.archived) it.id else null)
-            }
+            }.toList()
         return GuideSchedule(key, result)
     }
 
@@ -156,10 +162,7 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
     suspend fun load(ref: PlaylistRef, channel: String, window: GuideWindow, shift: Int,
                      api: StalkerApi, force: Boolean, preferBulk: Boolean = false): GuideSchedule {
         if (!force) {
-            cached(ref, channel, window, shift, allowDisk = false)?.let { schedule ->
-                synchronized(lock) { bulkEntry(ref)?.rows?.get(channel)?.let { disk?.write(ref, channel, it, skipRecent = true) } }
-                return schedule
-            }
+            cached(ref, channel, window, shift, allowDisk = false)?.let { return it }
             if (preferBulk) {
                 warmBulk(ref, api)
                 bulkSchedule(ref, channel, window, shift)?.let { schedule ->
@@ -176,7 +179,7 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
             val part = fetchLock.withLock {
                 if (!force) read(key)?.let { return@withLock it }
                 val version = synchronized(lock) { epoch }
-                val loaded = api.epgDay(channel, formatter.format(Date(key.day * 86_400_000L)))
+                val loaded = api.epgDay(channel, formatter.format(Date(key.day * 86_400_000L))).sortedBy { it.startMs }
                 synchronized(lock) {
                     if (epoch == version) {
                         count -= days.remove(key)?.rows?.size ?: 0
@@ -192,7 +195,10 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
             rows.addAll(part)
         }
         synchronized(lock) {
-            if (epoch == versionAtStart && covered(rows, window, shift)) disk?.write(ref, channel, rows)
+            // Day tables are individually sorted; the previous day can
+            // overlap the current one. Coverage needs chronological order.
+            if (epoch == versionAtStart && covered(rows.sortedBy { it.startMs }, window, shift))
+                disk?.write(ref, channel, rows)
         }
         return combine(ref, rows, window, shift)
     }
@@ -204,6 +210,7 @@ internal class StalkerGuideCache(private val disk: NativeGuideDisk? = null,
         count = 0
         bulk.clear()
         short.clear()
+        disk?.trimMemory()
     }
 
     fun clear(source: String?): Unit = synchronized(lock) {

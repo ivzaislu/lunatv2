@@ -42,6 +42,28 @@ class NativeGuideDiskTest {
         assertNull(restored.read(ref, "42"))
     }
 
+    @Test fun parsedNativeRowsAreReusedAcrossGridAndOsdUntilExpiryOrTrim() {
+        val dir = folder.newFolder()
+        var now = 1_800_000_000_000L
+        val start = now
+        val ref = PlaylistRef("source", "generation", 0, "stable")
+        NativeGuideDisk(dir) { now }.write(ref, "42", listOf(
+            StalkerApi.EpgEntry("a", start, start + 3600000L, "A", null, false),
+            StalkerApi.EpgEntry("b", start + 3600000L, start + 7200000L, "B", null, true)))
+        val disk = NativeGuideDisk(dir) { now }
+        val cache = StalkerGuideCache(disk) { 0L }
+        val window = GuideWindow(start, start + 7200000L)
+        assertEquals(2, cache.cached(ref, "42", window, 0)!!.programmes.size)
+        assertEquals(1L, disk.readCount())
+        assertEquals(2, cache.cachedNowNext(ref, "42", GuideWindow(start + 30000L, start + 7200000L), 0)!!.programmes.size)
+        assertEquals(1L, disk.readCount())
+        cache.trimMemory()
+        assertNotNull(cache.cached(ref, "42", window, 0))
+        assertEquals(2L, disk.readCount())
+        now += 24L * 3600000L
+        assertNull(cache.cached(ref, "42", window, 0))
+    }
+
     @Test fun expiredNativeSnapshotIsNotReturned() {
         val dir = folder.newFolder()
         var now = 1_800_000_000_000L
