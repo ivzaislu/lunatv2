@@ -47,6 +47,17 @@ class PlaybackSession(
     private var requestedSpeed = 1f
     private var recoveredAudioPreferences: PlaybackPreferences? = null
     private var watchdog: StreamWatchdog? = null
+    // Keep references to the immutable track result, not a second track list.
+    private var restoredChoices: List<TrackChoice>? = null
+    private var restoredManual: Set<TrackKind>? = null
+    private var restoredDisabled: Boolean? = null
+    private fun invalidateTrackRestore() {
+        restoredChoices = null
+        restoredManual = null
+        restoredDisabled = null
+    }
+    private fun PlayPhase.controllable() = this == PlayPhase.PLAYING ||
+        this == PlayPhase.PAUSED || this == PlayPhase.BUFFERING
 
     fun start(launch: PlaybackLaunch) {
         check(!released)
@@ -69,6 +80,7 @@ class PlaybackSession(
     private fun connect(launch: PlaybackLaunch) {
         job?.cancel()
         val ticket = ++generation
+        invalidateTrackRestore()
         engine.stop()
         val request = launch.request
         val offset = archiveOffsetMs
@@ -92,6 +104,7 @@ class PlaybackSession(
                     if (archive != null && resume > 0L)
                         pendingArchiveResumeMs = resume.coerceIn(0L, ArchiveSeekPolicy.duration(archive) - offset)
                     val effective = recoveredAudioPreferences ?: launch.preferences
+                    invalidateTrackRestore()
                     engine.play(stream, request.kind, effective.copy(quality = quality ?: launch.preferences.quality,
                         audioLanguage = requestedAudio, subtitleLanguage = requestedSubtitles),
                         if (archive != null) 0L else resume)
@@ -134,7 +147,7 @@ class PlaybackSession(
                         // Only a fixed, known timeline is safe to use as an EPG clock.
                         if (programme != null && !playback.dynamicWindow &&
                             (playback.durationMs ?: 0L) > 0L &&
-                            playback.phase in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING, PlayPhase.ENDED) &&
+                            (playback.phase.controllable() || playback.phase == PlayPhase.ENDED) &&
                             playback.positionMs >= ArchiveSeekPolicy.duration(programme) - offset) {
                             observed = playback.copy(phase = PlayPhase.ENDED,
                                 positionMs = ArchiveSeekPolicy.duration(programme) - offset,
@@ -236,6 +249,7 @@ class PlaybackSession(
         if (mutable.value.stage != ConnectionStage.ACTIVE) return false
         if (choice != null && (choice.kind != kind || choice !in engine.state.value.tracks)) return false
         if (!engine.selectTrack(kind, choice)) return false
+        invalidateTrackRestore()
         if (choice == null) {
             if (kind == TrackKind.AUDIO) rememberedTracks.remove(kind) else rememberedTracks[kind] = null
         } else {
@@ -250,6 +264,7 @@ class PlaybackSession(
         if (value == requestedAudio && !resetManual) return
         requestedAudio = value
         rememberedTracks.remove(TrackKind.AUDIO)
+        invalidateTrackRestore()
         pendingAudio = true
         updateLanguages()
     }
@@ -257,6 +272,7 @@ class PlaybackSession(
         if (value == requestedSubtitles && !resetManual) return
         requestedSubtitles = value
         rememberedTracks.remove(TrackKind.SUBTITLE)
+        invalidateTrackRestore()
         pendingSubtitles = true
         updateLanguages()
     }
@@ -268,25 +284,44 @@ class PlaybackSession(
     }
     private fun applyLanguages() {
         val playback = engine.state.value
-        if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) return
+        if (!playback.phase.controllable()) return
         if ((pendingAudio || playback.audioPreference != requestedAudio) && engine.setAudioLanguage(requestedAudio)) pendingAudio = false
         if ((pendingSubtitles || playback.subtitlePreference != requestedSubtitles) && engine.setSubtitleLanguage(requestedSubtitles)) pendingSubtitles = false
     }
     private fun restoreTracks() {
+        if (rememberedTracks.isEmpty()) return
+        val initial = engine.state.value
+        if (!initial.phase.controllable()) { invalidateTrackRestore(); return }
+        if (restoredChoices === initial.tracks && restoredManual == initial.manualTracks &&
+            restoredDisabled == initial.subtitlesDisabled) return
+        var attempted = false
         for ((kind, identity) in rememberedTracks) {
             val playback = engine.state.value
-            if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) continue
+            if (!playback.phase.controllable()) { attempted = true; continue }
             if (identity == null) {
-                if (kind == TrackKind.SUBTITLE && !playback.subtitlesDisabled) engine.selectTrack(kind, null)
+                if (kind == TrackKind.SUBTITLE && !playback.subtitlesDisabled) {
+                    attempted = true
+                    engine.selectTrack(kind, null)
+                }
             } else {
                 val match = identity.uniqueChoice(kind, playback.tracks) ?: continue
-                if (!match.selected || kind !in playback.manualTracks) engine.selectTrack(kind, match)
+                if (!match.selected || kind !in playback.manualTracks) {
+                    attempted = true
+                    engine.selectTrack(kind, match)
+                }
             }
         }
+        // Unavailable/ambiguous choices need no search until tracks change.
+        // Failed or asynchronous commands still retry on the existing monitor.
+        if (!attempted) {
+            restoredChoices = initial.tracks
+            restoredManual = initial.manualTracks
+            restoredDisabled = initial.subtitlesDisabled
+        } else invalidateTrackRestore()
     }
     private fun applySpeed() {
         val playback = engine.state.value
-        if (playback.phase !in listOf(PlayPhase.PLAYING, PlayPhase.PAUSED, PlayPhase.BUFFERING)) return
+        if (!playback.phase.controllable()) return
         val supported = PlaybackSpeedPolicy.supported(playback.kind, playback.seekable, playback.durationMs, playback.canSetSpeed)
         val target = PlaybackSpeedPolicy.effective(requestedSpeed, supported)
         if (playback.speed != target) engine.setPlaybackSpeed(target)
@@ -311,6 +346,7 @@ class PlaybackSession(
         launch = null
         recoveredAudioPreferences = null
         rememberedTracks.clear()
+        invalidateTrackRestore()
         lastPosition = null
         archiveOffsetMs = 0L
         pendingArchiveResumeMs = 0L

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lunatv.player.playback.*
@@ -33,7 +34,6 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = owner.session
-    val state by session.state.collectAsStateWithLifecycle()
     val exit by rememberUpdatedState(onExit)
     val graph = (context.applicationContext as LunaApplication).graph
     val settings = graph.settings
@@ -81,7 +81,19 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
             if (!wasSet) window?.clearFlags(keep)
         }
     }
-    LaunchedEffect(refresh, prefs.autoFrameRate, state) { refresh?.update(PlaybackSpeedPolicy.allowAfr(prefs.autoFrameRate, state.playback.speed), state) }
+    // AFR needs elapsed-time stability sampling even when the picture is
+    // unchanged. Keep it independent of Compose position/statistics updates.
+    LaunchedEffect(refresh, prefs.autoFrameRate, session, lifecycle) {
+        val display = refresh ?: return@LaunchedEffect
+        if (!prefs.autoFrameRate) { display.restore(); return@LaunchedEffect }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val state = session.state.value
+                display.update(PlaybackSpeedPolicy.allowAfr(true, state.playback.speed), state)
+                delay(300L)
+            }
+        }
+    }
     LaunchedEffect(session, prefs.vodSpeed) { session.setPlaybackSpeed(prefs.vodSpeed) }
     LaunchedEffect(session, prefs.quality) { session.setQuality(prefs.quality) }
     LaunchedEffect(session, prefs.audioLanguage) { session.setAudioLanguage(prefs.audioLanguage) }
@@ -151,7 +163,7 @@ internal fun FullscreenPlayer(launch: PlaybackLaunch, owner: PlaybackOwner, onOp
     val favorites by favoriteKeys.collectAsStateWithLifecycle(initialValue = emptySet())
     val item = launch.libraryItem?.takeIf { launch.request.kind == app.lunatv.core.PlaybackKind.LIVE }
     var favoriteBusy by remember { mutableStateOf(false) }
-    PlayerSurface(session, state, prefs, info = launch.info, onOpenSettings = onOpenSettings,
+    PlayerSurface(session, prefs, info = launch.info, onOpenSettings = onOpenSettings,
         liveTarget = live, onSelectLive = { queue, index -> owner.selectLive(queue, index, prefs) }, onNavigate = onNavigate,
         onLastLive = if (owner.previousLive != null) ({ owner.lastLive(prefs) }) else null,
         isFavorite = item != null && item.key in favorites,

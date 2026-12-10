@@ -7,6 +7,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -34,7 +37,7 @@ private enum class Overlay { NONE, INFO, OPTIONS }
 private enum class Picker { AUDIO, SUBTITLE, PICTURE, QUALITY, SPEED, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, SUBTITLE_SIZE }
 
 @Composable
-internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null,
+internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences, onSettings: ((PlaybackPreferences) -> PlaybackPreferences) -> Unit, info: PlaybackInfo? = null, onZap: ((Int) -> Boolean)? = null, onOpenSettings: (() -> Unit)? = null,
                            liveTarget: LiveTarget? = null, onSelectLive: (LiveZap, Int) -> Unit = { _, _ -> },
                            onNavigate: ((Section) -> Unit)? = null, onLastLive: (() -> Boolean)? = null,
                            isFavorite: Boolean = false, onFavorite: (() -> Unit)? = null,
@@ -43,6 +46,18 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                            onReturnLive: (() -> Boolean)? = null, archiveProgramme: GuideProgramme? = null,
                            archiveNeighbours: ArchiveNeighbours = ArchiveNeighbours(),
                            onArchiveNeighbour: ((GuideProgramme) -> Unit)? = null, onExit: () -> Unit) {
+    var overlay by remember { mutableStateOf(if (prefs.osdOnStart) Overlay.INFO else Overlay.NONE) }
+    var interaction by remember { mutableIntStateOf(0) }
+    var picker by remember { mutableStateOf<Picker?>(null) }
+    var stats by remember { mutableStateOf(false) }
+    var channels by remember { mutableStateOf(false) }
+    var guide by remember { mutableStateOf(false) }
+    val motionVisible = !channels && !guide && (stats || overlay != Overlay.NONE)
+    val uiFlow = remember(session, motionVisible) {
+        session.state.map { if (motionVisible) it else it.withoutMotion() }.distinctUntilChanged()
+    }
+    val sessionState by uiFlow.collectAsStateWithLifecycle(
+        initialValue = session.state.value.let { if (motionVisible) it else it.withoutMotion() })
     val state = sessionState.playback
     val waiting = sessionState.waiting
     val ended = sessionState.stage == ConnectionStage.FINISHED && state.phase == PlayPhase.ENDED
@@ -50,12 +65,6 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     // Natural completion is handled by FullscreenPlayer. No end/Stop dialog,
     // even while the next episode is being resolved.
     val terminal = error || ended
-    var overlay by remember { mutableStateOf(if (prefs.osdOnStart) Overlay.INFO else Overlay.NONE) }
-    var interaction by remember { mutableIntStateOf(0) }
-    var picker by remember { mutableStateOf<Picker?>(null) }
-    var stats by remember { mutableStateOf(false) }
-    var channels by remember { mutableStateOf(false) }
-    var guide by remember { mutableStateOf(false) }
     fun openChannels() { if (liveTarget != null) { guide = false; channels = true; overlay = Overlay.NONE } }
     fun openGuide() { if (liveTarget != null) { channels = false; guide = true; overlay = Overlay.NONE } }
     val picture = prefs.picture
@@ -77,11 +86,18 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
     val seekLimit = if (archive != null) {
         if (serverSeek) maxOf(ArchiveSeekPolicy.serverLimit(archive, serverStep), nativeEnd ?: 0L) else nativeEnd
     } else state.durationMs?.takeIf { finite && state.seekable && it > 0 }
-    val seekPosition = if (archive != null) {
-        val local = if (!state.dynamicWindow && (state.durationMs ?: 0L) > 0L)
-            state.positionMs.coerceIn(0L, ArchiveSeekPolicy.duration(archive) - archiveOffset) else 0L
-        archiveOffset + local
-    } else state.positionMs
+    // Read the real session position at the moment of a remote action.
+    // The hidden-OSD projection intentionally omits fast-moving counters.
+    fun currentSeekPosition(): Long {
+        val actual = session.state.value
+        val playback = actual.playback
+        return if (archive != null) {
+            val offset = actual.archiveOffsetMs
+            val local = if (!playback.dynamicWindow && (playback.durationMs ?: 0L) > 0L)
+                playback.positionMs.coerceIn(0L, ArchiveSeekPolicy.duration(archive) - offset) else 0L
+            offset + local
+        } else playback.positionMs
+    }
     val canSeek = seekLimit != null && !waiting && !terminal
     val options = overlay == Overlay.OPTIONS
     val showControls = !ended && (options || error)
@@ -193,8 +209,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     lastSeekEvent = native.eventTime
                     val direction = if (event.key == Key.DirectionRight) 1 else -1
                     pendingSeek = if (archive != null && serverSeek && serverStep > 1000L)
-                        ArchiveSeekPolicy.moveTarget(archive, pendingSeek ?: seekPosition, direction, (native.eventTime - native.downTime).coerceAtLeast(0L), archiveOffset, nativeEnd, serverStep)
-                    else SeekPolicy.move(pendingSeek ?: seekPosition, seekLimit ?: 0L,
+                        ArchiveSeekPolicy.moveTarget(archive, pendingSeek ?: currentSeekPosition(), direction, (native.eventTime - native.downTime).coerceAtLeast(0L), archiveOffset, nativeEnd, serverStep)
+                    else SeekPolicy.move(pendingSeek ?: currentSeekPosition(), seekLimit ?: 0L,
                         direction, (native.eventTime - native.downTime).coerceAtLeast(0L))
                     show(Overlay.OPTIONS)
                     focusTimeline = true
@@ -302,8 +318,8 @@ internal fun PlayerSurface(session: PlaybackSession, sessionState: SessionState,
                     val items = buildList {
                         add(OsdItem("transport", transportLabel, null, if (playing) OsdIcon.PAUSE else OsdIcon.PLAY) { toggle() })
                         if (finite && state.seekable && !canSeek) {
-                            add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(state.positionMs - 10000); interaction++ })
-                            add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(state.positionMs + 10000); interaction++ })
+                            add(OsdItem("backward", "−10 s", null, OsdIcon.BACKWARD) { session.seekTo(session.state.value.playback.positionMs - 10000); interaction++ })
+                            add(OsdItem("forward", "+10 s", null, OsdIcon.FORWARD) { session.seekTo(session.state.value.playback.positionMs + 10000); interaction++ })
                         }
                         if (archive != null && onArchiveNeighbour != null) {
                             archiveNeighbours.previous?.let { entry ->

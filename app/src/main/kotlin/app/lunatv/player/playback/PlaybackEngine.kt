@@ -49,6 +49,13 @@ data class PlaybackState(
     val configuredEncodedAudio: Boolean = false,
 )
 
+/** Presentation-only projection when no timeline or diagnostics are visible.
+ * Engine/session retain full state for watchdog, history and actual seek commands. */
+internal fun SessionState.withoutMotion(): SessionState = copy(playback = playback.copy(
+    positionMs = 0L, bufferedMs = 0L, droppedFrames = null, renderedFramesPerSecond = null,
+    downloadBitsPerSecond = null, downloadedBytes = null, estimatedBandwidthBitsPerSecond = null
+))
+
 /** Main-thread interface, one instance per playback session/pane.
  * Provider resolution belongs to the controller, not the renderer.
  */

@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
@@ -51,6 +52,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
     private var audioFailure = false
     private var configuredAudio: AtomicReference<ConfiguredAudioOutput?>? = null
     private var trackEpoch = 0L
+    private var trackSnapshot: TrackSnapshot? = null
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
     private var receivedBytes: AtomicLong? = null
@@ -162,7 +164,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             surface?.let { p.setVideoSurfaceView(it) }
             p.addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
-                    if (this@Media3Engine.player === p) { trackEpoch++; refreshState() }
+                    if (this@Media3Engine.player === p) { trackEpoch++; trackSnapshot = null }
+                    // onEvents delivers the consolidated update after the individual callbacks.
                 }
                 override fun onCues(cueGroup: CueGroup) {
                     if (this@Media3Engine.player === p) captionState.value = cueGroup.cues
@@ -275,13 +278,30 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         refreshState()
     }
 
-    private fun manualKinds(p: ExoPlayer): Set<TrackKind> = TrackKind.entries.filter { kind ->
+    private data class TrackSnapshot(val epoch: Long, val tracks: Tracks,
+        val parameters: TrackSelectionParameters, val choices: List<TrackChoice>,
+        val manual: Set<TrackKind>, val subtitlesDisabled: Boolean)
+
+    /** Media3 track groups and selection parameters are immutable. Rebuild only
+     * on track/parameter changes, including commands issued before onEvents. */
+    private fun trackInfo(p: ExoPlayer): TrackSnapshot {
+        val tracks = p.currentTracks
+        val params = p.trackSelectionParameters
+        trackSnapshot?.let { saved ->
+            if (saved.epoch == trackEpoch && saved.tracks === tracks &&
+                (saved.parameters === params || saved.parameters == params)) return saved
+        }
+        return TrackSnapshot(trackEpoch, tracks, params, choices(tracks), manualKinds(tracks, params),
+            C.TRACK_TYPE_TEXT in params.disabledTrackTypes).also { trackSnapshot = it }
+    }
+
+    private fun manualKinds(tracks: Tracks, params: TrackSelectionParameters): Set<TrackKind> = TrackKind.entries.filter { kind ->
         val type = if (kind == TrackKind.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
-        p.currentTracks.groups.any { it.type == type && p.trackSelectionParameters.overrides.containsKey(it.mediaTrackGroup) }
+        tracks.groups.any { it.type == type && params.overrides.containsKey(it.mediaTrackGroup) }
     }.toSet()
 
-    private fun choices(p: ExoPlayer): List<TrackChoice> = buildList {
-        p.currentTracks.groups.forEachIndexed { g, group ->
+    private fun choices(tracks: Tracks): List<TrackChoice> = buildList {
+        tracks.groups.forEachIndexed { g, group ->
             val kind = when (group.type) {
                 C.TRACK_TYPE_AUDIO -> TrackKind.AUDIO
                 C.TRACK_TYPE_TEXT -> TrackKind.SUBTITLE
@@ -312,6 +332,11 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             else -> PlayPhase.IDLE
         }
         val size = p.videoSize
+        val tracks = trackInfo(p)
+        val duration = p.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+        val seekable = p.isCurrentMediaItemSeekable
+        val video = p.videoFormat
+        val audio = p.audioFormat
         val counters = p.videoDecoderCounters?.also { it.ensureUpdated() }
         if (previousCounters !== counters) { previousCounters = counters; renderRate.reset() }
         val now = SystemClock.elapsedRealtime()
@@ -321,23 +346,23 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             ?.takeIf { phase == PlayPhase.PLAYING && surface != null })
         val output = configuredAudio?.get()
         mutable.value = PlaybackState(phase, kind, failure, p.currentPosition.coerceAtLeast(0),
-            p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCurrentMediaItemSeekable,
+            duration, seekable,
             size.width, size.height, size.pixelWidthHeightRatio,
-            tracks = choices(p),
+            tracks = tracks.choices,
             audioPreference = audioPreference,
             subtitlePreference = subtitlePreference,
-            manualTracks = manualKinds(p),
-            subtitlesDisabled = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes,
-            frameRate = p.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 },
-            audioCodec = p.audioFormat?.sampleMimeType,
-            videoCodec = p.videoFormat?.sampleMimeType,
+            manualTracks = tracks.manual,
+            subtitlesDisabled = tracks.subtitlesDisabled,
+            frameRate = video?.frameRate?.takeIf { it.isFinite() && it > 0 },
+            audioCodec = audio?.sampleMimeType,
+            videoCodec = video?.sampleMimeType,
             bufferedMs = p.totalBufferedDuration.coerceAtLeast(0),
             playbackExpected = p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
-            videoBitrate = p.videoFormat?.bitrate?.takeIf { it > 0 },
+            videoBitrate = video?.bitrate?.takeIf { it > 0 },
             droppedFrames = counters?.droppedBufferCount?.coerceAtLeast(0),
             videoDecoder = videoDecoder, audioDecoder = audioDecoder,
-            audioSampleRate = p.audioFormat?.sampleRate?.takeIf { it > 0 },
-            audioChannels = p.audioFormat?.channelCount?.takeIf { it > 0 },
+            audioSampleRate = audio?.sampleRate?.takeIf { it > 0 },
+            audioChannels = audio?.channelCount?.takeIf { it > 0 },
             speed = p.playbackParameters.speed,
             renderedFramesPerSecond = rendered,
             downloadBitsPerSecond = download?.times(8.0),
@@ -347,8 +372,8 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
             audioFailure = audioFailure,
             configuredPcmChannels = output?.pcmChannels,
             configuredEncodedAudio = output?.encoded == true,
-            canSetSpeed = PlaybackSpeedPolicy.supported(kind, p.isCurrentMediaItemSeekable,
-                p.duration.takeIf { it > 0 && it != C.TIME_UNSET }, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
+            canSetSpeed = PlaybackSpeedPolicy.supported(kind, seekable,
+                duration, p.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)))
     }
     private fun disposePlayer() {
         val p = player
@@ -363,6 +388,7 @@ class Media3Engine(context: Context) : PlaybackEngine, CaptionOutput {
         downloadRate.reset()
         renderRate.reset()
         trackEpoch++
+        trackSnapshot = null
         captionState.value = emptyList()
         p?.release()
     }

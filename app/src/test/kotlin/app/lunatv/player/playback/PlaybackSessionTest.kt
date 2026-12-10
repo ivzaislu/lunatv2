@@ -451,6 +451,58 @@ class PlaybackSessionTest {
         } finally { session.release() }
     }
 
+    @Test fun unchangedManualTrackSnapshotIsNotScannedOnEveryMonitorTick() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = FakeEngine()
+        val session = PlaybackSession(engine, dispatcher, dispatcher)
+        val identity = TrackIdentity.from("ru", "Main", "audio/ac3", 6, 48000, 0)
+        val choice = TrackChoice(1, 0, 0, TrackKind.AUDIO, "RU", "ru", false, identity)
+        try {
+            engine.tracksOnPlay = listOf(choice)
+            session.start(launch()); runCurrent()
+            assertTrue(session.selectTrack(TrackKind.AUDIO, choice))
+            val selected = engine.state.value.tracks.single().copy(label = "Updated label")
+            var reads = 0
+            val stable = object : AbstractList<TrackChoice>() {
+                override val size = 1
+                override fun get(index: Int): TrackChoice {
+                    require(index == 0)
+                    reads++
+                    return selected
+                }
+            }
+            engine.state.value = engine.state.value.copy(tracks = stable)
+            advanceTimeBy(300); runCurrent()
+            val baseline = reads
+            repeat(5) {
+                engine.state.value = engine.state.value.copy(positionMs = (it + 1) * 300L)
+                advanceTimeBy(300); runCurrent()
+            }
+            assertEquals(baseline, reads)
+            val selections = engine.trackSelections.size
+            engine.state.value = engine.state.value.copy(manualTracks = emptySet())
+            advanceTimeBy(300); runCurrent()
+            assertEquals(selections + 1, engine.trackSelections.size)
+        } finally { session.release() }
+    }
+
+    @Test fun hiddenOsdProjectionIgnoresMovingCountersButPreservesPlaybackCapabilities() {
+        val initial = SessionState(ConnectionStage.ACTIVE, PlaybackState(
+            phase = PlayPhase.PLAYING, kind = PlaybackKind.ARCHIVE,
+            durationMs = 120000L, seekable = true, width = 1920, height = 1080,
+            playbackExpected = true, positionMs = 3000L, bufferedMs = 5000L,
+            renderedFramesPerSecond = 25.0, downloadedBytes = 100L),
+            archiveOffsetMs = 60000L, archiveServerSeek = true)
+        val moved = initial.copy(playback = initial.playback.copy(
+            positionMs = 6000L, bufferedMs = 4000L, downloadedBytes = 200L,
+            droppedFrames = 2, downloadBitsPerSecond = 1200.0, renderedFramesPerSecond = 24.9))
+        assertEquals(initial.withoutMotion(), moved.withoutMotion())
+        assertNotEquals(initial.withoutMotion(), moved.copy(playback = moved.playback.copy(phase = PlayPhase.BUFFERING)).withoutMotion())
+        assertNotEquals(initial.withoutMotion(), moved.copy(playback = moved.playback.copy(seekable = false)).withoutMotion())
+        assertNotEquals(initial.withoutMotion(), moved.copy(archiveOffsetMs = 90000L).withoutMotion())
+        assertEquals(6000L, moved.playback.positionMs)
+    }
+
     @Test fun trackChoiceRestoresAfterReconnectWithReorderedTracksAndNewEpoch() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = FakeEngine()
