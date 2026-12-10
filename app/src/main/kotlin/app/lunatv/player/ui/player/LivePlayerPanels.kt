@@ -310,7 +310,8 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                             val focus = if (level == LiveLevel.CHANNELS) channelFocus else menuFocus
                             repeat(10) {
                                 withFrameNanos {}
-                                if (level == LiveLevel.CHANNELS && actualFocus.intValue == targetIndex) return@LaunchedEffect
+                                if (level == LiveLevel.CHANNELS && actualFocus.intValue >= 0 &&
+                                    (actualFocus.intValue == targetIndex || focusedIndex != targetIndex)) return@LaunchedEffect
                                 val requested = runCatching { focus.requestFocus() }.isSuccess
                                 if (level != LiveLevel.CHANNELS && requested) return@LaunchedEffect
                             }

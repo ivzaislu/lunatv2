@@ -20,7 +20,7 @@ class LivePageReuseTest {
         val retained = retainLivePage(first.associateWith(::schedule), second)
         assertEquals(25, retained.size)
         val missing = missingLivePageRefs(second, retained, 0)
-        assertEquals((50 until 75).map { ref(it) }, missing)
+        assertEquals((50 until 75).toList(), missing.map { it.ordinal })
         assertEquals(50, mergeLivePage(retained, second, missing.map(::schedule)).size)
     }
 
@@ -29,12 +29,14 @@ class LivePageReuseTest {
         val empty = ref(1)
         val previous = mapOf(old to schedule(old), empty to GuideSchedule(GuideChannelKey(empty.sourceId, empty.stableId), emptyList()))
         assertTrue(retainLivePage(previous, listOf(ref(0, "new"), empty)).isEmpty())
+        assertTrue(retainLivePage(previous, listOf(PlaylistRef("source", "g", 8, old.stableId))).isEmpty())
+        assertTrue(retainLivePage(previous, listOf(PlaylistRef("other", "g", 0, old.stableId))).isEmpty())
     }
 
     @Test fun visibleMissingRowsAreFirstAndUnrequestedResultsAreDropped() {
         val refs = (0 until 5).map { ref(it) }
-        assertEquals(listOf(ref(3), ref(4), ref(0), ref(1), ref(2)), missingLivePageRefs(refs, emptyMap(), 3))
+        assertEquals(listOf(3, 4, 0, 1, 2), missingLivePageRefs(refs, emptyMap(), 3).map { it.ordinal })
         val merged = mergeLivePage(mapOf(ref(8) to schedule(ref(8))), refs, listOf(schedule(ref(0)), schedule(ref(9))))
-        assertEquals(setOf(ref(0)), merged.keys)
+        assertEquals(setOf(refs[0]), merged.keys)
     }
 }

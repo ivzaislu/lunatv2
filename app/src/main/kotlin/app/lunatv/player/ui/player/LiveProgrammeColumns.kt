@@ -108,7 +108,8 @@ internal fun LiveProgrammeColumns(row: PlaylistListing, repository: XmltvGuideRe
         if (active) {
             repeat(10) {
                 withFrameNanos {}
-                if (actualFocus.intValue == index) return@LaunchedEffect
+                if (actualFocus.intValue >= 0 &&
+                    (actualFocus.intValue == index || selectedIndex.value != index)) return@LaunchedEffect
                 runCatching { focus.requestFocus() }
             }
         }
