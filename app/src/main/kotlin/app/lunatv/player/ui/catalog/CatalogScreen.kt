@@ -58,7 +58,12 @@ private fun PlaylistRef?.sameChannel(other: PlaylistRef?): Boolean =
 internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) -> Unit, onManage: () -> Unit,
                            vm: CatalogViewModel = viewModel(), libraryVm: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val settings = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph.settings
+    val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
+    val settings = graph.settings
+    LaunchedEffect(state.rows.isNotEmpty(), state.loading, state.filtering) {
+        if (state.rows.isNotEmpty() && !state.loading && !state.filtering)
+            graph.startup.channels(state.rows.size)
+    }
     val appearance by settings.appearance.collectAsStateWithLifecycle(initialValue = app.lunatv.core.AppearancePreferences())
     val drawer = LocalLeftDrawer.current
     fun openGroups() { drawer?.groups() }
@@ -187,7 +192,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         }
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.sources.isEmpty()) {
+        if (!state.sourcesLoaded) {
+            Text(stringResource(R.string.catalog_loading), color = C.Secondary)
+        } else if (state.sources.isEmpty()) {
             Text(stringResource(R.string.catalog_empty), color = C.Secondary, fontSize = 17.sp)
             TvButton(stringResource(R.string.playlists), onManage)
         } else {
@@ -218,7 +225,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 }
             }
             if (!searching && !state.loading && !state.filtering && state.rows.isNotEmpty()) {
-                val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
                 val repository = remember(state.allRows, graph) { graph.guideRepository(state.allRows) }
                 val initial = remember(state.sourceId, state.revision, state.groupId, state.query) {
                     val playing = owner.launch?.liveTarget?.ref?.takeIf { owner.mode == PlaybackMode.PREVIEW }

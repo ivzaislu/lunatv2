@@ -30,3 +30,17 @@ internal val Diagnostics = DiagnosticLogger { Log.i("LunaDiagnostics", it) }
 /** Low-volume EPG lifecycle messages are enabled in debug and performance builds.
  * Separate tag from opt-in detailed app diagnostics; no provider URLs or titles. */
 internal val EpgDiagnostics = DiagnosticLogger { Log.i("LunaEPG", it) }.apply { enabled = true }
+
+/** Once per process graph, numeric-only time to the first non-empty live UI state.
+ * These are composition milestones, not frame presentation or network benchmarks. */
+internal class StartupTrace(private val clock: () -> Long, private val sink: (String) -> Unit) {
+    private val started = clock()
+    private val channelsMarked = java.util.concurrent.atomic.AtomicBoolean()
+    private val epgMarked = java.util.concurrent.atomic.AtomicBoolean()
+    fun channels(count: Int) = mark("CHANNELS_READY", count, channelsMarked)
+    fun epg(count: Int) = mark("CACHED_EPG_READY", count, epgMarked)
+    private fun mark(event: String, count: Int, seen: java.util.concurrent.atomic.AtomicBoolean) {
+        if (count > 0 && seen.compareAndSet(false, true))
+            sink("$event ELAPSED_MS=${(clock() - started).coerceAtLeast(0)} ROWS=$count")
+    }
+}

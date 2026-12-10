@@ -280,6 +280,8 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     private fun requestCleanup() { cleanupSignal.trySend(Unit) }
     init {
         importScope?.launch {
+            // Give the initial published EPG read priority over retired-generation deletes.
+            delay(3_000)
             requestCleanup() // resume work after a previous process was killed
             for (signal in cleanupSignal) {
                 try {

@@ -30,6 +30,7 @@ class LunaApplication : Application() {
     }
 }
 class AppGraph(app: Application) {
+    internal val startup = StartupTrace(android.os.SystemClock::elapsedRealtime) { android.util.Log.i("LunaStartup", it) }
     private val database by lazy { Room.databaseBuilder(app, LunaDatabase::class.java, "luna.db").addMigrations(CredentialsMigration.fromV4()).fallbackToDestructiveMigrationFrom(1, 2, 3).build() }
     private val cipher by lazy { ConnectionCipher() }
     val sources by lazy { SourceRepository(database, cipher) }
@@ -102,6 +103,8 @@ class AppGraph(app: Application) {
               catch (_: Exception) { /* UI can retry normally. */ }
         }
         historyScope.launch {
+            // Defer disposable-file maintenance, not source validation or UI reads.
+            delay(3_000)
             catalogReader.sources.collect { current ->
                 try { catalogReader.trimIndexes(current.map { it.sourceId to it.generation }.toSet()) }
                 catch (e: CancellationException) { throw e }
@@ -112,6 +115,7 @@ class AppGraph(app: Application) {
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }
         historyScope.launch {
+            delay(3_000)
             while (true) {
                 try { vodCategories.prune() }
                 catch (e: CancellationException) { throw e }
@@ -120,6 +124,7 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            delay(3_000)
             sources.sources.collect { current ->
                 try { vodCategories.pruneSources(current.map { it.id }.toSet()) }
                 catch (e: CancellationException) { throw e }
@@ -127,6 +132,7 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            delay(3_000)
             settings.guideFeeds.collect { urls ->
                 if (urls.isEmpty()) {
                     try { epgCache.mutex.withLock { epgCache.pruneFeeds(emptySet()); epgCache.clear(GLOBAL_EPG_SCOPE) } }
@@ -136,6 +142,7 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            delay(3_000)
             sources.sources.collect { current ->
                 try {
                     val keep = current.map { it.id }.toSet()

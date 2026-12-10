@@ -15,6 +15,34 @@ class CatalogBrowserTest {
         (0 until source.entries).map { PlaylistSeed(it, "Channel $it", if (it % 2 == 0) "Even" else null,
             null, "tvg-$it", "key-$it") })
 
+    @Test fun initialSourcesAndPoliciesTriggerOneLoadAndLaterPolicyChangeReloads() = runTest {
+        var loads = 0
+        val browser = CatalogBrowser(this) { loads++; delay(100); index(it) }
+        assertFalse(browser.state.value.sourcesLoaded)
+        browser.activate()
+        val available = listOf(source())
+        browser.sources(available, reloadPolicies = true)
+        runCurrent()
+        assertTrue(browser.state.value.sourcesLoaded)
+        advanceUntilIdle()
+        assertEquals(1, loads)
+        assertEquals(101, browser.state.value.resultCount)
+        browser.sources(available, reloadPolicies = true)
+        advanceUntilIdle()
+        assertEquals(2, loads)
+        browser.sources(available)
+        advanceUntilIdle()
+        assertEquals(2, loads)
+    }
+
+    @Test fun emptySourcesAreDistinguishedFromStartup() = runTest {
+        val browser = CatalogBrowser(this) { index(it) }
+        assertFalse(browser.state.value.sourcesLoaded)
+        browser.sources(emptyList())
+        assertTrue(browser.state.value.sourcesLoaded)
+        assertTrue(browser.state.value.sources.isEmpty())
+    }
+
     @Test fun sourceGroupPageAndFocusAreRestoredAcrossPlayerExit() = runTest {
         val browser = CatalogBrowser(this) { index(it) }
         browser.sources(listOf(source()))

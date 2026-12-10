@@ -21,7 +21,8 @@ internal data class CatalogBrowseState(
     val focusedId: String? = null,
     val query: CatalogQuery = CatalogQuery(),
     val resultCount: Int = 0,
-    val filtering: Boolean = false
+    val filtering: Boolean = false,
+    val sourcesLoaded: Boolean = false
 )
 
 /** Main-thread owner. Late loads cannot overwrite a newer source/generation or a closed screen. */
@@ -58,17 +59,19 @@ internal class CatalogBrowser(
     private fun selectedSources(state: CatalogBrowseState): List<CatalogSource> =
         if (allSelected) state.sources else state.sources.filter { it.sourceId == state.sourceId }
 
-    fun sources(sources: List<CatalogSource>) {
+    fun sources(sources: List<CatalogSource>, reloadPolicies: Boolean = false) {
         val old = mutable.value
         val before = selectedSources(old)
         val selected = if (allSelected) null else sources.firstOrNull { it.sourceId == old.sourceId } ?: sources.firstOrNull()
-        mutable.value = old.copy(sources = sources, sourceId = selected?.sourceId)
+        mutable.value = old.copy(sources = sources, sourceId = selected?.sourceId, sourcesLoaded = true)
         if (sources.isEmpty()) {
             epoch++; job?.cancel(); index = null; invalidateFilter()
-            mutable.value = CatalogBrowseState(sources = sources)
+            mutable.value = CatalogBrowseState(sources = sources, sourcesLoaded = true)
         } else if (before != selectedSources(mutable.value)) {
             if (selected?.sourceId != old.sourceId)
                 mutable.value = mutable.value.copy(groupId = null, focusedId = null, page = 0, query = CatalogQuery())
+            refresh()
+        } else if (reloadPolicies) {
             refresh()
         }
     }

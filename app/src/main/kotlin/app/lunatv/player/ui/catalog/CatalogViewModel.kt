@@ -49,8 +49,9 @@ internal class CatalogViewModel(application: Application) : AndroidViewModel(app
                     // applied to the settings list, not guessed for channel navigation.
                     PlaylistSort.TYPE -> sources
                 }
-                browser.sources(ordered)
-                if (changed) browser.refresh()
+                // Apply the source list and group policy in one transaction on the main owner.
+                // The first settings emission must not cancel an index load it just started.
+                browser.sources(ordered, reloadPolicies = changed)
             }
         }
     }

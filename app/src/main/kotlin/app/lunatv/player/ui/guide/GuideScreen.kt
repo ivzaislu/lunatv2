@@ -52,6 +52,7 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -144,6 +145,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
     var loading by remember(repository, feeds, refreshRequest) { mutableStateOf(true) }
     var handledRefresh by remember(repository) { mutableIntStateOf(refreshRequest) }
     var handledReset by remember(repository) { mutableIntStateOf(returnToNow) }
+    // The automatic screen refresh may start only after the initial local read attempt.
+    val firstLocalRead = remember(repository, feeds) { CompletableDeferred<Unit>() }
 
     LaunchedEffect(repository, keys, baseWindow, feeds, mappings, cacheRevision) {
         try {
@@ -155,6 +158,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 val quick = repository.cachedSchedules(visible, baseWindow)
                 if (quick != null) {
                     cached = quick
+                    firstLocalRead.complete(Unit)
                     val remaining = keys.filterNot { it in visible }
                     val rest = repository.cachedSchedules(remaining, baseWindow)
                     if (rest != null && repository.cacheRevision.value == cacheRevision) cached = quick + rest
@@ -164,11 +168,13 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { cached = null }
         finally { cacheReadComplete = true }
+        firstLocalRead.complete(Unit)
     }
     // XMLTV stays source-wide. Native Stalker rows are loaded on demand below,
     // because they do not have a source-wide SQLite publication.
     LaunchedEffect(repository, feeds, refreshRequest) {
         try {
+            firstLocalRead.await()
             if (handledRefresh != refreshRequest) {
                 handledRefresh = refreshRequest
                 repository.requestRefresh()
@@ -180,6 +186,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
         finally { loading = false }
     }
     val schedules = remember(cached) { cached.orEmpty().associateBy { it.channel } }
+    LaunchedEffect(cached, embedded) {
+        if (embedded) graph.startup.epg(cached.orEmpty().count { it.programmes.isNotEmpty() })
+    }
     val archiveRefs = remember(channels, batchStart) {
         val from = batchStart.coerceIn(0, channels.size)
         channels.subList(from, minOf(channels.size, from + 50)).map { it.ref }
