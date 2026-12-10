@@ -21,7 +21,7 @@ internal fun ChannelPreview(owner: PlaybackOwner, modifier: Modifier) {
     val state by owner.session.state.collectAsStateWithLifecycle()
     val current = owner.launch ?: return
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-        VideoHost(owner.session.engine, state.playback, current.preferences.picture, Modifier.fillMaxSize(),
+        VideoHost(owner.session.engine, state.playback.videoAspectRatio(), current.preferences.picture, Modifier.fillMaxSize(),
             subtitleSize = current.preferences.subtitleTextSize)
         if (state.waiting || state.playback.phase == PlayPhase.BUFFERING || state.playback.phase == PlayPhase.ERROR) {
             val label = when {

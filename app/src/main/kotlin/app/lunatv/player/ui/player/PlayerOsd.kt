@@ -48,7 +48,7 @@ internal enum class OsdIcon { PLAY, PAUSE, BACKWARD, FORWARD, STOP, PICTURE, INF
 internal class OsdItem(val id: String, val title: String, val detail: String?, val icon: OsdIcon, val action: () -> Unit)
 
 @Composable
-internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences(), liveRef: PlaylistRef? = null) {
+internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: Boolean = false, appearance: AppearancePreferences = AppearancePreferences(), liveRef: PlaylistRef? = null, largeLiveInfo: Boolean = false) {
     val context = LocalContext.current
     val clock by produceState(initialValue = System.currentTimeMillis(), key1 = appearance.showOsdClock) {
         if (appearance.showOsdClock) while (true) { value = System.currentTimeMillis(); delay(1000) }
@@ -69,7 +69,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                     info?.title?.takeIf { it.isNotBlank() }?.take(160) ?: stringResource(
                         if (info == null) R.string.test_playback else R.string.catalog_channel_title)).joinToString("  "),
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (state.kind == PlaybackKind.ARCHIVE) C.Accent else C.Text, fontSize = if (liveRef != null) 24.sp else if (compact) 20.sp else 23.sp,
+                    color = if (state.kind == PlaybackKind.ARCHIVE) C.Accent else C.Text, fontSize = if (liveRef != null) (if (largeLiveInfo) 28.sp else 24.sp) else if (compact) 20.sp else 23.sp,
                     fontWeight = if (liveRef != null) FontWeight.Bold else FontWeight.SemiBold)
                 val badges = listOfNotNull(
                     state.height.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else it.toString() + "p" },
@@ -81,7 +81,7 @@ internal fun OsdInfo(state: PlaybackState, info: PlaybackInfo? = null, compact: 
                         .padding(horizontal = 8.dp, vertical = 2.dp), color = C.Secondary, fontSize = 12.sp)
                 }
             }
-            if (liveRef != null && state.kind == PlaybackKind.LIVE) GuideNowNextBlock(liveRef, compact = true)
+            if (liveRef != null && state.kind == PlaybackKind.LIVE) GuideNowNextBlock(liveRef, compact = true, largeText = largeLiveInfo)
         }
         if (appearance.showOsdClock) Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }
@@ -103,7 +103,7 @@ internal fun OsdProgress(state: PlaybackState) {
 
 /** OSD dimensions use the same reference TV canvas (960 dp wide) at different display densities. */
 @Composable
-internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean = false, raisedInfo: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
@@ -111,7 +111,7 @@ internal fun OsdCanvas(opacity: Int, modifier: Modifier = Modifier, vod: Boolean
         CompositionLocalProvider(LocalDensity provides scaled) {
             Column(Modifier.fillMaxWidth()
                 .then(if (vod) Modifier.background(Color.Black.copy(alpha = opacity / 100f)) else Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = opacity / 100f))))
-                .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 40.dp, bottom = 18.dp),
+                .padding(start = 24.dp, end = 24.dp, top = if (vod) 16.dp else 40.dp, bottom = if (raisedInfo) 32.dp else 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
     }

@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
-internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false) {
+internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false, largeText: Boolean = false) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
     if (!prefs.showNowNext) return
@@ -70,7 +70,7 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         data.current?.let {
             Text(stringResource(R.string.guide_current, it.title), color = C.Accent,
-                fontSize = if (compact) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                fontSize = if (largeText) 16.sp else if (compact) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (prefs.showProgress && now >= it.startMs && now < it.endMs) {
                 val fraction = ((now - it.startMs).toDouble() / (it.endMs - it.startMs)).toFloat().coerceIn(0f, 1f)
                 Box(Modifier.fillMaxWidth().height(3.dp).background(C.Raised)) {
@@ -80,7 +80,7 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
         }
         data.next?.let {
             Text(stringResource(R.string.guide_next, it.title), color = C.Secondary,
-                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                fontSize = if (largeText) 16.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

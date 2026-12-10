@@ -285,10 +285,12 @@ internal fun PlayerSurface(session: PlaybackSession, prefs: PlaybackPreferences,
             true
         }
     }.focusRequester(screen).focusable()) {
-        VideoHost(session.engine, state, picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
+        VideoHost(session.engine, state.videoAspectRatio(), picture, Modifier.fillMaxSize(), subtitleSize = prefs.subtitleTextSize)
         if (!waiting && !terminal && overlay != Overlay.NONE) {
-            OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite) {
-                OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref)
+            val largeLiveInfo = overlay == Overlay.INFO && state.kind == PlaybackKind.LIVE && liveTarget != null
+            OsdCanvas(prefs.osdOpacity, Modifier.align(Alignment.BottomCenter), vod = finite, raisedInfo = largeLiveInfo) {
+                OsdInfo(state, info, compact = finite, appearance = appearance, liveRef = liveTarget?.ref,
+                    largeLiveInfo = largeLiveInfo)
                 if (canSeek || archive != null) {
                     PlaybackTimeline(state, pendingSeek, canSeek && options && picker == null, timeline, programme = archive,
                         archiveOffsetMs = archiveOffset, serverSeek = serverSeek, serverSeekStepMs = serverStep) { focused ->
