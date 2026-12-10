@@ -43,7 +43,11 @@ import app.lunatv.player.ui.components.LiveLogo
 import app.lunatv.player.ui.components.LiveLogoLookahead
 import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.player.ui.guide.halfHourStart
-import app.lunatv.player.ui.guide.mergeVisibleGuideSchedules
+import app.lunatv.player.data.GuideFeedConfiguration
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Size
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import app.lunatv.player.LunaApplication
 import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.ui.theme.LunaColors as C
@@ -87,8 +91,9 @@ internal fun LiveOverlayRow(label: String, onClick: () -> Unit, modifier: Modifi
                 if (supportingText != null) Text(supportingText, color = C.Accent, fontSize = 11.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 currentProgress?.let { progress ->
-                    Box(Modifier.fillMaxWidth().height(2.dp).background(C.Divider)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(C.Accent))
+                    Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+                        drawRect(C.Divider)
+                        drawRect(C.Accent, size = Size(size.width * progress.coerceIn(0f, 1f), size.height))
                     }
                 }
             }
@@ -113,10 +118,11 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
         if (selectedQueue === target.queue) target.index
         else selectedQueue.positionOf(target.ref)
     }
-    var focusedIndex by remember(selectedQueue, target.ref) { mutableIntStateOf(activeIndex.coerceAtLeast(0)) }
+    val focusedIndexState = remember(selectedQueue, target.ref) { mutableIntStateOf(activeIndex.coerceAtLeast(0)) }
+    var focusedIndex by focusedIndexState
     var epgFocused by remember(selectedQueue) { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    val focusedRow = rows.getOrNull(focusedIndex)
+    val focusedRow = if (epgFocused) rows.getOrNull(focusedIndex) else null
     val repository = remember(graph, rows) { graph.guideRepository(rows) }
     val channelFocus = remember { FocusRequester() }
     val channelList = rememberLazyListState(initialFirstVisibleItemIndex = activeIndex.coerceAtLeast(0))
@@ -124,6 +130,18 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
     val openedAt = remember { System.currentTimeMillis() }
     var now by remember { mutableLongStateOf(openedAt) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    // Keep at most one page while switching between the list and the small EPG.
+    // All settings that can change XMLTV ownership invalidate retained data.
+    val feeds by graph.settings.guideFeedConfiguration.collectAsStateWithLifecycle(initialValue = GuideFeedConfiguration(emptyList()))
+    val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val selections by graph.settings.playlistGuideSelections.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val versions by graph.liveLogoVersions.collectAsStateWithLifecycle()
+    val revision by repository.cacheRevision.collectAsStateWithLifecycle()
+    val start = halfHourStart(now)
+    val window = remember(start) { GuideWindow(start, start + GuideTimeline.WINDOW_MS) }
+    var pageSchedules by remember(repository, window, feeds, mappings, selections, versions, revision) {
+        mutableStateOf<Map<PlaylistRef, GuideSchedule>>(emptyMap())
+    }
     fun close(action: (() -> Unit)? = null) {
         if (closing) return
         closing = true
@@ -151,7 +169,7 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                     when {
                         epgFocused && left -> epgFocused = false
                         epgFocused -> Unit
-                        level == LiveLevel.CHANNELS && right && focusedRow != null -> epgFocused = true
+                        level == LiveLevel.CHANNELS && right && rows.getOrNull(focusedIndex) != null -> epgFocused = true
                         level == LiveLevel.CHANNELS && left -> level = LiveLevel.GROUPS
                         level == LiveLevel.GROUPS && right -> level = LiveLevel.CHANNELS
                         level == LiveLevel.GROUPS && left && onNavigate != null -> level = LiveLevel.MAIN
@@ -186,41 +204,49 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                         val menuFocus = remember { FocusRequester() }
                         val menuList = rememberLazyListState()
                         val list = if (level == LiveLevel.CHANNELS) channelList else menuList
+                        val actualFocus = remember { mutableIntStateOf(-1) }
                         val active = when (level) {
-                            LiveLevel.CHANNELS -> focusedIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
+                            LiveLevel.CHANNELS -> 0
                             LiveLevel.GROUPS -> groups.indexOfFirst { it.id == group } + 1
                             LiveLevel.MAIN -> 0
                         }
                         // Read current programmes only for the visible page and its neighbours.
                         // The published cache is the sole source; scrolling never requests a refresh.
                         val programmes = if (level == LiveLevel.CHANNELS) {
-                            val feeds by graph.settings.guideFeeds.collectAsStateWithLifecycle(initialValue = emptyList())
-                            val mappings by graph.settings.guideMappings.collectAsStateWithLifecycle(initialValue = emptyMap())
-                            val revision by repository.cacheRevision.collectAsStateWithLifecycle()
-                            val page by remember(channelList) { derivedStateOf { (channelList.firstVisibleItemIndex / 25) * 25 } }
+                            val page by remember(channelList) { derivedStateOf(structuralEqualityPolicy()) { (channelList.firstVisibleItemIndex / 25) * 25 } }
                             val refs = remember(rows, page) {
                                 val start = page.coerceIn(0, rows.size)
                                 rows.subList(start, minOf(rows.size, start + 50)).map { it.ref }
                             }
-                            // Share the same half-hour-aligned window as the grid.
-                            // The clock updates progress locally, not the database key.
-                            val start = halfHourStart(now)
-                            val window = remember(start) { GuideWindow(start, start + GuideTimeline.WINDOW_MS) }
-                            var schedules by remember(repository, window, feeds, mappings, revision) {
-                                mutableStateOf<List<GuideSchedule>>(emptyList())
-                            }
-                            LaunchedEffect(repository, refs, window, feeds, mappings, revision) {
+                            LaunchedEffect(repository, refs, window, feeds, mappings, selections, versions, revision) {
                                 try {
-                                    val result = repository.cachedVisibleSchedules(refs, channelList.firstVisibleItemIndex - page,
-                                        window) { visible ->
-                                        schedules = mergeVisibleGuideSchedules(schedules, visible, refs)
+                                    val overlap = retainLivePage(pageSchedules, refs)
+                                    // Native provider schedules have their own cache lifetime.
+                                    // Only positive XMLTV schedules can bypass a new read.
+                                    val reusableSources = overlap.keys.groupBy { it.sourceId to it.generation }
+                                        .filterValues { part ->
+                                            graph.catalogReader.guideConfiguration(part.first()) != null
+                                        }.keys
+                                    currentCoroutineContext().ensureActive()
+                                    if (repository.cacheRevision.value != revision) return@LaunchedEffect
+                                    pageSchedules = overlap.filterKeys { (it.sourceId to it.generation) in reusableSources }
+                                    val missing = missingLivePageRefs(refs, pageSchedules,
+                                        channelList.firstVisibleItemIndex - page)
+                                    if (missing.isNotEmpty()) {
+                                        val result = repository.cachedVisibleSchedules(missing, 0, window) { visible ->
+                                            if (repository.cacheRevision.value == revision)
+                                                pageSchedules = mergeLivePage(pageSchedules, refs, visible)
+                                        }
+                                        currentCoroutineContext().ensureActive()
+                                        if (repository.cacheRevision.value == revision && result != null)
+                                            pageSchedules = mergeLivePage(pageSchedules, refs, result)
                                     }
-                                    if (repository.cacheRevision.value == revision) schedules = result.orEmpty()
                                 } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { /* Keep already loaded visible schedules. */ }
+                                catch (_: Exception) { /* Keep only compatible, already loaded visible schedules. */ }
                             }
-                            remember(schedules, now) {
-                                schedules.mapNotNull { schedule ->
+                            remember(pageSchedules, refs, now) {
+                                val wanted = refs.toSet()
+                                pageSchedules.filterKeys { it in wanted }.values.mapNotNull { schedule ->
                                     GuidePolicy.current(schedule, now)?.let { schedule.channel to it }
                                 }.toMap()
                             }
@@ -237,9 +263,16 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                                     val progress = programme?.takeIf { guidePrefs.showProgress }?.let {
                                         ((now - it.startMs).toDouble() / (it.endMs - it.startMs)).toFloat().coerceIn(0f, 1f)
                                     }
-                                    LiveOverlayRow(listOfNotNull(number, title).joinToString(" · "), { selectChannel(i) },
-                                        Modifier.then(if (i == focusedIndex) Modifier.focusRequester(channelFocus) else Modifier)
-                                            .onFocusChanged { if (it.isFocused) focusedIndex = i },
+                                    val label = remember(number, title) { listOfNotNull(number, title).joinToString(" · ") }
+                                    val restoreFocus by remember(focusedIndexState, i) {
+                                        derivedStateOf(structuralEqualityPolicy()) { focusedIndexState.intValue == i }
+                                    }
+                                    LiveOverlayRow(label, { selectChannel(i) },
+                                        Modifier.then(if (restoreFocus) Modifier.focusRequester(channelFocus) else Modifier)
+                                            .onFocusChanged {
+                                                if (it.isFocused) { actualFocus.intValue = i; focusedIndex = i }
+                                                else if (actualFocus.intValue == i) actualFocus.intValue = -1
+                                            },
                                         selected = i == activeIndex,
                                         symbol = if (i == activeIndex) "▶" else "",
                                         supportingText = programme?.title.orEmpty(),
@@ -271,9 +304,16 @@ internal fun LiveChannelPanel(target: LiveTarget, onSelect: (LiveZap, Int) -> Un
                             if (level == LiveLevel.CHANNELS && rows.isEmpty()) return@LaunchedEffect
                             // Reuse the channel list state after EPG closes; do not jump to the top.
                             withFrameNanos {}
-                            if (list.layoutInfo.visibleItemsInfo.none { it.index == active }) list.scrollToItem(active)
+                            val targetIndex = if (level == LiveLevel.CHANNELS)
+                                focusedIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0)) else active
+                            if (list.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) list.scrollToItem(targetIndex)
                             val focus = if (level == LiveLevel.CHANNELS) channelFocus else menuFocus
-                            repeat(10) { withFrameNanos {}; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect }
+                            repeat(10) {
+                                withFrameNanos {}
+                                if (level == LiveLevel.CHANNELS && actualFocus.intValue == targetIndex) return@LaunchedEffect
+                                val requested = runCatching { focus.requestFocus() }.isSuccess
+                                if (level != LiveLevel.CHANNELS && requested) return@LaunchedEffect
+                            }
                         }
                     }
                 }
