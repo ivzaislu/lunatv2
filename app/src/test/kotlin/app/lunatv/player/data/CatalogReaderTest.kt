@@ -233,6 +233,25 @@ class CatalogReaderTest {
         assertNull(reader.logo(row.ref))
     }
 
+    @Test fun logoRouteValidationRejectsChangedConnectionAndDisabledOrReimportedSource() = runBlocking {
+        val ticket = publish(listOf(entry(0)))
+        val reader = CatalogReader(db)
+        val ref = reader.index(CatalogSource(source.id, source.name, ticket.generation, 1))
+            .page(null, 0).single().ref
+        val version = db.catalog().logoVersions().first().single()
+        assertTrue(reader.isPublished(ref, version.revision))
+        assertFalse(reader.isPublished(ref, null))
+        db.sources().updateConnection(ConnectionRow(source.id, "https://list.test/m3u", revision = "changed"))
+        assertFalse(reader.isPublished(ref, version.revision))
+        assertTrue(reader.isPublished(ref, "changed"))
+        db.sources().setEnabled(source.id, false)
+        assertFalse(reader.isPublished(ref, "changed"))
+        assertTrue(db.catalog().logoVersions().first().isEmpty())
+        db.sources().setEnabled(source.id, true)
+        publish(listOf(entry(0)))
+        assertFalse(reader.isPublished(ref, "changed"))
+    }
+
     @Test fun guideMetadataIsSharedByBatchAndSingleChannelReads() = runBlocking {
         val ticket = publish(listOf(entry(0), entry(1)))
         val reader = CatalogReader(db) { listOf("https://example.test/guide.xml") }

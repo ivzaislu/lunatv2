@@ -44,6 +44,7 @@ class CatalogGuideSourceRow(val kind: String, val entries: Int, val revision: St
 }
 class CatalogGuideRow(val ordinal: Int, val title: String, val tvgId: String?, val tvgName: String?)
 class CatalogLogoRow(val ordinal: Int, val logo: String?)
+data class CatalogLogoVersion(val sourceId: String, val generation: String, val revision: String)
 
 class CatalogArchiveRow(val ordinal: Int, val url: String, val catchupType: String?,
     val catchupSource: String?, val catchupDays: Int?, val catchupCorrection: String?) {
@@ -67,6 +68,18 @@ interface CatalogDao {
         AND r.publishedGeneration IS NOT NULL AND r.entries > 0
         ORDER BY s.name COLLATE NOCASE, s.id""")
     fun available(): Flow<List<CatalogSource>>
+    // One shared lightweight observer, not a connection/credential read per row.
+    @Query("""SELECT s.id AS sourceId,r.publishedGeneration AS generation,c.revision
+        FROM sources s JOIN catalog_runs r ON r.sourceId=s.id JOIN connections c ON c.sourceId=s.id
+        WHERE s.enabled=1 AND s.loadLive=1 AND s.kind IN ('M3U','XTREAM','STALKER')
+        AND r.publishedGeneration IS NOT NULL AND r.entries BETWEEN 1 AND 100000""")
+    fun logoVersions(): Flow<List<CatalogLogoVersion>>
+    @Query("""SELECT EXISTS(SELECT 1 FROM sources s JOIN catalog_runs r ON r.sourceId=s.id
+        JOIN connections c ON c.sourceId=s.id
+        WHERE s.id=:id AND s.enabled=1 AND s.loadLive=1 AND s.kind IN ('M3U','XTREAM','STALKER')
+        AND r.publishedGeneration=:generation AND r.entries BETWEEN 1 AND 100000
+        AND :ordinal>=0 AND :ordinal<r.entries AND c.revision=:revision)""")
+    fun logoVersionValid(id: String, generation: String, ordinal: Int, revision: String): Boolean
     @Query("""SELECT e.* FROM catalog_entries e JOIN catalog_runs r ON r.sourceId = e.sourceId
         AND r.publishedGeneration = e.generation
         WHERE e.sourceId = :id AND e.generation = :generation AND e.ordinal = :ordinal""")

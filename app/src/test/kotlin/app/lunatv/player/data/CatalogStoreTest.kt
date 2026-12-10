@@ -81,7 +81,10 @@ class CatalogStoreTest {
             assertEquals(endpoint + "live/login/private-password/42.m3u8", reader.resolve(row.ref).url)
             val guide = reader.guideInput(listOf(row.ref))!!
             assertTrue(guide.authenticatedXmltv)
-            assertEquals(listOf(endpoint + "xmltv.php?username=login&password=private-password"), guide.urls)
+            assertTrue(guide.urls.isEmpty())
+            assertNotNull(guide.automaticRevision)
+            assertEquals(listOf(endpoint + "xmltv.php?username=login&password=private-password"),
+                reader.guideDownloadUrls(row.ref, guide))
             assertFalse(guide.fingerprint(row.ref).contains("private-password"))
             assertNull(db.catalog().run("xc")?.headerJson)
             val now = 1_800_000_000_000L

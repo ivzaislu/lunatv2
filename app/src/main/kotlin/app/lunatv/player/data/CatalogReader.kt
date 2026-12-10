@@ -408,6 +408,12 @@ internal class CatalogReader(
         result
     }
 
+    /** Lightweight generation validation for a resolved RAM logo route. */
+    suspend fun isPublished(ref: PlaylistRef, connectionRevision: String?): Boolean = withContext(Dispatchers.IO) {
+        connectionRevision != null &&
+            dao.logoVersionValid(ref.sourceId, ref.generation, ref.ordinal, connectionRevision)
+    }
+
     /** Published rows only; no credential reads, channel list allocation or network. */
     suspend fun logoCounts(sourceId: String): CatalogLogoCounts = withContext(Dispatchers.IO) {
         dao.logoCounts(sourceId)

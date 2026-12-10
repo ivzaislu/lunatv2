@@ -89,6 +89,115 @@ class ArtworkLoaderTest {
         }
     }
 
+    private fun png() = java.util.Base64.getDecoder().decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg==")
+
+    private fun request(policy: app.lunatv.core.ChannelLogoSource = app.lunatv.core.ChannelLogoSource.PLAYLIST_ONLY) =
+        LiveLogoRequest("source", "generation", 0, "channel", policy, emptyList(), null, null, 0L)
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun liveLogoRouteReturnsDecodedBitmapWithoutResolvingMetadataAgain() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(png())))
+            var now = 1000L
+            val loader = ArtworkLoader(nowMs = { now })
+            val key = request()
+            val url = server.url("/logo.png").toString()
+            var resolves = 0
+            val image = loader.loadLive(key, false) { resolves++; url }
+            assertNotNull(image)
+            assertSame(image, loader.cachedLive(key))
+            assertSame(image, loader.loadLive(key, false) { error("Must reuse resolved route") })
+            assertEquals(1, resolves)
+            assertEquals(1, server.requestCount)
+            assertNull(loader.cachedLive(key.copy(generation = "new")))
+            assertNull(loader.cachedLive(key.copy(publication = 1L)))
+            assertNull(loader.cachedLive(key.copy(policy = app.lunatv.core.ChannelLogoSource.EPG_ONLY)))
+            now += 900_000L
+            assertNull(loader.cachedLive(key))
+            loader.trimMemory()
+            assertNull(loader.cachedLive(key))
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun cacheOnlyFallbackDoesNotSuppressUnknownPreferredImage() = runBlocking {
+        MockWebServer().use { server ->
+            val dir = java.nio.file.Files.createTempDirectory("logo-route").toFile()
+            try {
+                val preferred = server.url("/preferred.png").toString()
+                val fallback = server.url("/fallback.png").toString()
+                val disk = ArtworkDiskCache(dir)
+                disk.write(app.lunatv.core.ArtworkPolicy.cacheKey("epg-live", fallback, 128), true, png(), 60_000L)
+                val loader = ArtworkLoader(disk = disk)
+                val key = request(app.lunatv.core.ChannelLogoSource.PLAYLIST_FIRST)
+                fun url(origin: app.lunatv.core.LogoOrigin) =
+                    if (origin == app.lunatv.core.LogoOrigin.PLAYLIST) preferred else fallback
+                val local = loader.loadLive(key, true) { url(it) }
+                assertNotNull(local)
+                assertNull(loader.cachedLive(key))
+                assertEquals(0, server.requestCount)
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(png())))
+                val loaded = loader.loadLive(key, false) { url(it) }
+                assertNotNull(loaded)
+                assertNotSame(local, loaded)
+                assertSame(loaded, loader.cachedLive(key))
+                assertEquals("/preferred.png", server.takeRequest().path)
+                assertEquals(1, server.requestCount)
+            } finally { dir.deleteRecursively() }
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun vodEvictionDoesNotEvictLiveBitmapWithinSameTotalBudget() = runBlocking {
+        MockWebServer().use { server ->
+            val bytes = png()
+            val sample = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)!!
+            val weight = sample.allocationByteCount
+            sample.recycle()
+            repeat(4) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(bytes))) }
+            val loader = ArtworkLoader(ramBytes = weight * 2)
+            val key = request()
+            val logo = loader.loadLive(key, false) { server.url("/logo.png").toString() }
+            assertNotNull(logo)
+            repeat(3) { i ->
+                assertNotNull(loader.load("vod:source", listOf(server.url("/vod-$i.png").toString()), 128))
+            }
+            assertSame(logo, loader.cachedLive(key))
+            assertEquals(4, server.requestCount)
+            loader.trimMemory()
+            assertNull(loader.cachedLive(key))
+        }
+    }
+
+    @Test fun twoSlowVodRequestsLeaveATransportSlotForLiveLogo() = runBlocking {
+        MockWebServer().use { server ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    if (request.path != "/live.png") release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = "vod:source"
+            val urls = (0..100).map { server.url("/vod-$it.png").toString() }
+                .distinctBy { (app.lunatv.core.ArtworkPolicy.cacheKey(scope, it, 128).hashCode() and Int.MAX_VALUE) % 64 }
+                .take(3)
+            assertEquals(3, urls.size)
+            val loader = ArtworkLoader()
+            val vod = urls.map { url -> async { loader.load(scope, listOf(url), 128) } }
+            try {
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (server.requestCount < 2) kotlinx.coroutines.delay(10)
+                }
+                kotlinx.coroutines.withTimeout(2_000) {
+                    assertNull(loader.load("epg-live", listOf(server.url("/live.png").toString()), 128, channelLogo = true))
+                }
+                assertEquals(3, server.requestCount)
+            } finally { release.countDown(); vod.awaitAll() }
+        }
+    }
+
     @Test fun concurrentMissingLogosShareOneRequestAndRetryAfterExpiry() = runBlocking {
         MockWebServer().use { server ->
             repeat(8) { server.enqueue(MockResponse().setResponseCode(404)) }

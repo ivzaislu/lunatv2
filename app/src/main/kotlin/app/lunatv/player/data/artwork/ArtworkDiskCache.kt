@@ -59,16 +59,19 @@ internal class ArtworkDiskCache(private val directory: File,
         while (p.bytes > p.limit || p.entries.size > p.maxEntries) remove(p, p.entries.keys.first())
     }
 
-    @Synchronized fun usage(): Usage {
-        // Explicit diagnostics snapshot only. Normal cold reads bypass directory scans.
-        try { initialize(logos); initialize(vod) } catch (_: Exception) { /* disposable cache */ }
-        return Usage(logos.bytes + vod.bytes, logoLimit + vodLimit)
+    fun usage(): Usage {
+        // Never hold both partition locks, including during diagnostics.
+        fun bytes(p: Partition) = synchronized(p) {
+            try { initialize(p) } catch (_: Exception) { /* disposable cache */ }
+            p.bytes
+        }
+        return Usage(bytes(logos) + bytes(vod), logoLimit + vodLimit)
     }
 
-    @Synchronized fun read(key: String, live: Boolean): Hit? {
+    fun read(key: String, live: Boolean): Hit? {
         require(validKey(key))
         val p = part(live)
-        return try {
+        return synchronized(p) { try {
             // A cold hit needs only this file, not a scan of thousands of cached images.
             val file = path(p, key)
             if (!file.exists() && !File(file.path + ".bak").exists()) {
@@ -102,14 +105,15 @@ internal class ArtworkDiskCache(private val directory: File,
                 if (old != null) p.entries[key] = old.copy(used = now)
             }
             hit
-        } catch (_: Exception) { remove(p, key); null }
+        } catch (_: Exception) { remove(p, key); null } }
     }
 
-    @Synchronized fun write(key: String, live: Boolean, bytes: ByteArray, ttlMs: Long) {
+    fun write(key: String, live: Boolean, bytes: ByteArray, ttlMs: Long) {
         require(validKey(key))
         val p = part(live)
         if (bytes.size !in 1..ArtworkPolicy.MAX_BYTES || ttlMs <= 0 ||
             HEADER_BYTES + bytes.size > p.limit) return
+        synchronized(p) {
         val file = path(p, key)
         val atomic = AtomicFile(file)
         var raw: FileOutputStream? = null
@@ -134,10 +138,13 @@ internal class ArtworkDiskCache(private val directory: File,
             p.bytes += file.length()
             prune(p)
         } catch (_: Exception) { raw?.let(atomic::failWrite) }
+        }
     }
 
-    @Synchronized fun discard(key: String, live: Boolean) {
-        require(validKey(key)); remove(part(live), key)
+    fun discard(key: String, live: Boolean) {
+        require(validKey(key))
+        val p = part(live)
+        synchronized(p) { remove(p, key) }
     }
     companion object {
         private const val VERSION = 1
