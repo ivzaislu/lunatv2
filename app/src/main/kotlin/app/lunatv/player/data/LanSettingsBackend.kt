@@ -57,14 +57,8 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     /** Read only saved category counts. Category memberships may overlap and
      * are not unique movie/series totals. No provider requests from rendering. */
     private fun vportalCounts(source: Source, pair: Pair<VodCategorySummary?, VodCategorySummary?>?): List<String> = buildList {
-        val movies = pair?.first?.endpointCounts?.get("vod")
-        val series = pair?.second?.endpointCounts?.get("series")
-        val memberships = (if (source.loadMovies) pair?.first else pair?.second)
-            ?.endpointCounts?.get("vportal_memberships")
-        if (source.loadMovies && movies != null) add(context.getString(R.string.playlist_movies, movies.toString()))
-        if (source.loadSeries && series != null) add(context.getString(R.string.playlist_series, series.toString()))
-        if (memberships != null || isEmpty())
-            add(context.getString(R.string.vportal_memberships, memberships?.toString() ?: "—"))
+        val memberships = pair?.first?.endpointCounts?.get("vportal_memberships")
+        add(context.getString(R.string.vportal_memberships, memberships?.toString() ?: "—"))
     }
     // EPG already has its own cache import mutex. Playlist operations are app-owned.
     @Volatile private var guideJob: Job? = null
@@ -251,9 +245,13 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                 body.append("</details>")
             }
             if (kind == SourceKind.M3U) hidden("live", "1") else {
-                if (kind != SourceKind.VPORTAL) check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
-                check(label(R.string.nav_movies), "movies", source?.loadMovies ?: true)
-                check(label(R.string.nav_series), "series", source?.loadSeries ?: true)
+                if (kind == SourceKind.VPORTAL)
+                    check(label(R.string.nav_vportal_catalog), "movies", source == null || source.loadMovies || source.loadSeries)
+                else {
+                    check(label(R.string.nav_tv), "live", source?.loadLive ?: true)
+                    check(label(R.string.nav_movies), "movies", source?.loadMovies ?: true)
+                    check(label(R.string.nav_series), "series", source?.loadSeries ?: true)
+                }
             }
             acknowledge()
             endForm()
@@ -377,12 +375,15 @@ internal class LanSettingsBackend(private val context: Context, private val grap
     private suspend fun source(id: String): Source = graph.sources.sources.first().firstOrNull { it.id == id } ?: errorValue()
     private fun kinds(s: Source): List<MediaKind> = buildList {
         if (supportsLive(s)) add(MediaKind.LIVE)
-        if (s.kind in vodKinds) {
+        if (s.kind == SourceKind.VPORTAL) {
+            if (s.loadMovies || s.loadSeries) add(MediaKind.MOVIE)
+        } else if (s.kind in vodKinds) {
             if (s.loadMovies) add(MediaKind.MOVIE)
             if (s.loadSeries) add(MediaKind.SERIES)
         }
     }
-    private fun kindLabel(kind: MediaKind) = label(when (kind) {
+    private fun kindLabel(kind: MediaKind, source: Source) = if (source.kind == SourceKind.VPORTAL)
+        label(R.string.nav_vportal_catalog) else label(when (kind) {
         MediaKind.LIVE -> R.string.nav_tv; MediaKind.MOVIE -> R.string.nav_movies; else -> R.string.nav_series
     })
     private data class Group(val id: String, val name: String)
@@ -1062,7 +1063,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             }
                             "group-types" -> {
                                 heading(label(R.string.playlist_manage_groups))
-                                kinds(s).forEach { kind -> link("groups/${s.id}/${kind.name}/0", kindLabel(kind)) }
+                                kinds(s).forEach { kind -> link("groups/${s.id}/${kind.name}/0", kindLabel(kind, s)) }
                             }
                             "policy" -> {
                                 require(supportsVod(s))
@@ -1082,7 +1083,7 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                                 val block = if (parts[0] == "groupblock") parts[3] else null
                                 val blocks = rows.groupBy { GroupPrefix.code(it.name) }
                                 val prefixes = blocks.keys.filterNotNull().sorted()
-                                heading(s.name + " · " + kindLabel(kind) + (block?.let { " · " + if (it == "OTHER") label(R.string.groups_other) else it } ?: ""))
+                                heading(s.name + " · " + kindLabel(kind, s) + (block?.let { " · " + if (it == "OTHER") label(R.string.groups_other) else it } ?: ""))
                                 if (block == null && rows.isNotEmpty()) {
                                     flag(label(R.string.playlist_show_new_groups), "new", p.showNew)
                                     flag(label(R.string.playlist_group_sort), "alphabetical", p.alphabetical)

@@ -72,6 +72,14 @@ internal fun SourceContentSettings(source: Source, busy: Boolean, error: SourceE
                                    first: FocusRequester,
                                    onChange: (app.lunatv.core.MediaKind, Boolean) -> Unit) {
     val count = listOf(source.loadLive, source.loadMovies, source.loadSeries).count { it }
+    if (source.kind == SourceKind.VPORTAL) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
+            SettingRow(stringResource(R.string.nav_vportal_catalog), {}, Modifier.focusRequester(first),
+                checked = source.loadMovies || source.loadSeries, enabled = false)
+            ErrorLine(error)
+        }
+        return
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(D.MenuRowGap)) {
         SettingRow(stringResource(R.string.nav_tv), { onChange(app.lunatv.core.MediaKind.LIVE, !source.loadLive) },
             Modifier.focusRequester(first), checked = source.loadLive,
@@ -133,14 +141,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
         if (source.loadLive) parts.add(stringResource(R.string.playlist_channels, saved?.entries?.toString() ?: "—"))
         val pair = counts[source.id]
         if (source.kind == SourceKind.VPORTAL) {
-            val movieCount = pair?.first?.endpointCounts?.get("vod")
-            val seriesCount = pair?.second?.endpointCounts?.get("series")
-            val memberships = (if (source.loadMovies) pair?.first else pair?.second)
-                ?.endpointCounts?.get("vportal_memberships")
-            if (source.loadMovies && movieCount != null) parts.add(stringResource(R.string.playlist_movies, movieCount.toString()))
-            if (source.loadSeries && seriesCount != null) parts.add(stringResource(R.string.playlist_series, seriesCount.toString()))
-            if (memberships != null || parts.isEmpty())
-                parts.add(stringResource(R.string.vportal_memberships, memberships?.toString() ?: "—"))
+            val memberships = pair?.first?.endpointCounts?.get("vportal_memberships")
+            parts.add(stringResource(R.string.vportal_memberships, memberships?.toString() ?: "—"))
             return parts.joinToString(" · ")
         }
         if (source.loadMovies && source.kind != SourceKind.M3U) {
@@ -321,7 +323,8 @@ internal fun SourceList(sources: List<Source>, busy: Boolean, error: SourceError
                         focusFor("groups"), symbol = "›")
                 if (source.kind in setOf(SourceKind.XTREAM, SourceKind.STALKER, SourceKind.VPORTAL))
                 SettingRow(stringResource(R.string.content_selection), { onEdit(source, SourceEditSection.CONTENT) },
-                    focusFor(SourceEditSection.CONTENT.name), value = listOfNotNull(
+                    focusFor(SourceEditSection.CONTENT.name), value = if (source.kind == SourceKind.VPORTAL)
+                         stringResource(R.string.nav_vportal_catalog) else listOfNotNull(
                         stringResource(R.string.nav_tv).takeIf { source.loadLive },
                         stringResource(R.string.nav_movies).takeIf { source.loadMovies },
                         stringResource(R.string.nav_series).takeIf { source.loadSeries }).joinToString(" · "), symbol = "›", enabled = !operationBusy)
@@ -582,10 +585,15 @@ internal fun SourceForm(kind: SourceKind, editing: SourceEdit?, busy: Boolean, e
             if (kind != SourceKind.VPORTAL) SettingRow(stringResource(R.string.nav_tv), { live = !live },
                 Modifier.then(if (section == SourceEditSection.CONTENT) Modifier.focusRequester(first) else Modifier),
                 checked = live, enabled = !busy)
-            SettingRow(stringResource(R.string.nav_movies), { movies = !movies },
-                Modifier.then(if (section == SourceEditSection.CONTENT && kind == SourceKind.VPORTAL) Modifier.focusRequester(first) else Modifier),
-                checked = movies, enabled = !busy)
-            SettingRow(stringResource(R.string.nav_series), { series = !series }, checked = series, enabled = !busy)
+            if (kind == SourceKind.VPORTAL) {
+                SettingRow(stringResource(R.string.nav_vportal_catalog), {
+                    val enabled = !(movies || series)
+                    movies = enabled; series = enabled
+                }, Modifier.focusRequester(first), checked = movies || series, enabled = !busy)
+            } else {
+                SettingRow(stringResource(R.string.nav_movies), { movies = !movies }, checked = movies, enabled = !busy)
+                SettingRow(stringResource(R.string.nav_series), { series = !series }, checked = series, enabled = !busy)
+            }
         }
         }
         if (invalid) ErrorLine(SourceError.INVALID)
