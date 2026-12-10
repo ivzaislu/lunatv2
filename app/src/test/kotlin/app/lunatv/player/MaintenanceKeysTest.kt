@@ -1,5 +1,6 @@
 package app.lunatv.player
 
+import app.lunatv.player.data.bindingWarmSources
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -7,6 +8,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MaintenanceKeysTest {
+    @Test fun bindingWarmIdentityIgnoresRenamesAndOrderButKeepsGenerationAndSize() {
+        val a = app.lunatv.player.data.CatalogSource("a", "First", "g1", 10)
+        val b = app.lunatv.player.data.CatalogSource("b", "Second", "g2", 20)
+        val original = listOf(a, b).bindingWarmSources()
+        assertEquals(original, listOf(b, a.copy(name = "Renamed")).bindingWarmSources())
+        org.junit.Assert.assertNotEquals(original, listOf(a.copy(generation = "g3"), b).bindingWarmSources())
+        org.junit.Assert.assertNotEquals(original, listOf(a.copy(entries = 11), b).bindingWarmSources())
+    }
+
     private data class Row(val id: String, val generation: String, val name: String)
 
     @Test fun sourceMaintenanceIgnoresPresentationAndOrder() = runBlocking {

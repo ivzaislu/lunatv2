@@ -822,8 +822,9 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
                 null else version
         }
 
-    /** Only match metadata, never read programme windows or acquire the import mutex.
-     * Each batch is atomic; a schedule-only publication leaves the pass valid. */
+    /** Only match metadata, never read programme windows. The background
+     * caller coordinates each bounded batch with the import mutex; visible
+     * guide reads remain independent. Schedule-only publication leaves the pass valid. */
     fun warmBindingBatch(version: String, fingerprint: String, input: GuideInput,
                          keys: List<app.lunatv.core.GuideChannelKey>): Boolean = transaction {
         require(keys.size <= 50 && input.shared)

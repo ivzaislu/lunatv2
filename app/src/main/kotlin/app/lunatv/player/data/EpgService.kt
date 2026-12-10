@@ -20,6 +20,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 
+/** EPG warm-pass identity excludes names and display order. */
+internal fun List<CatalogSource>.bindingWarmSources(): List<CatalogSource> =
+    map { it.copy(name = "") }.sortedBy { it.sourceId }
+
 internal class EpgNowNext(val current: GuideProgramme?, val next: GuideProgramme?) {
     override fun toString() = "EpgNowNext(redacted)"
 }
@@ -269,7 +273,8 @@ internal class EpgService(
      * A completed source/version is skipped after process restart and after
      * schedule-only refresh. The UI can use the same persistent cache immediately. */
     suspend fun warmBindingsWhileStarted() = withContext(Dispatchers.IO) {
-        sources.combine(revision) { catalogs, published -> catalogs to published }
+        sources.map { it.bindingWarmSources() }.distinctUntilChanged()
+            .combine(revision) { catalogs, published -> catalogs to published }
             .combine(feeds) { pair, urls -> Triple(pair.first, pair.second, urls) }
             .distinctUntilChanged().collectLatest { (catalogs, _, urls) ->
                 if (urls.isEmpty()) return@collectLatest
@@ -292,24 +297,31 @@ internal class EpgService(
         val probe = reader.guideConfiguration(ref(0))?.takeIf { it.shared } ?: return
         val fingerprint = probe.fingerprint(null)
         val scopes = probe.selectedScopes
-        val version = cache.pendingBindingPass(source, fingerprint, scopes) ?: return
+        val version = cache.mutex.withLock {
+            cache.pendingBindingPass(source, fingerprint, scopes)
+        } ?: return
         val started = System.nanoTime()
         var offset = 0
         while (offset < source.entries) {
             currentCoroutineContext().ensureActive()
             val batch = (offset until minOf(offset + 50, source.entries)).map(::ref)
-            val input = reader.guideInput(batch)?.takeIf {
-                it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
-            } ?: return
-            val keys = batch.map { GuideChannelKey(it.sourceId, it.stableId) }
-            if (!cache.warmBindingBatch(version, fingerprint, input, keys)) return
+            // Wait cancellably for an active import; hold the gate only for
+            // this bounded local batch, never for the whole warm pass or its yield.
+            val done = cache.mutex.withLock {
+                val input = reader.guideInput(batch)?.takeIf {
+                    it.shared && it.fingerprint(null) == fingerprint && it.selectedScopes == scopes
+                } ?: return@withLock false
+                val keys = batch.map { GuideChannelKey(it.sourceId, it.stableId) }
+                cache.warmBindingBatch(version, fingerprint, input, keys)
+            }
+            if (!done) return
             offset += batch.size
             // Yield between small database transactions, not while holding one.
             delay(25)
         }
         val fresh = reader.guideConfiguration(ref(0)) ?: return
         if (!fresh.shared || fresh.fingerprint(null) != fingerprint || fresh.selectedScopes != scopes) return
-        if (cache.completeBindingPass(source, version, fingerprint, scopes))
+        if (cache.mutex.withLock { cache.completeBindingPass(source, version, fingerprint, scopes) })
             EpgDiagnostics.event(DiagnosticEvent.EPG_BINDING_WARM, DiagnosticField.CHANNELS to offset.toLong(),
                 DiagnosticField.ELAPSED_MS to ((System.nanoTime() - started) / 1_000_000L))
     }

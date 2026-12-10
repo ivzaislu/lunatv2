@@ -171,7 +171,10 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
             finally { startupPending = false }
         }
     }
-    LaunchedEffect(graph, lifecycle) {
+    // Start the existing delayed EPG workers only after startup has resolved
+    // the local resume/ordinary-browser decision. No import is a startup dependency.
+    LaunchedEffect(graph, lifecycle, startupPending) {
+        if (startupPending) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { graph.epg.warmBindingsWhileStarted() }
             graph.epg.refreshWhileStarted()
