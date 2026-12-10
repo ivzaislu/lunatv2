@@ -7,10 +7,9 @@ import java.util.zip.CRC32
 
 /** Private, disposable compressed raster cache. The only persisted identity is a
  * SHA-256 digest; no URL, headers, cookies or provider response metadata.
- * All file operations are called on IO, with separate quotas for live and VOD. */
+ * Live picons only. VOD artwork is RAM-only; legacy VOD files are retired on IO. */
 internal class ArtworkDiskCache(private val directory: File,
                                 private val logoLimit: Long = 32L * 1024 * 1024,
-                                private val vodLimit: Long = 96L * 1024 * 1024,
                                 private val clock: () -> Long = System::currentTimeMillis) {
     class Hit(val bytes: ByteArray, val remainingMs: Long)
     data class Usage(val bytes: Long, val maxBytes: Long)
@@ -21,8 +20,6 @@ internal class ArtworkDiskCache(private val directory: File,
         val entries = LinkedHashMap<String, Entry>(64, .75f, true)
     }
     private val logos = Partition(File(directory, "live"), logoLimit, 4096)
-    private val vod = Partition(File(directory, "vod"), vodLimit, 2048)
-    private fun part(live: Boolean) = if (live) logos else vod
     private fun validKey(key: String) = key.length == 64 && key.all { it in '0'..'9' || it in 'a'..'f' }
     private fun path(p: Partition, key: String) = File(p.directory, "$key.img")
 
@@ -60,17 +57,29 @@ internal class ArtworkDiskCache(private val directory: File,
     }
 
     fun usage(): Usage {
-        // Never hold both partition locks, including during diagnostics.
-        fun bytes(p: Partition) = synchronized(p) {
-            try { initialize(p) } catch (_: Exception) { /* disposable cache */ }
-            p.bytes
+        return synchronized(logos) {
+            try { initialize(logos) } catch (_: Exception) { /* disposable cache */ }
+            Usage(logos.bytes, logoLimit)
         }
-        return Usage(bytes(logos) + bytes(vod), logoLimit + vodLimit)
+    }
+
+    /** Retire only known legacy files, including interrupted AtomicFile writes.
+     * The old hashed VOD partition did not encode artwork type. */
+    fun clearLegacyVod() {
+        val legacy = File(directory, "vod")
+        if (!legacy.isDirectory) return
+        legacy.listFiles()?.forEach { file ->
+            val key = file.name.removeSuffix(".new").removeSuffix(".bak").removeSuffix(".img")
+            if (validKey(key) && file.name in listOf("$key.img", "$key.img.new", "$key.img.bak") && file.isFile)
+                file.delete()
+        }
+        legacy.delete()
     }
 
     fun read(key: String, live: Boolean): Hit? {
         require(validKey(key))
-        val p = part(live)
+        if (!live) return null
+        val p = logos
         return synchronized(p) { try {
             // A cold hit needs only this file, not a scan of thousands of cached images.
             val file = path(p, key)
@@ -110,7 +119,8 @@ internal class ArtworkDiskCache(private val directory: File,
 
     fun write(key: String, live: Boolean, bytes: ByteArray, ttlMs: Long) {
         require(validKey(key))
-        val p = part(live)
+        if (!live) return
+        val p = logos
         if (bytes.size !in 1..ArtworkPolicy.MAX_BYTES || ttlMs <= 0 ||
             HEADER_BYTES + bytes.size > p.limit) return
         synchronized(p) {
@@ -143,7 +153,8 @@ internal class ArtworkDiskCache(private val directory: File,
 
     fun discard(key: String, live: Boolean) {
         require(validKey(key))
-        val p = part(live)
+        if (!live) return
+        val p = logos
         synchronized(p) { remove(p, key) }
     }
     companion object {

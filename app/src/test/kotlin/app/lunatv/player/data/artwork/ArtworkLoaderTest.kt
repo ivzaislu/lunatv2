@@ -16,6 +16,31 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30], application = Application::class)
 class ArtworkLoaderTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun vodArtworkReusesRamButNeverWritesOrReadsDisk() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("vod-ram-only").toFile()
+        try {
+            MockWebServer().use { server ->
+                repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png")
+                    .setBody(okio.Buffer().write(png()))) }
+                val url = server.url("/poster.png").toString()
+                val scope = "vod:source"
+                val disk = ArtworkDiskCache(dir)
+                val loader = ArtworkLoader(disk = disk)
+                val first = requireNotNull(loader.load(scope, listOf(url), 384))
+                assertSame(first, loader.cachedCandidate(scope, listOf(url), 384))
+                assertSame(first, loader.load(scope, listOf(url), 384))
+                assertEquals(1, server.requestCount)
+                assertFalse(dir.resolve("vod").exists())
+                val reopened = ArtworkLoader(disk = ArtworkDiskCache(dir))
+                assertNull(reopened.load(scope, listOf(url), 384, cacheOnly = true))
+                assertNotNull(reopened.load(scope, listOf(url), 384))
+                assertEquals(2, server.requestCount)
+                assertFalse(dir.resolve("vod").exists())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun diskLogoDoesNotWaitForThreeSlowNetworkMisses() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("logo-priority").toFile()
         try {

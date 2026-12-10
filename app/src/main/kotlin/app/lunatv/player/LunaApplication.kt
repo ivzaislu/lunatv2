@@ -82,8 +82,7 @@ class AppGraph(app: Application) {
         val lowRam = (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
         ArtworkLoader(disk = ArtworkDiskCache(
             java.io.File(app.cacheDir, "artwork-v1"),
-            logoLimit = (if (lowRam) 24L else 32L) * 1024 * 1024,
-            vodLimit = (if (lowRam) 40L else 96L) * 1024 * 1024),
+            logoLimit = (if (lowRam) 24L else 32L) * 1024 * 1024),
             ramBytes = (if (lowRam) 8 else 16) * 1024 * 1024)
     }
     internal val artwork by artworkDelegate
@@ -167,6 +166,8 @@ class AppGraph(app: Application) {
         }
         historyScope.launch {
             delay(3_000)
+            // Retire old VOD files without initializing artwork or scanning live picons.
+            maintain { ArtworkDiskCache(java.io.File(app.cacheDir, "artwork-v1")).clearLegacyVod() }
             while (true) {
                 maintain { vodCategories.prune() }
                 delay(VodCategoryStore.DAY)

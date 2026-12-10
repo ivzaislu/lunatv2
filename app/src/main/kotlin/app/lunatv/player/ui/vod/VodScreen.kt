@@ -64,6 +64,7 @@ import app.lunatv.player.data.VodCategoryCache
 import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.messageRes
+import app.lunatv.player.data.VOD_ROOT_POSTER_SIDE
 import app.lunatv.player.data.failedProviderArtwork
 import app.lunatv.player.data.appliedFields
 import app.lunatv.player.data.fallbackFields
@@ -78,7 +79,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.collect
@@ -555,6 +555,8 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     val artworkConfig = remember(grid, active, policyMap, locale) { Any() }
     val configReady = !repository.supportsTmdb || (prefs != null && policyMap != null)
     fun policy(key: VodKey): TmdbEnrichmentPolicy = policyMap?.get(key.sourceId) ?: TmdbEnrichmentPolicy()
+    fun earlyPoster(row: VodItem): Boolean = canShowProviderPoster(configReady,
+        active != null && repository.supportsTmdb(row.key), policy(row.key), row.providerMetadata.poster)
     val focus = remember { FocusRequester() }
     val targetItem = remember(rows, restore) { rows.firstOrNull { it.key == restore } ?: rows.first() }
     val target = targetItem.key
@@ -571,8 +573,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
     var seasonsReady by remember(target, showEpisodes) { mutableStateOf(false) }
     var seasonRevision by remember(repository, target) { mutableIntStateOf(0) }
 
-    // Only immutable prepared snapshots reach the grid. Provider details, the
-    // policy-filtered TMDB result and poster warm-up finish before publication.
+    // Eligible provider artwork renders independently of optional metadata.
     // A row change cancels obsolete work; horizontal focus movement does not.
     val latestIndex by rememberUpdatedState(targetIndex)
     val preparedAt = remember(grid, active, policyMap, locale) { mutableMapOf<VodKey, Long>() }
@@ -586,12 +587,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             preparedAt.remove(it); prepared.remove(it)
         }
         val completed = hashSetOf<VodKey>()
-        coroutineScope {
-        val posterJobs = ArrayDeque<Job>()
         while (true) {
-            // Metadata remains serialized; up to three poster warm-ups may
-            // overlap it, without filling an unbounded queue of image requests.
-            while (posterJobs.size >= 3) posterJobs.removeFirst().join()
             val current = latestIndex
             val lookahead = vodPreparationIndices(rows.size, current)
             val order = if (expanded) listOf(current) else {
@@ -629,27 +625,20 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
             else null
             val item = merged.copy(enrichment = if (mayEnrich)
                 rule.select(merged, lookup?.metadata, unavailable) else null)
-            posterJobs.addLast(launch {
-                val posters = listOfNotNull(item.enrichment?.poster, item.providerMetadata.poster).distinct()
-                if (posters.isNotEmpty()) withTimeoutOrNull(1200L) {
-                    graph.artwork.load("vod:${row.key.sourceId}", posters, 512)
-                }
-                ensureActive()
-                prepared[row.key] = PreparedVodCard(row, item, !needDetail || detail != null)
-                graph.tmdb.diagnostics.applied(row.key.sourceId, item.enrichment.appliedFields(),
-                    item.enrichment.fallbackFields(unavailable))
-                preparedAt[row.key] = android.os.SystemClock.elapsedRealtime()
-                while (prepared.size > 128) {
-                    val oldest = preparedAt.entries.filter { it.key !in window }.minByOrNull { it.value }?.key
-                        ?: preparedAt.minByOrNull { it.value }?.key ?: break
-                    preparedAt.remove(oldest); prepared.remove(oldest)
-                }
-            })
-        }
+            ensureActive()
+            prepared[row.key] = PreparedVodCard(row, item, !needDetail || detail != null)
+            graph.tmdb.diagnostics.applied(row.key.sourceId, item.enrichment.appliedFields(),
+                item.enrichment.fallbackFields(unavailable))
+            preparedAt[row.key] = android.os.SystemClock.elapsedRealtime()
+            while (prepared.size > 128) {
+                val oldest = preparedAt.entries.filter { it.key !in window }.minByOrNull { it.value }?.key
+                    ?: preparedAt.minByOrNull { it.value }?.key ?: break
+                preparedAt.remove(oldest); prepared.remove(oldest)
+            }
         }
     }
 
-    // Show navigable titles immediately; unprepared cards keep neutral artwork placeholders.
+    // Titles and eligible provider posters do not wait for prepared metadata.
     val card = prepared[target]?.takeIf { it.matches(targetItem) }
     // A series prepared from a list row may still need the larger series-info
     // response. Fetch only after a stable focus, and keep the published poster
@@ -729,7 +718,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
         val posterCandidate = replacement?.poster?.takeIf { TmdbField.POSTER in unavailable }
         val backdropCandidate = replacement?.backdrop?.takeIf { TmdbField.BACKDROP in unavailable }
         val poster = posterCandidate?.takeIf { url ->
-            withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(url), 512) } != null
+            withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(url), VOD_ROOT_POSTER_SIDE) } != null
         }
         val backdrop = backdropCandidate?.takeIf { url ->
             withTimeoutOrNull(1200L) { graph.artwork.load("vod:${target.sourceId}", listOf(url), 1024) } != null
@@ -857,7 +846,7 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                                 }
                             }
                             handled
-                        }, appearance, onContext, artworkIdentity = artworkConfig, artworkReady = ready != null) { onSelect(item.key) }
+                        }, appearance, onContext, artworkIdentity = artworkConfig, artworkReady = ready != null || earlyPoster(item)) { onSelect(item.key) }
                         }
                     }
                     if (peek > 0.dp) {
@@ -873,9 +862,9 @@ private fun VodGrid(repository: VodCatalogRepository, rows: List<VodItem>, resto
                                     else Box(Modifier.weight(1f).fillMaxHeight()
                                         .background(C.Navigation, D.PosterShape).padding(5.dp)) {
                                         val ready = prepared[item.key]?.takeIf { it.matches(item) }
-                                        if (ready != null) VodPoster(ready.item,
+                                        if (ready != null || earlyPoster(item)) VodPoster(ready?.item ?: item.copy(enrichment = null),
                                             Modifier.fillMaxWidth().height((rowHeight - 34.dp).coerceAtLeast(0.dp)),
-                                            contentScale = ContentScale.Fit, artworkIdentity = artworkConfig)
+                                            contentScale = ContentScale.Fit, artworkIdentity = artworkConfig, loadDelayMs = 400L)
                                         else Box(Modifier.fillMaxWidth().height((rowHeight - 34.dp).coerceAtLeast(0.dp))
                                             .background(C.Raised, D.PosterShape))
                                     }
@@ -977,9 +966,10 @@ private fun PosterCard(item: VodItem, modifier: Modifier, appearance: Appearance
 
 @Composable
 private fun VodPoster(item: VodItem, modifier: Modifier, posterOverride: String? = null,
-                      contentScale: ContentScale = ContentScale.Crop, artworkIdentity: Any? = null) {
+                      contentScale: ContentScale = ContentScale.Crop, artworkIdentity: Any? = null,
+                      loadDelayMs: Long = 0L) {
     RemoteArtwork("vod:${item.key.sourceId}", listOfNotNull(posterOverride, item.enrichment?.poster, item.providerMetadata.poster).distinct(),
-        512, modifier, contentScale, retainKey = artworkIdentity?.let { item.key to it }) {
+        VOD_ROOT_POSTER_SIDE, modifier, contentScale, retainKey = artworkIdentity?.let { item.key to it }, loadDelayMs = loadDelayMs) {
         Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 12.sp)
     }
 }

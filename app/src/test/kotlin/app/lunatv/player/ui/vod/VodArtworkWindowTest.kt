@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VodArtworkWindowTest {
+    @Test fun providerPosterDoesNotWaitForUnrelatedMetadataUnlessTmdbIsPreferred() {
+        val url = "https://example.test/poster.png"
+        val prefer = TmdbEnrichmentPolicy(modes = mapOf(TmdbField.POSTER to TmdbFieldMode.PREFER))
+        assertTrue(canShowProviderPoster(true, false, prefer, url))
+        assertTrue(canShowProviderPoster(true, true, TmdbEnrichmentPolicy(), url))
+        assertTrue(canShowProviderPoster(true, true, prefer.copy(enabled = false), url))
+        assertFalse(canShowProviderPoster(true, true, prefer, url))
+        assertFalse(canShowProviderPoster(false, false, prefer, url))
+        assertFalse(canShowProviderPoster(true, false, prefer, null))
+        assertFalse(canShowProviderPoster(true, false, prefer, "not a URL"))
+    }
+
     private val rows = List(100) { i -> VodItem(VodKey("source", MediaKind.MOVIE, i.toString()), "Film $i") }
 
     @Test fun preparationStartsWithFocusAndNeighborsAndStaysWithinThreeRows() {

@@ -36,28 +36,26 @@ class ArtworkDiskCacheTest {
         assertFalse(file.exists())
     }
 
-    @Test fun separateQuotasKeepLiveLogoWhileEvictingVodAndRecoverOnReopen() {
+    @Test fun vodIsNeverPersistedAndLegacyCleanupPreservesPicons() {
         val dir = folder.newFolder()
-        var now = 1_800_000_000_000L
         val bytes = ByteArray(64) { it.toByte() }
-        val cache = ArtworkDiskCache(dir, logoLimit = 192L, vodLimit = 192L, clock = { now })
+        val cache = ArtworkDiskCache(dir, logoLimit = 192L)
         val logo = key("logo")
+        val poster = key("poster")
         cache.write(logo, true, bytes, 120_000L)
-        val a = key("a"); val b = key("b"); val c = key("c")
-        cache.write(a, false, bytes, 120_000L)
-        now += 1000
-        cache.write(b, false, bytes, 120_000L)
-        assertNotNull(cache.read(a, false))
-        now += 1000
-        cache.write(c, false, bytes, 120_000L)
-        assertNull(cache.read(b, false))
-        assertNotNull(cache.read(a, false))
-        assertNotNull(cache.read(c, false))
-        assertNotNull(cache.read(logo, true))
-        assertTrue(cache.usage().bytes <= cache.usage().maxBytes)
-        val reopened = ArtworkDiskCache(dir, 192L, 192L) { now }
-        assertNotNull(reopened.read(logo, true))
-        assertNull(reopened.read(b, false))
+        cache.write(poster, false, bytes, 120_000L)
+        assertFalse(dir.resolve("vod").exists())
+        val legacy = dir.resolve("vod").apply { mkdirs() }
+        for (suffix in listOf(".img", ".img.new", ".img.bak"))
+            legacy.resolve(poster + suffix).writeBytes(bytes)
+        val unrelated = legacy.resolve("other.txt").apply { writeText("keep") }
+        assertNull(cache.read(poster, false))
+        cache.clearLegacyVod()
+        cache.clearLegacyVod()
+        assertEquals(listOf("other.txt"), legacy.listFiles()!!.map { it.name })
+        assertTrue(unrelated.exists())
+        assertArrayEquals(bytes, ArtworkDiskCache(dir).read(logo, true)!!.bytes)
+        assertEquals(192L, cache.usage().maxBytes)
     }
 
     @Test fun badChecksumOrTruncationIsDiscardedAndReplacementWorks() {

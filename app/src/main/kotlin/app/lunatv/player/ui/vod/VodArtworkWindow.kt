@@ -3,8 +3,19 @@ package app.lunatv.player.ui.vod
 import app.lunatv.core.VodItem
 import app.lunatv.core.VodKey
 import app.lunatv.core.MediaKind
+import app.lunatv.core.ArtworkPolicy
+import app.lunatv.core.TmdbEnrichmentPolicy
+import app.lunatv.core.TmdbField
+import app.lunatv.core.TmdbFieldMode
 
 internal const val VOD_POSTER_COLUMNS = 7
+
+/** A preferred TMDB poster must be resolved first; provider/MISSING modes
+ * can show a valid catalogue URL while optional metadata is being prepared. */
+internal fun canShowProviderPoster(configReady: Boolean, tmdbActive: Boolean,
+                                   policy: TmdbEnrichmentPolicy, url: String?): Boolean =
+    configReady && ArtworkPolicy.url(url) != null &&
+        (!tmdbActive || policy.mode(TmdbField.POSTER) != TmdbFieldMode.PREFER)
 
 /** A release on a newly focused poster is not a new directional press.
  * Native downTime and original VodKey bind an intercepted edge gesture to

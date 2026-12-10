@@ -25,7 +25,7 @@ internal data class LiveLogoRequest(val sourceId: String, val generation: String
     override fun toString() = "LiveLogoRequest(redacted)"
 }
 
-/** Bounded decoded RAM cache backed by optional private compressed raster storage. */
+/** Bounded decoded RAM cache; private compressed disk storage is for live picons only. */
 internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                              private val disk: ArtworkDiskCache? = null,
                              ramBytes: Int = 16 * 1024 * 1024,
@@ -166,7 +166,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
             cached(cache, key, ttlMs)?.let { diagnostics.event(origin, LogoEvent.CACHE_HIT); return it }
             if (recentMiss(key)) { diagnostics.event(origin, LogoEvent.NEGATIVE_HIT); continue }
             val stripe = (key.hashCode() and Int.MAX_VALUE) % 64 + if (isLive(scope)) 0 else 64
-            val local = localStripes[stripe].withLock {
+            val local = if (channelLogo) localStripes[stripe].withLock {
                 cached(cache, key, ttlMs)?.let {
                     diagnostics.event(origin, LogoEvent.CACHE_HIT)
                     return@withLock it
@@ -185,7 +185,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                     } else withContext(Dispatchers.IO) { disk?.discard(diskKey, channelLogo) }
                     decoded
                 }
-            }
+            } else null
             if (local != null) return local
             if (cacheOnly) continue
             val bitmap = networkStripes[stripe].withLock {
@@ -214,7 +214,7 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
                         localStripes[stripe].withLock {
                             misses.remove(key)
                             cache.put(key, Cached(decoded, nowMs(), ttlMs))
-                            if (fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
+                            if (channelLogo && fetched.diskTtlMs > 0) withContext(Dispatchers.IO) {
                                 fetched.bytes?.let { bytes ->
                                     // Cache the actual small picon rather than a multi-
                                     // megabyte source image. Keep the smaller lossless
