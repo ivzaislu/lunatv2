@@ -31,6 +31,7 @@ object LunaDimensions {
     val SwitchThumbRadius = 8.dp
     val SwitchTrackHeight = 12.dp
     val CheckRadius = 9.dp
+    val BrowseShape = RoundedCornerShape(8.dp)
     val ButtonShape = RoundedCornerShape(5.dp)
     val PosterShape = RoundedCornerShape(6.dp)
 }
