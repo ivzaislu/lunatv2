@@ -654,4 +654,16 @@
     <string name="diag_artwork_decodes">Erfolgreiche / abgeschlossene Dekodiervorgänge</string>
     <string name="diag_artwork_decode_ms">Gesamte Dekodierzeit (ms)</string>
     <string name="diag_artwork_network">Bilder · Netzwerkanfragen</string>
+    <string name="diag_epg_disk">EPG-Speicherbelegung</string>
+    <string name="diag_epg_disk_unavailable">EPG-Datenbank nicht geöffnet, beschäftigt oder Messung nicht verfügbar. Nach dem Import erneut aktualisieren.</string>
+    <string name="diag_epg_db_file">EPG-Datenbankdatei</string>
+    <string name="diag_epg_wal">EPG-WAL-Datei</string>
+    <string name="diag_epg_pages">SQLite-Seiten</string>
+    <string name="diag_epg_free_pages">Wiederverwendbare freie Seiten</string>
+    <string name="diag_epg_occupied_pages">Belegte Seiten (einschließlich Indizes)</string>
+    <string name="diag_epg_entries">Programme in veröffentlichten Snapshots (gespeicherte Zähler)</string>
+    <string name="diag_epg_snapshots">Snapshots / unbekannte Zähler</string>
+    <string name="diag_epg_retired">Nicht abgeschlossene oder alte Generationen</string>
+    <string name="diag_epg_auto_vacuum">SQLite-auto_vacuum-Modus (0 / 1 / 2)</string>
+    <string name="diag_epg_disk_available">Freier Speicherplatz</string>
 </resources>

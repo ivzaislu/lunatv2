@@ -655,4 +655,16 @@
     <string name="diag_artwork_decodes">Successful / completed decode attempts</string>
     <string name="diag_artwork_decode_ms">Total decode time (ms)</string>
     <string name="diag_artwork_network">Artwork · network requests</string>
+    <string name="diag_epg_disk">EPG disk usage</string>
+    <string name="diag_epg_disk_unavailable">EPG database not open, busy or snapshot unavailable. Refresh after import finishes.</string>
+    <string name="diag_epg_db_file">EPG database file</string>
+    <string name="diag_epg_wal">EPG WAL file</string>
+    <string name="diag_epg_pages">SQLite pages</string>
+    <string name="diag_epg_free_pages">Reusable free pages</string>
+    <string name="diag_epg_occupied_pages">Non-free pages (includes indexes)</string>
+    <string name="diag_epg_entries">Published programme rows (saved counts)</string>
+    <string name="diag_epg_snapshots">Stored snapshots / unknown counts</string>
+    <string name="diag_epg_retired">Pending staging or retired generations</string>
+    <string name="diag_epg_auto_vacuum">SQLite auto_vacuum mode (0 / 1 / 2)</string>
+    <string name="diag_epg_disk_available">Available storage</string>
 </resources>

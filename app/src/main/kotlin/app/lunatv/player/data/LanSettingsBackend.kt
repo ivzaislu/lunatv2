@@ -713,6 +713,21 @@ internal class LanSettingsBackend(private val context: Context, private val grap
                             metric(label(R.string.diag_index_last_ms), index.lastMs.toString())
                             metric(label(R.string.diag_epg_window_hits), guide.hits.toString())
                             metric(label(R.string.diag_epg_window_ram), "${guide.bytes / 1024} KiB")
+                            group(label(R.string.diag_epg_disk))
+                            val disk = graph.epgCache.diskDiagnostics(context.getDatabasePath("luna-epg.db"))
+                            if (disk == null) info(label(R.string.diag_epg_disk_unavailable))
+                            else {
+                                metric(label(R.string.diag_epg_db_file), "${disk.fileBytes / 1048576} MiB")
+                                metric(label(R.string.diag_epg_wal), "${disk.walBytes / 1048576} MiB")
+                                metric(label(R.string.diag_epg_pages), "${disk.pages} × ${disk.pageSize} B")
+                                metric(label(R.string.diag_epg_free_pages), "${disk.freePages} · ${disk.freeBytes / 1048576} MiB (${disk.freePercent}%)")
+                                metric(label(R.string.diag_epg_occupied_pages), "${disk.occupiedBytes / 1048576} MiB")
+                                metric(label(R.string.diag_epg_entries), disk.knownEntries.toString() + if (disk.unknownCounts > 0) " + ?" else "")
+                                metric(label(R.string.diag_epg_snapshots), "${disk.snapshots} / ${disk.unknownCounts}")
+                                metric(label(R.string.diag_epg_retired), disk.retired.toString())
+                                metric(label(R.string.diag_epg_auto_vacuum), disk.autoVacuum.toString())
+                                metric(label(R.string.diag_epg_disk_available), "${disk.availableBytes / 1048576} MiB")
+                            }
                         }
                     }
                     "diagnostics/playback" -> {

@@ -341,6 +341,31 @@ internal class EpgCacheStore(private val db: EpgCacheDatabase, private val spool
     }
     fun snapshot(source: String) = dao.snapshot(source)
 
+    /** Manual diagnostics only. Never open a cold database, wait for the
+     * importer, scan programme rows, checkpoint or change SQLite settings. */
+    suspend fun diskDiagnostics(file: java.io.File): EpgDiskSnapshot? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!db.isOpen || !mutex.tryLock()) return@withContext null
+            try {
+                val snapshot = readEpgDiskSnapshot(db.openHelper.readableDatabase, file)
+                if (snapshot != null) EpgDiagnostics.event(DiagnosticEvent.EPG_DISK_SNAPSHOT,
+                    DiagnosticField.PAGE_SIZE to snapshot.pageSize,
+                    DiagnosticField.PAGES to snapshot.pages,
+                    DiagnosticField.FREE_PAGES to snapshot.freePages,
+                    DiagnosticField.BYTES to snapshot.fileBytes,
+                    DiagnosticField.WAL_BYTES to snapshot.walBytes,
+                    DiagnosticField.AVAILABLE_BYTES to snapshot.availableBytes,
+                    DiagnosticField.ENTRIES to snapshot.knownEntries,
+                    DiagnosticField.SNAPSHOTS to snapshot.snapshots,
+                    DiagnosticField.UNKNOWN_COUNTS to snapshot.unknownCounts,
+                    DiagnosticField.RETIRED to snapshot.retired,
+                    DiagnosticField.AUTO_VACUUM to snapshot.autoVacuum)
+                snapshot
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            finally { mutex.unlock() }
+        }
+
     private val legacyIdentityLock = Mutex()
     private data class LegacyIdentity(val source: String, val generation: String, val previous: String, val next: String)
     private val checkedLegacyIdentities = android.util.LruCache<LegacyIdentity, Boolean>(64)

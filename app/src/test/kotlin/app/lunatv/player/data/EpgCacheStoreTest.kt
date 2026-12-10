@@ -19,6 +19,32 @@ class EpgCacheStoreTest {
     private inline fun <T> EpgCacheDatabase.closing(block: (EpgCacheDatabase) -> T): T =
         try { block(this) } finally { close() }
 
+    @Test fun diskSnapshotUsesStoredCountsWithoutDoubleCountingManifestOrScanningLegacyRows() {
+        Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
+            .allowMainThreadQueries().build().closing { db ->
+                val cache = EpgCacheStore(db)
+                val first = EpgSnapshot("first", "a", cache.begin("first"), 0, 1000, 100, 120, 10)
+                val second = EpgSnapshot("second", "b", cache.begin("second"), 0, 1000, 100, 80, 5)
+                cache.publish(first, notify = false) {}
+                cache.publish(second, notify = false) {}
+                cache.publishManifest("global", listOf(0 to first, 1 to second)) {}
+                val legacy = EpgSnapshot("legacy", "c", cache.begin("legacy"), 0, 1000, 100)
+                cache.publish(legacy, notify = false) {}
+                cache.begin("staging")
+                val info = requireNotNull(readEpgDiskSnapshot(db.openHelper.readableDatabase,
+                    java.io.File(RuntimeEnvironment.getApplication().cacheDir, "not-a-real-epg-file")))
+                assertEquals(200L, info.knownEntries)
+                assertEquals(3L, info.snapshots)
+                assertEquals(1L, info.unknownCounts)
+                assertEquals(1L, info.retired)
+                assertTrue(info.pageSize > 0)
+                assertEquals(info.pages * info.pageSize, info.freeBytes + info.occupiedBytes)
+                assertEquals(0L, info.fileBytes)
+                assertEquals(0L, info.walBytes)
+                assertEquals(0L, db.epg().countProgrammes("first", first.generation))
+            }
+    }
+
     @Test fun largeCatalogueSkipsOptionalWarmWithoutDisablingOnDemandMatches() {
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), EpgCacheDatabase::class.java)
             .allowMainThreadQueries().build().closing { db ->

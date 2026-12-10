@@ -656,4 +656,16 @@
     <string name="diag_artwork_decodes">Успешные / завершённые декодирования</string>
     <string name="diag_artwork_decode_ms">Суммарное время декодирования (мс)</string>
     <string name="diag_artwork_network">Изображения · сетевые запросы</string>
+    <string name="diag_epg_disk">EPG на диске</string>
+    <string name="diag_epg_disk_unavailable">База EPG не открыта, занята или снимок недоступен. Повторите после завершения импорта.</string>
+    <string name="diag_epg_db_file">Файл базы EPG</string>
+    <string name="diag_epg_wal">Файл WAL EPG</string>
+    <string name="diag_epg_pages">Страницы SQLite</string>
+    <string name="diag_epg_free_pages">Свободные страницы для повторного использования</string>
+    <string name="diag_epg_occupied_pages">Занятые страницы (включая индексы)</string>
+    <string name="diag_epg_entries">Программы в опубликованных снимках (сохранённые счётчики)</string>
+    <string name="diag_epg_snapshots">Снимки / неизвестные счётчики</string>
+    <string name="diag_epg_retired">Незавершённые или устаревшие поколения</string>
+    <string name="diag_epg_auto_vacuum">Режим SQLite auto_vacuum (0 / 1 / 2)</string>
+    <string name="diag_epg_disk_available">Свободное место на накопителе</string>
 </resources>

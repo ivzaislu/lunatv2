@@ -142,7 +142,8 @@ internal fun DeviceDiagnosticsScreen(first: FocusRequester) {
 private data class MemorySnapshot(val pss: Long, val heapUsed: Long, val heapMax: Long,
                                   val total: Long, val available: Long, val cache: Int, val cacheMax: Int,
                                   val lowMemory: Boolean, val index: CatalogIndexCache.Stats,
-                                  val epg: EpgWindowCache.Stats, val artwork: app.lunatv.player.data.artwork.ArtworkCacheUsage)
+                                  val epg: EpgWindowCache.Stats, val artwork: app.lunatv.player.data.artwork.ArtworkCacheUsage,
+                                  val epgDisk: app.lunatv.player.data.EpgDiskSnapshot?)
 
 @Composable
 internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
@@ -157,7 +158,8 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
             val cache = graph.artwork.cacheUsage()
             MemorySnapshot(process.totalPss.toLong() * 1024L,
                 runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(), mem.totalMem, mem.availMem,
-                cache.bytes, cache.maxBytes, mem.lowMemory, graph.catalogReader.indexStats(), graph.epgCache.windowStats(), cache)
+                cache.bytes, cache.maxBytes, mem.lowMemory, graph.catalogReader.indexStats(), graph.epgCache.windowStats(), cache,
+                graph.epgCache.diskDiagnostics(context.getDatabasePath("luna-epg.db")))
         }
     }) { info ->
         Metric(R.string.diag_pss, bytesLabel(info.pss))
@@ -181,6 +183,21 @@ internal fun MemoryDiagnosticsScreen(first: FocusRequester) {
         Metric(R.string.diag_index_last_ms, info.index.lastMs.toString())
         Metric(R.string.diag_epg_window_hits, info.epg.hits.toString())
         Metric(R.string.diag_epg_window_ram, bytesLabel(info.epg.bytes))
+        SettingsHeading(stringResource(R.string.diag_epg_disk))
+        val disk = info.epgDisk
+        if (disk == null) Text(stringResource(R.string.diag_epg_disk_unavailable), color = C.Secondary, style = T.MenuValue)
+        else {
+            Metric(R.string.diag_epg_db_file, bytesLabel(disk.fileBytes))
+            Metric(R.string.diag_epg_wal, bytesLabel(disk.walBytes))
+            Metric(R.string.diag_epg_pages, "${disk.pages} × ${disk.pageSize} B")
+            Metric(R.string.diag_epg_free_pages, "${disk.freePages} · " + bytesLabel(disk.freeBytes) + " (${disk.freePercent}%)")
+            Metric(R.string.diag_epg_occupied_pages, bytesLabel(disk.occupiedBytes))
+            Metric(R.string.diag_epg_entries, disk.knownEntries.toString() + if (disk.unknownCounts > 0) " + ?" else "")
+            Metric(R.string.diag_epg_snapshots, "${disk.snapshots} / ${disk.unknownCounts}")
+            Metric(R.string.diag_epg_retired, disk.retired.toString())
+            Metric(R.string.diag_epg_auto_vacuum, disk.autoVacuum.toString())
+            Metric(R.string.diag_epg_disk_available, bytesLabel(disk.availableBytes))
+        }
         Text(stringResource(R.string.diag_memory_hint), color = C.Secondary, style = T.MenuValue)
     }
 }
