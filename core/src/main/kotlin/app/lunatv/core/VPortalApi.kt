@@ -163,10 +163,10 @@ class VPortalApi(connection: Connection) : AutoCloseable {
         }
         if (row.text("type") == "multistream" && ref.has("movieTitle")) {
             val title = ref.text("movieTitle") ?: invalid()
-            if (VPortalKinds.detailKind(row, title) != MediaKind.MOVIE)
+            if (VPortalKinds.detailKind(row, title, ref.obj("request")) != MediaKind.MOVIE)
                 throw ProviderException(ProviderFailure.UNSUPPORTED)
-            // The live portal returns a single same-title child with its fresh
-            // URL. Do not select the first episode of a multi-item container.
+            // Use the same complete single-stream rule as catalogue opening.
+            // Never select the first episode of a multi-item container.
             row = row.array("items")?.singleOrNull()?.asJsonObject ?: invalid()
             if (safeUrl(row.text("url")) == null && row.obj("variants") == null)
                 row = read(row.obj("request") ?: invalid(), retryTransport = false)

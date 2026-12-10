@@ -89,6 +89,37 @@ class VPortalApiTest {
         }
     }
 
+    @Test fun singleStreamWithDifferentTitleIsMovieUnlessThereIsEpisodeEvidence() {
+        fun classify(raw: String, title: String = "Film", request: JsonObject? = null) =
+            VPortalKinds.detailKind(json(raw), title, request)
+        val single = """{"type":"multistream","items":[{"type":"stream","title":"1080p"}]}"""
+        assertEquals(MediaKind.MOVIE, classify(single))
+        assertEquals(MediaKind.SERIES, classify(single, "Show. Сезон 1."))
+        assertEquals(MediaKind.SERIES, classify(single, request = json("""{"cmd":"flick","fid":1,"season":1}""")))
+        assertEquals(MediaKind.SERIES, classify("""{"type":"multistream","items":[{"type":"stream","title":"Special","episode_number":1}]}"""))
+        assertEquals(MediaKind.SERIES, classify("""{"type":"multistream","items":[{"type":"stream","title":"Show — серия 1"}]}"""))
+        assertEquals(MediaKind.SERIES, classify("""{"type":"multistream","items":[{"type":"stream","title":"Episode 1"}]}""", "Episode 1"))
+        assertNull(classify("""{"type":"multistream","count":2,"items":[{"type":"stream","title":"1080p"}]}"""))
+        assertNull(classify("""{"type":"multistream","has_more":true,"items":[{"type":"stream","title":"1080p"}]}"""))
+        assertNull(classify("""{"type":"multistream","truncated":true,"items":[{"type":"stream","title":"1080p"}]}"""))
+        assertNull(classify("""{"type":"multistream","items":[{"type":"stream","title":"1080p"},{"type":"next","request":{"offset":1}}]}"""))
+    }
+
+    @Test fun moviePlaybackRejectsSingleEpisodeAndIncompleteContainer() = runBlocking {
+        MockWebServer().use { server ->
+            val portal = api(server)
+            val locator = portal.movieLocator(json("""{"type":"multistream","title":"Film","request":{"cmd":"flick","fid":1}}"""), JsonObject(), "films")
+            server.enqueue(response("""{"type":"multistream","items":[{"type":"stream","title":"Episode 1","url":"https://stream.test/wrong"}]}"""))
+            fails(ProviderFailure.UNSUPPORTED) { portal.resolve(locator) }
+            server.enqueue(response("""{"type":"multistream","count":2,"items":[{"type":"stream","title":"1080p","url":"https://stream.test/wrong"}]}"""))
+            fails(ProviderFailure.UNSUPPORTED) { portal.resolve(locator) }
+            server.enqueue(response("""{"type":"multistream","items":[{"type":"stream","title":"Release HD","request":{"cmd":"flick","fid":2}}]}"""))
+            server.enqueue(response("""{"type":"stream","url":"https://stream.test/fresh"}"""))
+            assertEquals("https://stream.test/fresh", portal.resolve(locator).url)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun categorySummaryReadsOnlyRootAndSamplesAndDoesNotInventKindTotals() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(response("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}},{"type":"category","title":"Shows","request":{"cmd":"shows"}}]}"""))

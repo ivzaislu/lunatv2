@@ -7,7 +7,15 @@ import java.util.Locale
 internal enum class VPortalCategoryRole { MOVIES, SERIES, MIXED, UNKNOWN }
 internal object VPortalKinds {
     private val suffix = Regex("""(?iu)^(.+?)\.\s*сезон\s+(\d{1,5})\.?\s*$""")
-    private val episode = Regex("""(?iu)^(?:серия|эпизод|episode|folge)\s*\d+\b.*$""")
+    private val numberedPart = Regex("""(?iu)\b(?:сезон|season|staffel|серия|эпизод|episode|folge)\s*[:._-]?\s*\d+\b|\bS\d+E\d+\b""")
+    private fun partTitle(title: String) = numberedPart.containsMatchIn(title)
+    private fun partFields(row: JsonObject): Boolean =
+        listOf("season", "season_number", "episode", "episode_number").any {
+            text(row, it)?.toIntOrNull()?.let { n -> n in 1..100_000 } == true
+        }
+    private fun explicitPart(row: JsonObject): Boolean =
+        partFields(row) || route(row)?.let(::partFields) == true ||
+            text(row, "title")?.let(::partTitle) == true
     data class SeasonTitle(val base: String, val number: Int)
     fun text(row: JsonObject, key: String): String? =
         row.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
@@ -49,7 +57,7 @@ internal object VPortalKinds {
         }
     }
     /** The actual child structure, when requested for an ambiguous search result. */
-    fun detailKind(data: JsonObject, title: String): MediaKind? {
+    fun detailKind(data: JsonObject, title: String, request: JsonObject? = null): MediaKind? {
         if (text(data, "type") == "stream") return MediaKind.MOVIE
         if (text(data, "type") != "multistream") return null
         val items = data.get("items")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
@@ -60,11 +68,12 @@ internal object VPortalKinds {
             .filter(data::has).map { text(data, it)?.toLongOrNull() }
         if (declared.any { it == null || it != rows.size.toLong() }) return null
         val streams = rows.filter { text(it, "type") == "stream" }
-        if (streams.size == 1 && rows.size == 1 &&
-            text(streams.single(), "title")?.let(::normalized) == normalized(title)) return MediaKind.MOVIE
-        if (streams.any { text(it, "title")?.let(episode::matches) == true } ||
-            rows.any { text(it, "type") in setOf("category", "multistream") &&
-                text(it, "title")?.contains(Regex("""(?iu)\b(?:сезон|season)\s+\d+""")) == true }) return MediaKind.SERIES
+        // Explicit season/episode evidence wins even for a single child.
+        if (partTitle(title) || explicitPart(data) || request?.let(::partFields) == true ||
+            rows.any(::explicitPart)) return MediaKind.SERIES
+        // A complete container of one playable stream is a movie even when
+        // the portal uses a different child title (e.g. the release label).
+        if (streams.size == 1 && rows.size == 1) return MediaKind.MOVIE
         return null
     }
 }

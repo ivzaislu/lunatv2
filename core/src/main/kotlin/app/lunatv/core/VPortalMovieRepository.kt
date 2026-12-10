@@ -196,7 +196,7 @@ class VPortalMovieRepository(
                         // ambiguous detail requests; broad queries must narrow.
                         if (++inspections > 8) incomplete()
                         val detail = api.inspectContainer(row.obj("request") ?: invalid())
-                        classified = VPortalKinds.detailKind(detail, row.text("title") ?: invalid())
+                        classified = VPortalKinds.detailKind(detail, row.text("title") ?: invalid(), row.obj("request"))
                     } else if (classified == null) {
                         // Unknown unnumbered flick container: do not assert series.
                         classified = MediaKind.MOVIE

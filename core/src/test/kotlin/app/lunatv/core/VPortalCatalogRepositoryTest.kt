@@ -33,9 +33,29 @@ class VPortalCatalogRepositoryTest {
             assertEquals(MediaKind.SERIES, resolved.key.kind)
             assertFalse(resolved.needsKindResolution)
             assertEquals(container.key, resolved.catalogAlias)
-            val feed = VodFeed(items = listOf(resolved), next = PageCursor("next"), started = true)
-            assertEquals(listOf(resolved), feed.append(PageCursor("next"), VodPage(listOf(container))).items)
+            val cursor = PageCursor("next")
+            val feed = VodFeed(items = listOf(resolved), next = cursor, started = true)
+            assertEquals(listOf(resolved), feed.append(cursor, VodPage(listOf(container))).items)
             assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun differentlyNamedSingleStreamOpensAsMovieAndResolvesFresh() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = repository(server)
+            server.reply("""{"type":"category","items":[{"type":"multistream","title":"Фильм","request":{"cmd":"flick","fid":10}}]}""")
+            val listed = repo.queryPage(MediaKind.MOVIE, null, VodQuery(text = "Фильм"), null).items.single()
+            assertTrue(listed.needsKindResolution)
+            assertEquals(1, server.requestCount)
+            server.reply("""{"type":"multistream","count":1,"items":[{"type":"stream","title":"HD 1080p","url":"https://stream.test/old"}]}""")
+            val opened = repo.openCatalogItem(listed)
+            assertEquals(listed.key, opened.key)
+            assertEquals(MediaKind.MOVIE, opened.key.kind)
+            assertFalse(opened.needsKindResolution)
+            assertEquals(2, server.requestCount)
+            server.reply("""{"type":"multistream","items":[{"type":"stream","title":"Другой релиз","url":"https://stream.test/fresh"}]}""")
+            assertEquals("https://stream.test/fresh", repo.resolve(opened).url)
+            assertEquals(3, server.requestCount)
         }
     }
 

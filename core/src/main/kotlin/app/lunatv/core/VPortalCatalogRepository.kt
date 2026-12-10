@@ -48,7 +48,7 @@ class VPortalCatalogRepository(
         val route = locator.get("request")?.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
         val canonical = api.canonicalRoute(route)
         val detail = api.inspectContainer(route)
-        val kind = VPortalKinds.detailKind(detail, item.providerTitle)
+        val kind = VPortalKinds.detailKind(detail, item.providerTitle, route)
         val resolved = when {
             kind == MediaKind.MOVIE -> item.copy(needsKindResolution = false)
             kind == MediaKind.SERIES || isBrowsableContainer(detail) -> {
