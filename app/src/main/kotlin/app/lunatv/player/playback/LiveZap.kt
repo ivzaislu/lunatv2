@@ -8,7 +8,9 @@ internal data class LiveQueueVisibility(
     val sources: List<CatalogSource>,
     val policies: Map<String, PlaylistGroupPolicy>,
     val query: CatalogQuery = CatalogQuery(),
-    val useGroups: Boolean = true
+    val useGroups: Boolean = true,
+    // Preserve the exact bounded favorite queue when visibility changes.
+    val favoriteOrder: List<LibraryKey>? = null
 ) {
     fun updated(saved: Map<String, PlaylistGroupPolicy>): LiveQueueVisibility = copy(
         policies = sources.associate { source ->
@@ -78,6 +80,17 @@ internal class LiveZap private constructor(val rows: List<PlaylistListing>, priv
         val current = index.find(ref.stableId)?.takeIf {
             it.ref.sourceId == ref.sourceId && it.ref.generation == ref.generation && it.ref.ordinal == ref.ordinal
         } ?: return null
+        policy.favoriteOrder?.let { order ->
+            val wanted = order.toHashSet()
+            val byKey = index.snapshotRows().asSequence().filter { LibraryKey.live(it) in wanted }
+                .associateBy { LibraryKey.live(it) }
+            val candidates = order.mapNotNull(byKey::get)
+            val position = candidates.indexOfFirst { it.ref === current.ref }
+            if (position < 0) return null
+            return LiveTarget(LiveZap(candidates, sourceName, resolve, onSelected,
+                sourceNames = sourceNames, onRefSelected = onRefSelected, visibility = policy),
+                position, current.ref)
+        }
         val group = groupId?.takeIf { id -> index.groups.any { it.id == id } && current.groupId == id }
         val candidates = index.filtered(group, policy.query)
         val position = candidates.indexOfFirst { it.ref === current.ref }
