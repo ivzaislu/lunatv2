@@ -5,7 +5,7 @@ import app.lunatv.player.data.artwork.ArtworkLoader
 import kotlinx.coroutines.withTimeoutOrNull
 
 // Shared root poster decode size for grid, detail and failure checks.
-internal const val VOD_ROOT_POSTER_SIDE = 384
+internal const val VOD_ROOT_POSTER_SIDE = LibraryMetadataPolicy.POSTER_SIDE
 
 /** Only a completed failed load is temporarily missing. No provider metadata mutation. */
 internal suspend fun ArtworkLoader.failedProviderArtwork(item: VodItem, policy: TmdbEnrichmentPolicy,

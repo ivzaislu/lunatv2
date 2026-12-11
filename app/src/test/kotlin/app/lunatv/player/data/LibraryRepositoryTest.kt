@@ -60,6 +60,9 @@ class LibraryRepositoryTest {
             assertEquals(30_000L, restored.progress.resumeMs)
             assertNull(restored.item.metadata?.backdrop)
             assertEquals(metadata.poster, restored.item.metadata?.poster)
+            assertEquals(saved.posterCacheKey, restored.item.posterCacheKey)
+            assertEquals(saved.backdropCacheKey, restored.item.backdropCacheKey)
+            assertEquals(64, restored.item.backdropCacheKey?.length)
             val row = db.library().get("source", "MOVIE", restored.item.key.digest)!!
             assertFalse(row.title.contains("token=secret"))
             repository.clearHistory()

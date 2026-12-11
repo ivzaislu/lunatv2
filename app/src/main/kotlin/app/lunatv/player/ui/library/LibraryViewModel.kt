@@ -13,6 +13,7 @@ import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.seriesRepository
 import app.lunatv.player.data.CatalogSource
 import app.lunatv.player.data.ArchiveDiagnostic
+import app.lunatv.player.data.failedProviderArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.lunatv.player.playback.*
@@ -125,9 +126,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     .first().firstOrNull { it.id == key.sourceId } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
                 val parent = if (episodes) entry.item.parentSeriesId
                     ?: key.mediaId.substringBefore(':').takeIf { source.kind == SourceKind.VPORTAL.name } else null
+                val lookupTitle = entry.item.lookupTitle
                 val listed = when {
-                    episodes && parent != null && entry.item.lookupTitle != null ->
-                        VodItem(VodKey(key.sourceId, MediaKind.SERIES, parent), entry.item.lookupTitle,
+                    episodes && parent != null && lookupTitle != null ->
+                        VodItem(VodKey(key.sourceId, MediaKind.SERIES, parent), lookupTitle,
                             categoryId = entry.item.lookupCategoryId)
                     key.kind == MediaKind.SERIES -> VodItem(vod, entry.item.lookupTitle ?: entry.item.title,
                         categoryId = entry.item.lookupCategoryId)

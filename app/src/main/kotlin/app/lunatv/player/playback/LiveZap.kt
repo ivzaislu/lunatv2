@@ -81,9 +81,10 @@ internal class LiveZap private constructor(val rows: List<PlaylistListing>, priv
             it.ref.sourceId == ref.sourceId && it.ref.generation == ref.generation && it.ref.ordinal == ref.ordinal
         } ?: return null
         policy.favoriteOrder?.let { order ->
-            val wanted = order.toHashSet()
-            val byKey = index.snapshotRows().asSequence().filter { LibraryKey.live(it) in wanted }
-                .associateBy { LibraryKey.live(it) }
+            val wanted = order.groupBy { it.sourceId }.mapValues { (_, keys) -> keys.associateBy { it.mediaId } }
+            val byKey = index.snapshotRows().asSequence().mapNotNull { row ->
+                wanted[row.ref.sourceId]?.get(row.ref.stableId)?.let { it to row }
+            }.toMap()
             val candidates = order.mapNotNull(byKey::get)
             val position = candidates.indexOfFirst { it.ref === current.ref }
             if (position < 0) return null

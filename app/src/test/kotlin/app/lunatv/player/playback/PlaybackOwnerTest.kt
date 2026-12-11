@@ -79,6 +79,24 @@ class PlaybackOwnerTest {
         } finally { owner.release() }
     }
 
+    @Test fun favoritesReprojectionNeverExpandsToOrdinaryChannels() {
+        val base = PlaylistIndex.build("source", "g", (0..4).map {
+            PlaylistSeed(it, "Channel $it", "Group", null, "tvg-$it", "key-$it")
+        })
+        val rows = base.snapshotRows()
+        val saved = listOf(rows[3], rows[1], rows[4])
+        val catalog = app.lunatv.player.data.CatalogSource("source", "TV", "g", 5)
+        val visibility = LiveQueueVisibility(listOf(catalog), emptyMap(), useGroups = false,
+            favoriteOrder = saved.map(LibraryKey::live)).updated(emptyMap())
+        val queue = LiveZap(saved, "TV", { PlayableStream("https://example.test/live") }, visibility = visibility)
+        val hidden = PlaylistGroupPolicy().setChannelVisible(rows[3].ref.stableId, false)
+        val target = queue.reproject(base.withGroups(hidden), visibility.updated(mapOf("source" to hidden)), rows[1].ref)!!
+        assertEquals(listOf(1, 4), target.queue.rows.map { it.ref.ordinal })
+        val restored = target.queue.reproject(base, visibility, rows[1].ref)!!
+        assertEquals(listOf(3, 1, 4), restored.queue.rows.map { it.ref.ordinal })
+        assertNull(queue.reproject(base.withGroups(hidden), visibility.updated(mapOf("source" to hidden)), rows[3].ref))
+    }
+
     @Test fun fullscreenLiveReturnsFromBackgroundWithoutLosingChannelOrQueue() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine = Engine()
