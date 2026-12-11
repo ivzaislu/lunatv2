@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FavoritePlaybackTest {
+    @Test fun watchExpandsOnlySeriesAndNeverAddsIntermediateMoviePage() {
+        assertEquals(FavoriteWatchAction.EXPAND_SERIES, favoriteWatchAction(MediaKind.SERIES, false))
+        assertEquals(FavoriteWatchAction.COLLAPSE_SERIES, favoriteWatchAction(MediaKind.SERIES, true))
+        for (kind in listOf(MediaKind.MOVIE, MediaKind.EPISODE, MediaKind.LIVE)) {
+            assertEquals(FavoriteWatchAction.PLAY, favoriteWatchAction(kind, false))
+            assertEquals(FavoriteWatchAction.PLAY, favoriteWatchAction(kind, true))
+        }
+    }
+
     @Test fun recentSeriesEpisodeUsesExactParentAndSource() {
         val key = LibraryKey("source", MediaKind.SERIES, "series")
         fun episode(source: String, id: String, parent: String?, at: Long) =

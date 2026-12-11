@@ -12,6 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import app.lunatv.player.ui.vod.EpisodeBrowser
+import app.lunatv.player.ui.vod.VodEpisodePosition
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clipToBounds
@@ -166,12 +169,17 @@ internal fun FavoriteVodRow(entry: LibraryEntry, recent: LibraryEntry?, modifier
 
 @Composable
 internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: Boolean,
-                                recent: LibraryEntry?, onWatch: () -> Unit, onRefresh: () -> Unit,
+                                recent: LibraryEntry?, seriesRoute: LibrarySeriesRoute?, seriesOpening: Boolean,
+                                position: VodEpisodePosition?, onPosition: (VodEpisodePosition) -> Unit,
+                                onEpisodePlay: (VodKey) -> Unit, onWatch: () -> Unit, onRefresh: () -> Unit,
                                 onRemove: () -> Unit, error: Boolean, onDismissError: () -> Unit) {
     val item = entry.item
     val meta = LibraryMetadataPolicy.merge(fresh?.enrichment, LibraryMetadataPolicy.merge(fresh?.providerMetadata, item.metadata))
     val context = LocalContext.current
     val first = remember(item.key) { FocusRequester() }
+    val seasonFocus = remember(item.key) { FocusRequester() }
+    val expanded = seriesRoute != null || seriesOpening
+    var seasonsReady by remember(item.key, seriesRoute) { mutableStateOf(false) }
     var trailerFailed by remember(item.key) { mutableStateOf(false) }
     val trailer = meta?.trailerYoutubeId
     // The backdrop is a stationary, non-focusable layer of the detail container.
@@ -226,7 +234,9 @@ internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: B
                     if (recent != null) EpisodeInfo(recent) else ProgressInfo(entry.progress)
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TvButton(stringResource(if (entry.progress.resumeMs > 0L) R.string.library_resume else R.string.ui_watch),
-                            onWatch, Modifier.focusRequester(first))
+                            onWatch, Modifier.focusRequester(first).returnFocus().focusProperties {
+                                if (seasonsReady) down = seasonFocus
+                            }, selected = expanded)
                         if (trailer != null) TvButton(stringResource(R.string.vod_trailer), {
                             trailerFailed = !runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer")))
@@ -242,9 +252,25 @@ internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: B
                     }
                 }
             }
+            if (seriesOpening && seriesRoute == null)
+                Text(stringResource(R.string.ui_loading), color = C.Secondary)
+            if (seriesRoute != null) {
+                // Same foreground scroll and same stationary background. No new
+                // detail page, provider-wide load or duplicate series artwork.
+                val parent = remember(seriesRoute, item) {
+                    VodItem(seriesRoute.key, item.lookupTitle ?: item.title,
+                        providerMetadata = item.metadata ?: VodMetadata(), categoryId = item.lookupCategoryId)
+                }
+                Box(Modifier.fillMaxWidth().background(C.Background.copy(alpha = .80f)).padding(8.dp)) {
+                    EpisodeBrowser(seriesRoute.repository, seriesRoute.key, onEpisodePlay,
+                        first, seasonFocus, directPlay = true, favoriteEmbedded = true,
+                        position = position, onPosition = onPosition, seriesItem = parent) { seasonsReady = it }
+                }
+            }
         }
     }
-    LaunchedEffect(item.key) {
+    LaunchedEffect(item.key, expanded) {
+        if (expanded) return@LaunchedEffect
         repeat(10) {
             withFrameNanos {}
             if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false))
