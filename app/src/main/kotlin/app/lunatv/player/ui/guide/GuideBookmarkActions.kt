@@ -8,7 +8,6 @@ import app.lunatv.core.GuideChannelKey
 import app.lunatv.core.GuideProgramme
 import app.lunatv.core.PlaylistListing
 import app.lunatv.player.R
-import app.lunatv.player.data.ArchiveDiagnostic
 import app.lunatv.player.data.CatalogReader
 import app.lunatv.player.data.LibraryRepository
 import app.lunatv.player.ui.components.ContextAction
@@ -31,8 +30,7 @@ internal fun rememberArchiveBookmarkAction(reader: CatalogReader, library: Libra
     var ready by remember(row.ref, programme) { mutableStateOf(false) }
     LaunchedEffect(reader, row.ref, programme) {
         val now = System.currentTimeMillis()
-        if (programme.endMs <= now)
-            ready = reader.archiveDiagnostic(row.ref, programme, now) == ArchiveDiagnostic.READY
+        ready = reader.canBookmarkArchive(row.ref, programme, now)
     }
     val saved = favorite ?: return null
     if (!saved && !ready) return null

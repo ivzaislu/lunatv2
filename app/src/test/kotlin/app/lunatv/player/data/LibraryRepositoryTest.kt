@@ -150,6 +150,25 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun futureArchiveBookmarkSurvivesHistoryClearAndTransitionsAtProgrammeEnd() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.M3U)))
+            val now = 1_800_000_000_000L
+            val repository = LibraryRepository(db) { now }
+            val item = ArchiveHistoryItem.from(GuideProgramme(GuideChannelKey("source", "channel"),
+                "future", now + 10_800_000L, now + 14_400_000L, "Future"), "Channel")
+            repository.toggleArchiveFavorite(item)
+            repository.clearHistory()
+            val saved = repository.snapshots.first()
+            assertTrue(saved.archives.isEmpty())
+            assertEquals(item, saved.archiveFavorites.single().item)
+            assertEquals(ArchiveBookmarkTime.UPCOMING, ArchiveHistoryPolicy.bookmarkTime(item.key, now))
+            assertEquals(ArchiveBookmarkTime.ON_AIR, ArchiveHistoryPolicy.bookmarkTime(item.key, item.key.startMs))
+            assertEquals(ArchiveBookmarkTime.FINISHED, ArchiveHistoryPolicy.bookmarkTime(item.key, item.key.endMs))
+        } finally { db.close() }
+    }
+
     @Test fun archiveFavoritesSurviveHistoryClearAndPreserveProgressOnReplay() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
