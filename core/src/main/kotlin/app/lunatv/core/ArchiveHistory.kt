@@ -14,13 +14,14 @@ data class ArchiveHistoryKey(val channel: GuideChannelKey, val programmeId: Stri
     override fun toString() = "ArchiveHistoryKey(redacted)"
 }
 
-data class ArchiveHistoryItem(val key: ArchiveHistoryKey, val title: String, val channelTitle: String) {
-    fun programme() = GuideProgramme(key.channel, key.programmeId, key.startMs, key.endMs, title)
+data class ArchiveHistoryItem(val key: ArchiveHistoryKey, val title: String, val channelTitle: String,
+                              val description: String? = null) {
+    fun programme() = GuideProgramme(key.channel, key.programmeId, key.startMs, key.endMs, title, description)
     override fun toString() = "ArchiveHistoryItem(redacted)"
     companion object {
         fun from(programme: GuideProgramme, channelTitle: String) = ArchiveHistoryItem(
             ArchiveHistoryKey(programme.channel, programme.id, programme.startMs, programme.endMs),
-            programme.title, channelTitle)
+            programme.title, channelTitle, programme.description)
     }
 }
 
