@@ -21,6 +21,9 @@ import androidx.tv.material3.Text
 import app.lunatv.core.MediaKind
 import app.lunatv.core.SourceKind
 import app.lunatv.core.ArchiveHistoryItem
+import app.lunatv.core.ArchiveHistoryPolicy
+import app.lunatv.core.ArchiveBookmarkTime
+import kotlinx.coroutines.delay
 import app.lunatv.core.WatchProgress
 import app.lunatv.player.R
 import app.lunatv.player.data.LibraryEntry
@@ -93,6 +96,15 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val availableSeries by vm.seriesSources.collectAsStateWithLifecycle(initialValue = null)
     val route = series.takeIf { favorite }
     val drawer = LocalLeftDrawer.current
+    var archiveNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(favorite, category) {
+        if (favorite && category == FavoriteCategory.ARCHIVE) {
+            while (true) {
+                archiveNow = System.currentTimeMillis()
+                delay(30_000L)
+            }
+        }
+    }
     HideCompactNavigation(route != null || confirm || context != null)
     val favoriteSnapshot = (state as? VodLoad.Ready)?.data?.takeIf { favorite && kinds != null }
     val categoryRows = if (favorite) FavoriteCategory.entries.map { type ->
@@ -195,16 +207,28 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                                     stringResource(R.string.ui_library_progress,
                                         (100.0 * row.progress.positionMs / it).toInt().coerceIn(0, 100))
                                 }
+                            val timeState = if (favorite) ArchiveHistoryPolicy.bookmarkTime(item.key, archiveNow)
+                                else ArchiveBookmarkTime.FINISHED
+                            val status = when (timeState) {
+                                ArchiveBookmarkTime.UPCOMING -> stringResource(R.string.library_archive_upcoming)
+                                ArchiveBookmarkTime.ON_AIR -> stringResource(R.string.library_archive_on_air)
+                                ArchiveBookmarkTime.FINISHED -> null
+                            }
+                            val endTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.key.endMs))
                             val metadata = listOfNotNull(stringResource(R.string.library_archive),
-                                item.channelTitle, date, progress).joinToString(" · ")
+                                item.channelTitle, "$date – $endTime", status, progress).joinToString(" · ")
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingRow(item.title.ifBlank { stringResource(R.string.ui_unknown_title) },
-                                    { vm.playArchive(item, row.progress, onPlayback) }, Modifier.weight(1f)
+                                    {
+                                        if (ArchiveHistoryPolicy.bookmarkTime(item.key, System.currentTimeMillis()) ==
+                                            ArchiveBookmarkTime.FINISHED) vm.playArchive(item, row.progress, onPlayback)
+                                        else archiveNow = System.currentTimeMillis()
+                                    }, Modifier.weight(1f)
                                         .then(if (favorite && row.key == rows.firstOrNull()?.key) Modifier.focusRequester(first) else Modifier)
                                         .focusRequester(node).returnFocus()
                                         .openMenuOnLeft { if (favorite) drawer?.groups() else drawer?.main() },
-                                    value = metadata, symbol = "▶")
+                                    value = metadata, symbol = if (status == null) "▶" else "◷")
                                 if (!favorite) CompactAction(if (item.key in favoriteArchiveKeys) "★" else "☆",
                                     stringResource(if (item.key in favoriteArchiveKeys) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                                     { vm.toggleArchiveFavorite(item.key) })

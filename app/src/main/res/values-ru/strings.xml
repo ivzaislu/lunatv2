@@ -392,6 +392,8 @@
     <string name="archive_requested_start">Запрошенное начало</string>
     <string name="archive_previous">Предыдущая</string>
     <string name="archive_next">Следующая</string>
+    <string name="library_archive_upcoming">Ещё не началась</string>
+    <string name="library_archive_on_air">В эфире</string>
     <string name="library_archive">Архив</string>
     <string name="settings_logo_source">Источник пиконов</string>
     <string name="logo_playlist_first">Сначала M3U, затем EPG</string>

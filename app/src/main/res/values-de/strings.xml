@@ -392,6 +392,8 @@
     <string name="archive_requested_start">Angeforderter Start</string>
     <string name="archive_previous">Vorherige</string>
     <string name="archive_next">Nächste</string>
+    <string name="library_archive_upcoming">Noch nicht begonnen</string>
+    <string name="library_archive_on_air">Läuft gerade</string>
     <string name="library_archive">Archiv</string>
     <string name="settings_logo_source">Senderlogo-Quelle</string>
     <string name="logo_playlist_first">Zuerst M3U, dann EPG</string>

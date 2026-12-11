@@ -25,7 +25,15 @@ data class ArchiveHistoryItem(val key: ArchiveHistoryKey, val title: String, val
     }
 }
 
+enum class ArchiveBookmarkTime { UPCOMING, ON_AIR, FINISHED }
+
 object ArchiveHistoryPolicy {
+    fun bookmarkTime(key: ArchiveHistoryKey, nowMs: Long): ArchiveBookmarkTime = when {
+        nowMs < key.startMs -> ArchiveBookmarkTime.UPCOMING
+        nowMs < key.endMs -> ArchiveBookmarkTime.ON_AIR
+        else -> ArchiveBookmarkTime.FINISHED
+    }
+
     /** Null means the provider's current position is unknown, not zero. */
     fun progress(key: ArchiveHistoryKey, segmentOffsetMs: Long, mediaPositionMs: Long,
                  mediaDurationMs: Long?, dynamicWindow: Boolean): WatchProgress? {
