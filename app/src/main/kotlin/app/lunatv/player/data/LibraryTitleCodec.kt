@@ -29,7 +29,9 @@ internal fun LibraryItem.withLookupFrom(old: LibraryItem?): LibraryItem {
         metadata = LibraryMetadataPolicy.merge(old.metadata, metadata),
         parentSeriesId = parent(parentSeriesId) ?: parent(old.parentSeriesId),
         season = season ?: old.season, episode = episode ?: old.episode,
-        episodeVariant = episodeVariant ?: old.episodeVariant)
+        episodeVariant = episodeVariant ?: old.episodeVariant,
+        posterCacheKey = group(old.posterCacheKey) ?: group(posterCacheKey),
+        backdropCacheKey = group(old.backdropCacheKey) ?: group(backdropCacheKey))
 }
 
 private fun VodMetadata.json() = JSONObject().apply {
@@ -61,7 +63,10 @@ internal fun encodeLibraryTitle(item: LibraryItem): String {
     val category = group(item.lookupCategoryId).takeIf { supported(item.key) }
     val metadata = LibraryMetadataPolicy.safe(item.metadata)
     val parent = parent(item.parentSeriesId).takeIf { item.key.kind == MediaKind.EPISODE }
-    val extended = metadata != null || parent != null || item.season != null || item.episode != null || item.episodeVariant != null
+    val posterKey = group(item.posterCacheKey)
+    val backdropKey = group(item.backdropCacheKey)
+    val extended = metadata != null || parent != null || item.season != null || item.episode != null ||
+        item.episodeVariant != null || posterKey != null || backdropKey != null
     if (!extended && lookup == null && category == null) return title
     return (if (extended) V2 else PREFIX) + JSONObject().put("title", title).apply {
         lookup?.let { put("lookup", it) }; category?.let { put("category", it) }
@@ -70,6 +75,7 @@ internal fun encodeLibraryTitle(item: LibraryItem): String {
             parent?.let { put("parent", it) }
             item.season?.let { put("season", it) }; item.episode?.let { put("episode", it) }
             item.episodeVariant?.let { put("variant", it) }
+            posterKey?.let { put("posterKey", it) }; backdropKey?.let { put("backdropKey", it) }
         }
     }.toString()
 }
@@ -84,6 +90,8 @@ internal fun decodeLibraryTitle(key: LibraryKey, raw: String): LibraryItem {
             if (v2) data.optJSONObject("metadata")?.metadata() else null,
             if (v2 && key.kind == MediaKind.EPISODE) parent(data.string("parent")) else null,
             if (v2) data.int("season") else null, if (v2) data.int("episode") else null,
-            if (v2) data.int("variant") else null)
+            if (v2) data.int("variant") else null,
+            if (v2) group(data.string("posterKey")) else null,
+            if (v2) group(data.string("backdropKey")) else null)
     }.getOrElse { LibraryItem(key, "") }
 }

@@ -23,6 +23,10 @@ import app.lunatv.core.LibraryKey
 import app.lunatv.core.PlaylistListing
 import app.lunatv.core.VodItem
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import app.lunatv.core.AppearancePreferences
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.ui.guide.GuideScreen
 import app.lunatv.core.SourceKind
 import app.lunatv.core.ArchiveHistoryItem
 import app.lunatv.core.ArchiveHistoryPolicy
@@ -88,6 +92,9 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     var filter by rememberSaveable(favorite) { mutableStateOf(LibraryFilter.ALL) }
     var category by rememberSaveable { mutableStateOf(FavoriteCategory.TV) }
     var selectedVod by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoriteGuide by rememberSaveable { mutableStateOf(false) }
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val appearance by graph.settings.appearance.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
     val info by vm.favoriteInfo.collectAsStateWithLifecycle()
     val infoLoading by vm.infoLoading.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0].toLanguageTag()
@@ -97,7 +104,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val channelKeys = remember(favorite, category, snapshot) {
         if (!favorite || snapshot == null) emptyList()
         else when (category) {
-            FavoriteCategory.TV -> snapshot.entries.filter { it.favoriteAt != null && it.item.key.kind == MediaKind.LIVE }.map { it.item.key }
+            FavoriteCategory.TV -> snapshot.entries.filter { it.favoriteAt != null && it.item.key.kind == MediaKind.LIVE }
+                .sortedByDescending { it.favoriteAt }.map { it.item.key }
             FavoriteCategory.ARCHIVE -> snapshot.archiveFavorites.map {
                 LibraryKey(it.item.key.channel.sourceId, MediaKind.LIVE, it.item.key.channel.mediaId)
             }.distinct()
@@ -131,7 +139,11 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
             }
         }
     }
-    HideCompactNavigation(route != null || selectedEntry != null || confirm || context != null)
+    val guideRows = remember(channelRows, channelKeys) {
+        channelKeys.mapNotNull { channelRows?.get(it) }
+    }
+    val showFavoriteGuide = favorite && favoriteGuide && category == FavoriteCategory.TV && guideRows.isNotEmpty()
+    HideCompactNavigation(route != null || selectedEntry != null || showFavoriteGuide || confirm || context != null)
     val favoriteSnapshot = (state as? VodLoad.Ready)?.data?.takeIf { favorite && kinds != null }
     val categoryRows = if (favorite) FavoriteCategory.entries.map { type ->
         val count = favoriteSnapshot?.let { snapshot ->
@@ -141,7 +153,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         }
         DrawerCategory(type.name, stringResource(type.label) + (count?.let { " ($it)" } ?: ""))
     } else emptyList()
-    RegisterDrawerCategories(if (favorite && route == null && selectedEntry == null && !confirm && context == null) DrawerCategories(
+    RegisterDrawerCategories(if (favorite && route == null && selectedEntry == null && !showFavoriteGuide && !confirm && context == null) DrawerCategories(
         stringResource(R.string.ui_categories), categoryRows, category.name,
         { id -> FavoriteCategory.entries.firstOrNull { it.name == id }?.let { category = it } })
         else null)
@@ -160,6 +172,18 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                     position = position, onPosition = { vm.selectPosition(route, it) })
             }
         }
+        return
+    }
+    if (showFavoriteGuide) {
+        val repository = remember(graph, guideRows) { graph.guideRepository(guideRows) }
+        GuideScreen(guideRows, guideRows.firstOrNull()?.ref?.stableId,
+            onClose = { favoriteGuide = false },
+            onWatch = { vm.playFavoriteChannel(LibraryKey.live(it), onPlayback) },
+            repository = repository, showNumbers = appearance.showChannelNumbers,
+            showLogos = appearance.showChannelLogos, isFavorite = { true },
+            onArchive = { row, programme ->
+                vm.playArchive(ArchiveHistoryItem.from(programme, row.title), WatchProgress(), onPlayback)
+            })
         return
     }
     if (selectedEntry != null) {
@@ -207,6 +231,9 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 val rows = (regular.map {
                     LibraryDisplayRow.Regular(it, (if (favorite) it.favoriteAt else it.watchedAt) ?: 0L)
                 } + archiveRows).sortedByDescending { it.timestamp }
+                if (favorite && category == FavoriteCategory.TV && guideRows.isNotEmpty())
+                    TvButton(stringResource(R.string.guide_title), { favoriteGuide = true },
+                        Modifier.openMenuOnLeft { drawer?.groups() })
                 if (!favorite) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     items(LibraryFilter.entries.filter { !favorite || it != LibraryFilter.ARCHIVE }, key = { it.name }) { type ->
@@ -265,7 +292,8 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                                 .openMenuOnLeft { drawer?.groups() }
                             if (entry.item.key.kind == MediaKind.LIVE) {
                                 FavoriteChannelRow(entry, channelRows?.get(entry.item.key),
-                                    channelRows != null, modifier,
+                                    channelRows != null, modifier, showNumbers = appearance.showChannelNumbers,
+                                    showLogos = appearance.showChannelLogos,
                                     onWatch = { vm.playFavoriteChannel(entry.item.key, onPlayback) },
                                     onRemove = { vm.remove(entry.item.key, true) })
                             } else {

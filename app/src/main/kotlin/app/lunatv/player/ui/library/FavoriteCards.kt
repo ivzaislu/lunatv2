@@ -3,6 +3,7 @@ package app.lunatv.player.ui.library
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.lunatv.core.*
 import app.lunatv.player.R
+import app.lunatv.player.LunaApplication
+import app.lunatv.player.ui.theme.lunaFocusFrame
 import app.lunatv.player.data.LibraryEntry
 import app.lunatv.player.ui.TvButton
 import app.lunatv.player.ui.components.*
@@ -60,16 +63,19 @@ private fun EpisodeInfo(recent: LibraryEntry?) {
 
 @Composable
 internal fun FavoriteChannelRow(entry: LibraryEntry, channel: PlaylistListing?, loaded: Boolean,
-                                modifier: Modifier, onWatch: () -> Unit, onRemove: () -> Unit) {
+                                modifier: Modifier, showNumbers: Boolean, showLogos: Boolean,
+                                onWatch: () -> Unit, onRemove: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvActionSurface(onWatch, modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (channel != null) LiveLogo(channel.ref, Modifier.size(60.dp, 44.dp))
-                else Spacer(Modifier.size(60.dp, 44.dp))
+                if (showLogos) {
+                    if (channel != null) LiveLogo(channel.ref, Modifier.size(60.dp, 44.dp))
+                    else Spacer(Modifier.size(60.dp, 44.dp))
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(listOfNotNull(channel?.number, channel?.title ?: entry.item.title).joinToString(" · "),
+                    Text(listOfNotNull(channel?.number?.takeIf { showNumbers }, channel?.title ?: entry.item.title).joinToString(" · "),
                         color = C.Text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (channel != null) GuideNowNextBlock(channel.ref, compact = true, showEmpty = true, warmNative = false)
                     else Text(stringResource(if (loaded) R.string.library_unavailable else R.string.ui_loading),
@@ -115,6 +121,20 @@ internal fun FavoriteArchiveRow(item: ArchiveHistoryItem, progress: WatchProgres
     }
 }
 
+/** Reuse the normal shared VOD RAM cache by digest before loading a
+ * safe public or freshly resolved URL. Never pin a bitmap for a favorite. */
+@Composable
+private fun FavoriteArtwork(item: LibraryItem, urls: List<String?>, cacheKey: String?,
+                            side: Int, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
+                            placeholder: @Composable () -> Unit = {}) {
+    val graph = (LocalContext.current.applicationContext as LunaApplication).graph
+    val scope = "vod:${item.key.sourceId}"
+    fun cached() = graph.artwork.cachedVodKey(cacheKey) ?: graph.artwork.cachedCandidate(scope, urls, side)
+    ArtworkImage(Triple(item.key, cacheKey, urls), modifier, contentScale,
+        initial = ::cached, load = { cached() ?: graph.artwork.load(scope, urls, side) },
+        placeholder = placeholder)
+}
+
 @Composable
 internal fun FavoriteVodRow(entry: LibraryEntry, recent: LibraryEntry?, modifier: Modifier,
                             onOpen: () -> Unit, onRemove: () -> Unit) {
@@ -125,8 +145,8 @@ internal fun FavoriteVodRow(entry: LibraryEntry, recent: LibraryEntry?, modifier
         TvActionSurface(onOpen, modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.poster), 256,
-                    Modifier.width(70.dp).aspectRatio(2f / 3f), ContentScale.Fit) {
+                FavoriteArtwork(item, listOf(meta?.poster), item.posterCacheKey, LibraryMetadataPolicy.POSTER_SIDE,
+                    Modifier.width(70.dp).aspectRatio(2f / 3f)) {
                     Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 11.sp)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -155,8 +175,10 @@ internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: B
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.poster, fresh?.poster), 256,
-                Modifier.width(145.dp).aspectRatio(2f / 3f), ContentScale.Fit) {
+            FavoriteArtwork(item, listOf(fresh?.poster, meta?.poster),
+                fresh?.let { LibraryMetadataPolicy.artworkKey(item.key, it.poster, LibraryMetadataPolicy.POSTER_SIDE) }
+                    ?: item.posterCacheKey, LibraryMetadataPolicy.POSTER_SIDE,
+                Modifier.width(145.dp).aspectRatio(2f / 3f)) {
                 Text(stringResource(R.string.ui_no_poster), color = C.Secondary)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -184,20 +206,29 @@ internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: B
                 }
             }
         }
-        Text(meta?.overview ?: stringResource(R.string.ui_no_description), color = C.Text, fontSize = 16.sp)
+        val overview = meta?.overview ?: stringResource(R.string.ui_no_description)
+        // Bounded readable focus targets make long descriptions reachable by D-pad.
+        overview.chunked(600).forEach { paragraph ->
+            Text(paragraph, modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp),
+                color = C.Text, fontSize = 16.sp)
+        }
         meta?.directors?.takeIf { it.isNotEmpty() }?.let {
-            Text(stringResource(R.string.vod_preview_director, it.joinToString(", ")), color = C.Secondary)
+            Text(stringResource(R.string.vod_preview_director, it.joinToString(", ")),
+                modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp), color = C.Secondary)
         }
         meta?.cast?.takeIf { it.isNotEmpty() }?.let {
-            Text(stringResource(R.string.ui_cast) + ": " + it.joinToString(", "), color = C.Secondary)
+            Text(stringResource(R.string.ui_cast) + ": " + it.joinToString(", "),
+                modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp), color = C.Secondary)
         }
         meta?.externalIds?.let { ids ->
             Text(listOfNotNull(ids.tmdbId?.let { "TMDB $it" }, ids.imdbId?.let { "IMDb $it" }).joinToString(" · "),
                 color = C.Secondary, fontSize = 13.sp)
         }
-        if (meta?.backdrop != null || fresh?.backdrop != null)
-            RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.backdrop, fresh?.backdrop), 512,
-                Modifier.fillMaxWidth().height(150.dp), ContentScale.Crop)
+        if (meta?.backdrop != null || fresh?.backdrop != null || item.backdropCacheKey != null)
+            FavoriteArtwork(item, listOf(fresh?.backdrop, meta?.backdrop),
+                fresh?.let { LibraryMetadataPolicy.artworkKey(item.key, it.backdrop, LibraryMetadataPolicy.BACKDROP_SIDE) }
+                    ?: item.backdropCacheKey, LibraryMetadataPolicy.BACKDROP_SIDE,
+                Modifier.fillMaxWidth().height(150.dp).lunaFocusFrame().focusable(), ContentScale.Crop)
     }
     LaunchedEffect(item.key) {
         repeat(10) {

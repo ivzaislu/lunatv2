@@ -19,7 +19,8 @@ data class LibraryKey(val sourceId: String, val kind: MediaKind, val mediaId: St
 data class LibraryItem(val key: LibraryKey, val title: String,
                        val lookupTitle: String? = null, val lookupCategoryId: String? = null,
                        val metadata: VodMetadata? = null, val parentSeriesId: String? = null,
-                       val season: Int? = null, val episode: Int? = null, val episodeVariant: Int? = null) {
+                       val season: Int? = null, val episode: Int? = null, val episodeVariant: Int? = null,
+                       val posterCacheKey: String? = null, val backdropCacheKey: String? = null) {
     override fun toString() = "LibraryItem(redacted)"
     companion object {
         fun vod(item: VodItem): LibraryItem {
@@ -33,7 +34,9 @@ data class LibraryItem(val key: LibraryKey, val title: String,
                 item.parentSeriesId?.takeIf { key.kind == MediaKind.EPISODE && it.length in 1..8192 &&
                     it.none(Char::isISOControl) && !it.contains("://") },
                 item.season?.takeIf { it >= 0 }, item.episode?.takeIf { it >= 0 },
-                item.episodeVariant?.takeIf { it > 0 })
+                item.episodeVariant?.takeIf { it > 0 },
+                LibraryMetadataPolicy.artworkKey(key, item.poster, LibraryMetadataPolicy.POSTER_SIDE),
+                LibraryMetadataPolicy.artworkKey(key, item.backdrop, LibraryMetadataPolicy.BACKDROP_SIDE))
         }
     }
 }
@@ -41,6 +44,11 @@ data class LibraryItem(val key: LibraryKey, val title: String,
  * URLs or arbitrary provider URL paths that could contain credentials.
  * Public TMDB image paths are sufficient to reuse the existing artwork cache. */
 object LibraryMetadataPolicy {
+    const val POSTER_SIDE = 384
+    const val BACKDROP_SIDE = 1024
+    fun artworkKey(key: LibraryKey, raw: String?, side: Int): String? =
+        ArtworkPolicy.url(raw)?.let { ArtworkPolicy.cacheKey("vod:${key.sourceId}", it, side) }
+
     private fun text(value: String?, max: Int): String? =
         value?.take(max)?.filterNot { it.isISOControl() && it != '\n' }
             ?.trim()?.takeIf { it.isNotBlank() }
