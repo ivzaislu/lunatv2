@@ -1206,7 +1206,7 @@ private fun VodHero(item: VodItem, onPlay: ((VodKey) -> Unit)?, modifier: Modifi
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?,
+internal fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onPlay: ((VodKey) -> Unit)?,
                            heroFocus: FocusRequester, seasonFocus: FocusRequester,
                            inline: Boolean = false, inlineEpisodeWidth: Dp = 150.dp,
                            directPlay: Boolean = false,
@@ -1214,7 +1214,7 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                            onRetryShared: (() -> Unit)? = null, position: VodEpisodePosition? = null,
                            onPosition: ((VodEpisodePosition) -> Unit)? = null,
                            seriesItem: VodItem? = null, onPartInfo: ((VodPartInfo) -> Unit)? = null,
-                           onReady: (Boolean) -> Unit) {
+                           favoriteEmbedded: Boolean = false, onReady: (Boolean) -> Unit) {
     var revision by remember(repository, series) { mutableIntStateOf(0) }
     val load = sharedLoad ?: loadVod(repository, series, revision) {
         if (seriesItem != null) repository.seasons(seriesItem) else repository.seasons(series)
@@ -1222,19 +1222,28 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
     val ready = load is VodLoad.Ready && load.data.isNotEmpty()
     SideEffect { onReady(ready) }
     DisposableEffect(Unit) { onDispose { onReady(false) } }
-    val statusFocus = if (inline) Modifier.focusRequester(seasonFocus).focusProperties {
-        up = FocusRequester.Cancel
+    val statusFocus = if (inline || favoriteEmbedded) Modifier.focusRequester(seasonFocus).focusProperties {
+        up = if (favoriteEmbedded) heroFocus else FocusRequester.Cancel
         down = FocusRequester.Cancel
     } else Modifier
+    LaunchedEffect(favoriteEmbedded, load is VodLoad.Ready) {
+        if (favoriteEmbedded && load !is VodLoad.Ready) {
+            repeat(10) {
+                withFrameNanos {}
+                if (runCatching { val result: Any? = seasonFocus.requestFocus(); result != false }.getOrDefault(false))
+                    return@LaunchedEffect
+            }
+        }
+    }
     when (load) {
         VodLoad.Loading -> Text(stringResource(R.string.ui_loading),
-            modifier = if (inline) statusFocus.focusable() else Modifier, color = C.Secondary)
+            modifier = if (inline || favoriteEmbedded) statusFocus.focusable() else Modifier, color = C.Secondary)
         VodLoad.Failed -> RetryVod(statusFocus) { if (onRetryShared != null) onRetryShared() else revision++ }
         is VodLoad.Ready -> {
             val seasons = load.data.distinctBy { it.number }.sortedBy { it.number }
             if (seasons.isEmpty()) {
                 Text(stringResource(R.string.ui_vod_empty),
-                    modifier = if (inline) statusFocus.focusable() else Modifier, color = C.Secondary)
+                    modifier = if (inline || favoriteEmbedded) statusFocus.focusable() else Modifier, color = C.Secondary)
                 return
             }
             val savedPosition = position?.takeIf { it.series == series && seasons.any { row -> row.number == it.season } }
@@ -1246,7 +1255,16 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
             val episodeFocus = remember(active) { FocusRequester() }
             var episodesReady by remember(active) { mutableStateOf(false) }
             val seasonList = rememberLazyListState()
-            LaunchedEffect(seasons) { seasonList.scrollToItem(seasons.indexOfFirst { it.number == active }.coerceAtLeast(0)) }
+            LaunchedEffect(seasons) {
+                seasonList.scrollToItem(seasons.indexOfFirst { it.number == active }.coerceAtLeast(0))
+                if (favoriteEmbedded && savedPosition?.episode == null) {
+                    repeat(10) {
+                        withFrameNanos {}
+                        if (runCatching { val result: Any? = seasonFocus.requestFocus(); result != false }.getOrDefault(false))
+                            return@LaunchedEffect
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (seasons.any(VodSeason::partialList))
                     Text(stringResource(R.string.vportal_seasons_partial), color = C.Secondary, fontSize = 12.sp)
@@ -1262,7 +1280,7 @@ private fun EpisodeBrowser(repository: VodCatalogRepository, series: VodKey, onP
                             Modifier.then(if (season.number == seasonTarget) Modifier.focusRequester(seasonFocus) else Modifier)
                                 .onFocusChanged { if (it.isFocused) lastSeasonFocus = season.number }
                                 .focusProperties {
-                                    up = if (inline) FocusRequester.Cancel else FocusRequester.Default
+                                    up = if (favoriteEmbedded) heroFocus else if (inline) FocusRequester.Cancel else FocusRequester.Default
                                     down = if (episodesReady) episodeFocus else if (inline) FocusRequester.Cancel else FocusRequester.Default
                                     if (season.number == seasons.first().number) left = FocusRequester.Cancel
                                     if (season.number == seasons.last().number) right = FocusRequester.Cancel

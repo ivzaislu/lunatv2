@@ -42,7 +42,6 @@ import app.lunatv.player.ui.components.*
 import app.lunatv.player.ui.settings.SettingRow
 import app.lunatv.player.ui.theme.LunaColors as C
 import app.lunatv.player.ui.vod.VodLoad
-import app.lunatv.player.ui.vod.VodDetails
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.text.DateFormat
@@ -128,7 +127,16 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     val series by vm.series.collectAsStateWithLifecycle()
     val position by vm.position.collectAsStateWithLifecycle()
     val availableSeries by vm.seriesSources.collectAsStateWithLifecycle(initialValue = null)
-    val route = series.takeIf { favorite }
+    val openingSeries by vm.openingSeries.collectAsStateWithLifecycle()
+    val route = series?.takeIf { favorite && selectedEntry?.item?.key == LibraryKey.vod(it.key) }
+    val seriesOpening = favorite && openingSeries != null && openingSeries == selectedEntry?.item?.key
+    val seriesExpanded = route != null || seriesOpening
+    LaunchedEffect(snapshot != null, selectedVod, series, availableSeries) {
+        val active = series
+        if (favorite && snapshot != null && active != null &&
+            (selectedEntry?.item?.key != LibraryKey.vod(active.key) ||
+                availableSeries?.contains(active.source) == false)) vm.closeSeries()
+    }
     val drawer = LocalLeftDrawer.current
     var archiveNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(favorite, category) {
@@ -157,23 +165,6 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         stringResource(R.string.ui_categories), categoryRows, category.name,
         { id -> FavoriteCategory.entries.firstOrNull { it.name == id }?.let { category = it } })
         else null)
-    if (route != null) {
-        LaunchedEffect(route, availableSeries) {
-            if (availableSeries?.contains(route.source) == false) vm.closeSeries()
-        }
-        BackHandler(enabled = drawer?.level == null) { vm.closeSeries() }
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (error) {
-                Text(stringResource(R.string.ui_library_error), color = C.Secondary)
-                TvButton(stringResource(R.string.ui_clear), vm::dismissError)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                VodDetails(route.repository, route.key, { key -> vm.playSeriesEpisode(route, key, onPlayback) },
-                    position = position, onPosition = { vm.selectPosition(route, it) })
-            }
-        }
-        return
-    }
     if (showFavoriteGuide) {
         val repository = remember(graph, guideRows) { graph.guideRepository(guideRows) }
         GuideScreen(guideRows, guideRows.firstOrNull()?.ref?.stableId,
@@ -188,17 +179,26 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     }
     if (selectedEntry != null) {
         val selected = selectedEntry
-        BackHandler(enabled = drawer?.level == null) { selectedVod = null; vm.closeFavoriteInfo() }
+        BackHandler(enabled = drawer?.level == null) {
+            if (seriesExpanded) vm.closeSeries()
+            else { selectedVod = null; vm.closeFavoriteInfo() }
+        }
         LaunchedEffect(selected.item.key) {
             if (selected.item.metadata == null) vm.refreshFavoriteInfo(selected, locale)
         }
         FavoriteVodDetails(selected, info?.takeIf { LibraryKey.vod(it.key) == selected.item.key }, infoLoading,
             latestSeriesEpisode(selected.item.key, snapshot?.entries.orEmpty()),
+            seriesRoute = route, seriesOpening = seriesOpening, position = position,
+            onPosition = { value -> route?.let { vm.selectPosition(it, value) } },
+            onEpisodePlay = { key -> route?.let { vm.playSeriesEpisode(it, key, onPlayback) } },
             onWatch = {
-                if (selected.item.key.kind == MediaKind.SERIES) vm.openSeries(selected)
-                else vm.play(selected, onPlayback)
+                when (favoriteWatchAction(selected.item.key.kind, seriesExpanded)) {
+                    FavoriteWatchAction.EXPAND_SERIES -> vm.openSeries(selected)
+                    FavoriteWatchAction.COLLAPSE_SERIES -> vm.closeSeries()
+                    FavoriteWatchAction.PLAY -> vm.play(selected, onPlayback)
+                }
             }, onRefresh = { vm.refreshFavoriteInfo(selected, locale) },
-            onRemove = { vm.remove(selected.item.key, true); selectedVod = null; vm.closeFavoriteInfo() },
+            onRemove = { vm.closeSeries(); vm.remove(selected.item.key, true); selectedVod = null; vm.closeFavoriteInfo() },
             error = error, onDismissError = vm::dismissError)
         return
     }
@@ -298,7 +298,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                                     onRemove = { vm.remove(entry.item.key, true) })
                             } else {
                                 FavoriteVodRow(entry, latestSeriesEpisode(entry.item.key, load.data.entries),
-                                    modifier, onOpen = { selectedVod = entry.item.key.digest },
+                                    modifier, onOpen = { vm.closeSeries(); selectedVod = entry.item.key.digest },
                                     onRemove = { vm.remove(entry.item.key, true) })
                             }
                         } else if (row is LibraryDisplayRow.Archive) {
@@ -390,3 +390,9 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         }
     }
 }
+
+internal enum class FavoriteWatchAction { PLAY, EXPAND_SERIES, COLLAPSE_SERIES }
+
+internal fun favoriteWatchAction(kind: MediaKind, expanded: Boolean): FavoriteWatchAction =
+    if (kind != MediaKind.SERIES) FavoriteWatchAction.PLAY
+    else if (expanded) FavoriteWatchAction.COLLAPSE_SERIES else FavoriteWatchAction.EXPAND_SERIES
