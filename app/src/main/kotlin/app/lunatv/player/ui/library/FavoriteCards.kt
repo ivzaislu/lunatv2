@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,13 +128,13 @@ internal fun FavoriteArchiveRow(item: ArchiveHistoryItem, progress: WatchProgres
 @Composable
 private fun FavoriteArtwork(item: LibraryItem, urls: List<String?>, cacheKey: String?,
                             side: Int, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
-                            placeholder: @Composable () -> Unit = {}) {
+                            showBackdrop: Boolean = true, placeholder: @Composable () -> Unit = {}) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val scope = "vod:${item.key.sourceId}"
     fun cached() = graph.artwork.cachedVodKey(cacheKey) ?: graph.artwork.cachedCandidate(scope, urls, side)
     ArtworkImage(Triple(item.key, cacheKey, urls), modifier, contentScale,
         initial = ::cached, load = { cached() ?: graph.artwork.load(scope, urls, side) },
-        placeholder = placeholder)
+        showBackdrop = showBackdrop, placeholder = placeholder)
 }
 
 @Composable
@@ -172,63 +174,75 @@ internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: B
     val first = remember(item.key) { FocusRequester() }
     var trailerFailed by remember(item.key) { mutableStateOf(false) }
     val trailer = meta?.trailerYoutubeId
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            FavoriteArtwork(item, listOf(fresh?.poster, meta?.poster),
-                fresh?.let { LibraryMetadataPolicy.artworkKey(item.key, it.poster, LibraryMetadataPolicy.POSTER_SIDE) }
-                    ?: item.posterCacheKey, LibraryMetadataPolicy.POSTER_SIDE,
-                Modifier.width(145.dp).aspectRatio(2f / 3f)) {
-                Text(stringResource(R.string.ui_no_poster), color = C.Secondary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(meta?.title ?: item.title, color = C.Text, fontSize = 25.sp)
-                meta?.originalTitle?.takeIf { it != (meta.title ?: item.title) }?.let {
-                    Text(it, color = C.Secondary, fontSize = 15.sp)
-                }
-                Facts(meta)
-                if (recent != null) EpisodeInfo(recent) else ProgressInfo(entry.progress)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvButton(stringResource(if (entry.progress.resumeMs > 0L) R.string.library_resume else R.string.ui_watch),
-                        onWatch, Modifier.focusRequester(first))
-                    if (trailer != null) TvButton(stringResource(R.string.vod_trailer), {
-                        trailerFailed = !runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer")))
-                        }.isSuccess
-                    })
-                    TvButton(stringResource(R.string.library_refresh_details), onRefresh, enabled = !loading)
-                    TvButton(stringResource(R.string.ui_remove_favorite), onRemove)
-                }
-                if (loading) Text(stringResource(R.string.ui_loading), color = C.Secondary)
-                if (error || trailerFailed) {
-                    Text(stringResource(R.string.ui_load_failed), color = C.Secondary)
-                    TvButton(stringResource(R.string.ui_clear), { trailerFailed = false; onDismissError() })
-                }
-            }
-        }
-        val overview = meta?.overview ?: stringResource(R.string.ui_no_description)
-        // Bounded readable focus targets make long descriptions reachable by D-pad.
-        overview.chunked(600).forEach { paragraph ->
-            Text(paragraph, modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp),
-                color = C.Text, fontSize = 16.sp)
-        }
-        meta?.directors?.takeIf { it.isNotEmpty() }?.let {
-            Text(stringResource(R.string.vod_preview_director, it.joinToString(", ")),
-                modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp), color = C.Secondary)
-        }
-        meta?.cast?.takeIf { it.isNotEmpty() }?.let {
-            Text(stringResource(R.string.ui_cast) + ": " + it.joinToString(", "),
-                modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable().padding(6.dp), color = C.Secondary)
-        }
-        meta?.externalIds?.let { ids ->
-            Text(listOfNotNull(ids.tmdbId?.let { "TMDB $it" }, ids.imdbId?.let { "IMDb $it" }).joinToString(" · "),
-                color = C.Secondary, fontSize = 13.sp)
-        }
-        if (meta?.backdrop != null || fresh?.backdrop != null || item.backdropCacheKey != null)
+    // The backdrop is a stationary, non-focusable layer of the detail container.
+    // Only the foreground scrolls; no second image strip or extra bitmap cache.
+    Box(Modifier.fillMaxSize().clipToBounds().background(C.Background)) {
+        if (meta?.backdrop != null || fresh?.backdrop != null || item.backdropCacheKey != null) {
             FavoriteArtwork(item, listOf(fresh?.backdrop, meta?.backdrop),
                 fresh?.let { LibraryMetadataPolicy.artworkKey(item.key, it.backdrop, LibraryMetadataPolicy.BACKDROP_SIDE) }
                     ?: item.backdropCacheKey, LibraryMetadataPolicy.BACKDROP_SIDE,
-                Modifier.fillMaxWidth().height(150.dp).lunaFocusFrame().focusable(), ContentScale.Crop)
+                Modifier.matchParentSize(), ContentScale.Crop, showBackdrop = false)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                0f to C.Background.copy(alpha = .94f),
+                .45f to C.Background.copy(alpha = .86f),
+                .72f to C.Background.copy(alpha = .66f),
+                1f to C.Background.copy(alpha = .40f))))
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                FavoriteArtwork(item, listOf(fresh?.poster, meta?.poster),
+                    fresh?.let { LibraryMetadataPolicy.artworkKey(item.key, it.poster, LibraryMetadataPolicy.POSTER_SIDE) }
+                        ?: item.posterCacheKey, LibraryMetadataPolicy.POSTER_SIDE,
+                    Modifier.width(145.dp).aspectRatio(2f / 3f)) {
+                    Text(stringResource(R.string.ui_no_poster), color = C.Secondary)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(meta?.title ?: item.title, color = C.Text, fontSize = 25.sp)
+                    meta?.originalTitle?.takeIf { it != (meta.title ?: item.title) }?.let {
+                        Text(it, color = C.Secondary, fontSize = 15.sp)
+                    }
+                    Facts(meta)
+                    meta?.directors?.takeIf { it.isNotEmpty() }?.let {
+                        Text(stringResource(R.string.vod_preview_director, it.joinToString(", ")),
+                            modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable(), color = C.Secondary)
+                    }
+                    // Full description remains accessible with the remote even when it
+                    // exceeds the viewport. All text starts beside the poster.
+                    val overview = meta?.overview ?: stringResource(R.string.ui_no_description)
+                    overview.chunked(600).forEach { paragraph ->
+                        Text(paragraph, modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable(),
+                            color = C.Text, fontSize = 16.sp)
+                    }
+                    meta?.cast?.takeIf { it.isNotEmpty() }?.let {
+                        Text(stringResource(R.string.ui_cast) + ": " + it.joinToString(", "),
+                            modifier = Modifier.fillMaxWidth().lunaFocusFrame().focusable(), color = C.Secondary)
+                    }
+                    meta?.externalIds?.let { ids ->
+                        Text(listOfNotNull(ids.tmdbId?.let { "TMDB $it" }, ids.imdbId?.let { "IMDb $it" }).joinToString(" · "),
+                            color = C.Secondary, fontSize = 13.sp)
+                    }
+                    if (recent != null) EpisodeInfo(recent) else ProgressInfo(entry.progress)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvButton(stringResource(if (entry.progress.resumeMs > 0L) R.string.library_resume else R.string.ui_watch),
+                            onWatch, Modifier.focusRequester(first))
+                        if (trailer != null) TvButton(stringResource(R.string.vod_trailer), {
+                            trailerFailed = !runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer")))
+                            }.isSuccess
+                        })
+                        TvButton(stringResource(R.string.library_refresh_details), onRefresh, enabled = !loading)
+                        TvButton(stringResource(R.string.ui_remove_favorite), onRemove)
+                    }
+                    if (loading) Text(stringResource(R.string.ui_loading), color = C.Secondary)
+                    if (error || trailerFailed) {
+                        Text(stringResource(R.string.ui_load_failed), color = C.Secondary)
+                        TvButton(stringResource(R.string.ui_clear), { trailerFailed = false; onDismissError() })
+                    }
+                }
+            }
+        }
     }
     LaunchedEffect(item.key) {
         repeat(10) {
