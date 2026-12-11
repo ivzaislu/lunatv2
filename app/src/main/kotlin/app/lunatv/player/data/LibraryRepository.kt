@@ -210,6 +210,20 @@ internal class LibraryRepository(private val db: LunaDatabase,
             dao.pruneEmpty()
         }
     }
+    /** Explicit single-item enrichment of an existing favorite only.
+     * Never resurrect a removed bookmark or change its timestamps/progress. */
+    suspend fun updateFavoriteMetadata(item: LibraryItem) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val key = item.key
+            val row = dao.get(key.sourceId, key.kind.name, key.digest) ?: return@withTransaction
+            if (row.favoriteAt == null || !allowed(key)) return@withTransaction
+            val old = decode(row)
+            val merged = item.withLookupFrom(old.item).copy(
+                metadata = LibraryMetadataPolicy.merge(item.metadata, old.item.metadata))
+            dao.put(encode(merged, old.favoriteAt, old.watchedAt, old.progress))
+        }
+    }
+
     suspend fun record(item: LibraryItem, progress: WatchProgress, at: Long = now()) = withContext(Dispatchers.IO) {
         if (item.key.kind == MediaKind.SERIES) return@withContext
         db.withTransaction {
