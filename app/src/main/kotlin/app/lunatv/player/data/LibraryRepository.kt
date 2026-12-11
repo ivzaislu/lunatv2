@@ -219,7 +219,9 @@ internal class LibraryRepository(private val db: LunaDatabase,
             if (row.favoriteAt == null || !allowed(key)) return@withTransaction
             val old = decode(row)
             val merged = item.withLookupFrom(old.item).copy(
-                metadata = LibraryMetadataPolicy.merge(item.metadata, old.item.metadata))
+                metadata = LibraryMetadataPolicy.merge(item.metadata, old.item.metadata),
+                posterCacheKey = item.posterCacheKey ?: old.item.posterCacheKey,
+                backdropCacheKey = item.backdropCacheKey ?: old.item.backdropCacheKey)
             dao.put(encode(merged, old.favoriteAt, old.watchedAt, old.progress))
         }
     }
