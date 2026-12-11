@@ -1,5 +1,7 @@
 package app.lunatv.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /** Source-scoped stable identity, never a playback URL or ordinal. */
 data class LibraryKey(val sourceId: String, val kind: MediaKind, val mediaId: String) {
     init {
@@ -15,19 +17,62 @@ data class LibraryKey(val sourceId: String, val kind: MediaKind, val mediaId: St
 }
 /** Optional descriptive search hints, never commands, playback URLs or credentials. */
 data class LibraryItem(val key: LibraryKey, val title: String,
-                       val lookupTitle: String? = null, val lookupCategoryId: String? = null) {
+                       val lookupTitle: String? = null, val lookupCategoryId: String? = null,
+                       val metadata: VodMetadata? = null, val parentSeriesId: String? = null,
+                       val season: Int? = null, val episode: Int? = null, val episodeVariant: Int? = null) {
     override fun toString() = "LibraryItem(redacted)"
     companion object {
         fun vod(item: VodItem): LibraryItem {
             val key = LibraryKey.vod(item.key)
-            if (item.providerRoute == null) return LibraryItem(key, item.title)
+            val routed = item.providerRoute != null
             val hint = (if (key.kind == MediaKind.EPISODE) item.parentSeriesTitle else item.providerTitle)
-                ?.takeIf { it.length in 1..512 && it.none(Char::isISOControl) && !it.contains("://") }
-            val category = item.categoryId?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
-            return LibraryItem(key, item.providerTitle, hint, category)
+                ?.takeIf { routed && it.length in 1..512 && it.none(Char::isISOControl) && !it.contains("://") }
+            val category = item.categoryId?.takeIf { routed && it.matches(Regex("[0-9a-f]{64}")) }
+            return LibraryItem(key, if (routed) item.providerTitle else item.title, hint, category,
+                LibraryMetadataPolicy.merge(item.enrichment, item.providerMetadata),
+                item.parentSeriesId?.takeIf { key.kind == MediaKind.EPISODE && it.length in 1..8192 &&
+                    it.none(Char::isISOControl) && !it.contains("://") },
+                item.season?.takeIf { it >= 0 }, item.episode?.takeIf { it >= 0 },
+                item.episodeVariant?.takeIf { it > 0 })
         }
     }
 }
+/** Bounded description only. Never persist provider routing, signed artwork
+ * URLs or arbitrary provider URL paths that could contain credentials.
+ * Public TMDB image paths are sufficient to reuse the existing artwork cache. */
+object LibraryMetadataPolicy {
+    private fun text(value: String?, max: Int): String? =
+        value?.take(max)?.filterNot { it.isISOControl() && it != '\n' }
+            ?.trim()?.takeIf { it.isNotBlank() }
+    private fun names(values: List<String>, count: Int) = values.take(count).mapNotNull { text(it, 128) }
+    private fun art(value: String?): String? = ArtworkPolicy.url(value)?.toHttpUrlOrNull()
+        ?.takeIf { it.isHttps && it.host == "image.tmdb.org" && it.query == null &&
+            it.encodedPath.matches(Regex("/t/p/(?:original|[wh][0-9]{2,4})/[A-Za-z0-9._-]{1,256}")) }
+        ?.toString()
+    fun safe(value: VodMetadata?): VodMetadata? {
+        val m = value ?: return null
+        val ids = m.externalIds?.let { id ->
+            ExternalMediaIds(id.kind, id.tmdbId?.takeIf { it in 1..Int.MAX_VALUE.toLong() },
+                id.imdbId?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) })
+        }?.takeIf { it.tmdbId != null || it.imdbId != null }
+        return VodMetadata(text(m.title, 512), text(m.originalTitle, 512), text(m.overview, 4096),
+            m.year?.takeIf { it in 1800..2200 }, m.runtimeMinutes?.takeIf { it in 1..100000 },
+            art(m.poster), art(m.backdrop), names(m.genres, 12),
+            m.rating?.takeIf { it.isFinite() && it in 0.0..10.0 }, names(m.cast, 24), ids,
+            names(m.directors, 12), m.trailerYoutubeId?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) })
+            .takeUnless { it == VodMetadata() }
+    }
+    fun merge(preferred: VodMetadata?, fallback: VodMetadata?): VodMetadata? {
+        val a = safe(preferred) ?: return safe(fallback)
+        val b = safe(fallback) ?: return a
+        return VodMetadata(a.title ?: b.title, a.originalTitle ?: b.originalTitle,
+            a.overview ?: b.overview, a.year ?: b.year, a.runtimeMinutes ?: b.runtimeMinutes,
+            a.poster ?: b.poster, a.backdrop ?: b.backdrop, a.genres.ifEmpty { b.genres },
+            a.rating ?: b.rating, a.cast.ifEmpty { b.cast }, a.externalIds ?: b.externalIds,
+            a.directors.ifEmpty { b.directors }, a.trailerYoutubeId ?: b.trailerYoutubeId)
+    }
+}
+
 data class WatchProgress(val positionMs: Long = 0, val durationMs: Long? = null, val completed: Boolean = false) {
     val resumeMs get() = if (!completed && durationMs != null && positionMs >= 10_000 &&
         positionMs < durationMs) positionMs else 0L
