@@ -273,7 +273,7 @@ internal object CatalogPayload {
             channel.title, category, channel.number, channel.epgId,
             PlaylistIdentity.digest("stalker.live.v1", channel.id), "stalker:" + channel.command,
             channel.logo, channel.title, "{}", JSONObject().put("stalker_channel_id", channel.id).toString(),
-            null, null, null, null, null, null)
+            channel.archiveEnabled?.let { if (it) "stalker" else "none" }, null, null, null, null, null)
     }
 
     fun header(header: M3uHeader): String = JSONObject().apply {

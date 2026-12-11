@@ -175,6 +175,35 @@ class CatalogReaderTest {
         assertFalse(check(0).toString().contains("private"))
     }
 
+    @Test fun futureArchiveBookmarkDependsOnChannelNotProgrammeEndTime() = runBlocking {
+        val metadata = listOf(M3uCatchup("append", "?utc={utc}", 3, null),
+            M3uCatchup(null, null, null, null), M3uCatchup("none", null, 3, null),
+            M3uCatchup("unknown", null, 3, null), M3uCatchup("vod", "{catchup-id}", 3, null))
+        val ticket = publish(metadata.mapIndexed { i, catchup ->
+            M3uChannel("Channel $i", "https://stream.test/$i", null, "id-$i", null,
+                null, null, emptyMap(), catchup, emptyMap())
+        })
+        val reader = reader()
+        val rows = reader.index(CatalogSource(source.id, source.name, ticket.generation, metadata.size)).page(null, 0)
+        val now = 1_800_000_000_000L
+        suspend fun can(i: Int, start: Long = now + 10_800_000L): Boolean {
+            val row = rows[i]
+            return reader.canBookmarkArchive(row.ref, GuideProgramme(GuideChannelKey.live(row), "future",
+                start, start + 3_600_000L, "Future"), now)
+        }
+        assertTrue(can(0))
+        assertTrue(can(0, now - 1_000L))
+        assertFalse(can(1))
+        assertFalse(can(2))
+        assertFalse(can(3))
+        assertTrue(can(4)) // Future recording ID is not yet available.
+        val programme = GuideProgramme(GuideChannelKey.live(rows[0]), "future",
+            now + 10_800_000L, now + 14_400_000L, "Future")
+        assertEquals(ArchiveDiagnostic.NOT_FINISHED, reader.archiveDiagnostic(rows[0].ref, programme, now))
+        assertFalse(reader.canBookmarkArchive(rows[1].ref, programme, now))
+        assertFalse(CatalogReader(db, archiveAllowed = { false }).canBookmarkArchive(rows[0].ref, programme, now))
+    }
+
     @Test fun staticArchiveMarksDoNotOutliveRetentionOrAppearBeforeProgrammeEnds() = runBlocking {
         val channel = M3uChannel("Archive", "https://stream.test/live", null, "id", null,
             null, null, emptyMap(), M3uCatchup("default", "https://archive.test/{utc}", 1, null), emptyMap())

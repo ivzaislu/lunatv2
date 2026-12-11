@@ -47,6 +47,16 @@ object M3uCatchupResolver {
         }
     }
 
+    /** Channel-level advertised support, independent of programme timestamps.
+     * This is a bookmark hint only; the resolver still validates the real
+     * programme, template, recording ID and retention before playback. */
+    fun advertisesArchive(metadata: M3uCatchup): Boolean {
+        val mode = metadata.type?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (mode !in supportedModes || (metadata.days == null || metadata.days !in 1..365)) return false
+        val template = metadata.sourceTemplate?.trim()?.takeIf { it.isNotEmpty() }
+        return mode !in setOf("default", "append") || template != null
+    }
+
     private fun unavailable(reason: CatchupUnavailable) = CatchupResult.Unavailable(reason)
 
     /** EPG timestamps include the displayed guide shift. Undo that shift and the

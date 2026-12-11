@@ -82,7 +82,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
     }
 
     class LiveChannel(val id: String, val title: String, val categoryId: String?,
-                      val number: String?, val epgId: String?, val logo: String?, val command: String) {
+                      val number: String?, val epgId: String?, val logo: String?, val command: String,
+                      val archiveEnabled: Boolean? = null) {
         override fun toString() = "StalkerLiveChannel(redacted)"
     }
 
@@ -286,7 +287,8 @@ class StalkerApi(connection: Connection) : AutoCloseable {
                 ?.takeIf { it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
                     it.query == null }?.toString()?.let(ArtworkPolicy::url)
             rows.add(LiveChannel(id, title, clean(row.scalar("tv_genre_id"), 128),
-                clean(row.scalar("number"), 32), clean(row.scalar("xmltv_id"), 512), logo, cmd))
+                clean(row.scalar("number"), 32), clean(row.scalar("xmltv_id"), 512), logo, cmd,
+                stalkerArchiveHint(row.scalar("enable_tv_archive"), row.scalar("tv_archive_duration"))))
         }
         return rows
     }
@@ -926,4 +928,13 @@ class StalkerApi(connection: Connection) : AutoCloseable {
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS).build()
     }
+}
+
+/** An explicit negative overrides duration. Unknown metadata stays unknown. */
+internal fun stalkerArchiveHint(enabled: String?, duration: String?): Boolean? = when {
+    enabled == "1" || enabled.equals("true", true) -> true
+    enabled == "0" || enabled.equals("false", true) -> false
+    (duration?.toLongOrNull() ?: 0L) > 0L -> true
+    duration?.toLongOrNull() == 0L -> false
+    else -> null
 }

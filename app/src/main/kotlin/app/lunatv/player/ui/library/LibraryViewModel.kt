@@ -127,6 +127,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun cancelLaunch() { playJob?.cancel() }
 
     fun playArchive(item: ArchiveHistoryItem, progress: WatchProgress, launch: (PlaybackLaunch) -> Unit) {
+        if (ArchiveHistoryPolicy.bookmarkTime(item.key, System.currentTimeMillis()) != ArchiveBookmarkTime.FINISHED) return
         playJob?.cancel()
         playJob = viewModelScope.launch {
             try {

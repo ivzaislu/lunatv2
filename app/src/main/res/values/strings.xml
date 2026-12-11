@@ -392,6 +392,8 @@
     <string name="archive_requested_start">Requested start</string>
     <string name="archive_previous">Previous</string>
     <string name="archive_next">Next</string>
+    <string name="library_archive_upcoming">Not started yet</string>
+    <string name="library_archive_on_air">On air</string>
     <string name="library_archive">Archive</string>
     <string name="settings_logo_source">Channel logo source</string>
     <string name="logo_playlist_first">Playlist first, then EPG</string>

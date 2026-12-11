@@ -346,6 +346,41 @@ internal class CatalogReader(
      * Read at most one page of metadata and validate its published generation.
      */
     /** Local diagnostic only: never return provider URLs, keys, templates or exceptions to UI. */
+    suspend fun canBookmarkArchive(ref: PlaylistRef, programme: GuideProgramme, now: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            if (programme.channel != GuideChannelKey(ref.sourceId, ref.stableId)) return@withContext false
+            if (programme.endMs <= now)
+                return@withContext archiveDiagnostic(ref, programme, now) == ArchiveDiagnostic.READY
+            try {
+                if (!archiveAllowed(ref.sourceId)) return@withContext false
+                val row = transaction {
+                    val run = validate(ref.sourceId, ref.generation)
+                    if (ref.ordinal !in 0 until run.entries) throw CatalogChanged()
+                    dao.archiveEntries(ref.sourceId, ref.generation, listOf(ref.ordinal)).singleOrNull()
+                        ?: throw CatalogChanged()
+                }
+                val supported = when {
+                    row.url.startsWith("stalker:") -> when (row.catchupType) {
+                        "stalker" -> true
+                        "none" -> false
+                        // Previously imported portals may not have supplied a
+                        // channel flag. Only explicit cached archive evidence
+                        // for this channel is accepted; no new network request.
+                        else -> if (now > 0L) nativeCached(ref,
+                            GuideWindow((now - 86_400_000L).coerceAtLeast(0L), now))
+                            ?.programmes?.any { it.endMs <= now && it.catchupId != null } == true else false
+                    }
+                    row.url.startsWith("xtream:") -> row.catchupDays?.let { it in 1..365 } == true
+                    else -> M3uCatchupResolver.advertisesArchive(
+                        M3uCatchup(row.catchupType, row.catchupSource, row.catchupDays, row.catchupCorrection))
+                }
+                currentCoroutineContext().ensureActive()
+                transaction { validate(ref.sourceId, ref.generation) }
+                supported
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { false }
+        }
+
     suspend fun archiveDiagnostic(ref: PlaylistRef, programme: GuideProgramme, now: Long): ArchiveDiagnostic =
         withContext(Dispatchers.IO) {
             try {
