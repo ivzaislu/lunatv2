@@ -11,7 +11,10 @@ import app.lunatv.player.ui.vod.VodEpisodePosition
 import kotlinx.coroutines.ensureActive
 import app.lunatv.player.data.movieRepository
 import app.lunatv.player.data.seriesRepository
-import app.lunatv.player.data.ArchiveHistoryEntry
+import app.lunatv.player.data.CatalogSource
+import app.lunatv.player.data.ArchiveDiagnostic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.lunatv.player.playback.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,6 +46,114 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             })
     }
     val sourceKinds = graph.sources.sources.map { sources -> sources.associate { it.id to it.kind } }.distinctUntilChanged()
+    val catalogSources = reader.sources
+
+    /** Resolve at most the saved library keys through the existing index cache.
+     * Retain only matching rows, never another full catalogue. */
+    suspend fun favoriteChannels(keys: List<LibraryKey>, sources: List<CatalogSource>): Map<LibraryKey, PlaylistListing> {
+        val result = linkedMapOf<LibraryKey, PlaylistListing>()
+        for ((sourceId, wanted) in keys.distinct().take(500).groupBy { it.sourceId }) {
+            coroutineContextCheck()
+            val source = sources.firstOrNull { it.sourceId == sourceId } ?: continue
+            try {
+                val index = reader.index(source)
+                val byId = wanted.associateBy { it.mediaId }
+                val found = withContext(Dispatchers.Default) {
+                    index.snapshotRows().asSequence().mapNotNull { row ->
+                        byId[row.ref.stableId]?.let { it to row }
+                    }.toMap()
+                }
+                result.putAll(found)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* keep the saved row visible even if the source is missing */ }
+        }
+        return result
+    }
+    private suspend fun coroutineContextCheck() = kotlinx.coroutines.currentCoroutineContext().ensureActive()
+
+    fun playFavoriteChannel(key: LibraryKey, launch: (PlaybackLaunch) -> Unit) {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            try {
+                val saved = snapshots.first().entries.filter { it.favoriteAt != null && it.item.key.kind == MediaKind.LIVE }
+                    .sortedByDescending { it.favoriteAt }.map { it.item.key }
+                val sources = reader.sources.first()
+                val matches = favoriteChannels(saved, sources)
+                val rows = saved.mapNotNull(matches::get)
+                val position = rows.indexOfFirst { LibraryKey.live(it) == key }
+                if (position < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val active = sources.filter { source -> rows.any { it.ref.sourceId == source.sourceId } }
+                val visibility = LiveQueueVisibility(active, emptyMap(), useGroups = false,
+                    favoriteOrder = saved).updated(graph.settings.playlistGroups.first())
+                val visibleRows = rows.filter { visibility.policies[it.ref.sourceId]?.channelVisible(it.ref.stableId) != false }
+                val selected = visibleRows.indexOfFirst { LibraryKey.live(it) == key }
+                if (selected < 0) throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val queue = LiveZap(visibleRows, "", reader::resolve,
+                    sourceNames = active.associate { it.sourceId to it.name }, visibility = visibility)
+                queue.launch(selected, graph.settings.playback.first())?.let(launch)
+                mutableError.value = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutableError.value = true }
+        }
+    }
+
+    /** Local diagnostic only; not a request for the video stream. */
+    suspend fun archiveExpired(item: ArchiveHistoryItem, row: PlaylistListing): Boolean =
+        reader.archiveDiagnostic(row.ref, item.programme(), System.currentTimeMillis()) == ArchiveDiagnostic.OUTSIDE_WINDOW
+
+    private var infoJob: Job? = null
+    private val mutableFavoriteInfo = MutableStateFlow<VodItem?>(null)
+    val favoriteInfo = mutableFavoriteInfo.asStateFlow()
+    private val mutableInfoLoading = MutableStateFlow(false)
+    val infoLoading = mutableInfoLoading.asStateFlow()
+    fun closeFavoriteInfo() {
+        infoJob?.cancel()
+        mutableFavoriteInfo.value = null
+        mutableInfoLoading.value = false
+    }
+    /** Explicit single selected item only; metadata is visible from disk first. */
+    fun refreshFavoriteInfo(entry: LibraryEntry, locale: String) {
+        closeFavoriteInfo()
+        infoJob = viewModelScope.launch {
+            mutableInfoLoading.value = true
+            try {
+                val key = entry.item.key
+                val vod = VodKey(key.sourceId, key.kind, key.mediaId)
+                val episodes = key.kind == MediaKind.EPISODE
+                val series = key.kind == MediaKind.SERIES || episodes
+                val source = (if (series) graph.sources.seriesSources else graph.sources.movieSources)
+                    .first().firstOrNull { it.id == key.sourceId } ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                val parent = if (episodes) entry.item.parentSeriesId
+                    ?: key.mediaId.substringBefore(':').takeIf { source.kind == SourceKind.VPORTAL.name } else null
+                val listed = when {
+                    episodes && parent != null && entry.item.lookupTitle != null ->
+                        VodItem(VodKey(key.sourceId, MediaKind.SERIES, parent), entry.item.lookupTitle,
+                            categoryId = entry.item.lookupCategoryId)
+                    key.kind == MediaKind.SERIES -> VodItem(vod, entry.item.lookupTitle ?: entry.item.title,
+                        categoryId = entry.item.lookupCategoryId)
+                    else -> null
+                }
+                val repository = if (series) seriesRepository(source, graph.sources, listed)
+                    else movieRepository(source, graph.sources, entry.item.lookupTitle ?: entry.item.title, entry.item.lookupCategoryId)
+                val detail = VodPagePolicy.details(vod, repository.details(vod))
+                val prefs = graph.tmdb.preferences.first()
+                val rule = graph.tmdb.sourcePolicies.first()[key.sourceId] ?: TmdbEnrichmentPolicy()
+                val unavailable = graph.artwork.failedProviderArtwork(detail, rule)
+                val enrichment = if (prefs.active && rule.enabled && repository.supportsTmdb(vod) &&
+                    rule.needsLookup(detail, unavailable = unavailable)) {
+                    val result = graph.tmdb.lookup(detail, prefs, locale, rule)
+                    rule.select(detail, result.metadata, unavailable)
+                } else null
+                val prepared = detail.copy(enrichment = enrichment)
+                coroutineContext.ensureActive()
+                library.updateFavoriteMetadata(LibraryItem.vod(prepared))
+                mutableFavoriteInfo.value = prepared
+                mutableError.value = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutableError.value = true }
+            finally { mutableInfoLoading.value = false }
+        }
+    }
     private val mutableError = MutableStateFlow(false)
     val error = mutableError.asStateFlow()
     private val mutableSeries = MutableStateFlow<LibrarySeriesRoute?>(null)
@@ -69,7 +180,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val saved = VodItem(vod, entry.item.lookupTitle ?: entry.item.title, categoryId = entry.item.lookupCategoryId)
                 graph.sources.checkSeriesSource(source)
                 coroutineContext.ensureActive()
-                mutablePosition.value = null
+                val recent = latestSeriesEpisode(entry.item.key, library.entries.first())
+                mutablePosition.value = recent?.item?.season?.let { season ->
+                    VodEpisodePosition(vod, season, VodKey(key.sourceId, MediaKind.EPISODE, recent.item.key.mediaId))
+                }
                 mutableSeries.value = LibrarySeriesRoute(source, vod, seriesRepository(source, graph.sources, saved))
                 mutableError.value = false
             } catch (e: CancellationException) { throw e }
@@ -124,7 +238,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             catch (_: Exception) { mutableError.value = true }
         }
     }
-    fun cancelLaunch() { playJob?.cancel() }
+    fun cancelLaunch() { playJob?.cancel(); closeFavoriteInfo() }
 
     fun playArchive(item: ArchiveHistoryItem, progress: WatchProgress, launch: (PlaybackLaunch) -> Unit) {
         if (ArchiveHistoryPolicy.bookmarkTime(item.key, System.currentTimeMillis()) != ArchiveBookmarkTime.FINISHED) return
@@ -217,3 +331,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 }
+
+internal fun latestSeriesEpisode(series: LibraryKey, entries: List<LibraryEntry>): LibraryEntry? =
+    entries.asSequence().filter { entry ->
+        val item = entry.item
+        series.kind == MediaKind.SERIES && item.key.kind == MediaKind.EPISODE &&
+            item.key.sourceId == series.sourceId && entry.watchedAt != null &&
+            (item.parentSeriesId == series.mediaId ||
+                item.parentSeriesId == null && item.key.mediaId.startsWith(series.mediaId + ":"))
+    }.maxByOrNull { it.watchedAt ?: 0L }

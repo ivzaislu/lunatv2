@@ -392,6 +392,11 @@
     <string name="archive_requested_start">Requested start</string>
     <string name="archive_previous">Previous</string>
     <string name="archive_next">Next</string>
+    <string name="library_unavailable">Unavailable</string>
+    <string name="library_archive_check_on_play">Availability checked on playback</string>
+    <string name="library_refresh_details">Refresh details</string>
+    <string name="library_resume">Resume</string>
+    <string name="library_last_episode">Last episode: %1$s</string>
     <string name="library_archive_upcoming">Not started yet</string>
     <string name="library_archive_on_air">On air</string>
     <string name="library_archive">Archive</string>

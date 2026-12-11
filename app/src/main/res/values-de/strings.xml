@@ -392,6 +392,11 @@
     <string name="archive_requested_start">Angeforderter Start</string>
     <string name="archive_previous">Vorherige</string>
     <string name="archive_next">Nächste</string>
+    <string name="library_unavailable">Nicht verfügbar</string>
+    <string name="library_archive_check_on_play">Verfügbarkeit wird beim Start geprüft</string>
+    <string name="library_refresh_details">Details aktualisieren</string>
+    <string name="library_resume">Fortsetzen</string>
+    <string name="library_last_episode">Letzte Folge: %1$s</string>
     <string name="library_archive_upcoming">Noch nicht begonnen</string>
     <string name="library_archive_on_air">Läuft gerade</string>
     <string name="library_archive">Archiv</string>

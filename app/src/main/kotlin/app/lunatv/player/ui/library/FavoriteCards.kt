@@ -1,0 +1,209 @@
+package app.lunatv.player.ui.library
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import app.lunatv.core.*
+import app.lunatv.player.R
+import app.lunatv.player.data.LibraryEntry
+import app.lunatv.player.ui.TvButton
+import app.lunatv.player.ui.components.*
+import app.lunatv.player.ui.guide.GuideNowNextBlock
+import app.lunatv.player.ui.theme.LunaColors as C
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+private fun ProgressInfo(progress: WatchProgress) {
+    val duration = progress.durationMs?.takeIf { it > 0L } ?: return
+    val fraction = (progress.positionMs.toDouble() / duration).toFloat().coerceIn(0f, 1f)
+    if (fraction <= 0f && !progress.completed) return
+    Text(stringResource(if (progress.completed) R.string.ui_library_watched else R.string.ui_library_progress,
+        (fraction * 100).toInt()), color = C.Secondary, fontSize = 12.sp)
+    Box(Modifier.fillMaxWidth().height(3.dp).background(C.Raised)) {
+        Box(Modifier.fillMaxWidth(if (progress.completed) 1f else fraction).fillMaxHeight().background(C.Accent))
+    }
+}
+@Composable
+private fun Facts(meta: VodMetadata?) {
+    if (meta == null) return
+    val facts = listOfNotNull(meta.year?.toString(),
+        meta.runtimeMinutes?.let { stringResource(R.string.ui_runtime, it) },
+        meta.rating?.let { stringResource(R.string.ui_rating, it) },
+        meta.genres.takeIf { it.isNotEmpty() }?.joinToString(", "))
+    if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = C.Accent, fontSize = 14.sp)
+}
+@Composable
+private fun EpisodeInfo(recent: LibraryEntry?) {
+    if (recent == null) return
+    val item = recent.item
+    val episode = listOfNotNull(item.season?.let { "S$it" }, item.episode?.let { "E$it" }).joinToString(" · ")
+    Text(stringResource(R.string.library_last_episode, listOf(episode, item.metadata?.title ?: item.title)
+        .filter { it.isNotBlank() }.joinToString(" · ")), color = C.Secondary, fontSize = 13.sp)
+    ProgressInfo(recent.progress)
+}
+
+@Composable
+internal fun FavoriteChannelRow(entry: LibraryEntry, channel: PlaylistListing?, loaded: Boolean,
+                                modifier: Modifier, onWatch: () -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvActionSurface(onWatch, modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (channel != null) LiveLogo(channel.ref, Modifier.size(60.dp, 44.dp))
+                else Spacer(Modifier.size(60.dp, 44.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(listOfNotNull(channel?.number, channel?.title ?: entry.item.title).joinToString(" · "),
+                        color = C.Text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (channel != null) GuideNowNextBlock(channel.ref, compact = true, showEmpty = true, warmNative = false)
+                    else Text(stringResource(if (loaded) R.string.library_unavailable else R.string.ui_loading),
+                        color = C.Secondary, fontSize = 12.sp)
+                }
+                Text("★", color = C.Accent)
+            }
+        }
+        CompactAction("×", stringResource(R.string.ui_remove_favorite), onRemove)
+    }
+}
+
+@Composable
+internal fun FavoriteArchiveRow(item: ArchiveHistoryItem, progress: WatchProgress, channel: PlaylistListing?,
+                                timeState: ArchiveBookmarkTime, unavailable: Boolean, modifier: Modifier,
+                                onWatch: () -> Unit, onRemove: () -> Unit) {
+    val start = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(item.key.startMs))
+    val end = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(item.key.endMs))
+    val status = when {
+        unavailable -> R.string.library_unavailable
+        timeState == ArchiveBookmarkTime.UPCOMING -> R.string.library_archive_upcoming
+        timeState == ArchiveBookmarkTime.ON_AIR -> R.string.library_archive_on_air
+        else -> R.string.library_archive_check_on_play
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvActionSurface({ if (timeState == ArchiveBookmarkTime.FINISHED) onWatch() }, modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (channel != null) LiveLogo(channel.ref, Modifier.size(60.dp, 44.dp))
+                else Spacer(Modifier.size(60.dp, 44.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(item.title, color = C.Text, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${item.channelTitle} · $start – $end", color = C.Secondary, fontSize = 13.sp)
+                    Text(stringResource(status), color = C.Accent, fontSize = 13.sp)
+                    item.description?.let { Text(it, color = C.Text, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    ProgressInfo(progress)
+                }
+                Text(if (timeState == ArchiveBookmarkTime.FINISHED) "▶" else "◷", color = C.Accent)
+            }
+        }
+        CompactAction("×", stringResource(R.string.ui_remove_favorite), onRemove)
+    }
+}
+
+@Composable
+internal fun FavoriteVodRow(entry: LibraryEntry, recent: LibraryEntry?, modifier: Modifier,
+                            onOpen: () -> Unit, onRemove: () -> Unit) {
+    val item = entry.item
+    val meta = item.metadata
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvActionSurface(onOpen, modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.poster), 256,
+                    Modifier.width(70.dp).aspectRatio(2f / 3f), ContentScale.Fit) {
+                    Text(stringResource(R.string.ui_no_poster), color = C.Secondary, fontSize = 11.sp)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(meta?.title ?: item.title, color = C.Text, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Facts(meta)
+                    meta?.overview?.let { Text(it, color = C.Text, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    if (recent != null) EpisodeInfo(recent) else ProgressInfo(entry.progress)
+                }
+                Text("›", color = C.Accent)
+            }
+        }
+        CompactAction("×", stringResource(R.string.ui_remove_favorite), onRemove)
+    }
+}
+
+@Composable
+internal fun FavoriteVodDetails(entry: LibraryEntry, fresh: VodItem?, loading: Boolean,
+                                recent: LibraryEntry?, onWatch: () -> Unit, onRefresh: () -> Unit,
+                                onRemove: () -> Unit, error: Boolean, onDismissError: () -> Unit) {
+    val item = entry.item
+    val meta = LibraryMetadataPolicy.merge(fresh?.enrichment, LibraryMetadataPolicy.merge(fresh?.providerMetadata, item.metadata))
+    val context = LocalContext.current
+    val first = remember(item.key) { FocusRequester() }
+    var trailerFailed by remember(item.key) { mutableStateOf(false) }
+    val trailer = meta?.trailerYoutubeId
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.poster, fresh?.poster), 256,
+                Modifier.width(145.dp).aspectRatio(2f / 3f), ContentScale.Fit) {
+                Text(stringResource(R.string.ui_no_poster), color = C.Secondary)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(meta?.title ?: item.title, color = C.Text, fontSize = 25.sp)
+                meta?.originalTitle?.takeIf { it != (meta.title ?: item.title) }?.let {
+                    Text(it, color = C.Secondary, fontSize = 15.sp)
+                }
+                Facts(meta)
+                if (recent != null) EpisodeInfo(recent) else ProgressInfo(entry.progress)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton(stringResource(if (entry.progress.resumeMs > 0L) R.string.library_resume else R.string.ui_watch),
+                        onWatch, Modifier.focusRequester(first))
+                    if (trailer != null) TvButton(stringResource(R.string.vod_trailer), {
+                        trailerFailed = !runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer")))
+                        }.isSuccess
+                    })
+                    TvButton(stringResource(R.string.library_refresh_details), onRefresh, enabled = !loading)
+                    TvButton(stringResource(R.string.ui_remove_favorite), onRemove)
+                }
+                if (loading) Text(stringResource(R.string.ui_loading), color = C.Secondary)
+                if (error || trailerFailed) {
+                    Text(stringResource(R.string.ui_load_failed), color = C.Secondary)
+                    TvButton(stringResource(R.string.ui_clear), { trailerFailed = false; onDismissError() })
+                }
+            }
+        }
+        Text(meta?.overview ?: stringResource(R.string.ui_no_description), color = C.Text, fontSize = 16.sp)
+        meta?.directors?.takeIf { it.isNotEmpty() }?.let {
+            Text(stringResource(R.string.vod_preview_director, it.joinToString(", ")), color = C.Secondary)
+        }
+        meta?.cast?.takeIf { it.isNotEmpty() }?.let {
+            Text(stringResource(R.string.ui_cast) + ": " + it.joinToString(", "), color = C.Secondary)
+        }
+        meta?.externalIds?.let { ids ->
+            Text(listOfNotNull(ids.tmdbId?.let { "TMDB $it" }, ids.imdbId?.let { "IMDb $it" }).joinToString(" · "),
+                color = C.Secondary, fontSize = 13.sp)
+        }
+        if (meta?.backdrop != null || fresh?.backdrop != null)
+            RemoteArtwork("vod:${item.key.sourceId}", listOf(meta?.backdrop, fresh?.backdrop), 512,
+                Modifier.fillMaxWidth().height(150.dp), ContentScale.Crop)
+    }
+    LaunchedEffect(item.key) {
+        repeat(10) {
+            withFrameNanos {}
+            if (runCatching { val result: Any? = first.requestFocus(); result != false }.getOrDefault(false))
+                return@LaunchedEffect
+        }
+    }
+}

@@ -19,6 +19,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.lunatv.core.MediaKind
+import app.lunatv.core.LibraryKey
+import app.lunatv.core.PlaylistListing
+import app.lunatv.core.VodItem
+import androidx.compose.ui.platform.LocalConfiguration
 import app.lunatv.core.SourceKind
 import app.lunatv.core.ArchiveHistoryItem
 import app.lunatv.core.ArchiveHistoryPolicy
@@ -83,6 +87,28 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
     var confirm by remember(favorite) { mutableStateOf(false) }
     var filter by rememberSaveable(favorite) { mutableStateOf(LibraryFilter.ALL) }
     var category by rememberSaveable { mutableStateOf(FavoriteCategory.TV) }
+    var selectedVod by rememberSaveable { mutableStateOf<String?>(null) }
+    val info by vm.favoriteInfo.collectAsStateWithLifecycle()
+    val infoLoading by vm.infoLoading.collectAsStateWithLifecycle()
+    val locale = LocalConfiguration.current.locales[0].toLanguageTag()
+    val snapshot = (state as? VodLoad.Ready)?.data
+    val selectedEntry = snapshot?.entries?.firstOrNull { favorite && it.favoriteAt != null && it.item.key.digest == selectedVod }
+    val catalogs by vm.catalogSources.collectAsStateWithLifecycle(initialValue = null)
+    val channelKeys = remember(favorite, category, snapshot) {
+        if (!favorite || snapshot == null) emptyList()
+        else when (category) {
+            FavoriteCategory.TV -> snapshot.entries.filter { it.favoriteAt != null && it.item.key.kind == MediaKind.LIVE }.map { it.item.key }
+            FavoriteCategory.ARCHIVE -> snapshot.archiveFavorites.map {
+                LibraryKey(it.item.key.channel.sourceId, MediaKind.LIVE, it.item.key.channel.mediaId)
+            }.distinct()
+            else -> emptyList()
+        }
+    }
+    var channelRows by remember(channelKeys, catalogs) { mutableStateOf<Map<LibraryKey, PlaylistListing>?>(null) }
+    LaunchedEffect(channelKeys, catalogs) {
+        channelRows = if (channelKeys.isEmpty()) emptyMap()
+            else catalogs?.let { vm.favoriteChannels(channelKeys, it) }
+    }
     val kinds = if (favorite) {
         val loaded by vm.sourceKinds.collectAsStateWithLifecycle(initialValue = null)
         loaded
@@ -105,7 +131,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
             }
         }
     }
-    HideCompactNavigation(route != null || confirm || context != null)
+    HideCompactNavigation(route != null || selectedEntry != null || confirm || context != null)
     val favoriteSnapshot = (state as? VodLoad.Ready)?.data?.takeIf { favorite && kinds != null }
     val categoryRows = if (favorite) FavoriteCategory.entries.map { type ->
         val count = favoriteSnapshot?.let { snapshot ->
@@ -115,7 +141,7 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
         }
         DrawerCategory(type.name, stringResource(type.label) + (count?.let { " ($it)" } ?: ""))
     } else emptyList()
-    RegisterDrawerCategories(if (favorite && route == null && !confirm && context == null) DrawerCategories(
+    RegisterDrawerCategories(if (favorite && route == null && selectedEntry == null && !confirm && context == null) DrawerCategories(
         stringResource(R.string.ui_categories), categoryRows, category.name,
         { id -> FavoriteCategory.entries.firstOrNull { it.name == id }?.let { category = it } })
         else null)
@@ -134,6 +160,22 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                     position = position, onPosition = { vm.selectPosition(route, it) })
             }
         }
+        return
+    }
+    if (selectedEntry != null) {
+        val selected = selectedEntry
+        BackHandler(enabled = drawer?.level == null) { selectedVod = null; vm.closeFavoriteInfo() }
+        LaunchedEffect(selected.item.key) {
+            if (selected.item.metadata == null) vm.refreshFavoriteInfo(selected, locale)
+        }
+        FavoriteVodDetails(selected, info?.takeIf { LibraryKey.vod(it.key) == selected.item.key }, infoLoading,
+            latestSeriesEpisode(selected.item.key, snapshot?.entries.orEmpty()),
+            onWatch = {
+                if (selected.item.key.kind == MediaKind.SERIES) vm.openSeries(selected)
+                else vm.play(selected, onPlayback)
+            }, onRefresh = { vm.refreshFavoriteInfo(selected, locale) },
+            onRemove = { vm.remove(selected.item.key, true); selectedVod = null; vm.closeFavoriteInfo() },
+            error = error, onDismissError = vm::dismissError)
         return
     }
     BackHandler(enabled = confirm && drawer?.level == null) { confirm = false }
@@ -197,7 +239,41 @@ internal fun LibraryScreen(favorite: Boolean, onPlayback: (PlaybackLaunch) -> Un
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.key }) { row ->
-                        if (row is LibraryDisplayRow.Archive) {
+                        if (favorite && row is LibraryDisplayRow.Archive) {
+                            val item = row.item
+                            val node = remember(item.key) { FocusRequester() }
+                            val key = LibraryKey(item.key.channel.sourceId, MediaKind.LIVE, item.key.channel.mediaId)
+                            val channel = channelRows?.get(key)
+                            val timeState = ArchiveHistoryPolicy.bookmarkTime(item.key, archiveNow)
+                            var expired by remember(item.key, channel?.ref, timeState) { mutableStateOf(false) }
+                            LaunchedEffect(item.key, channel?.ref, timeState, archiveNow / 60_000L) {
+                                if (channel != null && timeState == ArchiveBookmarkTime.FINISHED)
+                                    expired = vm.archiveExpired(item, channel)
+                            }
+                            FavoriteArchiveRow(item, row.progress, channel, timeState,
+                                unavailable = expired || channelRows != null && channel == null,
+                                modifier = Modifier.then(if (row.key == rows.firstOrNull()?.key)
+                                    Modifier.focusRequester(first) else Modifier).focusRequester(node).returnFocus()
+                                    .openMenuOnLeft { drawer?.groups() },
+                                onWatch = { vm.playArchive(item, row.progress, onPlayback) },
+                                onRemove = { vm.removeArchive(item.key, true) })
+                        } else if (favorite && row is LibraryDisplayRow.Regular) {
+                            val entry = row.entry
+                            val node = remember(entry.item.key) { FocusRequester() }
+                            val modifier = Modifier.then(if (row.key == rows.firstOrNull()?.key)
+                                Modifier.focusRequester(first) else Modifier).focusRequester(node).returnFocus()
+                                .openMenuOnLeft { drawer?.groups() }
+                            if (entry.item.key.kind == MediaKind.LIVE) {
+                                FavoriteChannelRow(entry, channelRows?.get(entry.item.key),
+                                    channelRows != null, modifier,
+                                    onWatch = { vm.playFavoriteChannel(entry.item.key, onPlayback) },
+                                    onRemove = { vm.remove(entry.item.key, true) })
+                            } else {
+                                FavoriteVodRow(entry, latestSeriesEpisode(entry.item.key, load.data.entries),
+                                    modifier, onOpen = { selectedVod = entry.item.key.digest },
+                                    onRemove = { vm.remove(entry.item.key, true) })
+                            }
+                        } else if (row is LibraryDisplayRow.Archive) {
                             val item = row.item
                             val node = remember(item.key) { FocusRequester() }
                             val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
