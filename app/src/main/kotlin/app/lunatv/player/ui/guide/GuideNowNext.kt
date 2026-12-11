@@ -26,7 +26,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
-internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false, largeText: Boolean = false) {
+internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showEmpty: Boolean = false,
+                               largeText: Boolean = false, warmNative: Boolean = true) {
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
     if (!prefs.showNowNext) return
@@ -49,7 +50,7 @@ internal fun GuideNowNextBlock(ref: PlaylistRef, compact: Boolean = false, showE
                 now = System.currentTimeMillis()
                 try {
                     value = service.nowNext(ref, now)
-                    if ((value?.current == null || value?.next == null) && graph.catalogReader.mayHaveNativeGuide(ref)) {
+                    if (warmNative && (value?.current == null || value?.next == null) && graph.catalogReader.mayHaveNativeGuide(ref)) {
                         // Debounce zapping: the previous channel's effect is cancelled.
                         delay(250)
                         value = service.nowNext(ref, now, warmNative = true) ?: value

@@ -392,6 +392,11 @@
     <string name="archive_requested_start">Запрошенное начало</string>
     <string name="archive_previous">Предыдущая</string>
     <string name="archive_next">Следующая</string>
+    <string name="library_unavailable">Недоступно</string>
+    <string name="library_archive_check_on_play">Доступность проверяется при запуске</string>
+    <string name="library_refresh_details">Обновить информацию</string>
+    <string name="library_resume">Продолжить</string>
+    <string name="library_last_episode">Последняя серия: %1$s</string>
     <string name="library_archive_upcoming">Ещё не началась</string>
     <string name="library_archive_on_air">В эфире</string>
     <string name="library_archive">Архив</string>
