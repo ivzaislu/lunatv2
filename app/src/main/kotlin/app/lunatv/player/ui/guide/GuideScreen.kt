@@ -498,9 +498,9 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                              if (it.isFocused) focusRow()
                          }
                          .contextPress(choose) {
-                             val programme = cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme
                              when {
-                                 onBookmarkContext != null -> onBookmarkContext(row, programme, node)
+                                 embedded && onBookmarkContext != null -> onBookmarkContext(row,
+                                     guideBookmarkProgramme(cursorState.value, rowId, channel, cells), node)
                                  onContext != null -> onContext(row, node)
                                  else -> choose()
                              }
