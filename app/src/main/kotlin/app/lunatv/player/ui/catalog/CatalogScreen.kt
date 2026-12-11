@@ -308,8 +308,6 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         val repository = remember(graph, rows) { graph.guideRepository(rows) }
         Dialog(onDismissRequest = { guideTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().padding(12.dp).background(C.Background).padding(12.dp)) {
-                var bookmarkTarget by remember { mutableStateOf<ContextTarget<PlaylistListing>?>(null) }
-                var bookmarkProgramme by remember { mutableStateOf<GuideProgramme?>(null) }
                 GuideScreen(rows, target.item.ref.stableId, onClose = { guideTarget = null },
                     onWatch = { row ->
                         guideTarget = null
@@ -318,21 +316,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         vm.play(row, onPlayback)
                     }, repository = repository, showNumbers = appearance.showChannelNumbers,
                     showLogos = appearance.showChannelLogos, isFavorite = { LibraryKey.live(it) in favorites },
-                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists),
-                    onBookmarkContext = { row, programme, focus ->
-                        bookmarkProgramme = programme
-                        bookmarkTarget = ContextTarget(row, focus)
-                    })
-                val selected = bookmarkTarget
-                val channel = selected?.item
-                val archive = rememberArchiveBookmarkAction(graph.catalogReader, graph.library, channel, bookmarkProgramme.takeIf { selected != null }, libraryVm)
-                ItemContextPanel(channel?.title, selected?.focus, if (channel == null) emptyList() else buildList {
-                    val key = LibraryKey.live(channel)
-                    add(ContextAction(stringResource(R.string.nav_tv) + ": " +
-                        stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
-                        { libraryVm.toggle(LibraryItem(key, channel.title)) }))
-                    archive?.let { add(it) }
-                }, onClosed = { bookmarkTarget = null; bookmarkProgramme = null })
+                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists))
             }
         }
     }
