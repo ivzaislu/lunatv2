@@ -41,6 +41,35 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun favoriteMetadataSurvivesHistoryAndExcludesPrivateRoutes() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.XTREAM)))
+            val repository = LibraryRepository(db)
+            val key = VodKey("source", MediaKind.MOVIE, "42")
+            val metadata = VodMetadata(title = "Display title", originalTitle = "Original", overview = "Description",
+                year = 2024, runtimeMinutes = 90, poster = "https://image.tmdb.org/t/p/w500/poster.jpg",
+                backdrop = "https://provider.test/private/password?token=secret", genres = listOf("Drama"),
+                rating = 8.0, cast = listOf("Actor"), directors = listOf("Director"),
+                externalIds = ExternalMediaIds(MetadataKind.MOVIE, 42L, "tt1234567"), trailerYoutubeId = "abcdefghijk")
+            val saved = LibraryItem.vod(VodItem(key, "Film", metadata))
+            repository.toggle(saved)
+            repository.record(LibraryItem(LibraryKey.vod(key), "Film"), WatchProgress(30_000L, 120_000L))
+            val restored = repository.entries.first().single()
+            assertEquals(saved.metadata, restored.item.metadata)
+            assertEquals(30_000L, restored.progress.resumeMs)
+            assertNull(restored.item.metadata?.backdrop)
+            assertEquals(metadata.poster, restored.item.metadata?.poster)
+            val row = db.library().get("source", "MOVIE", restored.item.key.digest)!!
+            assertFalse(row.title.contains("token=secret"))
+            repository.clearHistory()
+            assertEquals(saved.metadata, repository.entries.first().single().item.metadata)
+            repository.remove(saved.key, true)
+            repository.updateFavoriteMetadata(saved)
+            assertTrue(repository.entries.first().isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun liveFavoriteProjectionsExcludeHistoryAndVodAndRespectSourceIdentity() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {

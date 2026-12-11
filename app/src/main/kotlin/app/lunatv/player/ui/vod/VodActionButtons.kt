@@ -28,9 +28,9 @@ internal fun VodActionButtons(item: VodItem, first: FocusRequester, enabled: Boo
                              modifier: Modifier = Modifier, downFocus: FocusRequester? = null) {
     val context = LocalContext.current
     val graph = (context.applicationContext as LunaApplication).graph
-    val entries by graph.library.entries.collectAsStateWithLifecycle(initialValue = emptyList())
     val key = LibraryKey.vod(item.key)
-    val favorite = entries.any { it.item.key == key && it.favoriteAt != null }
+    val favoriteFlow = remember(graph, key) { graph.library.favorite(key) }
+    val favorite by favoriteFlow.collectAsStateWithLifecycle(initialValue = false)
     val trailer = (item.enrichment?.trailerYoutubeId ?: item.providerMetadata.trailerYoutubeId)
         ?.takeIf { TmdbMetadataRepository.isYoutubeTrailerId(it) }
     val scope = rememberCoroutineScope()
