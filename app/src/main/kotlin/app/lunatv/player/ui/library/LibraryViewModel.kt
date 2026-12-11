@@ -160,18 +160,23 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val error = mutableError.asStateFlow()
     private val mutableSeries = MutableStateFlow<LibrarySeriesRoute?>(null)
     val series = mutableSeries.asStateFlow()
+    private val mutableOpeningSeries = MutableStateFlow<LibraryKey?>(null)
+    val openingSeries = mutableOpeningSeries.asStateFlow()
     private val mutablePosition = MutableStateFlow<VodEpisodePosition?>(null)
     val position = mutablePosition.asStateFlow()
     val seriesSources = graph.sources.seriesSources
 
     fun closeSeries() {
         playJob?.cancel()
+        mutableOpeningSeries.value = null
         mutableSeries.value = null
         mutablePosition.value = null
     }
 
     fun openSeries(entry: LibraryEntry) {
-        playJob?.cancel()
+        if (mutableOpeningSeries.value == entry.item.key) return
+        closeSeries()
+        mutableOpeningSeries.value = entry.item.key
         playJob = viewModelScope.launch {
             try {
                 val key = entry.item.key
@@ -190,6 +195,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 mutableError.value = false
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { mutableError.value = true }
+            finally {
+                if (mutableOpeningSeries.value == entry.item.key) mutableOpeningSeries.value = null
+            }
         }
     }
 
@@ -240,7 +248,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             catch (_: Exception) { mutableError.value = true }
         }
     }
-    fun cancelLaunch() { playJob?.cancel(); closeFavoriteInfo() }
+    fun cancelLaunch() { playJob?.cancel(); mutableOpeningSeries.value = null; closeFavoriteInfo() }
 
     fun playArchive(item: ArchiveHistoryItem, progress: WatchProgress, launch: (PlaybackLaunch) -> Unit) {
         if (ArchiveHistoryPolicy.bookmarkTime(item.key, System.currentTimeMillis()) != ArchiveBookmarkTime.FINISHED) return

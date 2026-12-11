@@ -358,8 +358,11 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                         onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
                         onManage = { openSettings(SettingsPage.PLAYLISTS) },
                         initialLive = startupRef, onInitialLiveConsumed = { startupRef = null })
-                    nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
-                        favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
+                    nav.section == Section.FAVORITES || nav.section == Section.HISTORY ->
+                        savedSections.SaveableStateProvider(nav.section.name) {
+                            LibraryScreen(favorite = nav.section == Section.FAVORITES,
+                                onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
+                        }
                     else -> savedSections.SaveableStateProvider(nav.section.name) {
                         VodScreen(nav.section, onManage = {
                             openSettings(SettingsPage.PLAYLISTS)
