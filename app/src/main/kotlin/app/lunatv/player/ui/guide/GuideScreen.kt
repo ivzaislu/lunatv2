@@ -90,7 +90,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          preview: (@Composable () -> Unit)? = null,
                          sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
                          onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false,
-                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null) {
+                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null,
+                         onBookmarkContext: ((PlaylistListing, GuideProgramme?, FocusRequester) -> Unit)? = null) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -496,7 +497,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                              hasCellFocus = it.isFocused
                              if (it.isFocused) focusRow()
                          }
-                         .contextPress(choose) { if (onContext != null) onContext(row, node) else choose() }
+                         .contextPress(choose) {
+                             val programme = cells.getOrNull(GuideTimeline.focusIndex(cells, cursor.anchorMs))?.programme
+                             when {
+                                 onBookmarkContext != null -> onBookmarkContext(row, programme, node)
+                                 onContext != null -> onContext(row, node)
+                                 else -> choose()
+                             }
+                         }
                          .testTag("guide_row_" + rowId)
                          .onPreviewKeyEvent { event ->
                              val direction = when (event.key) {

@@ -114,6 +114,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun clearHistory() = mutate { library.clearHistory() }
     fun removeArchive(key: ArchiveHistoryKey, favorite: Boolean = false) = mutate { library.removeArchive(key, favorite) }
     fun toggleArchiveFavorite(key: ArchiveHistoryKey) = mutate { library.toggleArchiveFavorite(key) }
+    fun toggleArchiveFavorite(item: ArchiveHistoryItem) = mutate { library.toggleArchiveFavorite(item) }
     fun dismissError() { mutableError.value = false }
     private fun mutate(action: suspend () -> Unit) {
         if (mutation?.isActive == true) return

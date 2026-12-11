@@ -32,6 +32,8 @@ import app.lunatv.player.ui.guide.GuideMappingDialog
 import app.lunatv.core.CatalogOrder
 import app.lunatv.core.LibraryItem
 import app.lunatv.core.LibraryKey
+import app.lunatv.core.GuideProgramme
+import app.lunatv.player.ui.guide.rememberArchiveBookmarkAction
 import app.lunatv.player.ui.library.LibraryViewModel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -103,6 +105,9 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     }
     var contextTarget by remember(state.sourceId, state.revision, state.groupId, state.query) {
         mutableStateOf<ContextTarget<PlaylistListing>?>(null)
+    }
+    var contextProgramme by remember(state.sourceId, state.revision, state.groupId, state.query) {
+        mutableStateOf<GuideProgramme?>(null)
     }
     var mappingRow by remember(state.sourceId, state.revision) { mutableStateOf<PlaylistListing?>(null) }
     var mappingFocus by remember(state.sourceId, state.revision) { mutableStateOf<FocusRequester?>(null) }
@@ -247,7 +252,10 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                                 }
                                 focusedChannel = row
                             },
-                            onContext = { row, focus -> contextTarget = ContextTarget(row, focus) },
+                            onBookmarkContext = { row, programme, focus ->
+                                contextProgramme = programme
+                                contextTarget = ContextTarget(row, focus)
+                            },
                             preview = if (appearance.previewEnabled) ({
                                 if (preview) ChannelPreview(owner, Modifier.fillMaxSize())
                                 else Box(Modifier.fillMaxSize().background(C.Background, RoundedCornerShape(6.dp)),
@@ -264,14 +272,17 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
     }
     val target = contextTarget
     val row = target?.item?.let { candidate -> state.allRows.firstOrNull { it.ref == candidate.ref } }
+    val archiveAction = rememberArchiveBookmarkAction(graph.catalogReader, graph.library, row, contextProgramme.takeIf { target != null }, libraryVm)
     ItemContextPanel(row?.let { channel -> channel.title.ifBlank { stringResource(R.string.catalog_channel, channel.ref.ordinal + 1) } },
         target?.focus, if (row == null) emptyList() else buildList {
             add(ContextAction(stringResource(R.string.ui_watch), { vm.play(row, onPlayback) }, false))
             if (appearance.previewEnabled) add(ContextAction(stringResource(R.string.ui_start_preview), { startPreview(row) }))
             if (preview) add(ContextAction(stringResource(R.string.ui_close_preview), ::stopPreview))
             val key = LibraryKey.live(row)
-            add(ContextAction(stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+            add(ContextAction(stringResource(R.string.nav_tv) + ": " +
+                stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
                 { libraryVm.toggle(LibraryItem(key, row.title)) }))
+            archiveAction?.let { add(it) }
             add(ContextAction(stringResource(R.string.guide_title), {
                 target?.let { guideRestore = it.focus; guideTarget = it }
             }, false))
@@ -289,7 +300,7 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                 vm.query(state.query.copy(order = CatalogOrder.entries[(state.query.order.ordinal + 1) % CatalogOrder.entries.size]))
             }, false))
             add(ContextAction(stringResource(R.string.guide_refresh), { refreshRequest++ }))
-        }, onClosed = { contextTarget = null })
+        }, onClosed = { contextTarget = null; contextProgramme = null })
     mappingRow?.let { channel -> GuideMappingDialog(channel) { mappingRow = null } }
     guideTarget?.let { target ->
         val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.lunatv.player.LunaApplication).graph
@@ -297,6 +308,8 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
         val repository = remember(graph, rows) { graph.guideRepository(rows) }
         Dialog(onDismissRequest = { guideTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().padding(12.dp).background(C.Background).padding(12.dp)) {
+                var bookmarkTarget by remember { mutableStateOf<ContextTarget<PlaylistListing>?>(null) }
+                var bookmarkProgramme by remember { mutableStateOf<GuideProgramme?>(null) }
                 GuideScreen(rows, target.item.ref.stableId, onClose = { guideTarget = null },
                     onWatch = { row ->
                         guideTarget = null
@@ -305,7 +318,21 @@ internal fun CatalogScreen(owner: PlaybackOwner, onPlayback: (PlaybackLaunch) ->
                         vm.play(row, onPlayback)
                     }, repository = repository, showNumbers = appearance.showChannelNumbers,
                     showLogos = appearance.showChannelLogos, isFavorite = { LibraryKey.live(it) in favorites },
-                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists))
+                    sourceLabel = state.sources.firstOrNull { it.sourceId == state.sourceId }?.name ?: stringResource(R.string.catalog_all_playlists),
+                    onBookmarkContext = { row, programme, focus ->
+                        bookmarkProgramme = programme
+                        bookmarkTarget = ContextTarget(row, focus)
+                    })
+                val selected = bookmarkTarget
+                val channel = selected?.item
+                val archive = rememberArchiveBookmarkAction(graph.catalogReader, graph.library, channel, bookmarkProgramme.takeIf { selected != null }, libraryVm)
+                ItemContextPanel(channel?.title, selected?.focus, if (channel == null) emptyList() else buildList {
+                    val key = LibraryKey.live(channel)
+                    add(ContextAction(stringResource(R.string.nav_tv) + ": " +
+                        stringResource(if (key in favorites) R.string.ui_remove_favorite else R.string.ui_add_favorite),
+                        { libraryVm.toggle(LibraryItem(key, channel.title)) }))
+                    archive?.let { add(it) }
+                }, onClosed = { bookmarkTarget = null; bookmarkProgramme = null })
             }
         }
     }
