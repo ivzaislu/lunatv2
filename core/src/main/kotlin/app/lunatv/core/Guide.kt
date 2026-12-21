@@ -51,8 +51,10 @@ object GuidePolicy {
      * single bounded scan and only the ~window-sized winner set is sorted.
      * Output is identical: the sort is total (startMs, endMs, id), so the
      * earliest-starting programme per ID is the same winner distinctBy keeps,
-     * and programmes ending at or before the cursor or starting at/after the
-     * window end are skipped by the loop either way.
+     * and programmes starting at/after the window end are skipped by the loop
+     * either way. Programmes ending at/before the cursor are NOT skipped in
+     * the scan — they may still be the distinctBy winner for their ID, and
+     * dropping them could let a later duplicate leak into the output.
      */
     fun cells(window: GuideWindow, schedule: GuideSchedule?): List<GuideCell> {
         val result = mutableListOf<GuideCell>()
@@ -64,10 +66,14 @@ object GuidePolicy {
         }
         // One scan: keep the earliest-starting programme per ID that overlaps
         // the window. Ties on startMs resolve to the smaller endMs, then id —
-        // exactly the old comparator's order.
+        // exactly the old comparator's order. Only the startMs >= window.endMs
+        // skip is safe here: a programme ending at or before the cursor may
+        // still be the distinctBy winner for its ID, and a later duplicate of
+        // that ID could otherwise be emitted as a cell (the clip loop skips it
+        // either way, but the legacy output never contained it).
         val winners = HashMap<String, GuideProgramme>(programmes.size)
         for (programme in programmes) {
-            if (programme.endMs <= cursor || programme.startMs >= window.endMs) continue
+            if (programme.startMs >= window.endMs) continue
             val previous = winners[programme.id]
             if (previous == null || compareProgrammes(programme, previous) < 0) winners[programme.id] = programme
         }
