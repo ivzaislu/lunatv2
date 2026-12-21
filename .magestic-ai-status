@@ -1,17 +1,17 @@
 {
   "active": true,
-  "spec": "002-untitled-task",
+  "spec": "005-untitled-task",
   "state": "building",
   "subtasks": {
-    "completed": 5,
-    "total": 7,
+    "completed": 0,
+    "total": 15,
     "in_progress": 1,
     "failed": 0
   },
   "phase": {
-    "current": "Post-Merge Verification",
+    "current": "Environment & Baseline",
     "id": null,
-    "total": 3
+    "total": 4
   },
   "workers": {
     "active": 0,
@@ -19,7 +19,7 @@
   },
   "session": {
     "number": 1,
-    "started_at": "2026-12-21T18:41:47.999095"
+    "started_at": "2026-12-21T22:29:54.751588"
   },
-  "last_update": "2026-12-21T18:41:48.052764"
+  "last_update": "2026-12-21T22:29:54.804604"
 }
