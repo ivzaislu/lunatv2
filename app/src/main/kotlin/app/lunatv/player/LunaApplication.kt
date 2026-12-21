@@ -163,6 +163,9 @@ class AppGraph(app: Application) {
         }
         historyScope.launch {
             // Warm exactly the default source using local data, never start a network import.
+            // Deliberately NOT deferred with delay(3_000): this pre-warm is what makes
+            // CHANNELS_READY fast on the ordinary-browser path, so a delay would regress
+            // the startup mark. Revisit only if profiling shows IO contention.
             try {
                 // Startup playback owns the selected source. Do not warm a second large index.
                 if (settings.resumeLastLive.first() && library.lastLive() != null) return@launch
@@ -195,6 +198,13 @@ class AppGraph(app: Application) {
             // emptyMap initializer (early return / placeholder), so no
             // startup Room query is needed for them.
             liveLogoSettings
+            // NOT deferred with delay(3_000): guideSelectionChanged() bumps the EPG
+            // cache revision that GuideScreen / LiveProgrammeColumns / LivePlayerPanels
+            // use to invalidate cached reads, so delaying it could let a stale guide
+            // cache serve up to 3s after a selection change made during startup
+            // (a UI-read dependency, like source validation). The collector is
+            // cheap; only the epgCache lazy touch (Room open) is startup work, and
+            // it is already off the synchronous main-thread init path here.
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }
         historyScope.launch {
@@ -225,6 +235,12 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            // NOT deferred with delay(3_000): this mirrors the persisted diagnostics
+            // flag onto the logger, and a delay would silently drop diagnostic events
+            // emitted during the first 3s of startup (exactly the window the
+            // LunaStartup / LunaDiagnostics measurement procedure captures). The
+            // collector only touches the already-initialized settings lazy and is
+            // cheap; no deferral benefit exists.
             settings.diagnosticsEnabled.catch { Diagnostics.enabled = false }.collect { Diagnostics.enabled = it }
         }
     }
