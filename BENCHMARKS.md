@@ -1,0 +1,259 @@
+# BENCHMARKS.md — Baseline Analysis & Measurement Plan
+
+Task: Performance Optimization — Faster Startup & Faster Playlist Loading (spec 004)
+Phase 1 deliverable: static findings, device measurement procedure, and go/no-go
+verdict per candidate file. **No source code was changed in this phase.**
+
+> Environment note: local build/test is impossible in this workspace (no gradlew,
+> no gradle on PATH, java blocked, adb blocked). All findings below are static
+> (code reading with line references). Device numbers must be captured by the
+> procedure in §2 before any Phase 2/3 change is accepted.
+
+---
+
+## 1. Static findings per candidate file
+
+### 1.1 `app/src/main/kotlin/app/lunatv/player/LunaApplication.kt` (AppGraph)
+
+Startup critical path facts:
+
+- **Line 34–35**: `AppGraph` itself is created lazily (`lazy { AppGraph(this) }`),
+  so `init` runs on first `graph` access — i.e. during `MainActivity`/`LunaApp`
+  composition (`LunaApp.kt:147`), not in `Application.onCreate`.
+- **Lines 156–158** (`init`): three eager touches on the graph-creation path:
+  - `lanServer` (line 119 delegate) → constructs `LanServerController`, whose
+    `init` (`LanServerController.kt:33–40`) launches a coroutine on
+    `historyScope` (IO). The constructor itself does no blocking I/O; the
+    listener only binds when `settings.lanServerEnabled` is true (off by
+    default, spec §Service URLs).
+  - `liveLogoSettings` (lines 111–113) → `settings.liveLogoSettings.stateIn(
+    historyScope, SharingStarted.Eagerly, null)`. Forces `SettingsRepository`
+    construction (DataStore `preferencesDataStore`, `SettingsRepository.kt:13,42–43`)
+    and starts an eager collector on IO.
+  - `liveLogoVersions` (lines 114–117) → `database.catalog().logoVersions()`
+    mapped + `stateIn(historyScope, Eagerly, emptyMap())`. Forces Room database
+    construction and starts an **eager Room query flow** on IO at graph init.
+- **Lines 160–170**: default-source index warm-up. Correctly guarded:
+  - Line 163: skipped entirely when `resumeLastLive && library.lastLive() != null`
+    (invariant comment line 162: "Do not warm a second large index").
+  - Otherwise runs `catalogReader.index(it)` on `historyScope` (IO) — this is
+    the same `CatalogIndexCache` path the UI uses, so it can *warm* the cache
+    for the first catalog open, but it also **competes for IO/Room with the
+    startup UI path** when resume-live is off.
+- **Lines 171–210**: all maintenance workers are deferred with `delay(3_000)`
+  and serialized through the `maintain` Mutex — already off the critical path.
+- **Line 209**: `settings.diagnosticsEnabled` collector — DataStore read on IO,
+  negligible.
+- **Lines 136–153** (`trimMemory`): `isInitialized()` guards mean any delegate
+  whose initialization timing changes must keep these guards correct.
+
+Static conclusion: the only startup-path work that is *not* already deferred is
+the three eager touches (lines 156–158) and the warm-up (160–170). Whether they
+cost measurable time depends on device numbers (§2.1): `CHANNELS_READY`
+elapsed vs. the `INDEX_DONE`/warm-up overlap.
+
+### 1.2 `app/src/main/kotlin/app/lunatv/player/ui/LunaApp.kt`
+
+- **Lines 168–184**: `startupPending` gate. The only startup work is
+  `withTimeoutOrNull(4_000L) { graph.prepareStartupLive { ... } }` (line 176),
+  bounded by a 4 s timeout, and `finally { startupPending = false }` (line 182)
+  guarantees the loading screen always resolves.
+- **Lines 187–193**: EPG workers (`warmBindingsWhileStarted`,
+  `refreshWhileStarted`) start **only after** `startupPending` is false —
+  already deferred, comment at 185–186 confirms intent.
+- **Lines 150–165**: `PlaybackOwner`/`PlaybackSession`/`Media3Engine` are
+  constructed in `remember` — object construction only, no I/O.
+- `prepareStartupLive` (`playback/StartupLive.kt:11–28`) is local-only:
+  DataStore reads, `library.lastLive()`, `reader.index(source)` (cache-backed),
+  `withGroups` on `Dispatchers.Default`. No network. It returns `null`
+  immediately when resume-live is off or no last-live exists.
+
+Static conclusion: no blocking work precedes first render; the resume path is
+timeout-bounded and the EPG workers are already deferred. No concrete defect
+found.
+
+### 1.3 `app/src/main/kotlin/app/lunatv/player/data/CatalogIndexCache.kt`
+
+- **Lines 37–75** (`get`): RAM fast path **outside** the lock (line 48), then
+  `lock.withLock` for disk restore / build. Counters: `hits`, `diskHits`,
+  `builds`, `lastMs` (lines 26–31) — exposed via `stats()`.
+- **Lines 92–126** (`read`): disk restore is a single sequential
+  `DataInputStream` pass over an `AtomicFile` with CRC32 verification,
+  `checkActive()` every 128 rows (lines 108, 112). Corrupt/stale file →
+  `atomic.delete(); null` (line 125) → falls through to fresh build. This is
+  already the minimal I/O shape for the format.
+- **Lines 128–168** (`write`): disk write happens **synchronously inside
+  `get`** (line 56: `build().also { ...; write(it) }`) — the first cold build
+  pays serialization + file write + directory listing/pruning (lines 159–164)
+  before the index is returned. This is a candidate cost, but moving it would
+  change durability semantics (a crash before write would lose the cache file);
+  only justified if cold-build `lastMs`/`INDEX_DONE` shows it dominates.
+- **Lines 61–71**: RAM admission — entries evicted when `weight > ramLimit` or
+  more than 3 entries; low-RAM limit is 4 MB vs 12 MB (`LunaApplication.kt:76–77`).
+  Bounds must not be weakened (spec edge case 1).
+- **Line 130**: indexes > 32 MB estimated are never written to disk — such
+  sources rebuild from SQLite on every cold start.
+
+Static conclusion: hit path is already optimal (lock-free RAM hit). The only
+structural cost is the synchronous disk write on cold build. Verdict depends on
+§2.3 numbers (cold-disk `INDEX_DONE` + `lastMs` vs. warm `lastMs`).
+
+### 1.4 `app/src/main/kotlin/app/lunatv/player/data/CatalogReader.kt`
+
+- **Lines 170–176** (`index`): generation validated **before** (line 171) and
+  **after** (line 174) the cache get — correctness contract, never weaken.
+- **Lines 178–209** (`buildIndex`): paged Room reads, page size **1000**
+  (line 190), each page inside its own transaction that re-runs `validate()`
+  (lines 188–191) — i.e. 2 extra indexed SELECTs per page (`dao.source`,
+  `dao.run`, lines 141–142). For a 10 000-entry source that is 10 pages →
+  ~30 small extra queries. `ensureActive()` per page and per row (lines 187,
+  194) — cancellation contract, keep.
+- **Line 200**: `PlaylistIndex.build` runs on the IO dispatcher inside
+  `withContext(Dispatchers.IO)`; it is CPU-bound (SHA-256 per seed,
+  `PlaylistIndex.kt:179–209`) but IO pool is wide, so starvation is unlikely.
+- **Lines 203–204**: `INDEX_DONE ELAPSED_MS` already emitted — this is the
+  measurement source; no new instrumentation needed.
+- **Line 160**: `indexStats()` exposes cache counters (surfaced in Settings →
+  Diagnostics → Memory, `DiagnosticPages.kt:161`).
+
+Static conclusion: per-page `validate()` overhead is real but small (indexed
+point queries); page size 1000 is a reasonable trade-off (fewer transactions
+vs. memory). Only a go if §2.3 shows build (not restore) dominating with a
+large source.
+
+### 1.5 `core/src/main/kotlin/app/lunatv/core/PlaylistIndex.kt`
+
+- **Lines 179–209** (`build`): one SHA-256 digest per seed (`PlaylistIdentity.digest`,
+  lines 181–186), plus a second digest only for duplicate bases (lines 194–200).
+  `checkCanceled()` every 128 rows. Algorithmically already minimal: O(n)
+  digests + O(n) map/bucket inserts.
+- **Lines 162–177** (`restore`): O(n) validation + bucket rebuild; called only
+  from `CatalogIndexCache.read` after the file pass.
+- **Lines 111–132** (`withGroups`): short-circuits when no policy restricts
+  (line 112) and when visible == groups (line 127) — the common case is free.
+
+Static conclusion: no hotspot evidence in code; the spec explicitly forbids
+rewriting `PlaylistIndex` in a quick refactor. Default: no change.
+
+---
+
+## 2. Device measurement procedure (existing instrumentation only)
+
+All measurements on the **performance** build variant (README: "Build for
+performance measurement"; profileable, R8, non-debuggable). Same TV, same
+playlists, same settings, same cache state for baseline vs. post-change
+comparisons. No debugger attached.
+
+### 2.0 Build & install
+
+```bash
+gradle :app:assemblePerformance
+gradle :app:installPerformance
+# APK: app/build/outputs/apk/performance/app-performance.apk
+```
+
+### 2.1 Cold-start measurement (`LunaStartup` tag)
+
+Instrumentation: `StartupTrace` (`Diagnostics.kt:77–87`) logs to tag
+`LunaStartup` (wired at `LunaApplication.kt:43`). `CHANNELS_READY` is marked
+once per process when the catalog first has non-empty, non-loading, non-filtering
+rows (`CatalogScreen.kt:67–70`); `CACHED_EPG_READY` when cached EPG programmes
+first render (`GuideScreen.kt:184`).
+
+```bash
+adb logcat -c
+adb shell am force-stop app.lunatv.player   # debug/performance share applicationId
+adb logcat -s LunaStartup &
+adb shell am start -W app.lunatv.player/.MainActivity
+# wait until the channel list is visible, then Ctrl-C
+```
+
+Record: `CHANNELS_READY ELAPSED_MS=… ROWS=…` (and `CACHED_EPG_READY` if the
+guide is embedded). Repeat ≥5 times after force-stop; record median.
+Also record `am start -W` `TotalTime` as the process-level cross-check.
+
+Two profiles must be measured separately (spec edge case 2):
+- **Cold disk cache**: `adb shell pm clear app.lunatv.player` is NOT allowed
+  (destroys sources); instead delete only the index cache dir if rooted, or
+  measure the first launch after a fresh import.
+- **Warm disk cache**: normal relaunch after at least one catalog open.
+
+### 2.2 Playlist-load measurement (`LunaDiagnostics` tag)
+
+Instrumentation: `Diagnostics.event(INDEX_START/INDEX_DONE, ELAPSED_MS)`
+(`CatalogReader.kt:180, 203–204`), tag `LunaDiagnostics` (`Diagnostics.kt:32`).
+`Diagnostics.enabled` is off by default and toggled in-app
+(Settings → Diagnostics; collector at `LunaApplication.kt:209`). Enable it
+**only for the measurement window**, then disable again (README guidance).
+
+```bash
+adb logcat -c
+adb logcat -s LunaDiagnostics &
+# In-app: open TV section → select the source playlist → wait for the list
+```
+
+Record the `INDEX_DONE ENTRIES=… ELAPSED_MS=…` line. Repeat for:
+- **Cold disk cache** (no `.idx` file for the source — verify via
+  `adb shell run-as app.lunatv.player ls cache/channel-index` on a debuggable
+  build, or by clearing app storage on a test device): expect `builds` to
+  increment and `INDEX_DONE` to appear.
+- **Warm cache** (immediately re-select the same source): expect **no**
+  `INDEX_DONE` (cache hit path emits no INDEX events) and a much lower
+  `lastMs` (§2.3).
+
+### 2.3 Cache stats (`indexStats()`)
+
+`CatalogReader.indexStats()` (`CatalogReader.kt:160`) →
+`CatalogIndexCache.Stats(ramHits, diskHits, builds, lastMs)`
+(`CatalogIndexCache.kt:30–31`), surfaced in-app at
+**Settings → Diagnostics → Memory** (`DiagnosticPages.kt:161`).
+
+Record before/after each scenario:
+- After warm re-select: `ramHits` incremented, `lastMs` = RAM-hit latency.
+- After cold-disk load: `diskHits` incremented, `lastMs` = restore latency.
+- After fresh build: `builds` incremented, `lastMs` = build+write latency.
+
+### 2.4 Regression scenarios (must be re-run post-change)
+
+| Scenario | Steps | Expected marker |
+|---|---|---|
+| Resume last live | Play a channel → force-stop → relaunch | Playback resumes; **no** second `INDEX_DONE` for a different source (warm-up skipped, `LunaApplication.kt:163`) |
+| Background/foreground | Home → return | No crash; `trimMemory` path (`LunaApplication.kt:137–153`) works; list intact |
+| Source changed mid-load | Re-import while browsing | `INDEX_FAILED` / catalog refresh, no stale list |
+
+### 2.5 Results table (fill during Phase 4)
+
+| Metric | Baseline (median of 5) | Post-change | Δ |
+|---|---|---|---|
+| Cold start `CHANNELS_READY ELAPSED_MS` (warm disk) | _pending_ | | |
+| Cold start `CHANNELS_READY ELAPSED_MS` (cold disk) | _pending_ | | |
+| Playlist `INDEX_DONE ELAPSED_MS` (cold disk / build) | _pending_ | | |
+| Playlist `lastMs` (disk restore) | _pending_ | | |
+| Playlist `lastMs` (RAM hit) | _pending_ | | |
+| `indexStats()` ramHits/diskHits/builds | _pending_ | | |
+
+---
+
+## 3. Go/no-go verdicts per candidate file
+
+Verdicts are static-analysis decisions; each is confirmed or overridden by the
+§2 numbers before Phase 2/3 code changes are accepted.
+
+| File | Verdict | Evidence |
+|---|---|---|
+| `LunaApplication.kt` | **GO (conditional)** | Lines 156–158 eagerly construct `lanServer`, `liveLogoSettings` (forces DataStore + eager `stateIn`), and `liveLogoVersions` (forces Room build + eager query flow) on the graph-creation path that runs during first composition (`LunaApp.kt:147`). None of the three is read before the first frame: `liveLogoSettings`/`liveLogoVersions` are consumed only by logo composables (`LiveLogo.kt:28–29,62–68`, `LiveProgrammeColumns.kt:53`, `LivePlayerPanels.kt:141`) and `lanServer` only binds when the (default-off) LAN setting is enabled (`LanServerController.kt:33–40`). Deferring these behind the existing `lazy`/`historyScope` pattern is low-risk **provided** the `trimMemory()` `isInitialized()` guards (lines 141–148) stay correct and the warm-up skip invariant (line 162–163) is untouched. Condition: confirm with §2.1 that `CHANNELS_READY` shows headroom attributable to graph init (compare resume-live-on vs. off runs, which differ mainly in the warm-up at lines 160–170). |
+| `LunaApp.kt` | **NO-GO (no change)** | No blocking work precedes first render: the only startup work is the timeout-bounded `withTimeoutOrNull(4_000L)` resume attempt (line 176) with an unconditional `finally { startupPending = false }` (line 182); EPG workers are already deferred until after startup resolves (lines 187–193, comment 185–186); `prepareStartupLive` is local-only and returns immediately when resume-live is off (`StartupLive.kt:12–13`). No concrete defect found — per spec, files showing no gain stay untouched. |
+| `CatalogIndexCache.kt` | **NO-GO by default; GO only if §2.3 shows cold-build dominance** | The hit path is already optimal: lock-free RAM fast path (line 48), generation-keyed entries, bounded RAM with low-RAM branch (lines 61–71, `LunaApplication.kt:76–77`). The only structural cost is the synchronous disk `write` inside `get` on cold build (line 56) plus directory pruning (lines 159–164); changing it alters durability semantics, so it is justified only if cold-disk `INDEX_DONE`/`lastMs` shows build+write dominating restore. Corrupt-cache fallthrough (line 125) and all `checkActive()` calls (lines 108, 112, 148) are correctness guarantees and must not be touched. |
+| `CatalogReader.kt` | **NO-GO by default; GO only if §2.3 shows build (not restore) dominating on a large source** | Per-page `validate()` (lines 188–191 → 141–142) adds ~2 indexed point SELECTs per 1000-row page — small, and it is the generation-validation contract the spec forbids weakening. Page size 1000 (line 190) trades transaction count vs. memory reasonably. `INDEX_DONE ELAPSED_MS` (lines 203–204) already provides the measurement; no instrumentation change needed. Only a page-size or batching change backed by a measured large-source build cost would be a go. |
+| `PlaylistIndex.kt` (core) | **NO-GO (no change)** | `build` (lines 179–209) is O(n) with one SHA-256 per seed and a second digest only for duplicates; `restore` (162–177) is O(n) validation; `withGroups` (111–132) short-circuits in the common no-policy case (lines 112, 127). No hotspot evidence in code, and the spec explicitly lists rewriting `PlaylistIndex` as out of scope for a quick refactor. |
+
+### Summary for Phase 2/3
+
+- **Phase 2**: proceed with `LunaApplication.kt` deferral audit (conditional GO
+  above); make **no change** to `LunaApp.kt` and record this document as the
+  evidence.
+- **Phase 3**: default to **no change** in `CatalogIndexCache.kt`,
+  `CatalogReader.kt`, and `PlaylistIndex.kt` unless the §2.3 device numbers
+  (cold-build `lastMs`/`INDEX_DONE` vs. restore/hit) demonstrate a specific
+  dominant cost; any change must preserve generation validation,
+  `ensureActive()` checks, cache bounds, and the low-RAM branch.
