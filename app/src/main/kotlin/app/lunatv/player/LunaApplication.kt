@@ -113,7 +113,7 @@ class AppGraph(app: Application) {
     }
     internal val liveLogoVersions: StateFlow<Map<String, CatalogLogoVersion>> by lazy {
         database.catalog().logoVersions().map { rows -> rows.associateBy { it.sourceId } }
-            .distinctUntilChanged().stateIn(historyScope, SharingStarted.Eagerly, emptyMap())
+            .distinctUntilChanged().stateIn(historyScope, SharingStarted.WhileSubscribed(), emptyMap())
     }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     internal val lanServer by lazy { LanServerController(app, this, historyScope) }
@@ -181,15 +181,20 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
-            // Eager logo flows: consumers (LiveLogo, LiveProgrammeColumns,
-            // LivePlayerPanels) all tolerate the empty initializers, but the
-            // Room query behind liveLogoVersions must still start before the
-            // first Live screen reads .value. Start both here, off the
-            // synchronous main-thread init path, instead of touching the
-            // lazies in init{} (which forced a Room DB open at graph
-            // construction).
+            // Eager logo settings flow: consumers (LiveLogo, loadLiveLogo,
+            // LiveLogoLookahead) read .value with null fallbacks, so it must
+            // be populated before the first Live screen reads it. Start it
+            // here, off the synchronous main-thread init path, instead of
+            // touching the lazy in init{}.
+            // liveLogoVersions is deliberately NOT touched here: it is
+            // WhileSubscribed, so its Room query starts on the first
+            // collectAsStateWithLifecycle subscription (LiveLogo,
+            // LiveProgrammeColumns, LivePlayerPanels) instead of at startup.
+            // .value-only readers (loadLiveLogo, LiveLogoLookahead) run only
+            // while a LiveLogo subscriber is composed and tolerate the
+            // emptyMap initializer (early return / placeholder), so no
+            // startup Room query is needed for them.
             liveLogoSettings
-            liveLogoVersions
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }
         historyScope.launch {
