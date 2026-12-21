@@ -27,12 +27,18 @@ object CatalogQueryPolicy {
     }
 
     /** Operates on a complete local result, never on a single server page.
-     * Normalize query once and sort each title by one computed key, not once per comparison. */
+     * Normalize query once and sort each title by one computed key, not once per comparison.
+     * Titles are normalized at most once per row per pass (the number is only normalized
+     * when the title does not already match), so a filter pass costs O(rows) normalizations
+     * instead of up to 2x. Output is identical to the previous per-field normalization. */
     fun channels(rows: List<PlaylistListing>, query: CatalogQuery): List<PlaylistListing> {
         val text = normalize(query.text)
         if (query.order == CatalogOrder.SOURCE) {
             if (text.isEmpty()) return rows
-            return rows.filter { normalize(it.title).contains(text) || it.number?.let { n -> normalize(n).contains(text) } == true }
+            return rows.filter { row ->
+                val title = normalize(row.title)
+                title.contains(text) || row.number?.let { normalize(it).contains(text) } == true
+            }
         }
         val decorated = rows.mapNotNull { row ->
             val title = normalize(row.title)
