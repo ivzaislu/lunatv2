@@ -247,6 +247,37 @@ Verdicts are static-analysis decisions; each is confirmed or overridden by the
 | `CatalogReader.kt` | **NO-GO by default; GO only if §2.3 shows build (not restore) dominating on a large source** | Per-page `validate()` (lines 188–191 → 141–142) adds ~2 indexed point SELECTs per 1000-row page — small, and it is the generation-validation contract the spec forbids weakening. Page size 1000 (line 190) trades transaction count vs. memory reasonably. `INDEX_DONE ELAPSED_MS` (lines 203–204) already provides the measurement; no instrumentation change needed. Only a page-size or batching change backed by a measured large-source build cost would be a go. |
 | `PlaylistIndex.kt` (core) | **NO-GO (no change)** | `build` (lines 179–209) is O(n) with one SHA-256 per seed and a second digest only for duplicates; `restore` (162–177) is O(n) validation; `withGroups` (111–132) short-circuits in the common no-policy case (lines 112, 127). No hotspot evidence in code, and the spec explicitly lists rewriting `PlaylistIndex` as out of scope for a quick refactor. |
 
+### Phase 2 evidence — `LunaApplication.kt` deferral applied (subtask-2-1)
+
+The conditional GO above was implemented: the three eager touches in
+`AppGraph.init` (`lanServer`, `liveLogoSettings`, `liveLogoVersions`) were moved
+into a `historyScope.launch { delay(3_000); … }` block, following the existing
+maintenance-worker deferral pattern. Evidence supporting safety:
+
+- **No consumer reads them before first frame.** `lanServer` is only read by
+  `LanImportScreen.kt:28` (settings screen); its constructor
+  (`LanServerController.kt:33–40`) merely launches a collector on
+  `historyScope` and binds only when the default-off `lanServerEnabled`
+  setting is true. `liveLogoSettings`/`liveLogoVersions` are read only by logo
+  composables (`LiveLogo.kt:28–29,62–68,103`, `LiveProgrammeColumns.kt:53`,
+  `LivePlayerPanels.kt:141`), all of which already handle the initial
+  `null`/`emptyMap()` values with placeholder rendering — the `stateIn`
+  initial values are unchanged, so a 3 s-later subscription cannot alter
+  rendered output, only the moment the eager Room/DataStore collectors start.
+- **`trimMemory()` guards unaffected.** The deferred delegates
+  (`lanServer`, `liveLogoSettings`, `liveLogoVersions`) are not referenced in
+  `trimMemory()`; the four `isInitialized()` guards (artwork, sources,
+  catalogReader, epgCache) keep their original initialization timing.
+- **Invariants preserved verbatim.** "never start a network import", "Do not
+  warm a second large index", and "Never initialize a cache just to discard
+  it" comments and the resume-live skip logic are untouched; no new eager work
+  was added.
+- **Warm-up (lines 160–170) intentionally NOT deferred.** It is the cache-warm
+  for the first catalog open and is already guarded by the resume-live skip;
+  deferring it further would trade startup time for slower first catalog open
+  with no measured evidence justifying that trade (§2.1 comparison of
+  resume-live-on vs. off runs remains the confirmation step).
+
 ### Summary for Phase 2/3
 
 - **Phase 2**: proceed with `LunaApplication.kt` deferral audit (conditional GO

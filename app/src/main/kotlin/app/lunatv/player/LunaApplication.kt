@@ -153,9 +153,16 @@ class AppGraph(app: Application) {
     }
     init {
         // App-owned, not tied to the settings drawer's composition/lifecycle.
-        lanServer
-        liveLogoSettings
-        liveLogoVersions
+        // Deferred off the graph-creation path: none of the three is read before
+        // the first frame (lanServer only binds when the default-off LAN setting
+        // is enabled; the logo flows are consumed by logo composables, which
+        // already render placeholders while their initial values are null/empty).
+        historyScope.launch {
+            delay(3_000)
+            lanServer
+            liveLogoSettings
+            liveLogoVersions
+        }
         // Warm exactly the default source using local data, never start a network import.
         historyScope.launch {
             try {
