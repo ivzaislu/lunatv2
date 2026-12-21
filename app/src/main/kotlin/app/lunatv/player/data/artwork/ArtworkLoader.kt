@@ -148,6 +148,13 @@ internal class ArtworkLoader(private val http: ArtworkHttp = ArtworkHttp(),
         return cached(ram(scope), key, ArtworkPolicy.cacheTtlMs(url)) == null && recentMiss(key)
     }
 
+    /** A saved favorite may reference the existing VOD bitmap by its safe
+     * digest only. No disk VOD cache, URL lookup, extra bitmap or new budget. */
+    fun cachedVodKey(key: String?): Bitmap? {
+        if (key == null || key.length != 64 || key.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+        return cached(vodCache, key, Long.MAX_VALUE)?.also { work.add(false, ArtworkWork.RAM_RETURN) }
+    }
+
     /** Synchronous RAM hit: re-entering an already decoded card needs no blank frame. */
     fun cachedCandidate(scope: String, candidates: List<String?>, maxSide: Int): Bitmap? {
         // A cached lower-priority image is not the final choice while the preferred

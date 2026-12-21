@@ -26,6 +26,8 @@ interface LibraryDao {
     fun observeLiveFavoriteIdentities(): kotlinx.coroutines.flow.Flow<List<LiveFavoriteIdentity>>
     @Query("SELECT EXISTS(SELECT 1 FROM library_entries WHERE sourceId = :source AND kind = :kind AND mediaKey = :key AND mediaId = :mediaId AND favoriteAt IS NOT NULL)")
     fun observeFavorite(source: String, kind: String, key: String, mediaId: String): kotlinx.coroutines.flow.Flow<Boolean>
+    @Query("SELECT EXISTS(SELECT 1 FROM library_entries WHERE sourceId = :source AND kind = 'ARCHIVE' AND mediaKey = :key AND favoriteAt IS NOT NULL)")
+    fun observeArchiveFavorite(source: String, key: String): kotlinx.coroutines.flow.Flow<Boolean>
     @Query("SELECT * FROM library_entries ORDER BY watchedAt DESC, favoriteAt DESC, sourceId, mediaKey")
     fun observe(): kotlinx.coroutines.flow.Flow<List<LibraryRow>>
     @Query("SELECT * FROM library_entries WHERE kind = 'LIVE' AND watchedAt IS NOT NULL ORDER BY watchedAt DESC, rowid DESC LIMIT 1")
@@ -51,7 +53,9 @@ internal data class LibraryEntry(val item: LibraryItem, val favoriteAt: Long?, v
     override fun toString() = "LibraryEntry(redacted)"
 }
 internal data class ArchiveHistoryEntry(val item: ArchiveHistoryItem, val watchedAt: Long, val progress: WatchProgress)
-internal data class LibrarySnapshot(val entries: List<LibraryEntry>, val archives: List<ArchiveHistoryEntry>)
+internal data class ArchiveFavoriteEntry(val item: ArchiveHistoryItem, val favoriteAt: Long, val progress: WatchProgress)
+internal data class LibrarySnapshot(val entries: List<LibraryEntry>, val archives: List<ArchiveHistoryEntry>,
+                                    val archiveFavorites: List<ArchiveFavoriteEntry> = emptyList())
 
 internal class LibraryRepository(private val db: LunaDatabase,
     private val now: () -> Long = System::currentTimeMillis) {
@@ -70,17 +74,30 @@ internal class LibraryRepository(private val db: LunaDatabase,
             progress.completed, favoriteAt, watchedAt)
     }
     private val archiveKind = "ARCHIVE"
-    private fun decodeArchive(row: LibraryRow): ArchiveHistoryEntry? = runCatching {
+    private fun decodeArchiveItem(row: LibraryRow): ArchiveHistoryItem? = runCatching {
         val data = JSONObject(row.mediaId)
         val key = ArchiveHistoryKey(GuideChannelKey(row.sourceId, data.getString("channel")),
             data.getString("programme"), data.getLong("start"), data.getLong("end"))
-        require(key.digest == row.mediaKey && row.favoriteAt == null)
-        ArchiveHistoryEntry(ArchiveHistoryItem(key, row.title, data.getString("channelTitle")),
-            requireNotNull(row.watchedAt), WatchProgress(row.positionMs, row.durationMs, row.completed))
+        require(key.digest == row.mediaKey)
+        ArchiveHistoryItem(key, row.title, data.getString("channelTitle"),
+            data.optString("description", "").takeIf { it.isNotBlank() }?.take(4096))
     }.getOrNull()
+    private fun archiveProgress(row: LibraryRow) = if (row.watchedAt == null) WatchProgress()
+        else WatchProgress(row.positionMs, row.durationMs, row.completed)
+    private fun decodeArchive(row: LibraryRow): ArchiveHistoryEntry? {
+        val watched = row.watchedAt ?: return null
+        val item = decodeArchiveItem(row) ?: return null
+        return runCatching { ArchiveHistoryEntry(item, watched, archiveProgress(row)) }.getOrNull()
+    }
+    private fun decodeArchiveFavorite(row: LibraryRow): ArchiveFavoriteEntry? {
+        val favorite = row.favoriteAt ?: return null
+        val item = decodeArchiveItem(row) ?: return null
+        return runCatching { ArchiveFavoriteEntry(item, favorite, archiveProgress(row)) }.getOrNull()
+    }
     val snapshots = dao.observe().map { rows ->
+        val archives = rows.filter { it.kind == archiveKind }
         LibrarySnapshot(rows.filter { it.kind != archiveKind }.map(::decode),
-            rows.filter { it.kind == archiveKind && it.watchedAt != null }.mapNotNull(::decodeArchive))
+            archives.mapNotNull(::decodeArchive), archives.mapNotNull(::decodeArchiveFavorite))
     }.flowOn(Dispatchers.IO)
     val entries = snapshots.map { it.entries }
     // TV consumers do not need titles, playback progress or archive JSON.
@@ -100,6 +117,22 @@ internal class LibraryRepository(private val db: LunaDatabase,
             ?.let(::decode)?.takeIf { it.item.key == key }?.progress
     }
 
+    fun archiveFavorite(key: ArchiveHistoryKey) = dao.observeArchiveFavorite(key.channel.sourceId, key.digest)
+        .distinctUntilChanged()
+
+    private fun archiveRow(item: ArchiveHistoryItem, favoriteAt: Long?, watchedAt: Long?,
+                           progress: WatchProgress): LibraryRow {
+        val key = item.key
+        val metadata = JSONObject().put("channel", key.channel.mediaId).put("programme", key.programmeId)
+            .put("start", key.startMs).put("end", key.endMs)
+            .put("channelTitle", item.channelTitle.take(512).filterNot { it.isISOControl() })
+        item.description?.take(4096)?.filterNot { it.isISOControl() && it != '\n' }
+            ?.takeIf { it.isNotBlank() }?.let { metadata.put("description", it) }
+        return LibraryRow(key.channel.sourceId, archiveKind, key.digest, metadata.toString(),
+            item.title.take(512).filterNot { it.isISOControl() }, progress.positionMs, progress.durationMs,
+            progress.completed, favoriteAt, watchedAt)
+    }
+
     suspend fun recordArchive(item: ArchiveHistoryItem, progress: WatchProgress, at: Long = now()) =
         withContext(Dispatchers.IO) {
             db.withTransaction {
@@ -113,19 +146,44 @@ internal class LibraryRepository(private val db: LunaDatabase,
                 val safe = if (progress.durationMs == key.durationMs)
                     WatchProgress(progress.positionMs.coerceIn(0L, key.durationMs), key.durationMs, progress.completed)
                     else previous ?: WatchProgress()
-                val metadata = JSONObject().put("channel", key.channel.mediaId).put("programme", key.programmeId)
-                    .put("start", key.startMs).put("end", key.endMs)
-                    .put("channelTitle", item.channelTitle.take(512).filterNot { it.isISOControl() })
-                dao.put(LibraryRow(key.channel.sourceId, archiveKind, key.digest, metadata.toString(),
-                    item.title.take(512).filterNot { it.isISOControl() }, safe.positionMs, safe.durationMs,
-                    safe.completed, null, at))
+                val description = item.description?.takeIf { it.isNotBlank() }
+                    ?: old?.let(::decodeArchiveItem)?.description
+                dao.put(archiveRow(item.copy(description = description), old?.favoriteAt, at, safe))
                 dao.trimHistory(); dao.pruneEmpty()
             }
         }
 
-    suspend fun removeArchive(key: ArchiveHistoryKey) = withContext(Dispatchers.IO) {
+    /** Existing history or an explicitly selected EPG programme. No playback
+     * request is persisted, and bookmarking alone does not create history. */
+    suspend fun toggleArchiveFavorite(key: ArchiveHistoryKey) = toggleArchiveFavorite(key, null)
+    suspend fun toggleArchiveFavorite(item: ArchiveHistoryItem) = toggleArchiveFavorite(item.key, item)
+
+    private suspend fun toggleArchiveFavorite(key: ArchiveHistoryKey, selected: ArchiveHistoryItem?) =
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                val row = dao.get(key.channel.sourceId, archiveKind, key.digest)
+                val old = row?.let(::decodeArchiveItem)
+                require(row == null || old?.key == key)
+                if (row?.favoriteAt != null) dao.removeFavorite(key.channel.sourceId, archiveKind, key.digest)
+                else {
+                    val source = db.sources().get(key.channel.sourceId)
+                    if (source == null || !source.enabled || !source.loadLive)
+                        throw ProviderException(ProviderFailure.UNSUPPORTED)
+                    val item = selected ?: old ?: throw ProviderException(ProviderFailure.UNSUPPORTED)
+                    require(item.key == key)
+                    val description = item.description?.takeIf { it.isNotBlank() } ?: old?.description
+                    dao.put(archiveRow(item.copy(description = description), now(), row?.watchedAt,
+                        row?.let(::archiveProgress) ?: WatchProgress()))
+                    dao.trimFavorites()
+                }
+                dao.pruneEmpty()
+            }
+        }
+
+    suspend fun removeArchive(key: ArchiveHistoryKey, favorite: Boolean = false) = withContext(Dispatchers.IO) {
         db.withTransaction {
-            dao.removeHistory(key.channel.sourceId, archiveKind, key.digest)
+            if (favorite) dao.removeFavorite(key.channel.sourceId, archiveKind, key.digest)
+            else dao.removeHistory(key.channel.sourceId, archiveKind, key.digest)
             dao.pruneEmpty()
         }
     }
@@ -152,6 +210,22 @@ internal class LibraryRepository(private val db: LunaDatabase,
             dao.pruneEmpty()
         }
     }
+    /** Explicit single-item enrichment of an existing favorite only.
+     * Never resurrect a removed bookmark or change its timestamps/progress. */
+    suspend fun updateFavoriteMetadata(item: LibraryItem) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val key = item.key
+            val row = dao.get(key.sourceId, key.kind.name, key.digest) ?: return@withTransaction
+            if (row.favoriteAt == null || !allowed(key)) return@withTransaction
+            val old = decode(row)
+            val merged = item.withLookupFrom(old.item).copy(
+                metadata = LibraryMetadataPolicy.merge(item.metadata, old.item.metadata),
+                posterCacheKey = item.posterCacheKey ?: old.item.posterCacheKey,
+                backdropCacheKey = item.backdropCacheKey ?: old.item.backdropCacheKey)
+            dao.put(encode(merged, old.favoriteAt, old.watchedAt, old.progress))
+        }
+    }
+
     suspend fun record(item: LibraryItem, progress: WatchProgress, at: Long = now()) = withContext(Dispatchers.IO) {
         if (item.key.kind == MediaKind.SERIES) return@withContext
         db.withTransaction {

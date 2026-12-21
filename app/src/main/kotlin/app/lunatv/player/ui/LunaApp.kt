@@ -3,8 +3,14 @@ package app.lunatv.player.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.IntOffset
+import app.lunatv.player.ui.components.rememberDrawerMotion
+import app.lunatv.player.ui.components.drawerContentShift
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
@@ -120,7 +126,8 @@ internal fun SourceKind.label() = when (this) {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel()) {
+fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewModel(),
+            onExitApplication: () -> Unit = {}) {
     val nav by vm.navigation.collectAsStateWithLifecycle()
     val busy by sourceVm.busy.collectAsStateWithLifecycle()
     var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
@@ -237,10 +244,24 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
         } else if (settingsPage != SettingsPage.ROOT) settingsPage = SettingsPage.ROOT
         else closeSettings()
     }
-    // Section-specific BackHandlers are composed below and take precedence.
-    // At the browse root Back is a menu fallback for remotes without MENU.
-    BackHandler(enabled = !startupPending && !menuOpen && !settingsOpen && !fullscreen && !busy) {
-        if (nav.choosingSource) vm.back() else drawer.main()
+    // One stable Activity-level navigation callback for both root and open
+    // menu. Catalogue handlers explicitly opt out while the drawer is open,
+    // so subcomposition/re-registration cannot steal the exit Back.
+    var exiting by remember { mutableStateOf(false) }
+    fun browseBack() {
+        if (exiting) return
+        if (nav.choosingSource && drawer.level == null) vm.back()
+        else drawer.back {
+            exiting = true
+            try {
+                owner.stop()
+            } finally {
+                onExitApplication()
+            }
+        }
+    }
+    BackHandler(enabled = !startupPending && !settingsOpen && !fullscreen && !busy) {
+        browseBack()
     }
 
     BackHandler(enabled = startupPending) { startupPending = false }
@@ -295,29 +316,53 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                 owner.stop()
         })
     } else CompositionLocalProvider(LocalOpenMainMenu provides openMenu, LocalLeftDrawer provides drawer, LocalVodBrowseMemory provides vodMemory, LocalFocusReturn provides focusReturn) {
-        Box(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding).testTag("luna_shell")
+        // A single outside shape and base surface for the rail, playlist
+        // tree and browse content. Adjacent zones share edges at every width.
+        BoxWithConstraints(Modifier.fillMaxSize().background(C.Background).padding(D.ScreenPadding)
+            .clip(D.BrowseShape).background(C.Navigation).testTag("luna_shell")
             .then(remote)
             .focusRequester(shell)
             .onFocusChanged { state -> shellHasFocus = state.hasFocus; shellIsFocused = state.isFocused }
             .onPreviewKeyEvent { event ->
+                // Some TV remotes deliver a physical BACK to the Compose focus
+                // tree. Consume both phases only while navigation owns Back;
+                // system Back still uses the Activity callback above.
+                if (drawer.level != null && !settingsOpen && !busy &&
+                    event.nativeKeyEvent.keyCode == NativeKey.KEYCODE_BACK) {
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) browseBack()
+                    return@onPreviewKeyEvent true
+                }
                 if (!shellIsFocused || openMenu == null) return@onPreviewKeyEvent false
                 val direction = event.key in setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
                 if (!direction) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                    if (event.key == Key.DirectionLeft) openMenu()
+                    if (event.key == Key.DirectionLeft) drawer.groups()
                     else focusManager.moveFocus(FocusDirection.Enter)
                 }
                 true
             }.focusable()) {
-            Box(Modifier.fillMaxSize().background(C.Navigation, RoundedCornerShape(8.dp)).padding(D.PanelPadding)) {
+            val navigationEnabled = !settingsOpen && !busy && !nav.choosingSource
+            val motion = rememberDrawerMotion(drawer.level.takeIf { navigationEnabled },
+                drawer.provider?.invoke() != null, maxWidth)
+            val reserved = if (drawer.compactVisible) D.CompactNavigationWidth else 0.dp
+            // Place the original measured catalogue further right using the
+            // same animated widths as the rail/tree. Clip at screen edge.
+            Box(Modifier.fillMaxSize()
+                .offset { IntOffset(if (drawer.compactVisible || menuOpen)
+                    drawerContentShift(motion.widths, reserved).roundToPx() else 0, 0) }
+                .padding(start = reserved)
+                .background(C.Navigation).padding(D.PanelPadding)) {
                 when {
                     nav.section == Section.TV -> CatalogScreen(
                         owner = owner,
                         onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) },
                         onManage = { openSettings(SettingsPage.PLAYLISTS) },
                         initialLive = startupRef, onInitialLiveConsumed = { startupRef = null })
-                    nav.section == Section.FAVORITES || nav.section == Section.HISTORY -> LibraryScreen(
-                        favorite = nav.section == Section.FAVORITES, onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
+                    nav.section == Section.FAVORITES || nav.section == Section.HISTORY ->
+                        savedSections.SaveableStateProvider(nav.section.name) {
+                            LibraryScreen(favorite = nav.section == Section.FAVORITES,
+                                onPlayback = { owner.open(it, PlaybackMode.FULLSCREEN) })
+                        }
                     else -> savedSections.SaveableStateProvider(nav.section.name) {
                         VodScreen(nav.section, onManage = {
                             openSettings(SettingsPage.PLAYLISTS)
@@ -325,21 +370,26 @@ fun LunaApp(vm: LunaViewModel = viewModel(), sourceVm: SourceViewModel = viewMod
                     }
                 }
             }
+            // Transparent pointer shield only; no extra focusable element
+            // or window. A tap outside returns to the underlying catalogue.
+            if (menuOpen) Box(Modifier.matchParentSize().zIndex(1f)
+                .pointerInput(drawer) { detectTapGestures { drawer.close() } })
+            if (drawer.compactVisible || menuOpen) Box(Modifier.align(Alignment.CenterStart).zIndex(2f)) {
+                MainMenu(drawer, nav.section, motion, hasVPortal = hasVPortal,
+                    enabled = navigationEnabled,
+                    label = { stringResource(it.label()) },
+                    onSelect = { section ->
+                        if (section == Section.SETTINGS) openSettings()
+                        else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
+                            owner.closePreview()
+                            settingsPage = SettingsPage.ROOT
+                            sourceVm.clear()
+                            vm.select(section)
+                        }
+                    })
+            }
         }
     }
-    if (!startupPending && menuOpen && !settingsOpen && !fullscreen && !busy && !nav.choosingSource) MainMenu(drawer, nav.section,
-        hasVPortal = hasVPortal,
-        label = { stringResource(it.label()) },
-        onSelect = { section ->
-            drawer.close()
-            if (section == Section.SETTINGS) openSettings()
-            else if (section != nav.section && (section != Section.VPORTAL || hasVPortal)) {
-                owner.closePreview()
-                settingsPage = SettingsPage.ROOT
-                sourceVm.clear()
-                vm.select(section)
-            }
-        })
     if (!startupPending && settingsOpen) SidePanel(right = true, width = D.DetailPanelWidth, onClosed = ::closeSettings,
         onBack = if (settingsPage != SettingsPage.ROOT || sourcePicker != null || settingsPages.stack.isNotEmpty())
             ::settingsBack else null, dismissEnabled = !busy) { close ->

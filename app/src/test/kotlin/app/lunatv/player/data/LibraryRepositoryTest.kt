@@ -41,6 +41,38 @@ class LibraryRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun favoriteMetadataSurvivesHistoryAndExcludesPrivateRoutes() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.XTREAM)))
+            val repository = LibraryRepository(db)
+            val key = VodKey("source", MediaKind.MOVIE, "42")
+            val metadata = VodMetadata(title = "Display title", originalTitle = "Original", overview = "Description",
+                year = 2024, runtimeMinutes = 90, poster = "https://image.tmdb.org/t/p/w500/poster.jpg",
+                backdrop = "https://provider.test/private/password?token=secret", genres = listOf("Drama"),
+                rating = 8.0, cast = listOf("Actor"), directors = listOf("Director"),
+                externalIds = ExternalMediaIds(MetadataKind.MOVIE, 42L, "tt1234567"), trailerYoutubeId = "abcdefghijk")
+            val saved = LibraryItem.vod(VodItem(key, "Film", metadata))
+            repository.toggle(saved)
+            repository.record(LibraryItem(LibraryKey.vod(key), "Film"), WatchProgress(30_000L, 120_000L))
+            val restored = repository.entries.first().single()
+            assertEquals(saved.metadata, restored.item.metadata)
+            assertEquals(30_000L, restored.progress.resumeMs)
+            assertNull(restored.item.metadata?.backdrop)
+            assertEquals(metadata.poster, restored.item.metadata?.poster)
+            assertEquals(saved.posterCacheKey, restored.item.posterCacheKey)
+            assertEquals(saved.backdropCacheKey, restored.item.backdropCacheKey)
+            assertEquals(64, restored.item.backdropCacheKey?.length)
+            val row = db.library().get("source", "MOVIE", restored.item.key.digest)!!
+            assertFalse(row.title.contains("token=secret"))
+            repository.clearHistory()
+            assertEquals(saved.metadata, repository.entries.first().single().item.metadata)
+            repository.remove(saved.key, true)
+            repository.updateFavoriteMetadata(saved)
+            assertTrue(repository.entries.first().isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun liveFavoriteProjectionsExcludeHistoryAndVodAndRespectSourceIdentity() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
         try {
@@ -123,6 +155,80 @@ class LibraryRepositoryTest {
             repository.recordArchive(archive, WatchProgress(), 500L)
             db.sources().delete(source.id)
             assertTrue(repository.snapshots.first().archives.isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test fun bookmarkFromGuideDoesNotCreateHistoryAndKeepsDescriptionOnPlayback() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.M3U)))
+            val repository = LibraryRepository(db) { 1234L }
+            val item = ArchiveHistoryItem.from(
+                GuideProgramme(GuideChannelKey("source", "channel"), "past", 1_000L, 301_000L,
+                    "Past", "Programme description", "private-catchup-id"), "Channel")
+            repository.toggleArchiveFavorite(item)
+            assertTrue(repository.archiveFavorite(item.key).first())
+            val saved = repository.snapshots.first()
+            assertTrue(saved.archives.isEmpty())
+            assertEquals(item, saved.archiveFavorites.single().item)
+            val raw = db.library().get("source", "ARCHIVE", item.key.digest)!!
+            assertFalse(raw.mediaId.contains("private-catchup-id"))
+            repository.recordArchive(item.copy(description = null), WatchProgress(60_000L, 300_000L), 2000L)
+            assertEquals(item, repository.snapshots.first().archiveFavorites.single().item)
+            repository.toggleArchiveFavorite(item)
+            assertFalse(repository.archiveFavorite(item.key).first())
+            assertTrue(repository.snapshots.first().archiveFavorites.isEmpty())
+            assertEquals(60_000L, repository.snapshots.first().archives.single().progress.resumeMs)
+        } finally { db.close() }
+    }
+
+    @Test fun futureArchiveBookmarkSurvivesHistoryClearAndTransitionsAtProgrammeEnd() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.M3U)))
+            val now = 1_800_000_000_000L
+            val repository = LibraryRepository(db) { now }
+            val item = ArchiveHistoryItem.from(GuideProgramme(GuideChannelKey("source", "channel"),
+                "future", now + 10_800_000L, now + 14_400_000L, "Future"), "Channel")
+            repository.toggleArchiveFavorite(item)
+            repository.clearHistory()
+            val saved = repository.snapshots.first()
+            assertTrue(saved.archives.isEmpty())
+            assertEquals(item, saved.archiveFavorites.single().item)
+            assertEquals(ArchiveBookmarkTime.UPCOMING, ArchiveHistoryPolicy.bookmarkTime(item.key, now))
+            assertEquals(ArchiveBookmarkTime.ON_AIR, ArchiveHistoryPolicy.bookmarkTime(item.key, item.key.startMs))
+            assertEquals(ArchiveBookmarkTime.FINISHED, ArchiveHistoryPolicy.bookmarkTime(item.key, item.key.endMs))
+        } finally { db.close() }
+    }
+
+    @Test fun archiveFavoritesSurviveHistoryClearAndPreserveProgressOnReplay() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), LunaDatabase::class.java).build()
+        try {
+            db.sources().insert(SourceRow.from(Source("source", "Source", SourceKind.M3U)))
+            val repository = LibraryRepository(db) { 1234L }
+            val item = ArchiveHistoryItem.from(
+                GuideProgramme(GuideChannelKey("source", "channel"), "past", 1_000L, 301_000L, "Past"), "Channel")
+            repository.recordArchive(item, WatchProgress(120_000L, 300_000L), 100L)
+            repository.toggleArchiveFavorite(item.key)
+            assertEquals(1234L, repository.snapshots.first().archiveFavorites.single().favoriteAt)
+            repository.recordArchive(item, WatchProgress(150_000L, 300_000L), 200L)
+            assertEquals(150_000L, repository.snapshots.first().archiveFavorites.single().progress.resumeMs)
+            repository.clearHistory()
+            val cleared = repository.snapshots.first()
+            assertTrue(cleared.archives.isEmpty())
+            assertEquals(item, cleared.archiveFavorites.single().item)
+            assertEquals(0L, cleared.archiveFavorites.single().progress.resumeMs)
+            repository.recordArchive(item, WatchProgress(60_000L, 300_000L), 300L)
+            repository.removeArchive(item.key, favorite = true)
+            val removed = repository.snapshots.first()
+            assertTrue(removed.archiveFavorites.isEmpty())
+            assertEquals(60_000L, removed.archives.single().progress.resumeMs)
+            repository.toggleArchiveFavorite(item.key)
+            repository.removeArchive(item.key)
+            assertTrue(repository.snapshots.first().archives.isEmpty())
+            assertEquals(item, repository.snapshots.first().archiveFavorites.single().item)
+            db.sources().delete("source")
+            assertTrue(repository.snapshots.first().archiveFavorites.isEmpty())
         } finally { db.close() }
     }
 

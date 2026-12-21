@@ -14,17 +14,26 @@ data class ArchiveHistoryKey(val channel: GuideChannelKey, val programmeId: Stri
     override fun toString() = "ArchiveHistoryKey(redacted)"
 }
 
-data class ArchiveHistoryItem(val key: ArchiveHistoryKey, val title: String, val channelTitle: String) {
-    fun programme() = GuideProgramme(key.channel, key.programmeId, key.startMs, key.endMs, title)
+data class ArchiveHistoryItem(val key: ArchiveHistoryKey, val title: String, val channelTitle: String,
+                              val description: String? = null) {
+    fun programme() = GuideProgramme(key.channel, key.programmeId, key.startMs, key.endMs, title, description)
     override fun toString() = "ArchiveHistoryItem(redacted)"
     companion object {
         fun from(programme: GuideProgramme, channelTitle: String) = ArchiveHistoryItem(
             ArchiveHistoryKey(programme.channel, programme.id, programme.startMs, programme.endMs),
-            programme.title, channelTitle)
+            programme.title, channelTitle, programme.description)
     }
 }
 
+enum class ArchiveBookmarkTime { UPCOMING, ON_AIR, FINISHED }
+
 object ArchiveHistoryPolicy {
+    fun bookmarkTime(key: ArchiveHistoryKey, nowMs: Long): ArchiveBookmarkTime = when {
+        nowMs < key.startMs -> ArchiveBookmarkTime.UPCOMING
+        nowMs < key.endMs -> ArchiveBookmarkTime.ON_AIR
+        else -> ArchiveBookmarkTime.FINISHED
+    }
+
     /** Null means the provider's current position is unknown, not zero. */
     fun progress(key: ArchiveHistoryKey, segmentOffsetMs: Long, mediaPositionMs: Long,
                  mediaDurationMs: Long?, dynamicWindow: Boolean): WatchProgress? {
