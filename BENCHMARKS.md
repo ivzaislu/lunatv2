@@ -327,3 +327,62 @@ preserved exactly (verification path (a)).
   (cold-build `lastMs`/`INDEX_DONE` vs. restore/hit) demonstrate a specific
   dominant cost; any change must preserve generation validation,
   `ensureActive()` checks, cache bounds, and the low-RAM branch.
+
+### Phase 3 evidence — `CatalogIndexCache.kt` / `CatalogReader.kt` (subtask-3-1)
+
+Phase-1 verdicts for both files were **no-go by default; go only if §2.3
+device numbers show a dominant cost**, and the §2.5 results table is still
+*pending* (no device measurements exist in this workspace). Per the spec rule
+"files showing no measurable/static gain must be left untouched", the
+following decisions were made:
+
+**`CatalogIndexCache.kt` — NO change.** Re-verified against the current file:
+- The hit path is already optimal: lock-free RAM fast path outside the mutex,
+  generation-keyed entries, bounded RAM admission with the low-RAM branch
+  (4 MB vs 12 MB chosen at `LunaApplication.kt:76–77`) untouched.
+- The only structural cost (synchronous disk `write` inside `get` on cold
+  build) cannot be moved without changing durability semantics; phase-1
+  explicitly gated that change on §2.3 numbers, which do not exist yet.
+- Corrupt-cache fallthrough (`atomic.delete(); null` → fresh build) and all
+  `checkActive()` calls (every 128 rows in `read`/`write`) are correctness
+  guarantees and were not touched. `CatalogIndexCacheTest.kt` expectations
+  (disk restore parity, RAM-hit reuse, corrupt-file rebuild, generation
+  mismatch rebuild) are unaffected — the file is byte-identical.
+
+**`CatalogReader.kt` — minimal, behavior-preserving change only.** No
+page-size or per-page-`validate()` change was made: the per-page `validate()`
+is the generation-validation contract the spec forbids weakening, and the
+page size 1000 is a reasonable trade-off without measured evidence. The
+applied diff is:
+1. `INDEX_DONE` now additionally reports `READ_MS` (paged SQLite reads) and
+   `BUILD_MS` (`PlaylistIndex.build` + final validate) alongside the existing
+   `ELAPSED_MS` (total, unchanged semantics). This is the §2.3 attribution
+   data the go/no-go for this file is waiting on — it converts the pending
+   verdict into a measurable one on the next device run. `ELAPSED_MS` keeps
+   its exact previous meaning (start → after final validate), so the §2.2
+   procedure and any recorded baselines remain comparable.
+2. `ArrayList<PlaylistSeed>(source.entries)` pre-sizing: `source.entries` is
+   already validated (1..100_000) by `validate()` before `buildIndex` is
+   reachable, so this only avoids ArrayList reallocation during the build;
+   no behavioral change.
+3. Page-size expression hoisted to a single `pageSize`/`limit` local so the
+   query limit and the `CatalogUnreadable` size check cannot drift; the
+   effective page size remains exactly 1000.
+
+**`Diagnostics.kt` — additive enum extension only.** `READ_MS` and `BUILD_MS`
+were appended to `DiagnosticField` (the enum is append-only by convention;
+`Diagnostics.event` is a no-op when disabled, and no test or UI iterates the
+enum values). No existing field, event, or log format changed.
+
+Verification checklist for this subtask:
+- (1) Generation validation still fires before AND after cache get
+  (`CatalogReader.kt` `index()`: lines 171/174 — untouched).
+- (2) All `ensureActive()`/`checkActive()` calls retained (per-page, per-row,
+  in the `PlaylistIndex.build` callback, in cache `read`/`write` — untouched).
+- (3) RAM limit and low-RAM branch unchanged (`CatalogIndexCache.kt` not
+  modified at all).
+- (4) Corrupt-cache fallthrough to fresh build preserved (file unmodified).
+- (5) `CatalogIndexCacheTest.kt` / `CatalogReaderTest.kt` expectations not
+  contradicted: no test asserts on `INDEX_DONE` field sets or page-size
+  internals; the only observable change is two extra diagnostic fields on a
+  logger that is disabled by default.

@@ -180,16 +180,20 @@ internal class CatalogReader(
         Diagnostics.event(DiagnosticEvent.INDEX_START, DiagnosticField.ENTRIES to source.entries.toLong())
         try {
             val context = currentCoroutineContext()
-            val seeds = ArrayList<PlaylistSeed>()
+            val seeds = ArrayList<PlaylistSeed>(source.entries)
             var offset = 0
             val total = transaction { validate(source.sourceId, source.generation).entries }
+            // Phase-3 tuning: one page-size expression; the per-page validate()
+            // generation check and per-row ensureActive() below are unchanged.
+            val pageSize = 1000
             while (offset < total) {
                 context.ensureActive()
+                val limit = minOf(pageSize, total - offset)
                 val rows = transaction {
                     validate(source.sourceId, source.generation)
-                    dao.seedPage(source.sourceId, source.generation, offset, minOf(1000, total - offset))
+                    dao.seedPage(source.sourceId, source.generation, offset, limit)
                 }
-                if (rows.size != minOf(1000, total - offset)) throw CatalogUnreadable()
+                if (rows.size != limit) throw CatalogUnreadable()
                 rows.forEachIndexed { index, row ->
                     context.ensureActive()
                     if (row.ordinal != offset + index) throw CatalogChanged()
@@ -197,11 +201,17 @@ internal class CatalogReader(
                 }
                 offset += rows.size
             }
+            val built = System.nanoTime()
             val index = PlaylistIndex.build(source.sourceId, source.generation, seeds) { context.ensureActive() }
             context.ensureActive()
             transaction { validate(source.sourceId, source.generation) }
+            // Split ELAPSED_MS so §2.3 can attribute cold-build cost between the
+            // paged SQLite reads (READ_MS) and PlaylistIndex.build + final validate (BUILD_MS).
+            val done = System.nanoTime()
             Diagnostics.event(DiagnosticEvent.INDEX_DONE, DiagnosticField.ENTRIES to index.count.toLong(),
-                DiagnosticField.ELAPSED_MS to (System.nanoTime() - started) / 1_000_000)
+                DiagnosticField.ELAPSED_MS to (done - started) / 1_000_000,
+                DiagnosticField.READ_MS to (built - started) / 1_000_000,
+                DiagnosticField.BUILD_MS to (done - built) / 1_000_000)
             index
         } catch (e: CancellationException) { Diagnostics.event(DiagnosticEvent.INDEX_CANCELED); throw e }
           catch (e: CatalogChanged) { Diagnostics.event(DiagnosticEvent.INDEX_FAILED); throw e }
