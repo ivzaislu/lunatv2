@@ -420,3 +420,105 @@ Evidence re-verified against the current file:
 Verification for this subtask: verification path (a) — PlaylistIndex.kt
 unchanged, decision recorded here in BENCHMARKS.md. No core tests affected
 (no diff).
+
+---
+
+## 4. Static regression guard (subtask-4-1)
+
+Final static audit of the full task diff (`0573af10~1..HEAD`, i.e. everything
+changed across Phases 1–3: `LunaApplication.kt`, `CatalogReader.kt`,
+`Diagnostics.kt`, plus this document). All checks below are static (no local
+build possible per the workspace constraint); the guard command and its
+expected thresholds are recorded verbatim for reproducibility.
+
+### 4.1 Guard command and results
+
+```bash
+git diff --exit-code -- app/schemas && echo SCHEMA_OK && \
+grep -c 'ensureActive\|checkActive' app/src/main/kotlin/app/lunatv/player/data/CatalogIndexCache.kt && \
+grep -c 'CatalogChanged' app/src/main/kotlin/app/lunatv/player/data/CatalogReader.kt && \
+grep -c 'Never initialize a cache just to discard it\|Do not warm a second large index' app/src/main/kotlin/app/lunatv/player/LunaApplication.kt
+```
+
+| Check | Expected | Result |
+|---|---|---|
+| `git diff --exit-code -- app/schemas` | exit 0, `SCHEMA_OK` printed | **PASS** — `SCHEMA_OK` printed; `app/schemas` byte-identical (no Room schema change; no migration needed) |
+| `ensureActive`/`checkActive` count in `CatalogIndexCache.kt` | ≥ 6 | **PASS** — 10 (identical to pre-task baseline: 10) |
+| `CatalogChanged` count in `CatalogReader.kt` | ≥ 2 | **PASS** — 33 (identical to pre-task baseline: 33) |
+| Invariant comments in `LunaApplication.kt` | ≥ 2 | **PASS** — 2 ("Never initialize a cache just to discard it", "Do not warm a second large index"; both present at baseline and HEAD) |
+
+### 4.2 No Room schema changes
+
+`git diff --exit-code -- app/schemas` exits 0: the exported Room schema JSON
+(`app/schemas/app.lunatv.player.data.LunaDatabase`) is untouched. No entity,
+DAO signature, or database version change was made anywhere in the task diff,
+so no migration is required and stored data remains compatible.
+
+### 4.3 No new network surface at startup
+
+- The full task diff contains **zero** added lines matching
+  `http|retrofit|okhttp|socket|URL(|.url` — no new network client, endpoint,
+  or URL construction was introduced.
+- The only startup-path change (`LunaApplication.kt` init) *moves* three
+  existing lazy touches (`lanServer`, `liveLogoSettings`, `liveLogoVersions`)
+  from eager graph-creation time into the existing
+  `historyScope.launch { delay(3_000); … }` maintenance-worker pattern. This
+  strictly **reduces** startup-time surface: `lanServer` still binds only when
+  the default-off `lanServerEnabled` setting is true, and no new collector,
+  flow, or worker was added.
+- The warm-up block still runs `catalogReader.index(it)` on local data only,
+  guarded by the resume-live skip ("Do not warm a second large index") —
+  "never start a network import" comment and logic untouched.
+- `CatalogReader.kt` changes are diagnostic-field additions
+  (`READ_MS`/`BUILD_MS`) and a hoisted page-size local; no I/O target changed.
+
+### 4.4 No weakened validation or cancellation
+
+- **Generation validation**: `CatalogReader.index()` still validates the
+  generation *before* (line 171) and *after* (line 174) the cache get, and
+  `buildIndex` still re-runs `validate(source.sourceId, source.generation)`
+  inside every page transaction and once after `PlaylistIndex.build`. The
+  `CatalogChanged` grep count is unchanged (33 → 33), proving no validation
+  branch was removed or reordered.
+- **Cancellation**: every `ensureActive()` (per page, per row, in the
+  `PlaylistIndex.build` callback) and `checkActive()` (every 128 rows in
+  `CatalogIndexCache.read`/`write`) is retained; counts match the pre-task
+  baseline exactly (10 in `CatalogIndexCache.kt`, unchanged file).
+  `CancellationException` rethrow paths in `CatalogReader.index` and
+  `LunaApplication` workers are untouched.
+- **Cache bounds**: RAM admission limits (4 MB low-RAM vs 12 MB) and the
+  3-entry cap in `CatalogIndexCache.kt` are unchanged (file byte-identical).
+- **Ordinal integrity**: the `row.ordinal != offset + index → CatalogChanged`
+  check and the `rows.size != limit → CatalogUnreadable` check are preserved;
+  the hoisted `limit` local cannot drift from the query limit (both use the
+  same expression, still exactly 1000).
+
+### 4.5 Pattern conformance of changed files
+
+- **`LunaApplication.kt`**: the deferral reuses the file's existing
+  `historyScope.launch { delay(3_000); … }` maintenance-worker idiom (the
+  same pattern already used by five other workers in `init`), keeps the
+  explanatory comment style, and adds no new fields, delegates, or scopes.
+  `trimMemory()` `isInitialized()` guards are unaffected (the deferred
+  delegates are not referenced there).
+- **`CatalogReader.kt`**: changes follow the file's existing diagnostic
+  idiom (`Diagnostics.event(DiagnosticEvent.INDEX_DONE, DiagnosticField.X to
+  …)`); `ELAPSED_MS` keeps its exact previous semantics so recorded §2.2
+  baselines remain comparable; no new imports, no dispatcher changes.
+- **`Diagnostics.kt`**: `READ_MS`/`BUILD_MS` appended to the end of the
+  `DiagnosticField` enum, matching the file's append-only convention; no
+  existing field, event, or log format changed; the logger remains a no-op
+  when disabled (default off).
+- No `println`/`System.out`/`Log.*` debug statements were added anywhere in
+  the task diff; no `runBlocking`/`Thread.sleep` introduced.
+
+### 4.6 Verdict
+
+**All regression guards PASS.** The task diff is limited to: one startup
+deferral following an existing in-file pattern (`LunaApplication.kt`), one
+diagnostic-attribution addition plus two behavior-preserving cleanups
+(`CatalogReader.kt`), one additive enum extension (`Diagnostics.kt`), and
+this document. No schema change, no new network surface, no weakened
+validation/cancellation, no debug leftovers. Device confirmation per §2
+(especially the §2.3 `READ_MS`/`BUILD_MS` attribution run) remains the
+required acceptance step before any further Phase-3 tuning is attempted.
