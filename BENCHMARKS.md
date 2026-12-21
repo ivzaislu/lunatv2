@@ -278,6 +278,45 @@ maintenance-worker deferral pattern. Evidence supporting safety:
   with no measured evidence justifying that trade (§2.1 comparison of
   resume-live-on vs. off runs remains the confirmation step).
 
+### Phase 2 evidence — `LunaApp.kt` audit: NO change (subtask-2-2)
+
+The NO-GO verdict for `LunaApp.kt` was re-verified line-by-line against the
+current file (post subtask-2-1 merge). **No code change was made.** Evidence:
+
+- **No blocking work precedes first render.** The composition body performs
+  only object construction (`remember { PlaybackOwner(PlaybackSession(
+  Media3Engine(context)), …) }`, lines 150–165 — no I/O), state reads, and
+  `collectAsStateWithLifecycle` subscriptions with non-null initial values
+  (lines 148, 213–214). A grep for `runBlocking`/`Thread.sleep`/`.get()`/
+  `await()` in the file returns zero hits. The first frame renders the
+  `startupPending` loading screen (lines 305–308) immediately.
+- **The only startup work is timeout-bounded and non-blocking.** The resume
+  attempt runs inside `LaunchedEffect` (line 170) — off the composition
+  thread — and is wrapped in `withTimeoutOrNull(4_000L)` (line 176) with an
+  unconditional `finally { startupPending = false }` (line 182), so the
+  loading screen always resolves within 4 s even if `prepareStartupLive`
+  stalls. `CancellationException` is rethrown (line 180); all other failures
+  fall through to the ordinary TV browser (line 181 comment).
+- **`prepareStartupLive` is local-only and short-circuits.**
+  (`playback/StartupLive.kt:11–28`): returns `null` immediately when
+  `resumeLastLive` is off (line 12) or no last-live exists (line 13); the
+  remaining work is DataStore reads, cache-backed `reader.index(source)`, and
+  `withGroups` on `Dispatchers.Default`. No network, no guide construction.
+- **EPG workers are already deferred.** The second `LaunchedEffect`
+  (lines 187–193) returns early while `startupPending` is true and starts
+  `warmBindingsWhileStarted`/`refreshWhileStarted` only after the
+  resume/ordinary-browser decision resolves — the deferral this subtask would
+  otherwise add is already implemented (comment lines 185–186).
+- **User-escape hatch preserved.** `BackHandler(enabled = startupPending)
+  { startupPending = false }` (line 267) lets the user skip the resume
+  attempt; the `startupPending` re-checks inside the effect (lines 171, 173,
+  177) make that cancellation safe.
+
+Per the spec rule "files showing no measurable/static gain must be left
+untouched", `LunaApp.kt` is unchanged. The startupPending gating, the 4 s
+resume-live timeout, and the EPG-worker deferral semantics are therefore
+preserved exactly (verification path (a)).
+
 ### Summary for Phase 2/3
 
 - **Phase 2**: proceed with `LunaApplication.kt` deferral audit (conditional GO
