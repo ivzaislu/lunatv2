@@ -152,12 +152,17 @@ class AppGraph(app: Application) {
         }
     }
     init {
-        // App-owned, not tied to the settings drawer's composition/lifecycle.
-        lanServer
-        liveLogoSettings
-        liveLogoVersions
-        // Warm exactly the default source using local data, never start a network import.
         historyScope.launch {
+            // App-owned, not tied to the settings drawer's composition/lifecycle:
+            // the persisted lanServerEnabled state must be honored process-wide,
+            // even if the settings screen is never composed. Constructing the
+            // controller only allocates and launches an IO-scope collector, so
+            // touching it here keeps that guarantee while removing the lazy
+            // initialization from the synchronous main-thread init path.
+            lanServer
+        }
+        historyScope.launch {
+            // Warm exactly the default source using local data, never start a network import.
             try {
                 // Startup playback owns the selected source. Do not warm a second large index.
                 if (settings.resumeLastLive.first() && library.lastLive() != null) return@launch
@@ -176,6 +181,15 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            // Eager logo flows: consumers (LiveLogo, LiveProgrammeColumns,
+            // LivePlayerPanels) all tolerate the empty initializers, but the
+            // Room query behind liveLogoVersions must still start before the
+            // first Live screen reads .value. Start both here, off the
+            // synchronous main-thread init path, instead of touching the
+            // lazies in init{} (which forced a Room DB open at graph
+            // construction).
+            liveLogoSettings
+            liveLogoVersions
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }
         historyScope.launch {
