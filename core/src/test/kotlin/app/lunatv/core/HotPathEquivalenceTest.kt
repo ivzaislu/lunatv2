@@ -15,7 +15,7 @@ class HotPathEquivalenceTest {
     private fun legacyChannelsSource(rows: List<PlaylistListing>, query: String): List<PlaylistListing> {
         val text = CatalogQueryPolicy.normalize(query)
         if (text.isEmpty()) return rows
-        return rows.filter { normalize(it.title).contains(text) || it.number?.let { n -> normalize(n).contains(text) } == true }
+        return rows.filter { CatalogQueryPolicy.normalize(it.title).contains(text) || it.number?.let { n -> CatalogQueryPolicy.normalize(n).contains(text) } == true }
     }
 
     private fun row(ordinal: Int, title: String, number: String?) = PlaylistListing(
