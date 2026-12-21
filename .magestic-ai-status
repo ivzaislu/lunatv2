@@ -1,16 +1,16 @@
 {
   "active": true,
-  "spec": "001-untitled-task",
+  "spec": "002-untitled-task",
   "state": "building",
   "subtasks": {
-    "completed": 7,
-    "total": 8,
+    "completed": 5,
+    "total": 7,
     "in_progress": 1,
     "failed": 0
   },
   "phase": {
-    "current": "\u0421\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u0438\u0442\u043e\u0433\u043e\u0432\u043e\u0433\u043e \u043e\u0442\u0447\u0451\u0442\u0430",
-    "id": 3,
+    "current": "Post-Merge Verification",
+    "id": null,
     "total": 3
   },
   "workers": {
@@ -18,8 +18,8 @@
     "max": 1
   },
   "session": {
-    "number": 9,
-    "started_at": "2026-12-21T17:58:24.580261"
+    "number": 1,
+    "started_at": "2026-12-21T18:41:47.999095"
   },
-  "last_update": "2026-12-21T18:20:48.233929"
+  "last_update": "2026-12-21T18:41:48.052764"
 }
