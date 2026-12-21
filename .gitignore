@@ -11,3 +11,8 @@ local.properties
 .ffmpeg-dist/
 libs/*.aar
 libs/*.aar.sha256
+
+# Magestic AI data directory
+.magestic-ai/
+.magestic-ai-security.json
+.magestic-ai-status
