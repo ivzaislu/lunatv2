@@ -192,7 +192,10 @@ adb logcat -s LunaDiagnostics &
 # In-app: open TV section → select the source playlist → wait for the list
 ```
 
-Record the `INDEX_DONE ENTRIES=… ELAPSED_MS=…` line. Repeat for:
+Record the `INDEX_DONE ENTRIES=… ELAPSED_MS=… READ_MS=… BUILD_MS=…` line
+(`READ_MS`/`BUILD_MS` were added by subtask-3-1 for cold-build attribution:
+`READ_MS` = paged SQLite reads, `BUILD_MS` = `PlaylistIndex.build` + final
+validate; `ELAPSED_MS` keeps its original total semantics). Repeat for:
 - **Cold disk cache** (no `.idx` file for the source — verify via
   `adb shell run-as app.lunatv.player ls cache/channel-index` on a debuggable
   build, or by clearing app storage on a test device): expect `builds` to
@@ -221,16 +224,63 @@ Record before/after each scenario:
 | Background/foreground | Home → return | No crash; `trimMemory` path (`LunaApplication.kt:137–153`) works; list intact |
 | Source changed mid-load | Re-import while browsing | `INDEX_FAILED` / catalog refresh, no stale list |
 
-### 2.5 Results table (fill during Phase 4)
+### 2.5 Consolidated device measurement checklist (Phase 4, user-performed)
+
+CI is the sole automated test environment (§5); device measurement is
+user-performed because `adb` is blocked in this workspace. Run the five
+scenarios below **once for the baseline commit** (`0573af10~1`, pre-task) and
+**once for the post-change commit** (this branch HEAD), same TV, same
+playlists, same settings, same cache state. Median of ≥5 runs per timing
+scenario.
+
+**Preconditions (both runs):**
+- [ ] Performance variant installed: `gradle :app:assemblePerformance && gradle :app:installPerformance`
+- [ ] Diagnostics toggled ON in-app (Settings → Diagnostics) for the measurement window only; OFF afterwards
+- [ ] `adb logcat -c` before each scenario; no debugger attached
+
+**Scenario A — Cold start, warm disk cache** (§2.1):
+- [ ] `adb shell am force-stop app.lunatv.player` → `adb logcat -s LunaStartup &` → `adb shell am start -W app.lunatv.player/.MainActivity`
+- [ ] Wait until the channel list is visible; record `CHANNELS_READY ELAPSED_MS=… ROWS=…` and `am start -W` `TotalTime`
+- [ ] Repeat ≥5× after force-stop; record median
+- [ ] Expected marker: `CHANNELS_READY` appears exactly once per process
+
+**Scenario B — Cold-disk playlist load (fresh build)** (§2.2):
+- [ ] Ensure no `.idx` cache file for the target source (fresh import, or clear app storage on a test device)
+- [ ] Open TV section → select the source playlist → wait for the list
+- [ ] Record `INDEX_DONE ENTRIES=… ELAPSED_MS=… READ_MS=… BUILD_MS=…`
+- [ ] Expected: `builds` incremented in `indexStats()`; `READ_MS`/`BUILD_MS` attribute the cost (this is the data the `CatalogReader.kt`/`PlaylistIndex.kt` go/no-go verdicts are waiting on)
+
+**Scenario C — Warm-cache playlist load** (§2.2/§2.3):
+- [ ] Immediately re-select the same source (after force-stop + relaunch for the disk-restore case; without relaunch for the RAM-hit case)
+- [ ] Disk restore: expect `diskHits` incremented, `lastMs` = restore latency, **no** `INDEX_DONE` (cache-hit path emits no INDEX events)
+- [ ] RAM hit: expect `ramHits` incremented, `lastMs` = RAM-hit latency
+
+**Scenario D — Resume last live** (§2.4):
+- [ ] Play a channel → force-stop → relaunch
+- [ ] Expected: playback resumes within the 4 s `prepareStartupLive` bound; **no** second `INDEX_DONE` for a different source (warm-up skip, `LunaApplication.kt` "Do not warm a second large index")
+
+**Scenario E — Background/foreground** (§2.4):
+- [ ] Home → return to app
+- [ ] Expected: no crash; `trimMemory` path works; channel list intact; no new `INDEX_DONE`
+
+### 2.6 Results table (fill during Phase 4)
+
+**Status: PENDING USER MEASUREMENT.** No device numbers exist in this
+workspace (`adb` blocked); the table below is the template to fill from the
+§2.5 checklist runs. The post-change column may only be filled after the
+baseline column is filled from the same device/playlists/settings.
 
 | Metric | Baseline (median of 5) | Post-change | Δ |
 |---|---|---|---|
-| Cold start `CHANNELS_READY ELAPSED_MS` (warm disk) | _pending_ | | |
-| Cold start `CHANNELS_READY ELAPSED_MS` (cold disk) | _pending_ | | |
-| Playlist `INDEX_DONE ELAPSED_MS` (cold disk / build) | _pending_ | | |
-| Playlist `lastMs` (disk restore) | _pending_ | | |
-| Playlist `lastMs` (RAM hit) | _pending_ | | |
-| `indexStats()` ramHits/diskHits/builds | _pending_ | | |
+| Cold start `CHANNELS_READY ELAPSED_MS` (warm disk) | _pending user measurement_ | _pending user measurement_ | |
+| Cold start `CHANNELS_READY ELAPSED_MS` (cold disk) | _pending user measurement_ | _pending user measurement_ | |
+| Playlist `INDEX_DONE ELAPSED_MS` (cold disk / build) | _pending user measurement_ | _pending user measurement_ | |
+| Playlist `READ_MS` / `BUILD_MS` (cold build attribution) | n/a (fields added post-change) | _pending user measurement_ | |
+| Playlist `lastMs` (disk restore) | _pending user measurement_ | _pending user measurement_ | |
+| Playlist `lastMs` (RAM hit) | _pending user measurement_ | _pending user measurement_ | |
+| `indexStats()` ramHits/diskHits/builds | _pending user measurement_ | _pending user measurement_ | |
+| Resume-live: resumes ≤4 s, no second `INDEX_DONE` | pass/fail | pass/fail | |
+| Background/foreground: no crash, list intact | pass/fail | pass/fail | |
 
 ---
 
@@ -331,7 +381,7 @@ preserved exactly (verification path (a)).
 ### Phase 3 evidence — `CatalogIndexCache.kt` / `CatalogReader.kt` (subtask-3-1)
 
 Phase-1 verdicts for both files were **no-go by default; go only if §2.3
-device numbers show a dominant cost**, and the §2.5 results table is still
+device numbers show a dominant cost**, and the §2.6 results table is still
 *pending* (no device measurements exist in this workspace). Per the spec rule
 "files showing no measurable/static gain must be left untouched", the
 following decisions were made:
@@ -522,3 +572,70 @@ this document. No schema change, no new network surface, no weakened
 validation/cancellation, no debug leftovers. Device confirmation per §2
 (especially the §2.3 `READ_MS`/`BUILD_MS` attribution run) remains the
 required acceptance step before any further Phase-3 tuning is attempted.
+
+---
+
+## 5. CI unit tests (subtask-4-2)
+
+CI is the **sole automated test environment** for this task: local build/test
+is impossible in this workspace (no gradlew, no gradle on PATH, java blocked,
+adb blocked — see the environment note at the top). The workflow
+`.github/workflows/ci.yml` (`unit-tests` job) runs
+`gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace`, then
+`gradle :app:minifyPerformanceWithR8`, then the committed-Room-schema guard
+(`git diff --exit-code -- app/schemas`).
+
+### 5.1 Run status — GREEN
+
+| Item | Value |
+|---|---|
+| Workflow | Kotlin unit tests (`.github/workflows/ci.yml`) |
+| Run | [#851 — https://github.com/ivzaislu/lunatv2/actions/runs/50900960998](https://github.com/ivzaislu/lunatv2/actions/runs/50900960998) |
+| Branch / commit | `magestic-ai/004-untitled-task` @ `821f7f0d5b7346d0d76df36a4fbf660ccdd3758c` (subtask-4-1 commit; contains the full Phase 1–3 diff) |
+| Trigger | `push` event (workflow runs on every push) |
+| Overall conclusion | **success** |
+| `ffmpeg-audio` job | success (cache hit; AAR verified) |
+| `unit-tests` job | **success** — all steps green |
+
+`unit-tests` job step results (all **success**):
+
+1. Compile and run tests (no APK) — `gradle :core:test :app:testDebugUnitTest` ✅
+2. Compile and optimize performance variant (no APK) — `gradle :app:minifyPerformanceWithR8` ✅
+3. Verify committed Room schemas — `git diff --exit-code -- app/schemas` + untracked-file check ✅
+
+This confirms, on a real CI runner: all `:core` and `:app` debug unit tests
+pass with the Phase 2/3 changes applied (`LunaApplication.kt` deferral,
+`CatalogReader.kt` `READ_MS`/`BUILD_MS` attribution, `Diagnostics.kt` enum
+extension), the R8 performance variant still compiles, and no Room schema
+drift exists — independently corroborating the §4 static guard results.
+
+### 5.2 Re-trigger procedure (for future commits on this branch)
+
+The workflow triggers automatically on every push and PR. To re-run after a
+new commit:
+
+```bash
+git push origin magestic-ai/004-untitled-task
+# then check status (requires a valid GITHUB_TOKEN; the token in this
+# workspace is currently invalid, so status was read via the public API):
+gh run list --repo ivzaislu/lunatv2 --branch magestic-ai/004-untitled-task --limit 5
+# or: https://github.com/ivzaislu/lunatv2/actions/workflows/ci.yml
+```
+
+**Acceptance rule:** every commit accepted on this branch must have a green
+`unit-tests` run (all three steps above) before it is considered verified.
+The run linked in §5.1 is the current acceptance record for the Phase 1–3
+diff; any subsequent code change requires a fresh green run.
+
+### 5.3 Device measurement handoff
+
+Device measurement (§2.5 checklist, §2.6 results table) is **user-performed**
+and currently **pending** — `adb` is blocked in this workspace. The checklist
+in §2.5 is self-contained: it lists the five scenarios (cold start, cold-disk
+playlist load, warm-cache playlist load, resume-last-live,
+background/foreground), the exact logcat markers to record
+(`LunaStartup` `CHANNELS_READY`, `LunaDiagnostics` `INDEX_DONE` with
+`ELAPSED_MS`/`READ_MS`/`BUILD_MS`, `indexStats()` counters), and the
+expected outcomes per scenario. Fill §2.6 from those runs to complete the
+baseline-vs-post-change comparison and convert the conditional Phase-3
+verdicts (§3) into final ones.
