@@ -386,3 +386,37 @@ Verification checklist for this subtask:
   contradicted: no test asserts on `INDEX_DONE` field sets or page-size
   internals; the only observable change is two extra diagnostic fields on a
   logger that is disabled by default.
+
+### Phase 3 evidence — `PlaylistIndex.kt` (core): NO change (subtask-3-2)
+
+Decision: **no code change**, per the phase-1 verdict (§ verdict table:
+"NO-GO (no change)") and the subtask's default expectation. `git diff` for
+`core/src/main/kotlin/app/lunatv/core/PlaylistIndex.kt` is empty — the file
+is byte-identical to the pre-phase-3 baseline, so build/restore/combine
+parity is trivially preserved (no diff to review).
+
+Evidence re-verified against the current file:
+
+- **`build` (lines 179–209)** is algorithmically minimal: one SHA-256
+  (`PlaylistIdentity.digest`) per seed, a second digest only for duplicate
+  bases, `groupingBy/eachCount` frequency pass, single `mapIndexed` pass for
+  rows, `checkCanceled()` every 128 rows. No redundant work found.
+- **`restore` (lines 162–177)** is a single O(n) validation + bucket-rebuild
+  pass; the per-row `require` checks are the identity/generation contract
+  (sourceId, generation, ordinal == index, 64-hex stableId) and must not be
+  weakened or reordered away.
+- **`withGroups` (lines 111–132)** short-circuits to `this` in the common
+  no-policy case (line 112) and when `visible == groups` (line 127); the
+  hidden-channel branch already reuses `groupBy` buckets. No hotspot.
+- **`PlaylistIdentity.digestParts`** already uses a thread-local scratch
+  (with re-entrancy fallback), avoiding per-call MessageDigest allocation —
+  the obvious micro-optimization is already in place.
+- The spec explicitly forbids rewriting `PlaylistIndex` in a quick refactor,
+  and no §2.3 device numbers exist yet to justify any change. The
+  `BUILD_MS` attribution added by subtask-3-1 (`CatalogReader.kt`
+  `INDEX_DONE`) is the measurement that would convert this pending verdict
+  into a measurable one on the next device run.
+
+Verification for this subtask: verification path (a) — PlaylistIndex.kt
+unchanged, decision recorded here in BENCHMARKS.md. No core tests affected
+(no diff).
