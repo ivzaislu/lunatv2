@@ -44,13 +44,35 @@ object GuidePolicy {
 
     /** Deterministically clip programmes to the window and fill missing time with explicit gaps.
      * Earlier-starting programmes win overlapping time; identical IDs never create duplicate cells.
+     *
+     * Hot path (guide grid rows): the full sort + distinctBy materialized every
+     * schedule before the first cell could render. The clip loop only consumes
+     * programmes in (startMs, endMs) order, so candidates are selected with a
+     * single bounded scan and only the ~window-sized winner set is sorted.
+     * Output is identical: the sort is total (startMs, endMs, id), so the
+     * earliest-starting programme per ID is the same winner distinctBy keeps,
+     * and programmes ending at or before the cursor or starting at/after the
+     * window end are skipped by the loop either way.
      */
     fun cells(window: GuideWindow, schedule: GuideSchedule?): List<GuideCell> {
         val result = mutableListOf<GuideCell>()
         var cursor = window.startMs
-        val programmes = schedule?.programmes.orEmpty().sortedWith(
-            compareBy<GuideProgramme> { it.startMs }.thenBy { it.endMs }.thenBy { it.id }).distinctBy { it.id }
+        val programmes = schedule?.programmes.orEmpty()
+        if (programmes.isEmpty()) {
+            if (cursor < window.endMs) result.add(GuideCell(cursor, window.endMs, null))
+            return result
+        }
+        // One scan: keep the earliest-starting programme per ID that overlaps
+        // the window. Ties on startMs resolve to the smaller endMs, then id —
+        // exactly the old comparator's order.
+        val winners = HashMap<String, GuideProgramme>(programmes.size)
         for (programme in programmes) {
+            if (programme.endMs <= cursor || programme.startMs >= window.endMs) continue
+            val previous = winners[programme.id]
+            if (previous == null || compareProgrammes(programme, previous) < 0) winners[programme.id] = programme
+        }
+        val ordered = winners.values.sortedWith(::compareProgrammes)
+        for (programme in ordered) {
             val end = minOf(programme.endMs, window.endMs)
             val start = maxOf(programme.startMs, cursor)
             if (end <= start) continue
@@ -62,6 +84,8 @@ object GuidePolicy {
         if (cursor < window.endMs) result.add(GuideCell(cursor, window.endMs, null))
         return result
     }
+    private fun compareProgrammes(a: GuideProgramme, b: GuideProgramme) =
+        compareValuesBy(a, b, { it.startMs }, { it.endMs }, { it.id })
     fun current(schedule: GuideSchedule?, nowMs: Long): GuideProgramme? =
         schedule?.programmes?.filter { nowMs >= it.startMs && nowMs < it.endMs }
             ?.minWithOrNull(compareBy<GuideProgramme> { it.startMs }.thenBy { it.endMs }.thenBy { it.id })
