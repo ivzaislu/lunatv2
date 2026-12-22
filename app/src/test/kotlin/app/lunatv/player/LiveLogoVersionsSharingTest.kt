@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.subscriptionCount
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -36,10 +35,19 @@ class LiveLogoVersionsSharingTest {
 
     @Test fun noRoomQueryRunsUntilFirstSubscriber() = runTest(dispatcher) {
         var upstreamQueries = 0
+        // StateFlow.subscriptionCount is not public API in kotlinx.coroutines
+        // 1.9.0, so the active-upstream count is tracked in the flow builder
+        // itself (incremented on collect start, decremented on cancellation).
+        var activeSubscriptions = 0
         val rows = MutableStateFlow(listOf(CatalogLogoVersion("s1", "g1", "r1")))
         val source = flow {
             upstreamQueries++
-            rows.collect { emit(it) }
+            activeSubscriptions++
+            try {
+                rows.collect { emit(it) }
+            } finally {
+                activeSubscriptions--
+            }
         }.map { list -> list.associateBy { it.sourceId } }.distinctUntilChanged()
         val shared = shared(this, source)
         // Mirrors AppGraph construction + the init{} eager-touch block: the
@@ -50,9 +58,12 @@ class LiveLogoVersionsSharingTest {
         val job = launch { shared.collect {} }
         runCurrent()
         assertEquals(1, upstreamQueries)
+        assertEquals(1, activeSubscriptions)
         job.cancel()
         runCurrent()
-        assertEquals(0, shared.subscriptionCount.value)
+        // WhileSubscribed() with stopTimeout 0 stops the upstream as soon as
+        // the last subscriber leaves.
+        assertEquals(0, activeSubscriptions)
     }
 
     @Test fun firstSubscriberReceivesCurrentValuesNotStaleEmptyMap() = runTest(dispatcher) {
@@ -75,8 +86,19 @@ class LiveLogoVersionsSharingTest {
     }
 
     @Test fun resubscriptionAfterStopTimeoutReplaysLatestValue() = runTest(dispatcher) {
+        var activeSubscriptions = 0
         val rows = MutableStateFlow(listOf(CatalogLogoVersion("s1", "g1", "r1")))
-        val shared = shared(this, versionsFlow(rows))
+        // Same tracked-upstream pattern as noRoomQueryRunsUntilFirstSubscriber
+        // (StateFlow.subscriptionCount is not public API in coroutines 1.9.0).
+        val source = flow {
+            activeSubscriptions++
+            try {
+                rows.collect { emit(it) }
+            } finally {
+                activeSubscriptions--
+            }
+        }.map { list -> list.associateBy { it.sourceId } }.distinctUntilChanged()
+        val shared = shared(this, source)
         val first = launch { shared.collect {} }
         runCurrent()
         first.cancel()
@@ -84,7 +106,7 @@ class LiveLogoVersionsSharingTest {
         // subscriber leaves; a later subscriber must still see the latest
         // value (replayed by stateIn), never a regression to emptyMap.
         runCurrent()
-        assertEquals(0, shared.subscriptionCount.value)
+        assertEquals(0, activeSubscriptions)
         val second = launch { shared.collect {} }
         runCurrent()
         assertEquals(mapOf("s1" to CatalogLogoVersion("s1", "g1", "r1")), shared.value)
