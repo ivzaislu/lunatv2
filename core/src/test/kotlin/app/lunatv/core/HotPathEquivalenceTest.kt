@@ -38,7 +38,10 @@ class HotPathEquivalenceTest {
     @Test fun channelsSourceZeroRowsAndEmptyQueryFastPath() {
         val empty = emptyList<PlaylistListing>()
         assertSame(empty, CatalogQueryPolicy.channels(empty, CatalogQuery()))
-        assertSame(empty, CatalogQueryPolicy.channels(empty, CatalogQuery("x")))
+        // Identity is only guaranteed by the empty-query fast path; a non-empty query
+        // always goes through filter, which allocates a new (empty) list even for zero
+        // rows. Equality — not identity — is the correct contract here.
+        assertEquals(empty, CatalogQueryPolicy.channels(empty, CatalogQuery("x")))
         val rows = listOf(row(0, "A", "1"))
         // Empty/blank query returns the identical list instance (fast path preserved).
         assertSame(rows, CatalogQueryPolicy.channels(rows, CatalogQuery("  ")))
