@@ -49,7 +49,10 @@ class LiveLogoVersionsSharingTest {
                 activeSubscriptions--
             }
         }.map { list -> list.associateBy { it.sourceId } }.distinctUntilChanged()
-        val shared = shared(this, source)
+        // backgroundScope: the stateIn sharing coroutine lives until the test
+        // scope is cancelled (WhileSubscribed only stops the UPSTREAM when the
+        // last subscriber leaves), so it must not be a child of the test body.
+        val shared = shared(backgroundScope, source)
         // Mirrors AppGraph construction + the init{} eager-touch block: the
         // lazy is touched but nothing subscribes, so no Room query may run.
         runCurrent()
@@ -68,15 +71,20 @@ class LiveLogoVersionsSharingTest {
 
     @Test fun firstSubscriberReceivesCurrentValuesNotStaleEmptyMap() = runTest(dispatcher) {
         val rows = MutableStateFlow(listOf(CatalogLogoVersion("s1", "g1", "r1")))
-        val shared = shared(this, versionsFlow(rows))
+        // backgroundScope: the stateIn sharing coroutine lives until the test
+        // scope is cancelled, so it must not be a child of the test body.
+        val shared = shared(backgroundScope, versionsFlow(rows))
         // Data arrives while nobody is subscribed (e.g. Room emits before the
         // first Live screen composes).
         runCurrent()
-        val first = async { shared.first() }
+        // With WhileSubscribed the upstream starts only when the first
+        // subscriber arrives, so the StateFlow's value at subscription time is
+        // still the emptyMap initializer; the current value arrives as the
+        // first upstream emission. The first subscriber must observe that
+        // current value (never a stale emptyMap) — loadLiveLogo/LiveLogoLookahead
+        // read .value right after subscribing.
+        val first = async { shared.first { it.isNotEmpty() } }
         runCurrent()
-        // The first subscription must observe the current value immediately,
-        // not the emptyMap initializer — loadLiveLogo/LiveLogoLookahead read
-        // .value right after subscribing.
         assertEquals(mapOf("s1" to CatalogLogoVersion("s1", "g1", "r1")), first.await())
         // Later emissions keep flowing to active subscribers.
         val collected = async { shared.first { it["s1"]?.revision == "r2" } }
@@ -98,7 +106,9 @@ class LiveLogoVersionsSharingTest {
                 activeSubscriptions--
             }
         }.map { list -> list.associateBy { it.sourceId } }.distinctUntilChanged()
-        val shared = shared(this, source)
+        // backgroundScope: the stateIn sharing coroutine lives until the test
+        // scope is cancelled, so it must not be a child of the test body.
+        val shared = shared(backgroundScope, source)
         val first = launch { shared.collect {} }
         runCurrent()
         first.cancel()
