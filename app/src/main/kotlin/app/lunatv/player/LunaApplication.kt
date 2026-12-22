@@ -113,7 +113,7 @@ class AppGraph(app: Application) {
     }
     internal val liveLogoVersions: StateFlow<Map<String, CatalogLogoVersion>> by lazy {
         database.catalog().logoVersions().map { rows -> rows.associateBy { it.sourceId } }
-            .distinctUntilChanged().stateIn(historyScope, SharingStarted.Eagerly, emptyMap())
+            .distinctUntilChanged().stateIn(historyScope, SharingStarted.WhileSubscribed(), emptyMap())
     }
     internal val tmdb by lazy { TmdbSettings(app, cipher) }
     internal val lanServer by lazy { LanServerController(app, this, historyScope) }
@@ -152,12 +152,20 @@ class AppGraph(app: Application) {
         }
     }
     init {
-        // App-owned, not tied to the settings drawer's composition/lifecycle.
-        lanServer
-        liveLogoSettings
-        liveLogoVersions
-        // Warm exactly the default source using local data, never start a network import.
         historyScope.launch {
+            // App-owned, not tied to the settings drawer's composition/lifecycle:
+            // the persisted lanServerEnabled state must be honored process-wide,
+            // even if the settings screen is never composed. Constructing the
+            // controller only allocates and launches an IO-scope collector, so
+            // touching it here keeps that guarantee while removing the lazy
+            // initialization from the synchronous main-thread init path.
+            lanServer
+        }
+        historyScope.launch {
+            // Warm exactly the default source using local data, never start a network import.
+            // Deliberately NOT deferred with delay(3_000): this pre-warm is what makes
+            // CHANNELS_READY fast on the ordinary-browser path, so a delay would regress
+            // the startup mark. Revisit only if profiling shows IO contention.
             try {
                 // Startup playback owns the selected source. Do not warm a second large index.
                 if (settings.resumeLastLive.first() && library.lastLive() != null) return@launch
@@ -176,6 +184,27 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            // Eager logo settings flow: consumers (LiveLogo, loadLiveLogo,
+            // LiveLogoLookahead) read .value with null fallbacks, so it must
+            // be populated before the first Live screen reads it. Start it
+            // here, off the synchronous main-thread init path, instead of
+            // touching the lazy in init{}.
+            // liveLogoVersions is deliberately NOT touched here: it is
+            // WhileSubscribed, so its Room query starts on the first
+            // collectAsStateWithLifecycle subscription (LiveLogo,
+            // LiveProgrammeColumns, LivePlayerPanels) instead of at startup.
+            // .value-only readers (loadLiveLogo, LiveLogoLookahead) run only
+            // while a LiveLogo subscriber is composed and tolerate the
+            // emptyMap initializer (early return / placeholder), so no
+            // startup Room query is needed for them.
+            liveLogoSettings
+            // NOT deferred with delay(3_000): guideSelectionChanged() bumps the EPG
+            // cache revision that GuideScreen / LiveProgrammeColumns / LivePlayerPanels
+            // use to invalidate cached reads, so delaying it could let a stale guide
+            // cache serve up to 3s after a selection change made during startup
+            // (a UI-read dependency, like source validation). The collector is
+            // cheap; only the epgCache lazy touch (Room open) is startup work, and
+            // it is already off the synchronous main-thread init path here.
             settings.playlistGuideSelections.collect { epgCache.guideSelectionChanged() }
         }
         historyScope.launch {
@@ -206,6 +235,12 @@ class AppGraph(app: Application) {
             }
         }
         historyScope.launch {
+            // NOT deferred with delay(3_000): this mirrors the persisted diagnostics
+            // flag onto the logger, and a delay would silently drop diagnostic events
+            // emitted during the first 3s of startup (exactly the window the
+            // LunaStartup / LunaDiagnostics measurement procedure captures). The
+            // collector only touches the already-initialized settings lazy and is
+            // cheap; no deferral benefit exists.
             settings.diagnosticsEnabled.catch { Diagnostics.enabled = false }.collect { Diagnostics.enabled = it }
         }
     }

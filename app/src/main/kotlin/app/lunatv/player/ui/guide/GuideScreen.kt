@@ -90,7 +90,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                          preview: (@Composable () -> Unit)? = null,
                          sourceLabel: String = "", returnToNow: Int = 0, refreshRequest: Int = 0,
                          onGroups: (() -> Unit)? = null, videoOverlay: Boolean = false,
-                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null) {
+                         onArchive: ((PlaylistListing, GuideProgramme) -> Unit)? = null, initialArchiveMs: Long? = null,
+                         onBookmarkContext: ((PlaylistListing, GuideProgramme?, FocusRequester) -> Unit)? = null) {
     if (channels.isEmpty()) return
     val graph = (LocalContext.current.applicationContext as LunaApplication).graph
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -271,6 +272,7 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
             listOfNotNull(selectedRead?.schedule), now, cacheRevision)[key].orEmpty()
     } else selectedRow?.let { archiveIds[GuideChannelKey.live(it)] }.orEmpty()
     val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val navigationOpen = app.lunatv.player.ui.components.LocalLeftDrawer.current?.level != null
     val prefs by graph.settings.guide.collectAsStateWithLifecycle(initialValue = GuidePreferences())
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -448,8 +450,8 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                 if (!inlineDetails && isSelected) LaunchedEffect(rowId, read) {
                     if (cursorState.value.rowId == rowId) header = GuideHeader(rowId, read)
                 }
-                LaunchedEffect(request, windowFocused) {
-                    if (request != null && windowFocused) {
+                LaunchedEffect(request, windowFocused, navigationOpen) {
+                    if (request != null && windowFocused && !navigationOpen) {
                         withFrameNanos {}
                         repeat(6) {
                             if (pending != request) return@LaunchedEffect
@@ -495,7 +497,14 @@ internal fun GuideScreen(channels: List<PlaylistListing>, initialId: String?, on
                              hasCellFocus = it.isFocused
                              if (it.isFocused) focusRow()
                          }
-                         .contextPress(choose) { if (onContext != null) onContext(row, node) else choose() }
+                         .contextPress(choose) {
+                             when {
+                                 embedded && onBookmarkContext != null -> onBookmarkContext(row,
+                                     guideBookmarkProgramme(cursorState.value, rowId, channel, cells), node)
+                                 onContext != null -> onContext(row, node)
+                                 else -> choose()
+                             }
+                         }
                          .testTag("guide_row_" + rowId)
                          .onPreviewKeyEvent { event ->
                              val direction = when (event.key) {

@@ -8,6 +8,9 @@ import androidx.tv.material3.darkColorScheme
 object LunaColors {
     val Background = Color(0xFF151B23)
     val Navigation = Color(0xFF1D2631)
+    // Only the compact/expanded section rail uses this lighter background.
+    // Playlist tree, catalogue and other panels retain Navigation.
+    val NavigationRail = Color(0xFF273442)
     val Surface = Color(0xFF273442)
     val Raised = Color(0xFF344353)
     val Accent = Color(0xFF529BCB)

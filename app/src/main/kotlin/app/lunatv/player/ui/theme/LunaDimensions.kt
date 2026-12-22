@@ -18,6 +18,8 @@ object LunaDimensions {
     val ListValueSize = 12.sp
     val ListHintSize = 11.sp
     val ListRowVerticalPadding = 5.dp
+    val CompactNavigationWidth = 44.dp
+    val PlaylistTreeWidth = 300.dp
     val NavigationPanelWidth = 236.dp
     val DetailPanelWidth = 320.dp
     val DrawerPadding = 14.dp
@@ -29,6 +31,7 @@ object LunaDimensions {
     val SwitchThumbRadius = 8.dp
     val SwitchTrackHeight = 12.dp
     val CheckRadius = 9.dp
+    val BrowseShape = RoundedCornerShape(8.dp)
     val ButtonShape = RoundedCornerShape(5.dp)
     val PosterShape = RoundedCornerShape(6.dp)
 }
